@@ -221,6 +221,12 @@ def test_connection_resource_limits_match():
     theirs = server.BoundedThreadingHTTPServer.available_slots
     assert isinstance(ours, property) and isinstance(theirs, property)
     assert inspect.getsource(ours.fget) == inspect.getsource(theirs.fget)
+    # 応答後にクライアントの FIN を待つ期限と実装。片側だけ先に閉じる形へ戻ると、その側だけ
+    # 大きな要求の直後に SYN が無視される (2026-09-29 実測) 退行が黙って成立する。
+    assert app.CLIENT_CLOSE_WAIT == server.CLIENT_CLOSE_WAIT
+    assert inspect.getsource(app.BoundedThreadingHTTPServer.shutdown_request) == inspect.getsource(
+        server.BoundedThreadingHTTPServer.shutdown_request
+    )
 
 
 # ── Edge の起動引数 ──

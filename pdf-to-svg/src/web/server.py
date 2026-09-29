@@ -44,6 +44,14 @@ REQUEST_TIMEOUT = 10.0
 # 同時接続は静的資産の並列取得ぶん程度しか要らない。
 MAX_CONNECTIONS = 32
 
+# 応答を送った後、クライアントが接続を閉じるのを待つ上限 (秒、接続単位の絶対期限)。
+# サーバが先に閉じるとサーバ側に TIME_WAIT が残り、Edge が同じ接続元ポートを直後に使い直した
+# とき (大きなアップロードの直後) に Windows がその SYN を無視して 1 秒で失敗する (2026-09-29
+# 実測。画面が白いまま・操作が失敗する)。クライアントに先に閉じさせれば TIME_WAIT は
+# クライアント側に残り、そのポートは同じ宛先へ使い直されない。Edge は HTTP/1.0 の応答を
+# 読み終えると即座に閉じるので、正常系で待つのは数ミリ秒。
+CLIENT_CLOSE_WAIT = 2.0
+
 # 静的配信を許す拡張子と MIME。
 _MIME = {
     ".html": "text/html; charset=utf-8",
@@ -259,7 +267,8 @@ class BoundedThreadingHTTPServer(http.server.ThreadingHTTPServer):
 
     def process_request(self, request, client_address):
         if not self._slots.acquire(blocking=False):
-            self.shutdown_request(request)
+            # accept スレッド上なので待たない (`shutdown_request` はクライアントを待つ)。
+            super().shutdown_request(request)
             return
         try:
             super().process_request(request, client_address)
@@ -274,6 +283,26 @@ class BoundedThreadingHTTPServer(http.server.ThreadingHTTPServer):
             super().process_request_thread(request, client_address)
         finally:
             self._slots.release()
+
+    def shutdown_request(self, request):
+        """接続の後始末。**クライアントが先に閉じるのを待ってから**閉じる (`CLIENT_CLOSE_WAIT`)。
+
+        期限は接続単位の絶対期限で、recv ごとに張り直さない (少しずつ送り続ける相手に
+        延ばされない。`_linger_close` と同じ規約)。待っている間に届いたデータは読み捨てる。
+        RST で閉じる (`SO_LINGER` 0) 形は採らない: 送信バッファの応答ごと捨てられる。
+        """
+        deadline = time.monotonic() + CLIENT_CLOSE_WAIT
+        try:
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                request.settimeout(remaining)
+                if not request.recv(65536):
+                    break
+        except OSError:
+            pass
+        self.close_request(request)
 
 
 def create_server(web_root: str, session: WebSession, port: int = 0,

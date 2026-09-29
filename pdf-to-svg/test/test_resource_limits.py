@@ -769,7 +769,7 @@ def test_listen_backlog_holds_a_full_burst_while_accept_is_behind(session):
 
     `socketserver` の既定 `request_queue_size` は 5。Edge は静的資産を同時に最大 6 本取りに
     来るので、負荷で accept ループが遅れると 6 本目が即座に拒否され (WinError 10061)、
-    モジュールの読み込みが落ちてアプリが起動しない (画面が白いまま。E2E で実測)。待ち行列を
+    モジュールの読み込みが落ちてアプリが起動しない (画面が白いまま)。待ち行列を
     同時接続の上限と同じ深さにしておく。serve_forever を呼ばない = accept しない状態で張る。
     """
     import config
@@ -784,4 +784,140 @@ def test_listen_backlog_holds_a_full_burst_while_accept_is_behind(session):
     finally:
         for s in socks:
             s.close()
+        server.server_close()
+
+
+def _read_response(sock) -> bytes:
+    """ステータス行・ヘッダ・Content-Length 分の本文を読み切って返す (EOF は待たない)。"""
+    buf = b""
+    while b"\r\n\r\n" not in buf:
+        chunk = sock.recv(65536)
+        assert chunk, "応答の途中で閉じられた"
+        buf += chunk
+    head, _, body = buf.partition(b"\r\n\r\n")
+    length = 0
+    for line in head.split(b"\r\n")[1:]:
+        name, _, value = line.partition(b":")
+        if name.strip().lower() == b"content-length":
+            length = int(value.strip())
+    while len(body) < length:
+        chunk = sock.recv(65536)
+        assert chunk, "本文の途中で閉じられた"
+        body += chunk
+    return head
+
+
+def _get_root(sock, port: int, padding: int = 0) -> bytes:
+    pad = f"X-Pad: {'a' * padding}\r\n" if padding else ""
+    sock.sendall(f"GET / HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n{pad}\r\n".encode())
+    return _read_response(sock)
+
+
+def test_server_lets_the_client_close_first(session):
+    """応答を送った後、サーバは自分から閉じずにクライアントが閉じるのを待つ。
+
+    サーバが先に閉じるとサーバ側に TIME_WAIT が残り、Edge が同じ接続元ポートを直後に
+    使い直したとき (大きなアップロードの直後) に Windows が SYN を無視して 1 秒で失敗する。
+    """
+    server = _serve(session, "close-order-token")
+    port = server.server_address[1]
+    try:
+        sock = socket.create_connection(("127.0.0.1", port), timeout=10)
+        assert _get_root(sock, port).startswith(b"HTTP/1.0 200")
+        sock.settimeout(0.5)
+        with pytest.raises(TimeoutError):
+            sock.recv(1)  # サーバはまだ閉じていない
+        sock.close()
+        _wait_until(lambda: server.available_slots == server_mod.MAX_CONNECTIONS,
+                    "クライアントが閉じた後に枠が返っていない")
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_server_closes_after_the_wait_limit_when_the_client_stays(monkeypatch, session):
+    """クライアントが閉じなければ、`CLIENT_CLOSE_WAIT` で閉じて枠を返す。"""
+    monkeypatch.setattr(server_mod, "CLIENT_CLOSE_WAIT", 0.3)
+    server = _serve(session, "close-wait-token")
+    port = server.server_address[1]
+    try:
+        sock = socket.create_connection(("127.0.0.1", port), timeout=10)
+        _get_root(sock, port)
+        sock.settimeout(5)
+        started = time.monotonic()
+        assert sock.recv(1) == b""
+        assert time.monotonic() - started < 3
+        sock.close()
+        _wait_until(lambda: server.available_slots == server_mod.MAX_CONNECTIONS,
+                    "期限で閉じた後に枠が返っていない")
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_client_close_wait_is_a_total_deadline_not_per_recv(monkeypatch, session):
+    """待つ期限は接続単位。少しずつ送り続けても延びない (recv ごとに張り直すと握られる)。"""
+    monkeypatch.setattr(server_mod, "CLIENT_CLOSE_WAIT", 0.5)
+    server = _serve(session, "close-drip-token")
+    port = server.server_address[1]
+    try:
+        sock = socket.create_connection(("127.0.0.1", port), timeout=10)
+        _get_root(sock, port)
+        sock.settimeout(0.1)
+        started = time.monotonic()
+        closed = False
+        while time.monotonic() - started < 4:
+            try:
+                sock.sendall(b"x")
+                if sock.recv(1) == b"":
+                    closed = True
+                    break
+            except TimeoutError:
+                continue
+            except OSError:
+                closed = True
+                break
+        assert closed and time.monotonic() - started < 3
+        sock.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_reconnect_from_the_same_port_after_a_large_request_is_not_ignored(session):
+    """大きな要求の直後に同じ接続元ポートで接続し直しても、SYN が無視されない。
+
+    サーバが先に閉じると (P, X) の TIME_WAIT がサーバ側に残り、前の接続でクライアントが大量に
+    送っているとシーケンス番号の比較で新しい SYN が無視される (Windows で実測。E2E の
+    `ERR_CONNECTION_TIMED_OUT` の原因)。クライアントが先に閉じれば TIME_WAIT はクライアント
+    側に残り、そもそも同じポートを bind できない。どちらでも「無視されて待たされる」ことは無い。
+    """
+    server = _serve(session, "reuse-token")
+    port = server.server_address[1]
+    try:
+        for _ in range(5):
+            first = socket.socket()
+            first.bind(("127.0.0.1", 0))
+            src = first.getsockname()[1]
+            first.settimeout(10)
+            first.connect(("127.0.0.1", port))
+            _get_root(first, port, padding=60000)
+            first.close()
+            again = socket.socket()
+            try:
+                again.bind(("127.0.0.1", src))
+            except OSError:
+                again.close()
+                continue  # クライアント側の TIME_WAIT が同じ 4 タプルを守っている
+            again.settimeout(3)
+            try:
+                again.connect(("127.0.0.1", port))
+            except TimeoutError:
+                pytest.fail(f"接続元ポート {src} からの再接続が無視された (サーバ側の TIME_WAIT)")
+            except OSError:
+                pass  # 同じ 4 タプルが TIME_WAIT で使用中として即座に断られる (待たされない)
+            finally:
+                again.close()
+    finally:
+        server.shutdown()
         server.server_close()

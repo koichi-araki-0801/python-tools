@@ -513,6 +513,14 @@ REQUEST_TIMEOUT = 10.0
 # ⚠ pdf-to-svg (`server.py` の同名定数) との並行実装。値ごと揃えること。
 MAX_CONNECTIONS = 32
 
+# 応答を送った後、クライアントが接続を閉じるのを待つ上限 (秒、接続単位の絶対期限)。
+# サーバが先に閉じるとサーバ側に TIME_WAIT が残り、Edge が同じ接続元ポートを直後に使い直した
+# とき (大きな要求の直後) に Windows がその SYN を無視して 1 秒で失敗する (2026-09-29 に
+# pdf-to-svg のアップロードで実測)。クライアントに先に閉じさせれば TIME_WAIT はクライアント
+# 側に残り、そのポートは同じ宛先へ使い直されない。
+# ⚠ pdf-to-svg (`server.py` の同名定数) との並行実装。値ごと揃えること。
+CLIENT_CLOSE_WAIT = 2.0
+
 # 1 要求あたりの実時間の絶対上限 (秒)。`Handler.timeout` (= `REQUEST_TIMEOUT`) は **recv ごとに
 # 再武装される無通信上限**なので、「N 秒ごとに 1 バイト」を送り続ける相手は 1 要求を無限に
 # 引き延ばして 1 スレッドを恒久占有できる (リクエスト行は改行が来るまで終わらず、`readline` の
@@ -941,7 +949,8 @@ class BoundedThreadingHTTPServer(http.server.ThreadingHTTPServer):
 
     def process_request(self, request, client_address):
         if not self._slots.acquire(blocking=False):
-            self.shutdown_request(request)
+            # accept スレッド上なので待たない (`shutdown_request` はクライアントを待つ)。
+            super().shutdown_request(request)
             return
         try:
             super().process_request(request, client_address)
@@ -956,6 +965,26 @@ class BoundedThreadingHTTPServer(http.server.ThreadingHTTPServer):
             super().process_request_thread(request, client_address)
         finally:
             self._slots.release()
+
+    def shutdown_request(self, request):
+        """接続の後始末。**クライアントが先に閉じるのを待ってから**閉じる (`CLIENT_CLOSE_WAIT`)。
+
+        期限は接続単位の絶対期限で、recv ごとに張り直さない (少しずつ送り続ける相手に
+        延ばされない。`_linger_close` と同じ規約)。待っている間に届いたデータは読み捨てる。
+        RST で閉じる (`SO_LINGER` 0) 形は採らない: 送信バッファの応答ごと捨てられる。
+        """
+        deadline = time.monotonic() + CLIENT_CLOSE_WAIT
+        try:
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                request.settimeout(remaining)
+                if not request.recv(65536):
+                    break
+        except OSError:
+            pass
+        self.close_request(request)
 
 
 def create_server(port=0, token=None, max_connections=None):
