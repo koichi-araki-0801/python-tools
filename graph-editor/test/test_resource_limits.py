@@ -210,3 +210,23 @@ def test_connection_slot_is_released_when_the_handler_thread_cannot_start(monkey
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_listen_backlog_holds_a_full_burst_while_accept_is_behind():
+    """accept が遅れている間の同時接続を、listen の待ち行列で取りこぼさない。
+
+    `socketserver` の既定 `request_queue_size` は 5。Edge は静的資産を同時に最大 6 本取りに
+    来るので、負荷で accept ループが遅れると 6 本目が即座に拒否され (WinError 10061)、
+    モジュールの読み込みが落ちてアプリが起動しない (画面が白いまま)。待ち行列を同時接続の
+    上限と同じ深さにしておく。serve_forever を呼ばない = accept しない状態で張って確かめる。
+    """
+    server = app.create_server()
+    port = server.server_address[1]
+    socks = []
+    try:
+        for _ in range(app.MAX_CONNECTIONS):
+            socks.append(socket.create_connection(("127.0.0.1", port), timeout=5))
+    finally:
+        for s in socks:
+            s.close()
+        server.server_close()

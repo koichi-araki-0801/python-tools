@@ -762,3 +762,26 @@ def test_clip_index_skips_clips_with_no_items():
         {"type": "clip", "scissor": box, "items": [], "level": 1},
     ])
     assert index == {}
+
+
+def test_listen_backlog_holds_a_full_burst_while_accept_is_behind(session):
+    """accept が遅れている間の同時接続を、listen の待ち行列で取りこぼさない。
+
+    `socketserver` の既定 `request_queue_size` は 5。Edge は静的資産を同時に最大 6 本取りに
+    来るので、負荷で accept ループが遅れると 6 本目が即座に拒否され (WinError 10061)、
+    モジュールの読み込みが落ちてアプリが起動しない (画面が白いまま。E2E で実測)。待ち行列を
+    同時接続の上限と同じ深さにしておく。serve_forever を呼ばない = accept しない状態で張る。
+    """
+    import config
+    from web.server import create_server
+
+    server = create_server(str(config.resource_path("web")), session, token="backlog-test-token")
+    port = server.server_address[1]
+    socks = []
+    try:
+        for _ in range(server_mod.MAX_CONNECTIONS):
+            socks.append(socket.create_connection(("127.0.0.1", port), timeout=5))
+    finally:
+        for s in socks:
+            s.close()
+        server.server_close()

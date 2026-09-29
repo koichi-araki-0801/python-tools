@@ -237,6 +237,12 @@ class BoundedThreadingHTTPServer(http.server.ThreadingHTTPServer):
     def __init__(self, *args, max_connections: "int | None" = None, **kwargs):
         # 既定値は呼び出し時に読む (定義時に束縛するとテストから上限を差し替えられない)。
         self._slots = threading.BoundedSemaphore(max_connections or MAX_CONNECTIONS)
+        # listen の待ち行列を同時接続の上限と同じ深さにする (`listen` は `super().__init__` の
+        # 中の `server_activate` が呼ぶので、その前に設定する)。既定の 5 のままだと、Edge が
+        # 静的資産を同時に 6 本取りに来たとき、負荷で accept が遅れると 6 本目が即座に拒否され、
+        # モジュールの読み込みが落ちて画面が白いまま起動しない。待ち行列は受理前の接続を積む
+        # だけで、同時に処理する数の上限 (`_slots`) はこれまでどおり効く。
+        self.request_queue_size = max_connections or MAX_CONNECTIONS
         super().__init__(*args, **kwargs)
 
     @property

@@ -45,3 +45,4 @@ title: LabelEditor 仕様一覧（画面項目 / 入出力 / テスト）
 | 4 | 共有geom | normColor: 色文字列正規化 | 色表記が正規化される | 未 |
 | 5 | E2E | SVG読込→ドラッグ→保存 | 保存SVGに位置反映 | 未 |
 | 6 | E2E | Undo（Ctrl+Z） | 直前操作が戻る | 未 |
+| 7 | サーバ | accept していない間に同時接続の上限（`MAX_CONNECTIONS`）本を張っても listen の待ち行列で拒否されない（`test_resource_limits.py::test_listen_backlog_holds_a_full_burst_while_accept_is_behind`） | 負荷で accept が遅れても静的資産の同時取得が落ちず、画面が白いまま起動しない事態にならない | 未 |
