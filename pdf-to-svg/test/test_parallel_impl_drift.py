@@ -210,6 +210,11 @@ def test_connection_resource_limits_match():
     assert inspect.getsource(server.BoundedThreadingHTTPServer.shutdown_request) == inspect.getsource(
         other.BoundedThreadingHTTPServer.shutdown_request
     )
+    # 上限超過・スレッド起動失敗で閉じる経路は accept スレッド上なので待たない (待つと accept
+    # ループが止まる)。片側だけ `self.shutdown_request` へ戻る退行をここで落とす。
+    assert inspect.getsource(server.BoundedThreadingHTTPServer.process_request) == inspect.getsource(
+        other.BoundedThreadingHTTPServer.process_request
+    )
 
 
 # ── Edge の起動引数 ──

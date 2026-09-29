@@ -589,6 +589,9 @@ def test_connection_cap_accepts_exactly_the_cap_and_refuses_the_next(monkeypatch
     切断は同じように観測できてしまい、テストは通り抜ける。
     """
     monkeypatch.setattr(server_mod.Handler, "timeout", 5.0)
+    # 拒否は accept スレッド上なので `CLIENT_CLOSE_WAIT` を待ってはならない (待つと拒否 1 本ごとに
+    # accept ループが止まり、その間の正規の接続が待ち行列から溢れる)。期限を長くして時間で見る。
+    monkeypatch.setattr(server_mod, "CLIENT_CLOSE_WAIT", 5.0)
     cap = 2
     server = _serve(session, "cap-test-token", max_connections=cap)
     port = server.server_address[1]
@@ -602,7 +605,9 @@ def test_connection_cap_accepts_exactly_the_cap_and_refuses_the_next(monkeypatch
 
         extra = socket.create_connection(("127.0.0.1", port), timeout=10)
         extra.settimeout(10)
+        started = time.monotonic()
         assert extra.recv(1) == b""  # 枠が無いので応答せず切断される
+        assert time.monotonic() - started < 1.0, "拒否で CLIENT_CLOSE_WAIT を待っている"
         extra.close()
         # 拒否は枠を消費しない (`process_request` が acquire に失敗した側で return する)。
         assert server.available_slots == 0
@@ -672,6 +677,9 @@ def test_connection_slot_is_released_when_the_handler_thread_cannot_start(monkey
     (`process_request` の `except BaseException: release`)。
     """
     monkeypatch.setattr(server_mod.Handler, "timeout", 5.0)
+    # この経路も accept スレッド上 (`_handle_request_noblock` が例外の後に `shutdown_request` を
+    # 呼ぶ)。`CLIENT_CLOSE_WAIT` を待つと accept ループが止まる。期限を長くして時間で見る。
+    monkeypatch.setattr(server_mod, "CLIENT_CLOSE_WAIT", 5.0)
     cap = 2
     server = _serve(session, "thread-fail-token", max_connections=cap)
     port = server.server_address[1]
@@ -683,7 +691,9 @@ def test_connection_slot_is_released_when_the_handler_thread_cannot_start(monkey
     try:
         sock = socket.create_connection(("127.0.0.1", port), timeout=10)
         sock.settimeout(10)
+        started = time.monotonic()
         assert sock.recv(1) == b""  # 起動できないので応答せず閉じられる
+        assert time.monotonic() - started < 1.0, "スレッド起動失敗で CLIENT_CLOSE_WAIT を待っている"
         sock.close()
         _wait_until(lambda: server.available_slots == cap, "例外経路で枠が漏れている")
     finally:

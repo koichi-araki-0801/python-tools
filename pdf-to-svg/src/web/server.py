@@ -274,8 +274,12 @@ class BoundedThreadingHTTPServer(http.server.ThreadingHTTPServer):
             super().process_request(request, client_address)
         except BaseException:
             # スレッド生成に失敗した場合。取った枠は必ず返す (漏らすと上限が
-            # 片道で減り続け、やがて全接続を拒否する)。
+            # 片道で減り続け、やがて全接続を拒否する)。接続もここで待たずに閉じる:
+            # 呼び出し元 (`_handle_request_noblock`) は accept スレッド上で `shutdown_request` を
+            # 呼ぶので、閉じておかないと `CLIENT_CLOSE_WAIT` の間 accept ループが止まる
+            # (閉じ済みのソケットへの `shutdown_request` は即座に OSError で抜ける)。
             self._slots.release()
+            super().shutdown_request(request)
             raise
 
     def process_request_thread(self, request, client_address):
