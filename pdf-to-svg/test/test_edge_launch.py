@@ -44,6 +44,19 @@ def user_area(tmp_path, monkeypatch):
     return tmp_path
 
 
+def _is_within(path, folder) -> bool:
+    """`path` が `folder` の配下 (同一を含む) にあるか。
+
+    ドライブが違う (C: と UNC、C: と D: など) ときは配下ではない。`os.path.commonpath` は
+    その場合に ValueError を投げるため、リポジトリを UNC パスに置いて実行すると、
+    「配布物の隣には置かない」を確かめる行が包含の判定より先に落ちていた。
+    """
+    try:
+        return os.path.commonpath([str(folder), str(path)]) == str(folder)
+    except ValueError:
+        return False
+
+
 # ── 既定: 診断ログのフラグが 1 つも載らない ──
 
 
@@ -82,9 +95,9 @@ def test_opt_in_log_lives_in_the_user_profile_not_next_to_the_exe(monkeypatch, l
     monkeypatch.setenv(app.EDGE_LOG_ENV, "1")
     path = app._prepare_edge_log(log)
     assert path is not None
-    assert os.path.commonpath([str(user_area), path]) == str(user_area)
+    assert _is_within(path, user_area)
     # `config.log_dir()` (可搬運用や `%LOCALAPPDATA%` 不在では exe 隣) には置かない。
-    assert os.path.commonpath([str(config.log_dir()), path]) != str(config.log_dir())
+    assert not _is_within(path, config.log_dir())
 
 
 def test_opt_in_adds_exactly_the_three_logging_flags(monkeypatch, log, user_area):
@@ -171,3 +184,14 @@ def test_env_flag_truthiness(monkeypatch, value, expected):
 def test_env_flag_unknown_value_is_off(monkeypatch, value, expected):
     monkeypatch.setenv("PDFTOSVG_TEST_FLAG", value)
     assert app._env_flag("PDFTOSVG_TEST_FLAG") is expected
+
+
+def test_is_within_treats_other_drives_and_unc_as_outside():
+    # リポジトリや配布物を UNC パス (`\\server\share\...`) に置いて実行すると、ログの置き場
+    # (`LOCALAPPDATA` = C:) と配布物の隣 (UNC) のドライブが違う。`os.path.commonpath` は
+    # ドライブが違うと ValueError を投げるので、包含の判定はそれを「外」として扱う。
+    assert _is_within(r"C:\a\b\c.log", r"C:\a")
+    assert not _is_within(r"C:\a\b\c.log", r"\\server\share\a")
+    assert not _is_within(r"\\server\share\a\c.log", r"C:\a")
+    assert _is_within(r"\\server\share\a\c.log", r"\\server\share\a")
+    assert not _is_within(r"C:\ab\c.log", r"C:\a")
