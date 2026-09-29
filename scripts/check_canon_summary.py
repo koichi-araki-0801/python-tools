@@ -38,6 +38,9 @@ MARKER = re.compile(
     r'\s+sha256="(?P<sha>[0-9a-f]*)"\s*-->'
 )
 REJECTED_HINT = re.compile(r"却下|してはならない")
+# 行の分け方は monorepo の check-canon-summary.mjs (`/\r?\n/`) に揃える。`str.splitlines()` は
+# U+2028 や改ページ (\x0c) でも分けるので、同じ正典から 2 つの実装で違う sha が出る。
+NEWLINE = re.compile(r"\r?\n")
 
 
 def extract_section(src: str, heading: str) -> tuple[list[str] | None, str | None]:
@@ -45,7 +48,7 @@ def extract_section(src: str, heading: str) -> tuple[list[str] | None, str | Non
     path = ROOT / src
     if not path.exists():
         return None, f"抜粋元が見つかりません: {src}"
-    lines = path.read_text(encoding="utf-8").splitlines()
+    lines = NEWLINE.split(path.read_bytes().decode("utf-8"))
     try:
         start = next(i for i, line in enumerate(lines) if line.strip() == f"## {heading}")
     except StopIteration:
@@ -67,7 +70,7 @@ def digest(body: list[str]) -> str:
 def count_summary_items(text: str, marker_end: int) -> int:
     """マーカー直後から、次の見出し・``---``・次のマーカーまでの番号付き列挙を数える。"""
     count = 0
-    for line in text[marker_end:].splitlines():
+    for line in NEWLINE.split(text[marker_end:]):
         if re.match(r"^#{1,3} ", line) or re.match(r"^---\s*$", line) or "canon-sync" in line:
             break
         if re.match(r"^\d+\.\s", line):

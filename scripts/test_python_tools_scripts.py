@@ -1062,3 +1062,13 @@ def test_repo_manifest_lists_both_runtime_files():
     entries = fetch_docs_vendor.parse_manifest(text)
     assert set(entries) == {"mermaid.min.js", "mermaid-layout-elk.min.js"}
     assert all(len(v) == 64 for v in entries.values())
+
+
+def test_extract_section_splits_only_on_newline(tmp_path, monkeypatch):
+    # monorepo の check-canon-summary.mjs は `/\r?\n/` で行を分ける。splitlines() は U+2028 や
+    # 改ページ (\x0c) でも分けるので、同じ正典から違う sha が出てしまう。
+    canon = _CANON.replace("1. テストを流す。", "1. テスト を\x0c流す。")
+    _canon_repo(tmp_path, monkeypatch, canon=canon)
+    body, err = check_canon_summary.extract_section("docs/canon.md", "触る前のチェックリスト")
+    assert err is None
+    assert "1. テスト を\x0c流す。" in body
