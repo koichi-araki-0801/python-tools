@@ -13,6 +13,8 @@
      でステージ済みファイルだけを見るため、`--no-verify`・`core.hooksPath` 未設定 clone・
      非 ASCII パスの quotepath 問題(I-1)のいずれでも素通りしうる。push 前に全ツリーを
      検査し直し、失敗したら pytest 一式は走らせない)
+  0.5. `python scripts/check_canon_summary.py`(設計正典の要約の同期検査。`.claude/` は
+     git 管理外で CI が見られないため、ここが唯一のゲート)
   1. `pytest scripts`
   2. `pytest docs/_build`
   3. `pytest pdf-to-svg`
@@ -30,6 +32,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 CHECK_COMMENTS_SCRIPT = ROOT / "scripts" / "check_comments.py"
+CHECK_CANON_SUMMARY_SCRIPT = ROOT / "scripts" / "check_canon_summary.py"
 
 # 実行順(README の個別検証コマンドと同じ並び)。要素は `python -m pytest` へ渡す追加引数。
 PYTEST_STEPS: tuple[tuple[str, ...], ...] = (
@@ -59,6 +62,23 @@ def run_check_comments(*, cwd: Path = ROOT) -> int:
     return result.returncode
 
 
+def run_check_canon_summary(*, cwd: Path = ROOT) -> int:
+    """`scripts/check_canon_summary.py` を実行する。
+
+    `.claude/rules/design-canon-summary.md` は `paths` を持たない常駐ルールで、設計正典の抜粋。
+    常駐するぶん、古くなったまま放置すると誤った前提で設計判断をすることになる。`.claude/` は
+    git 管理外なので CI では検査できず、ここが唯一のゲートになる(要約が無い環境では検査自体が
+    スキップされる)。
+    """
+    cmd = [sys.executable, str(CHECK_CANON_SUMMARY_SCRIPT)]
+    print(f"[pre-push] $ {' '.join(cmd)}")
+    started = time.monotonic()
+    result = subprocess.run(cmd, cwd=cwd)
+    elapsed = time.monotonic() - started
+    print(f"[pre-push]   -> {elapsed:.1f}s (exit {result.returncode})")
+    return result.returncode
+
+
 def run_pytest_suite(*, cwd: Path = ROOT) -> int:
     """`PYTEST_STEPS` を順に実行する。各ステップの所要を出力し、失敗したら即座に返す。"""
     for extra in PYTEST_STEPS:
@@ -80,6 +100,8 @@ def main() -> int:
 
     started = time.monotonic()
     code = run_check_comments()
+    if code == 0:
+        code = run_check_canon_summary()
     if code == 0:
         code = run_pytest_suite()
     elapsed = time.monotonic() - started

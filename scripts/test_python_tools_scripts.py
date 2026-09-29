@@ -32,6 +32,7 @@ import check_comments  # noqa: E402
 import build_venv  # noqa: E402
 import setup_dev  # noqa: E402
 import fetch_docs_vendor  # noqa: E402
+import check_canon_summary  # noqa: E402
 import pre_push  # noqa: E402
 import post_commit  # noqa: E402
 
@@ -502,6 +503,128 @@ def test_main_staged_passes_clean_tree(tmp_path, monkeypatch, capsys):
 
 
 # ═══════════════════════════════════════════════════════════════════════════
+# scripts/check_canon_summary.py(設計正典の要約の同期検査)
+# ═══════════════════════════════════════════════════════════════════════════
+
+_CANON = """# 設計正典
+
+## 却下済み設計
+
+- **案 A**: 理由。
+- **案 B**: 理由。
+
+## 触る前のチェックリスト
+
+1. テストを流す。
+"""
+
+
+def _canon_repo(tmp_path, monkeypatch, canon=_CANON, newline="\n"):
+    """tmp_path に正典と要約を置き、check_canon_summary の ROOT / SUMMARY を向け直す。
+    要約の sha は正典の現在値で埋める(=同期済みの状態)。"""
+    src = tmp_path / "docs" / "canon.md"
+    src.parent.mkdir(parents=True)
+    src.write_text(canon, encoding="utf-8", newline=newline)
+    monkeypatch.setattr(check_canon_summary, "ROOT", tmp_path)
+    summary = tmp_path / ".claude" / "rules" / "summary.md"
+    summary.parent.mkdir(parents=True)
+    monkeypatch.setattr(check_canon_summary, "SUMMARY", summary)
+    rej, _ = check_canon_summary.extract_section("docs/canon.md", "却下済み設計")
+    chk, _ = check_canon_summary.extract_section("docs/canon.md", "触る前のチェックリスト")
+    text = (
+        f'<!-- canon-sync src="docs/canon.md" section="却下済み設計" sha256="{check_canon_summary.digest(rej)}" -->\n'
+        "\n1. 案 A\n2. 案 B\n\n---\n\n"
+        f'<!-- canon-sync src="docs/canon.md" section="触る前のチェックリスト" sha256="{check_canon_summary.digest(chk)}" -->\n'
+        "\n1. テストを流す。\n"
+    )
+    summary.write_text(text, encoding="utf-8", newline=newline)
+    return src, summary
+
+
+def _run_canon(monkeypatch, *args):
+    monkeypatch.setattr(check_canon_summary.sys, "argv", ["check_canon_summary.py", *args])
+    return check_canon_summary.main()
+
+
+def test_canon_summary_in_sync_passes(tmp_path, monkeypatch, capsys):
+    _canon_repo(tmp_path, monkeypatch)
+    assert _run_canon(monkeypatch) == 0
+    assert capsys.readouterr().out.count("OK:") == 2
+
+
+def test_canon_summary_skips_when_summary_missing(tmp_path, monkeypatch):
+    monkeypatch.setattr(check_canon_summary, "ROOT", tmp_path)
+    monkeypatch.setattr(check_canon_summary, "SUMMARY", tmp_path / "none.md")
+    assert _run_canon(monkeypatch) == 0
+
+
+def test_canon_summary_without_markers_fails(tmp_path, monkeypatch):
+    _, summary = _canon_repo(tmp_path, monkeypatch)
+    summary.write_text("1. マーカーなし\n", encoding="utf-8")
+    assert _run_canon(monkeypatch) == 1
+
+
+def test_canon_summary_detects_changed_section(tmp_path, monkeypatch, capsys):
+    src, _ = _canon_repo(tmp_path, monkeypatch)
+    src.write_text(_CANON.replace("1. テストを流す。", "1. テストを 2 回流す。"), encoding="utf-8")
+    assert _run_canon(monkeypatch) == 1
+    assert "が変更されています" in capsys.readouterr().out
+
+
+def test_canon_summary_ignores_trailing_whitespace_and_blank_lines(tmp_path, monkeypatch):
+    src, _ = _canon_repo(tmp_path, monkeypatch)
+    src.write_text(_CANON.replace("1. テストを流す。", "1. テストを流す。   ") + "\n\n\n", encoding="utf-8")
+    assert _run_canon(monkeypatch) == 0
+
+
+def test_canon_summary_crlf_summary_and_source_match_lf(tmp_path, monkeypatch):
+    _canon_repo(tmp_path, monkeypatch, newline="\r\n")
+    assert _run_canon(monkeypatch) == 0
+
+
+def test_extract_section_runs_to_end_of_file(tmp_path, monkeypatch):
+    _canon_repo(tmp_path, monkeypatch)
+    body, err = check_canon_summary.extract_section("docs/canon.md", "触る前のチェックリスト")
+    assert err is None
+    assert "1. テストを流す。" in body
+
+
+def test_extract_section_reports_missing_heading_and_file(tmp_path, monkeypatch):
+    _canon_repo(tmp_path, monkeypatch)
+    assert check_canon_summary.extract_section("docs/canon.md", "無い節")[1].startswith("節が見つかりません")
+    assert check_canon_summary.extract_section("docs/none.md", "x")[1].startswith("抜粋元が見つかりません")
+
+
+def test_canon_summary_detects_added_rejected_item(tmp_path, monkeypatch, capsys):
+    src, _ = _canon_repo(tmp_path, monkeypatch)
+    src.write_text(_CANON.replace("- **案 B**: 理由。", "- **案 B**: 理由。\n- **案 C**: 理由。"), encoding="utf-8")
+    assert _run_canon(monkeypatch) == 1
+    assert "項目数が一致しません(正典 3 件 / 要約 2 件)" in capsys.readouterr().out
+
+
+def test_rejected_section_reports_count_and_sha_mismatch(tmp_path, monkeypatch, capsys):
+    src, _ = _canon_repo(tmp_path, monkeypatch)
+    src.write_text(_CANON.replace("- **案 B**: 理由。", "- **案 B**: 理由。\n- **案 C**: 理由。"), encoding="utf-8")
+    assert _run_canon(monkeypatch) == 1
+    out = capsys.readouterr().out
+    assert "項目数が一致しません" in out and "が変更されています" in out
+
+
+def test_update_rewrites_sha_and_then_passes(tmp_path, monkeypatch):
+    src, summary = _canon_repo(tmp_path, monkeypatch)
+    src.write_text(_CANON.replace("1. テストを流す。", "1. テストを 2 回流す。"), encoding="utf-8")
+    assert _run_canon(monkeypatch, "--update") == 0
+    assert _run_canon(monkeypatch) == 0
+    assert "\r\n" not in summary.read_bytes().decode("utf-8")
+
+
+def test_update_does_not_hide_missing_section(tmp_path, monkeypatch):
+    src, _ = _canon_repo(tmp_path, monkeypatch)
+    src.write_text(_CANON.replace("## 触る前のチェックリスト", "## 改名した節"), encoding="utf-8")
+    assert _run_canon(monkeypatch, "--update") == 1
+
+
+# ═══════════════════════════════════════════════════════════════════════════
 # scripts/hooks/pre_push.py(check_comments と pytest 一式を順に実行する)
 # ═══════════════════════════════════════════════════════════════════════════
 
@@ -559,27 +682,43 @@ def test_run_check_comments_returns_nonzero_on_failure(monkeypatch, tmp_path):
     assert pre_push.run_check_comments(cwd=tmp_path) == 1
 
 
-def test_main_runs_check_comments_before_pytest_suite_and_stops_on_failure(monkeypatch):
-    # check_comments が失敗したら pytest 一式(重い・数分かかる)は 1 つも走らせない。
+def _stub_pre_push_steps(monkeypatch, comments=0, canon=0, suite=0):
     calls: list[str] = []
-    monkeypatch.setattr(pre_push, "run_check_comments", lambda: calls.append("check_comments") or 1)
-    monkeypatch.setattr(pre_push, "run_pytest_suite", lambda: calls.append("pytest_suite") or 0)
+    monkeypatch.setattr(pre_push, "run_check_comments", lambda: calls.append("check_comments") or comments)
+    monkeypatch.setattr(pre_push, "run_check_canon_summary", lambda: calls.append("check_canon_summary") or canon)
+    monkeypatch.setattr(pre_push, "run_pytest_suite", lambda: calls.append("pytest_suite") or suite)
+    return calls
 
-    code = pre_push.main()
 
-    assert code == 1
+def test_main_runs_check_comments_before_pytest_suite_and_stops_on_failure(monkeypatch):
+    # check_comments が失敗したら、後続(要約の検査・pytest 一式)は 1 つも走らせない。
+    calls = _stub_pre_push_steps(monkeypatch, comments=1)
+    assert pre_push.main() == 1
     assert calls == ["check_comments"]
 
 
-def test_main_runs_pytest_suite_after_check_comments_passes(monkeypatch):
-    calls: list[str] = []
-    monkeypatch.setattr(pre_push, "run_check_comments", lambda: calls.append("check_comments") or 0)
-    monkeypatch.setattr(pre_push, "run_pytest_suite", lambda: calls.append("pytest_suite") or 0)
+def test_main_stops_before_pytest_when_canon_summary_fails(monkeypatch):
+    calls = _stub_pre_push_steps(monkeypatch, canon=1)
+    assert pre_push.main() == 1
+    assert calls == ["check_comments", "check_canon_summary"]
 
-    code = pre_push.main()
 
-    assert code == 0
-    assert calls == ["check_comments", "pytest_suite"]
+def test_main_runs_all_steps_in_order_when_all_pass(monkeypatch):
+    calls = _stub_pre_push_steps(monkeypatch)
+    assert pre_push.main() == 0
+    assert calls == ["check_comments", "check_canon_summary", "pytest_suite"]
+
+
+def test_run_check_canon_summary_invokes_script(monkeypatch, tmp_path):
+    calls: list[list[str]] = []
+
+    def fake_run(cmd, cwd=None):
+        calls.append(list(cmd))
+        return subprocess.CompletedProcess(args=cmd, returncode=1)
+
+    monkeypatch.setattr(pre_push.subprocess, "run", fake_run)
+    assert pre_push.run_check_canon_summary(cwd=tmp_path) == 1
+    assert calls == [[sys.executable, str(pre_push.CHECK_CANON_SUMMARY_SCRIPT)]]
 
 
 # ═══════════════════════════════════════════════════════════════════════════

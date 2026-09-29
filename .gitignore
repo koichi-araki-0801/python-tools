@@ -7,6 +7,7 @@ test-results/
 coverage/
 docs/_build/vendor/mermaid.min.js
 docs/_build/vendor/mermaid-layout-elk.min.js
+AGENTS.md
 CLAUDE.md
 .claude/
 .mcp.json

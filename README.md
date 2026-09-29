@@ -65,8 +65,12 @@ gh release upload docs-vendor-v1 docs-vendor.tar.gz --clobber
      拒否された場合は警告を出すのみで、復旧は `git push --force-with-lease` を手動で行う)。
 - **pre-push**: auto-push の `git push` を経由して**毎コミット同期的に**発火する。
   毎回次を順に実行し、1 つでも失敗すれば push を中止する:
-  `pytest scripts` → `pytest docs/_build` → `pytest pdf-to-svg` → `pytest graph-editor` →
-  `pytest pdf-to-svg -m e2e` → `pytest graph-editor -m e2e`。
+  `scripts/check_comments.py`(フルツリーのコメント規約検査) →
+  `scripts/check_canon_summary.py`(`.claude/rules/design-canon-summary.md` が設計正典と
+  同期しているかの検査。`.claude/` は git 管理外で CI では検査できず、ここが唯一のゲート。
+  要約が無い環境ではスキップ) → `pytest scripts` → `pytest docs/_build` →
+  `pytest pdf-to-svg` → `pytest graph-editor` → `pytest pdf-to-svg -m e2e` →
+  `pytest graph-editor -m e2e`。
 
   **実測(2026-08-29・全件緑の状態)**: 合計 **約 100 秒**(scripts 2.1s / docs/_build 0.6s /
   pdf-to-svg 39.3s / graph-editor 31.5s / pdf-to-svg e2e 9.7s / graph-editor e2e 16.8s)。
