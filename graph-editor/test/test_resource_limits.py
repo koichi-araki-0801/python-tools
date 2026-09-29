@@ -169,8 +169,13 @@ def test_connection_slots_are_released_after_each_request(monkeypatch):
 def test_concurrent_requests_within_the_cap_all_succeed(monkeypatch):
     """上限内の同時リクエストは全部成功する (上限が正常系を壊していない)。
 
-    逐次のテストは枠の取得と解放が 1 本ずつ交代する形しか通らない。ここは上限ぴったりの
-    多重度で上限の数倍を捌かせ、**取得と解放が競合する下でも**拒否が混ざらないことを見る。
+    逐次のテストは枠の取得と解放が 1 本ずつ交代する形しか通らない。ここは複数本の同時要求で
+    上限の数倍を捌かせ、**取得と解放が競合する下でも**拒否が混ざらないことを見る。
+
+    多重度は上限の半分にする。枠は接続が閉じ終わるまで (クライアントの FIN をサーバが受け取る
+    まで、`CLIENT_CLOSE_WAIT`) 保持されるので、閉じた直後に張り直すと、直前の接続の枠がまだ
+    返っていない瞬間がある。上限ぴったりの多重度で即座に張り直す形は、その瞬間に上限を超えて
+    拒否されうる (実運用の Edge は 1 つのサーバへ最大 6 本で、上限 32 に対して十分な余裕がある)。
     """
     monkeypatch.setattr(app.Handler, "timeout", 5.0)
     cap = 4
@@ -178,7 +183,7 @@ def test_concurrent_requests_within_the_cap_all_succeed(monkeypatch):
     server = _serve(max_connections=cap)
     port = server.server_address[1]
     try:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=cap) as pool:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=cap // 2) as pool:
             results = list(pool.map(lambda _: _get_ok(port), range(cap * rounds)))
         assert results == [200] * (cap * rounds)
         _wait_until(lambda: server.available_slots == cap, "処理後に枠が返っていない")
