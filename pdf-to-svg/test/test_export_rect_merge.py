@@ -27,7 +27,7 @@ def _row(n: int, y: float = 10, z0: int = 0, **kw) -> list:
 
 
 def _d(cells) -> str:
-    return "".join(f"M{c.rect.x:g},{c.rect.y:g}H{c.rect.x1:g}V{c.rect.y1:g}H{c.rect.x:g}Z" for c in cells)
+    return " ".join(f"M{c.rect.x:g},{c.rect.y:g}H{c.rect.x1:g}V{c.rect.y1:g}H{c.rect.x:g}Z" for c in cells)
 
 
 def _page(*els) -> Page:
@@ -157,3 +157,59 @@ def test_qr_cells_pdf_exports_as_one_path(qr_cells_pdf):
     paths = re.findall(r'<path d="([^"]+)"', svg)
     assert len(paths) == 1
     assert paths[0].count("M") == 25
+
+
+def test_clip_counts_only_cells_inside_export():
+    # 範囲内 15 個 + 範囲外 1 個。範囲外を数えに入れる実装なら 16 個でまとまってしまう。
+    inside = _row(15)
+    outside = _cell(90, 90, 15)
+    svg = page_to_svg(_page(*inside, outside), clip=Rect(5, 5, 40, 20))
+    assert "<path" not in svg
+    assert svg.count("<rect") == 15 + 1  # セル 15 個 + clipPath の <rect>
+
+
+def test_fill_switch_after_long_run_emits_two_paths_in_order():
+    black = _row(16)
+    red = _row(16, y=20, z0=16, fill="#ff0000")
+    t = TextElement(bbox=Rect(60, 60, 20, 10), text="AFTER", origin_x=60, origin_y=68, z=32)
+    svg = page_to_svg(_page(*black, *red, t))
+    assert f'd="{_d(black)}"' in svg and f'd="{_d(red)}"' in svg
+    assert svg.index(f'd="{_d(black)}"') < svg.index(f'd="{_d(red)}"') < svg.index("AFTER")
+
+
+def test_height_only_over_limit_not_merged():
+    tall = [_cell(10 + 2 * i, 10, i) for i in range(16)]
+    for c in tall:
+        c.rect = Rect(c.rect.x, c.rect.y, 2, 6)
+        c.bbox = c.rect
+    svg = page_to_svg(_page(*tall))
+    assert svg.count("<rect") == 16
+
+
+def test_short_hex_translucent_fill_not_merged():
+    svg = page_to_svg(_page(*_row(16, fill="#0008")))
+    assert svg.count("<rect") == 16
+
+
+def test_negative_size_rect_not_merged():
+    # 負の幅は <rect> なら描かれないが、<path> にすると逆向きのサブパスとして描かれ、
+    # nonzero で重なる矩形に穴を開ける。
+    cells = _row(16)
+    for c in cells:
+        c.rect = Rect(c.rect.x + 2, c.rect.y, -2, 2)
+    svg = page_to_svg(_page(*cells))
+    assert "<path" not in svg
+
+
+def test_translucent_fill_with_whitespace_not_merged():
+    # sanitize_color は前後の空白を落としてから受け付けるので、判定も同じ値で行う。
+    svg = page_to_svg(_page(*_row(16, fill=" #231f2080 ")))
+    assert "<path" not in svg
+
+
+def test_out_of_clip_element_between_does_not_break_run():
+    # 並びは書き出し対象の要素の中で数える。範囲外の要素が z 順で間に挟まっても途切れない。
+    head, tail = _row(8), _row(8, y=12, z0=9)
+    far = RectElement(bbox=Rect(80, 80, 10, 10), rect=Rect(80, 80, 10, 10), fill="#ff0000", stroke=None, z=8)
+    svg = page_to_svg(_page(*head, far, *tail), clip=Rect(5, 5, 40, 20))
+    assert f'd="{_d(head + tail)}"' in svg

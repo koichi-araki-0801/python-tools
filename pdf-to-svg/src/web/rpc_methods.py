@@ -703,7 +703,7 @@ def rpc_redo(s: WebSession, _args: dict) -> dict:
 # ---- 書き出し (SVG 文字列を返す。ファイル保存はブラウザの FSA が行う) ----
 
 def rpc_exportSvg(s: WebSession, args: dict) -> dict:
-    """指定ページの SVG 文字列と推奨ファイル名を返す (annotate なし=書き出し用・従来出力と一致)。
+    """指定ページの SVG 文字列と推奨ファイル名を返す (annotate なし=書き出し用。``page_to_svg`` の docstring 参照)。
 
     ``clip`` があれば ``_fig<k>``、``grayscale`` なら ``_gray`` をファイル名に足す。
     Downloads でカラー版の ``_p<N>.svg`` と衝突させないため。

@@ -40,7 +40,7 @@ def test_export_svg_returns_string_and_name(tmp_path):
     s.docs = [_doc_two_body()]
     res = rpc_methods.dispatch(s, "exportSvg", {"fileIndex": 0, "pageInFile": 0})
     assert res["svg"].startswith("<?xml") or "<svg" in res["svg"]
-    assert "data-el=" not in res["svg"]  # 書き出しは annotate なし (従来出力と一致)
+    assert "data-el=" not in res["svg"]  # 書き出しは annotate なし (編集用の data-el を残さない)
     assert res["name"] == "部品表_p1.svg"
 
 

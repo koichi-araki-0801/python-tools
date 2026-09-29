@@ -123,8 +123,9 @@ def page_to_svg(
     """Page を SVG 文字列へ。
 
     annotate=True のとき各要素タグに ``data-el="<id>"`` を付与する (Web UI が
-    要素をクリック選択・ハイライトするため)。デフォルト False で従来出力と完全一致
-    (テスト・書き出しは不変)。
+    要素をクリック選択・ハイライトするため)。デフォルト False は書き出し用で、z 順に
+    ``MERGE_MIN_RUN`` 個以上続く同色の小さな塗り矩形を 1 本の ``<path>`` にまとめる
+    (``_mergeable_fill``)。まとめない要素は編集画面と同じ直列化で出る。
 
     grayscale=True は色を出すすべての箇所 (塗り・線・文字・画像・スキャン背景) を
     ``export/grayscale.py`` で灰色にする。モデルは変更しない。変換関数を引数で
@@ -363,14 +364,18 @@ def _cover_sampler(
     return sample
 
 
-# 書き出しで 1 本の <path> へまとめる塗り矩形の並びの条件。QR は最小 (21×21 セル) でも黒セルが
-# 数百個あり、セルは数 pt 以下。帯・棒グラフの棒・表の罫線 (短い細い矩形の連結) は、辺が 5pt を
-# 超えるか 16 個に届かないので個別の図形のまま残り、Illustrator や Office で 1 本ずつ動かせる。
+# 書き出しで 1 本の <path> へまとめる塗り矩形の並びの条件。狙いは 1 セルを 1 矩形で描いた QR で、
+# 最小 (21×21 セル) でも黒セルが数百個あり、セルは数 pt 以下。帯・棒グラフの棒・表の罫線 (短い
+# 細い矩形の連結) は、辺が 5pt を超えるか 16 個に届かないので個別の図形のまま残り、Illustrator や
+# Office で 1 本ずつ動かせる。条件は形の判定ではないので、同じ条件を満たす点線・網点もまとまる
+# (見た目は変わらず、個別に動かせなくなるだけ)。逆に、横に続くセルを 1 本の矩形にまとめて描いた
+# QR や、セルが 5pt を超える大きな QR は対象外で、継ぎ目が残る。
 MERGE_MIN_RUN = 16
 MERGE_MAX_CELL = 5.0
 
 # 半透明の塗り (#rgba / #rrggbbaa) はまとめない。重なった矩形を 1 本のパスにすると重なり部分の
-# 塗りが 1 回分になり、見た目の濃さが変わる。
+# 塗りが 1 回分になり、見た目の濃さが変わる。`pdf_engine` は PDF の塗りの不透明度を読まず常に
+# 6 桁 hex を作るので、ここで弾かれるのは RPC 経由で入った色だけである。
 _TRANSLUCENT_HEX = re.compile(r"^#(?:[0-9a-fA-F]{4}|[0-9a-fA-F]{8})$")
 
 
@@ -379,23 +384,30 @@ def _mergeable_fill(el) -> Optional[str]:
 
     1 セルずつ別の塗りで描かれた QR コードは、セルごとの ``<rect>`` だとブラウザ・Office が
     図形ごとにアンチエイリアスを掛け、隣り合うセルの境目が白く透ける。1 本のパスの内部では
-    境目が輪郭にならないので透けない。対象は線なし・不透明な塗りで、各辺が
+    境目が輪郭にならないので透けない。対象は線なし・不透明な塗りで、幅・高さが 0 以上
     ``MERGE_MAX_CELL`` 以下の ``RectElement`` だけ。
     """
     if not isinstance(el, RectElement) or el.stroke not in (None, "none"):
         return None
-    if el.rect.w > MERGE_MAX_CELL or el.rect.h > MERGE_MAX_CELL:
+    # 負の幅・高さは <rect> なら描かれないが、<path> にすると逆向きのサブパスとして描かれ、
+    # nonzero で重なる矩形に穴を開ける。
+    if not (0 <= el.rect.w <= MERGE_MAX_CELL and 0 <= el.rect.h <= MERGE_MAX_CELL):
         return None
     fill = el.fill
-    if fill is None or fill in ("none", "transparent") or _TRANSLUCENT_HEX.match(fill):
+    if fill is None:
+        return None
+    # `sanitize_color` は前後の空白を落としてから受け付けるので、判定も同じ値で行う。
+    v = fill.strip()
+    if v in ("none", "transparent") or _TRANSLUCENT_HEX.match(v):
         return None
     return fill
 
 
 def _merged_rects_svg(run: List[RectElement], color_fn: ColorFn) -> str:
     """同じ塗りの矩形の並びを 1 本の ``<path>`` にする。矩形 1 個 = サブパス 1 個で、形は
-    ``pdf_engine._items_to_path_d`` の ``re`` と同じ ``M x0,y0 H x1 V y1 H x0 Z``。"""
-    d = "".join(
+    ``pdf_engine._items_to_path_d`` の ``re`` と同じ ``M x0,y0 H x1 V y1 H x0 Z`` を、同じく
+    空白で区切って並べる。"""
+    d = " ".join(
         f"M{_fmt(r.rect.x)},{_fmt(r.rect.y)}H{_fmt(r.rect.x1)}V{_fmt(r.rect.y1)}H{_fmt(r.rect.x)}Z"
         for r in run
     )
@@ -475,7 +487,7 @@ def _attr(name: str, value) -> str:
     (``test/test_export_escaping.py``)。
 
     出力バイトの不変則: ``quoteattr`` は ``"`` を含まない値へ ``"..."`` を付けるだけ
-    なので、既存出力と 1 バイトも変わらない (``test/test_pipeline.py`` が固定)。
+    なので、``_attr`` 導入前の出力と 1 バイトも変わらない。
     """
     return f"{name}={quoteattr(str(value))}"
 
