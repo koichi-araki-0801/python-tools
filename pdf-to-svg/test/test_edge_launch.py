@@ -50,9 +50,13 @@ def _is_within(path, folder) -> bool:
     ドライブが違う (C: と UNC、C: と D: など) ときは配下ではない。`os.path.commonpath` は
     その場合に ValueError を投げるため、リポジトリを UNC パスに置いて実行すると、
     「配布物の隣には置かない」を確かめる行が包含の判定より先に落ちていた。
+    両辺は正規化してから比べる (`commonpath` は `folder` の綴りをそのまま返すので、末尾の区切りや
+    スラッシュ区切り・大文字小文字の違いで、配下なのに False になる)。
     """
+    folder = os.path.normcase(os.path.normpath(os.path.abspath(str(folder))))
+    path = os.path.normcase(os.path.normpath(os.path.abspath(str(path))))
     try:
-        return os.path.commonpath([str(folder), str(path)]) == str(folder)
+        return os.path.commonpath([folder, path]) == folder
     except ValueError:
         return False
 
@@ -195,3 +199,7 @@ def test_is_within_treats_other_drives_and_unc_as_outside():
     assert not _is_within(r"\\server\share\a\c.log", r"C:\a")
     assert _is_within(r"\\server\share\a\c.log", r"\\server\share\a")
     assert not _is_within(r"C:\ab\c.log", r"C:\a")
+    # 綴りの違いは正規化して比べる (末尾の区切り・スラッシュ区切り・大文字小文字)。
+    assert _is_within(r"C:\a\b\c.log", "C:\\a\\")
+    assert _is_within(r"C:\a\b\c.log", "C:/a")
+    assert _is_within(r"C:\A\b\c.log", r"c:\a")

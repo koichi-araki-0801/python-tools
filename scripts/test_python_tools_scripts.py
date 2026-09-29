@@ -624,6 +624,75 @@ def test_update_does_not_hide_missing_section(tmp_path, monkeypatch):
     assert _run_canon(monkeypatch, "--update") == 1
 
 
+def test_extract_section_splits_only_on_newline(tmp_path, monkeypatch):
+    # monorepo の check-canon-summary.mjs は `/\r?\n/` で行を分ける。splitlines() は U+2028 や
+    # 改ページ (\x0c) でも分けるので、同じ正典から違う sha が出てしまう。
+    canon = _CANON.replace("1. テストを流す。", "1. テスト を\x0c流す。")
+    _canon_repo(tmp_path, monkeypatch, canon=canon)
+    body, err = check_canon_summary.extract_section("docs/canon.md", "触る前のチェックリスト")
+    assert err is None
+    assert "1. テスト を\x0c流す。" in body
+
+
+def test_malformed_marker_is_reported_even_when_another_marker_is_fine(tmp_path, monkeypatch, capsys):
+    # 書式が崩れたマーカーは読み飛ばされ、その節が黙って検査対象から外れる。1 つでも正しい
+    # マーカーが残っていると「マーカーが 1 つも無い」の判定にも掛からないので、別に見る。
+    _, summary = _canon_repo(tmp_path, monkeypatch)
+    text = summary.read_text(encoding="utf-8")
+    summary.write_text(text.replace('section="却下済み設計" sha256="', "section='却下済み設計' sha256=\""), encoding="utf-8")
+    assert _run_canon(monkeypatch) == 1
+    assert "マーカーの書式が崩れています" in capsys.readouterr().out
+
+
+def test_each_canon_needs_both_rejected_and_checklist_markers(tmp_path, monkeypatch, capsys):
+    # `docs/*/src/設計正典.md` ごとに 2 つの節のマーカーを求める。要約から節がマーカーごと
+    # 消えても、残ったマーカーだけ見ていては通ってしまう。
+    _canon_repo(tmp_path, monkeypatch)
+    canon = tmp_path / "docs" / "tool" / "src" / "設計正典.md"
+    canon.parent.mkdir(parents=True)
+    canon.write_text(_CANON, encoding="utf-8")
+    assert _run_canon(monkeypatch) == 1
+    out = capsys.readouterr().out
+    assert "docs/tool/src/設計正典.md の「却下」系の節" in out
+    assert "docs/tool/src/設計正典.md の「触る前のチェックリスト」" in out
+
+
+def test_duplicate_heading_in_canon_is_reported(tmp_path, monkeypatch, capsys):
+    src, _ = _canon_repo(tmp_path, monkeypatch)
+    src.write_text(_CANON + "\n## 触る前のチェックリスト\n\n1. 別の手順。\n", encoding="utf-8")
+    assert _run_canon(monkeypatch) == 1
+    assert "節の見出しが 2 個あります" in capsys.readouterr().out
+
+
+def test_numbered_lines_in_code_fence_are_not_counted_as_items(tmp_path, monkeypatch):
+    _, summary = _canon_repo(tmp_path, monkeypatch)
+    text = summary.read_text(encoding="utf-8")
+    summary.write_text(text.replace("1. 案 A\n2. 案 B\n", "1. 案 A\n2. 案 B\n\n```\n3. 例\n```\n"), encoding="utf-8")
+    assert _run_canon(monkeypatch) == 0
+
+
+def test_update_keeps_crlf_and_reports_only_when_it_rewrites(tmp_path, monkeypatch, capsys):
+    src, summary = _canon_repo(tmp_path, monkeypatch, newline="\r\n")
+    assert _run_canon(monkeypatch, "--update") == 0
+    assert "貼り直しました" not in capsys.readouterr().out  # 書き換えが無ければ警告も出さない
+    src.write_text(_CANON.replace("1. テストを流す。", "1. テストを 2 回流す。"), encoding="utf-8")
+    assert _run_canon(monkeypatch, "--update") == 0
+    assert "貼り直しました" in capsys.readouterr().out
+    raw = summary.read_bytes()
+    assert raw.count(b"\r\n") > 0 and raw.count(b"\n") == raw.count(b"\r\n")  # CRLF のまま
+
+
+def test_whitespace_rules_match_javascript(tmp_path, monkeypatch):
+    # 空白の扱いは JavaScript の `\s` / `trim` に揃える (monorepo の .mjs と同じ sha を出すため)。
+    # BOM (U+FEFF) は落とし、U+0085 は落とさない (Python の strip() と逆)。
+    assert check_canon_summary.digest(["a﻿"]) == check_canon_summary.digest(["a"])
+    assert check_canon_summary.digest(["a\u0085"]) != check_canon_summary.digest(["a"])
+    src, _ = _canon_repo(tmp_path, monkeypatch)
+    src.write_text("﻿## 触る前のチェックリスト\n\n1. x\n", encoding="utf-8")
+    body, err = check_canon_summary.extract_section("docs/canon.md", "触る前のチェックリスト")
+    assert err is None and "1. x" in body
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 # scripts/hooks/pre_push.py(check_comments と pytest 一式を順に実行する)
 # ═══════════════════════════════════════════════════════════════════════════
@@ -1063,12 +1132,3 @@ def test_repo_manifest_lists_both_runtime_files():
     assert set(entries) == {"mermaid.min.js", "mermaid-layout-elk.min.js"}
     assert all(len(v) == 64 for v in entries.values())
 
-
-def test_extract_section_splits_only_on_newline(tmp_path, monkeypatch):
-    # monorepo の check-canon-summary.mjs は `/\r?\n/` で行を分ける。splitlines() は U+2028 や
-    # 改ページ (\x0c) でも分けるので、同じ正典から違う sha が出てしまう。
-    canon = _CANON.replace("1. テストを流す。", "1. テスト を\x0c流す。")
-    _canon_repo(tmp_path, monkeypatch, canon=canon)
-    body, err = check_canon_summary.extract_section("docs/canon.md", "触る前のチェックリスト")
-    assert err is None
-    assert "1. テスト を\x0c流す。" in body

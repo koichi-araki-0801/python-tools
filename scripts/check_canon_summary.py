@@ -4,19 +4,28 @@
 「却下済み設計」と「触る前のチェックリスト」を抜き出したもの。常駐するぶん、古くなったまま
 放置すると誤った前提で設計判断をすることになる。
 
-検査は 2 本立て:
+検査は 4 本立て:
 
 1. SHA256 — 要約に埋めた ``canon-sync`` マーカーの sha256 と、抜粋元の節の現在値を比較する。
-   節が変わっていれば落ちる。節の見出しが見つからない場合も落とす(節名の変更・削除の検出)。
+   節が変わっていれば落ちる。節の見出しが見つからない・2 つ以上ある場合も落とす(節名の変更・
+   削除・重複の検出)。
 2. 件数 — 「却下済み設計」系の節について、正典の項目数と要約の列挙数を突き合わせる。項目が
    増えたのに要約へ反映されていない、という一番ありがちな抜けをここで捕まえる。文面は要約側で
    言い換えるため、ラベルの一致までは見ない。
+3. 書式 — ``canon-sync`` を含む HTML コメントは、すべてマーカーの書式に完全一致しなければ
+   落とす。書式が崩れたマーカーは読み飛ばされ、その節が黙って検査対象から外れるため。
+4. 網羅 — ``docs/*/src/設計正典.md`` ごとに「却下」系の節と「触る前のチェックリスト」の
+   マーカーが要約にあることを求める。要約から節がマーカーごと消えても通る、を防ぐ。
 
 ``--update`` で現在の sha256 を要約へ書き戻す。**本文を直してから**実行すること(直さずに実行
-すると、古い要約に新しい sha が付いて検査が素通りする)。そのため常に警告を出す。
+すると、古い要約に新しい sha が付いて検査が素通りする)。書き戻したときは警告を出す。改行
+コードは要約の元のまま保つ。
 
 ``.claude/`` は ``.gitignore`` 対象で CI 上には存在しない。要約が無い環境ではスキップし、
 ローカルの pre-push が唯一のゲートになる。
+
+monorepo の ``scripts/check-canon-summary.mjs`` と同じ仕組みの並行実装で、行の分け方・空白の
+扱い・判定を揃えてある(片方を変えたらもう片方も変える)。
 
 実行: ``py -3.13 scripts/check_canon_summary.py [--update]``
 """
@@ -31,16 +40,28 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SUMMARY = ROOT / ".claude" / "rules" / "design-canon-summary.md"
 TAG = "[check_canon_summary]"
+CHECKLIST = "触る前のチェックリスト"
 
 # 形式: <!-- canon-sync src="<相対パス>" section="<## 見出し>" sha256="<64hex|空>" -->
 MARKER = re.compile(
     r'<!--\s*canon-sync\s+src="(?P<src>[^"]+)"\s+section="(?P<section>[^"]+)"'
     r'\s+sha256="(?P<sha>[0-9a-f]*)"\s*-->'
 )
+COMMENT = re.compile(r"<!--.*?-->", re.S)
 REJECTED_HINT = re.compile(r"却下|してはならない")
 # 行の分け方は monorepo の check-canon-summary.mjs (`/\r?\n/`) に揃える。`str.splitlines()` は
 # U+2028 や改ページ (\x0c) でも分けるので、同じ正典から 2 つの実装で違う sha が出る。
 NEWLINE = re.compile(r"\r?\n")
+# 空白の集合も JavaScript の `\s` (= `String.prototype.trim` が落とす集合) に揃える。
+# Python の `str.strip()` は U+0085 や U+001C〜U+001F を落とし、U+FEFF (BOM) を落とさない。
+_JS_SPACE = "\t\n\v\f\r    -     　﻿"
+_TRAILING = re.compile(f"[{_JS_SPACE}]+$")
+_EDGES = re.compile(f"^[{_JS_SPACE}]+|[{_JS_SPACE}]+$")
+_FENCE = re.compile(r"^\s*(```|~~~)")
+
+
+def _trim(line: str) -> str:
+    return _EDGES.sub("", line)
 
 
 def extract_section(src: str, heading: str) -> tuple[list[str] | None, str | None]:
@@ -49,10 +70,12 @@ def extract_section(src: str, heading: str) -> tuple[list[str] | None, str | Non
     if not path.exists():
         return None, f"抜粋元が見つかりません: {src}"
     lines = NEWLINE.split(path.read_bytes().decode("utf-8"))
-    try:
-        start = next(i for i, line in enumerate(lines) if line.strip() == f"## {heading}")
-    except StopIteration:
+    hits = [i for i, line in enumerate(lines) if _trim(line) == f"## {heading}"]
+    if not hits:
         return None, f'節が見つかりません: {src} の "## {heading}"'
+    if len(hits) > 1:
+        return None, f'節の見出しが {len(hits)} 個あります: {src} の "## {heading}"(どれを抜粋したか決まらない)'
+    start = hits[0]
     end = len(lines)
     for i in range(start + 1, len(lines)):
         if lines[i].startswith("## "):
@@ -63,14 +86,21 @@ def extract_section(src: str, heading: str) -> tuple[list[str] | None, str | Non
 
 def digest(body: list[str]) -> str:
     """整形差分で落ちないよう、行末空白と末尾の空行を揃えてから hash する。"""
-    normalized = "\n".join(line.rstrip() for line in body).rstrip("\n")
+    normalized = re.sub(r"\n+$", "", "\n".join(_TRAILING.sub("", line) for line in body))
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
 def count_summary_items(text: str, marker_end: int) -> int:
-    """マーカー直後から、次の見出し・``---``・次のマーカーまでの番号付き列挙を数える。"""
+    """マーカー直後から、次の見出し・``---``・次のマーカーまでの番号付き列挙を数える。
+    コードブロックの中の ``1. `` は列挙ではないので数えない。"""
     count = 0
+    in_fence = False
     for line in NEWLINE.split(text[marker_end:]):
+        if _FENCE.match(line):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
         if re.match(r"^#{1,3} ", line) or re.match(r"^---\s*$", line) or "canon-sync" in line:
             break
         if re.match(r"^\d+\.\s", line):
@@ -78,22 +108,52 @@ def count_summary_items(text: str, marker_end: int) -> int:
     return count
 
 
+def malformed_markers(text: str) -> list[str]:
+    """``canon-sync`` を含むのにマーカーの書式に完全一致しない HTML コメントを返す。"""
+    return [c for c in COMMENT.findall(text) if "canon-sync" in c and not MARKER.fullmatch(c)]
+
+
+def missing_coverage(markers: list[re.Match]) -> list[str]:
+    """正典ごとに「却下」系と「触る前のチェックリスト」のマーカーが揃っているかを見る。"""
+    missing = []
+    for canon in sorted(ROOT.glob("docs/*/src/設計正典.md")):
+        src = canon.relative_to(ROOT).as_posix()
+        sections = [m.group("section") for m in markers if m.group("src") == src]
+        if not any(REJECTED_HINT.search(s) for s in sections):
+            missing.append(f"{src} の「却下」系の節")
+        if CHECKLIST not in sections:
+            missing.append(f"{src} の「{CHECKLIST}」")
+    return missing
+
+
 def main() -> int:
+    # フック経由では標準出力がパイプになりロケールの符号化 (cp932) になる。節名に符号化できない
+    # 文字が入っても落ちないよう、ほかのスクリプトと同じく UTF-8 + replace に揃える。
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     update = "--update" in sys.argv[1:]
 
     if not SUMMARY.exists():
         print(f"{TAG} .claude/rules/design-canon-summary.md が無いためスキップします。")
         return 0
 
-    text = SUMMARY.read_text(encoding="utf-8")
+    # 改行コードは書き戻しで保つので、変換せずに読む。
+    text = SUMMARY.read_bytes().decode("utf-8")
     markers = list(MARKER.finditer(text))
     if not markers:
         print(f"{TAG} NG: canon-sync マーカーが 1 つもありません。要約が抜粋元と紐づいていません。")
         return 1
 
     failed = False
-    updated = text
+    for bad in malformed_markers(text):
+        failed = True
+        print(f"{TAG} NG: マーカーの書式が崩れています(この節は検査されません): {bad}")
+    for gap in missing_coverage(markers):
+        failed = True
+        print(f"{TAG} NG: 要約に {gap} のマーカーがありません。")
 
+    updated = text
     for m in markers:
         src, section, sha = m.group("src"), m.group("section"), m.group("sha")
         label = f'{src} "{section}"'
@@ -135,17 +195,14 @@ def main() -> int:
             " `py -3.13 scripts/check_canon_summary.py --update` を実行してください。"
         )
 
-    if update:
-        if updated != text:
-            SUMMARY.write_text(updated, encoding="utf-8", newline="\n")
+    if update and updated != text:
+        SUMMARY.write_bytes(updated.encode("utf-8"))
         print(
             f"{TAG} 注意: sha を貼り直しました。要約の本文も直したか確認してください"
             "(本文を直さずに --update すると、古い要約のまま検査が素通りします)。"
         )
-        # 見出しや抜粋元が見つからない節は sha を貼り直せない。0 を返すと、節の改名・削除を
-        # --update で黙って通してしまう。
-        return 1 if failed else 0
-
+    # 見出しや抜粋元が見つからない節・書式の崩れ・網羅の欠けは sha を貼り直しても直らない。
+    # --update でも 0 を返すと、節の改名・削除を黙って通してしまう。
     return 1 if failed else 0
 
 
