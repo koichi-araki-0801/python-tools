@@ -218,9 +218,28 @@ def page_to_svg(
 
     text_els: List[TextElement] = []
     sampler = _cover_sampler(live, image_fn, page.background)
+    # 書き出し (annotate=False) では、z 順に途切れず続く同色の小さな塗り矩形が MERGE_MIN_RUN
+    # 個以上あれば 1 本の <path> にまとめる (`_mergeable_fill`)。編集画面はセルごとに data-el が
+    # 要るのでまとめない。
+    run: List[RectElement] = []
+
+    def flush() -> None:
+        if len(run) >= MERGE_MIN_RUN:
+            lines.append(_merged_rects_svg(run, color_fn))
+        else:
+            lines.extend(_element_to_svg(r, color_fn, image_fn) for r in run)
+        run.clear()
+
     for el in live:
         if not _intersects_export(el.bbox, select):
             continue
+        fill = None if annotate else _mergeable_fill(el)
+        if fill is not None:
+            if run and run[0].fill != fill:
+                flush()
+            run.append(el)
+            continue
+        flush()
         if isinstance(el, TextElement) and el.invisible:
             if el.dict_match is None:
                 # 未置換の OCR 文字: 字面は画像にあるので書き出しでは描かない。編集画面では
@@ -244,6 +263,7 @@ def page_to_svg(
             lines.append(svg)
             if emits_text:  # 埋め込みフォントの収集は実際に <text> を出した要素だけ
                 text_els.append(el)
+    flush()
 
     # 同梱フォント (BIZ UD) を使う場合のみサブセット WOFF2 を埋め込む
     css = font_embed.font_face_css(text_els)
@@ -341,6 +361,53 @@ def _cover_sampler(
         return cover.sample_colors(None, el.bbox, el.bbox)
 
     return sample
+
+
+# 書き出しで 1 本の <path> へまとめる塗り矩形の並びの条件。QR は最小 (21×21 セル) でも黒セルが
+# 数百個あり、セルは数 pt 以下。帯・棒グラフの棒・表の罫線 (短い細い矩形の連結) は、辺が 5pt を
+# 超えるか 16 個に届かないので個別の図形のまま残り、Illustrator や Office で 1 本ずつ動かせる。
+MERGE_MIN_RUN = 16
+MERGE_MAX_CELL = 5.0
+
+# 半透明の塗り (#rgba / #rrggbbaa) はまとめない。重なった矩形を 1 本のパスにすると重なり部分の
+# 塗りが 1 回分になり、見た目の濃さが変わる。
+_TRANSLUCENT_HEX = re.compile(r"^#(?:[0-9a-fA-F]{4}|[0-9a-fA-F]{8})$")
+
+
+def _mergeable_fill(el) -> Optional[str]:
+    """書き出しで隣の矩形と 1 本の ``<path>`` へまとめてよい塗り矩形なら、その塗り色を返す。
+
+    1 セルずつ別の塗りで描かれた QR コードは、セルごとの ``<rect>`` だとブラウザ・Office が
+    図形ごとにアンチエイリアスを掛け、隣り合うセルの境目が白く透ける。1 本のパスの内部では
+    境目が輪郭にならないので透けない。対象は線なし・不透明な塗りで、各辺が
+    ``MERGE_MAX_CELL`` 以下の ``RectElement`` だけ。
+    """
+    if not isinstance(el, RectElement) or el.stroke not in (None, "none"):
+        return None
+    if el.rect.w > MERGE_MAX_CELL or el.rect.h > MERGE_MAX_CELL:
+        return None
+    fill = el.fill
+    if fill is None or fill in ("none", "transparent") or _TRANSLUCENT_HEX.match(fill):
+        return None
+    return fill
+
+
+def _merged_rects_svg(run: List[RectElement], color_fn: ColorFn) -> str:
+    """同じ塗りの矩形の並びを 1 本の ``<path>`` にする。矩形 1 個 = サブパス 1 個で、形は
+    ``pdf_engine._items_to_path_d`` の ``re`` と同じ ``M x0,y0 H x1 V y1 H x0 Z``。"""
+    d = "".join(
+        f"M{_fmt(r.rect.x)},{_fmt(r.rect.y)}H{_fmt(r.rect.x1)}V{_fmt(r.rect.y1)}H{_fmt(r.rect.x)}Z"
+        for r in run
+    )
+    return (
+        "<path "
+        + _attr("d", d)
+        + " "
+        + _paint("fill", run[0].fill, color_fn)
+        + " "
+        + _paint("stroke", None, color_fn)
+        + "/>"
+    )
 
 
 def _element_to_svg(el, color_fn: ColorFn = sanitize_color, image_fn: ImageFn = _identity_image) -> str:

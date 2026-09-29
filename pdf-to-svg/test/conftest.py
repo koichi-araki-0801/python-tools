@@ -51,6 +51,28 @@ def banner_pdf() -> Path:
 
 
 @pytest.fixture(scope="session")
+def qr_cells_pdf() -> Path:
+    """QR 風に、同色の小さな正方形を 1 セルずつ別の塗りで描いた PDF。
+
+    実例 (運用報告書の QR) は 1.219pt 角のセルを `re f` で 1 個ずつ描いており、抽出すると
+    セルの数だけ `RectElement` になる。7×7 の市松模様で黒セルは 25 個。
+    """
+    FIXTURES.mkdir(exist_ok=True)
+    path = FIXTURES / "qr_cells_sample.pdf"
+    doc = fitz.open()
+    page = doc.new_page(width=100, height=100)
+    cell = 2.0
+    for row in range(7):
+        for col in range(7):
+            if (row + col) % 2 == 0:
+                x, y = 20 + col * cell, 20 + row * cell
+                page.draw_rect(fitz.Rect(x, y, x + cell, y + cell), color=None, fill=(0, 0, 0))
+    doc.save(str(path))
+    doc.close()
+    return path
+
+
+@pytest.fixture(scope="session")
 def scanned_pdf() -> Path:
     """テキストを持たず、ページ全面を画像が覆う擬似スキャン PDF。"""
     FIXTURES.mkdir(exist_ok=True)
