@@ -905,7 +905,9 @@ def test_reconnect_from_the_same_port_after_a_large_request_is_not_ignored(sessi
     サーバが先に閉じると (P, X) の TIME_WAIT がサーバ側に残り、前の接続でクライアントが大量に
     送っているとシーケンス番号の比較で新しい SYN が無視される (Windows で実測。E2E の
     `ERR_CONNECTION_TIMED_OUT` の原因)。クライアントが先に閉じれば TIME_WAIT はクライアント
-    側に残り、そもそも同じポートを bind できない。どちらでも「無視されて待たされる」ことは無い。
+    側に残り、同じ 4 タプルは作れない (Windows では bind は通り、connect が WinError 10048 で
+    即座に断られる。Linux では bind が EADDRINUSE で断られる)。どちらでも「無視されて待たされる」
+    ことは無い。
     """
     server = _serve(session, "reuse-token")
     port = server.server_address[1]
@@ -923,14 +925,14 @@ def test_reconnect_from_the_same_port_after_a_large_request_is_not_ignored(sessi
                 again.bind(("127.0.0.1", src))
             except OSError:
                 again.close()
-                continue  # クライアント側の TIME_WAIT が同じ 4 タプルを守っている
+                continue  # Linux: クライアント側の TIME_WAIT が同じポートの bind を断る
             again.settimeout(3)
             try:
                 again.connect(("127.0.0.1", port))
             except TimeoutError:
                 pytest.fail(f"接続元ポート {src} からの再接続が無視された (サーバ側の TIME_WAIT)")
             except OSError:
-                pass  # 同じ 4 タプルが TIME_WAIT で使用中として即座に断られる (待たされない)
+                pass  # Windows: 同じ 4 タプルが TIME_WAIT で使用中として 10048 で即座に断られる
             finally:
                 again.close()
     finally:
