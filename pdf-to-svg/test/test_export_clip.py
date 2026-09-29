@@ -1,6 +1,6 @@
 """``page_to_svg`` の ``grayscale`` / ``clip`` オプション。
 
-既定 (両方 OFF) は従来出力とバイト一致 (``test_pipeline.py`` が固定)。ON の出力は
+既定 (両方 OFF) は ``grayscale=False, clip=None`` を明示した場合と同一の出力になる。ON の出力は
 決定的で、グレーは有彩色 hex を 1 つも残さず、clip は viewBox と要素の取捨に効く。
 """
 from __future__ import annotations
