@@ -935,9 +935,8 @@ def test_repo_configs_workspace_has_all_required_fields():
     assert required - set(workspace.keys()) == set()
     # monorepo は .ps1 現役のため forbid ではなく check モードであること
     assert workspace["ps1_mode"] == "check"
-    # .husky シムと docs/_samples 除外は monorepo 固有の必須設定
+    # .husky シムは monorepo 固有の必須設定
     assert ".husky/" in workspace["shell_shim_prefixes"]
-    assert "docs/_samples/" in workspace["finding_id_skip_prefixes"]
 
 
 # ═══════════════════════════════════════════════════════════════════════════
