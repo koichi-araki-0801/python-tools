@@ -35,12 +35,14 @@ from web import origin_guard
 from web import server as server_mod
 from web.server import MAX_RPC_BYTES, MAX_UPLOAD_BYTES
 
-fitz = pytest.importorskip("fitz")
+# importorskip にしない。.venv には必ず PyMuPDF が入るので、import できなければ収集エラーで
+# 落とす (スキップで黙るほうが危ない)。
+import pymupdf  # noqa: E402
 
 
 def _page_of(width_pt: float, height_pt: float):
     """指定 MediaBox の 1 ページ PDF を開いて返す (呼び出し側で close)。"""
-    doc = fitz.open()
+    doc = pymupdf.open()
     doc.new_page(width=width_pt, height=height_pt)
     return doc
 
@@ -50,7 +52,7 @@ def _page_of(width_pt: float, height_pt: float):
 def test_raster_and_gray_pixel_caps_stay_equal():
     """`pdf_engine` と `grayscale` の画素上限は対で保守する。
 
-    `pdf_engine` は `fitz` を import するため `grayscale` から読めず、値を複製している。
+    `pdf_engine` は PyMuPDF を import するため `grayscale` から読めず、値を複製している。
     複製が正しい形なので、ずれていないことを検査で守る。
     """
     from export.grayscale import MAX_GRAY_IMAGE_PIXELS
@@ -299,7 +301,7 @@ def test_document_element_budget_stops_many_in_limit_pages():
 def test_extract_page_honours_the_element_budget(monkeypatch, vector_pdf):
     """予算は `_extract_page` の実経路まで配線されている (機構だけ作って未接続にしない)。"""
     monkeypatch.setattr(pdf_engine, "MAX_PAGE_ELEMENTS", 2)
-    doc = fitz.open(str(vector_pdf))
+    doc = pymupdf.open(str(vector_pdf))
     try:
         page = pdf_engine._extract_page(doc[0], 0, RasterBudget(), ElementBudget())
     finally:
@@ -708,8 +710,8 @@ def test_clip_over_item_limit_degrades_to_no_clip():
     膨らませられないようにする。候補が 1 つしかないときは、上限超なら従来どおり
     "" になる (フォールバックする下位候補が無いため)。
     """
-    box = fitz.Rect(0, 0, 10, 10)
-    p = fitz.Point(0, 0)
+    box = pymupdf.Rect(0, 0, 10, 10)
+    p = pymupdf.Point(0, 0)
     items = [("l", p, p)] * (pdf_engine.MAX_CLIP_ITEMS + 1)
     index = pdf_engine._clip_index([
         {"type": "clip", "scissor": box, "items": items, "level": 1},
@@ -719,10 +721,10 @@ def test_clip_over_item_limit_degrades_to_no_clip():
 
 def test_clip_within_item_limit_is_applied():
     """上限内のクリップはそのまま適用する (上限が本来の経路を殺していないこと)。"""
-    box = fitz.Rect(0, 0, 10, 10)
+    box = pymupdf.Rect(0, 0, 10, 10)
     items = [
-        ("l", fitz.Point(0, 0), fitz.Point(10, 0)),
-        ("l", fitz.Point(10, 0), fitz.Point(10, 10)),
+        ("l", pymupdf.Point(0, 0), pymupdf.Point(10, 0)),
+        ("l", pymupdf.Point(10, 0), pymupdf.Point(10, 10)),
     ]
     index = pdf_engine._clip_index([
         {"type": "clip", "scissor": box, "items": items, "level": 1},
@@ -736,11 +738,11 @@ def test_innermost_clip_wins_when_several_match():
     SVG の <clipPath> はサブパスを足すと和集合になり交差にならないので、
     複数を畳むと切り抜きが広がってしまう。
     """
-    box = fitz.Rect(0, 0, 10, 10)
-    outer = [("l", fitz.Point(0, 0), fitz.Point(10, 0)),
-             ("l", fitz.Point(10, 0), fitz.Point(10, 10))]
-    inner = [("l", fitz.Point(1, 1), fitz.Point(9, 1)),
-             ("l", fitz.Point(9, 1), fitz.Point(9, 9))]
+    box = pymupdf.Rect(0, 0, 10, 10)
+    outer = [("l", pymupdf.Point(0, 0), pymupdf.Point(10, 0)),
+             ("l", pymupdf.Point(10, 0), pymupdf.Point(10, 10))]
+    inner = [("l", pymupdf.Point(1, 1), pymupdf.Point(9, 1)),
+             ("l", pymupdf.Point(9, 1), pymupdf.Point(9, 9))]
     index = pdf_engine._clip_index([
         {"type": "clip", "scissor": box, "items": outer, "level": 1},
         {"type": "clip", "scissor": box, "items": inner, "level": 3},
@@ -755,11 +757,11 @@ def test_clip_falls_back_to_a_lower_level_candidate_when_the_best_is_over_the_li
     同じ scissor に有効な下位候補があってもクリップが落ちる。落ちた結果は不透明な矩形が
     下の図形を覆い隠す状態で、この機能が直したバグ (螺旋切り抜きの消失) の無言の再発になる。
     """
-    box = fitz.Rect(0, 0, 10, 10)
-    huge = [("l", fitz.Point(0, 0), fitz.Point(0, 0))] * (pdf_engine.MAX_CLIP_ITEMS + 1)
+    box = pymupdf.Rect(0, 0, 10, 10)
+    huge = [("l", pymupdf.Point(0, 0), pymupdf.Point(0, 0))] * (pdf_engine.MAX_CLIP_ITEMS + 1)
     valid = [
-        ("l", fitz.Point(1, 1), fitz.Point(9, 1)),
-        ("l", fitz.Point(9, 1), fitz.Point(9, 9)),
+        ("l", pymupdf.Point(1, 1), pymupdf.Point(9, 1)),
+        ("l", pymupdf.Point(9, 1), pymupdf.Point(9, 9)),
     ]
     index = pdf_engine._clip_index([
         {"type": "clip", "scissor": box, "items": huge, "level": 3},   # 最内だが上限超
@@ -772,7 +774,7 @@ def test_clip_falls_back_to_a_lower_level_candidate_when_the_best_is_over_the_li
 
 def test_clip_index_skips_clips_with_no_items():
     """items が空の clip は索引に入らない (切り抜く形が無く索引に載せる意味が無い)。"""
-    box = fitz.Rect(0, 0, 10, 10)
+    box = pymupdf.Rect(0, 0, 10, 10)
     index = pdf_engine._clip_index([
         {"type": "clip", "scissor": box, "items": [], "level": 1},
     ])

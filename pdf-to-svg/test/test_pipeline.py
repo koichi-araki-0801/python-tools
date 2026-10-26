@@ -198,10 +198,10 @@ def test_svg_with_embedded_font_is_byte_stable(vector_pdf, tmp_path):
 
 def _save_encrypted(vector_pdf, out, **kw):
     """`vector_pdf` を AES-256 で暗号化して `out` へ保存する (テスト用ヘルパ)。"""
-    import fitz
+    import pymupdf
 
-    with fitz.open(str(vector_pdf)) as src:
-        src.save(str(out), encryption=fitz.PDF_ENCRYPT_AES_256, **kw)
+    with pymupdf.open(str(vector_pdf)) as src:
+        src.save(str(out), encryption=pymupdf.PDF_ENCRYPT_AES_256, **kw)
     return out
 
 

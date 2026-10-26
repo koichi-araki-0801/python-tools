@@ -30,7 +30,7 @@ if os.path.isdir(FONTS):
     datas.append((FONTS, "fonts"))
 
 # PyMuPDF のネイティブライブラリを確実に同梱
-binaries = collect_dynamic_libs("fitz")
+binaries = collect_dynamic_libs("pymupdf")
 
 # UI は OS 標準の Edge を「アプリモード」で開いて描画する (web.server + resources/web)。
 # PySide6 / QtWebEngine は実行時に一切使わないため明示的に除外し、Qt ランタイム

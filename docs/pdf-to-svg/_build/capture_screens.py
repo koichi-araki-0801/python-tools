@@ -6,10 +6,10 @@
 4 ステップの実画面を撮影して `docs/pdf-to-svg/images/` に PNG 出力する。
 
 - 入力 PDF (色モード): `test/fixtures/vector_sample.pdf`（"Header A" / "Value 123"）。
-  無ければ `test/conftest.py::vector_pdf` と同じ fitz コードでその場で生成する
+  無ければ `test/conftest.py::vector_pdf` と同じ PyMuPDF のコードでその場で生成する
   （pytest を先に走らせる前提を作らないため）。
 - 入力 PDF (グレーモード): `test/test_pdftosvg_app_flow_e2e.py::stewardship_pdf` と同じ
-  fitz コードで一時ディレクトリへその場で生成する（コミットしない）。
+  PyMuPDF のコードで一時ディレクトリへその場で生成する（コミットしない）。
 - 辞書は一時ファイルに作り「Header A → 見出し A」を投入（本番 data/dictionary.json は汚さない）
 - ファイル選択は File System Access API を無効化し、隠し <input type=file> 経由で set_files
 - 出力 PNG: 色モード = step1_select / step2_replace / step2b_dict / step2c_dict_share /
@@ -32,7 +32,7 @@ sys.path.insert(0, str(ROOT / "src"))
 # 共通撮影ヘルパ (docs/_build/shot.py)。launch/コンテキスト/解像度規約を集約。
 sys.path.insert(0, str(REPO / "docs" / "_build"))
 
-import fitz  # noqa: E402
+import pymupdf  # noqa: E402
 
 import shot as shot_helper  # noqa: E402
 from dictionary.store import DictionaryStore  # noqa: E402
@@ -48,29 +48,29 @@ SAMPLE = ROOT / "test" / "fixtures" / "vector_sample.pdf"
 
 
 def ensure_vector_sample() -> None:
-    """`SAMPLE` が無ければ `test/conftest.py::vector_pdf` と同じ fitz コードで生成する。
+    """`SAMPLE` が無ければ `test/conftest.py::vector_pdf` と同じ PyMuPDF のコードで生成する。
     既に pytest 実行済みで存在する場合はそのまま使い回す（session フィクスチャの内容と
     同一なので撮影結果に差は出ない）。"""
     if SAMPLE.exists():
         return
     SAMPLE.parent.mkdir(parents=True, exist_ok=True)
-    doc = fitz.open()
+    doc = pymupdf.open()
     page = doc.new_page(width=300, height=200)
     page.insert_text((50, 50), "Header A", fontsize=14, color=(0, 0, 0))
     page.insert_text((50, 80), "Value 123", fontsize=11, color=(0.2, 0.2, 0.8))
     page.draw_line((40, 100), (260, 100), color=(0, 0, 0), width=1.5)
-    page.draw_rect(fitz.Rect(40, 120, 260, 170), color=(0, 0, 0), fill=(0.9, 0.9, 0.9), width=1)
+    page.draw_rect(pymupdf.Rect(40, 120, 260, 170), color=(0, 0, 0), fill=(0.9, 0.9, 0.9), width=1)
     doc.save(str(SAMPLE))
     doc.close()
 
 
 def build_stewardship_pdf(tmpdir: str) -> pathlib.Path:
-    """`test_pdftosvg_app_flow_e2e.py::stewardship_pdf` と同じ fitz コードで、実 PDF を
+    """`test_pdftosvg_app_flow_e2e.py::stewardship_pdf` と同じ PyMuPDF のコードで、実 PDF を
     模した合成 2 ページを一時ディレクトリへ生成する（コミットしない）。1 ページ目は図の
     無い見出し・本文のみ、2 ページ目に図（見出し・本文・帯・曲線・ラベル・QR 枠）を置き、
     グレーモードの全ページ検出→自動移動を見せる（図が最初のページではない構成）。"""
     path = pathlib.Path(tmpdir) / "stewardship_sample.pdf"
-    doc = fitz.open()
+    doc = pymupdf.open()
 
     page1 = doc.new_page(width=595, height=842)
     page1.insert_text((43, 150), "（2）運用経過", fontname="japan", fontsize=11)
@@ -88,7 +88,7 @@ def build_stewardship_pdf(tmpdir: str) -> pathlib.Path:
         "ESGの考慮を3つの柱として",
         fontname="japan", fontsize=8,
     )
-    page2.draw_rect(fitz.Rect(113, 249, 483, 284), color=None, fill=(0, 0.62, 0.71))
+    page2.draw_rect(pymupdf.Rect(113, 249, 483, 284), color=None, fill=(0, 0.62, 0.71))
     page2.insert_text((224, 275), "投資リターンの最大化", fontname="japan", fontsize=13, color=(1, 1, 1))
     shape = page2.new_shape()
     shape.draw_bezier((220, 330), (300, 300), (330, 480), (400, 490))
@@ -97,11 +97,11 @@ def build_stewardship_pdf(tmpdir: str) -> pathlib.Path:
     page2.insert_text((85, 478), "エンゲージメント", fontname="japan", fontsize=9, color=(0.85, 0.55, 0.1))
     page2.insert_text((430, 354), "議決権行使", fontname="japan", fontsize=9, color=(0.2, 0.6, 0.3))
     page2.insert_text((104, 366), "におけるESGの考慮", fontname="japan", fontsize=9, color=(0.8, 0.2, 0.3))
-    page2.draw_rect(fitz.Rect(113, 526, 483, 596), color=None, fill=(0, 0.62, 0.71))
+    page2.draw_rect(pymupdf.Rect(113, 526, 483, 596), color=None, fill=(0, 0.62, 0.71))
     page2.insert_text(
         (162, 574), "［フィデューシャリー・デューティーの実践］", fontname="japan", fontsize=9, color=(1, 1, 1),
     )
-    page2.draw_rect(fitz.Rect(113, 600, 483, 650), color=(0, 0, 0), width=0.8)
+    page2.draw_rect(pymupdf.Rect(113, 600, 483, 650), color=(0, 0, 0), width=0.8)
     page2.insert_text((190, 640), "https://www.smtam.jp/institutional/stewardship_initiatives/", fontsize=8)
     page2.insert_text((43, 700), "（4）自社ESGスコアについて", fontname="japan", fontsize=11)
 

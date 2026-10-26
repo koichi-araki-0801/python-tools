@@ -2,9 +2,9 @@
 
 ブラウザ (File System Access API) で選んだ PDF は `/upload` でバイト列として
 届く。一方コアの `pdf_engine.py` の `load_document` は実ファイルパスを前提
-(`fitz.open(path)`) とする。コアを一切変更しないため、受信バイトを一時ファイルへ
+(`pymupdf.open(path)`) とする。コアを一切変更しないため、受信バイトを一時ファイルへ
 書き出してから `load_document` を呼び、表示名 (=書き出し時の stem) だけを
-`source_path` に上書きする。`load_document` は `with` で fitz を閉じるので
+`source_path` に上書きする。`load_document` は `with` で PDF を閉じるので
 直後の `unlink` は Windows でも成功する。
 """
 from __future__ import annotations

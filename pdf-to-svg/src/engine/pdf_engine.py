@@ -8,7 +8,7 @@ from __future__ import annotations
 import math
 from typing import Dict, Iterator, List, Optional, Tuple
 
-import fitz  # PyMuPDF
+import pymupdf  # PyMuPDF
 
 from model import fonts
 from model.document import Document, Page, RasterBackground
@@ -155,7 +155,7 @@ def load_document(path: str) -> Document:
     doc = Document(source_path=path)
     budget = RasterBudget()
     elements = ElementBudget()
-    with fitz.open(path) as pdf:
+    with pymupdf.open(path) as pdf:
         # 開封パスワード付き (user password) は復号手段を持たないので明示拒否する。
         # 検査せずに進めると PyMuPDF の `document closed or encrypted` がそのまま UI へ
         # 出て、利用者に「パスワード保護」と伝わらない。権限制限のみ (owner password
@@ -174,14 +174,32 @@ def load_document(path: str) -> Document:
     return doc
 
 
+def _scan_inputs(page: "pymupdf.Page") -> Tuple[int, float, float]:
+    """スキャン判定 (`classify.is_scanned`) へ渡す 文字数・ページ面積・画像面積 を取り出す。
+
+    PyMuPDF に触れる部分をここへ寄せ、`classify` を純粋関数に保つ。画像面積は
+    `pymupdf.Rect` の幅・高さから出す (逆向きの矩形の幅をどう扱うかを `Rect` に任せたまま
+    変えないため。タプルから引き算で出すとそこが変わりうる)。
+    """
+    text_chars = len(page.get_text("text").strip())
+    page_area = abs(page.rect.width * page.rect.height)
+    image_area = 0.0
+    for info in page.get_image_info():
+        bbox = info.get("bbox")
+        if bbox:
+            r = pymupdf.Rect(bbox)
+            image_area += abs(r.width * r.height)
+    return text_chars, page_area, image_area
+
+
 def _extract_page(
-    page: "fitz.Page", index: int, budget: "RasterBudget | None" = None,
+    page: "pymupdf.Page", index: int, budget: "RasterBudget | None" = None,
     elements: "ElementBudget | None" = None,
 ) -> Page:
     """1 ページを Page へ抽出する。スキャン判定ならラスタ背景のみ、ベクターなら
     テキスト/画像/描画を PDF の実ペイント順 (seqno) を復元した z 付きで積む。"""
     rect = page.rect
-    scanned = classify.is_scanned_page(page)
+    scanned = classify.is_scanned(*_scan_inputs(page))
     p = Page(
         index=index,
         width_pt=rect.width,
@@ -393,7 +411,7 @@ class _SeqnoIndex:
 
 
 def _render_background(
-    page: "fitz.Page", budget: "RasterBudget | None" = None
+    page: "pymupdf.Page", budget: "RasterBudget | None" = None
 ) -> "RasterBackground | None":
     """スキャンページ全面を PNG にラスタ化して背景要素にする (倍率 `SCAN_RENDER_SCALE`)。
 
@@ -410,7 +428,7 @@ def _render_background(
         return None
     if budget is not None and not budget.take(pixels):
         return None
-    mat = fitz.Matrix(scale, scale)
+    mat = pymupdf.Matrix(scale, scale)
     pix = page.get_pixmap(matrix=mat, alpha=False)
     png = pix.tobytes("png")
     return RasterBackground(png_bytes=png, rect=Rect(0, 0, r.width, r.height))

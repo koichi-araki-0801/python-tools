@@ -8,7 +8,7 @@ SVG フィルタ (``feColorMatrix``) を使わないのは意図的で、Office 
 カラーのまま貼り付き、ブラウザの印刷はフィルタ領域を丸ごとラスタ化して文字を画像に
 してしまう。色そのものを書き換えれば、どの消費側でも灰色のまま・文字は文字のままになる。
 
-``fitz`` (PyMuPDF) には依存しない — AGPL 依存は ``engine/pdf_engine.py`` に隔離する。
+PyMuPDF には依存しない — AGPL 依存は ``engine/pdf_engine.py`` に隔離する。
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ from model.elements import sanitize_color
 _HEX = re.compile(r"^#([0-9a-fA-F]{3,8})$")
 
 # 画像 1 枚あたりの変換上限画素数。`engine/pdf_engine.py` の `MAX_RASTER_PIXELS` と同値だが、
-# あちらは fitz を import するモジュールなので値を複製する (片方を変えたら両方)。
+# あちらは PyMuPDF を import するモジュールなので値を複製する (片方を変えたら両方)。
 MAX_GRAY_IMAGE_PIXELS = 16_000_000
 
 # 三井住友トラスト・アセットマネジメントの運用報告書は、同じ「当社のスチュワードシップ活動」の

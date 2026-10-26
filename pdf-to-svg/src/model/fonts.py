@@ -12,7 +12,7 @@ Windows のフォントファミリ名と一致しないことが多い。本モ
 ``fonts/`` に同梱し、SVG 出力時は使用フォントのみ WOFF2 化して埋め込む
 (config.font_path / font_embed 参照)。
 
-純 Python (Qt / fitz 非依存) — model 層に置き engine / export / editor で共有する。
+純 Python (Qt / PyMuPDF 非依存) — model 層に置き engine / export / editor で共有する。
 """
 from __future__ import annotations
 

@@ -5,7 +5,7 @@
 """
 from __future__ import annotations
 
-import fitz
+import pymupdf
 
 from engine.pdf_engine import _clip_index, load_document
 from export.svg_exporter import page_to_svg
@@ -57,7 +57,7 @@ def test_rect_only_clip_is_ignored():
     同じ scissor でも索引に入ることも確かめ、「常に空になるだけの索引」に
     すり替わっていないことを示す。
     """
-    scissor = fitz.Rect(50, 50, 150, 150)
+    scissor = pymupdf.Rect(50, 50, 150, 150)
     rect_only_clip = {
         "type": "clip",
         "scissor": scissor,
@@ -67,9 +67,9 @@ def test_rect_only_clip_is_ignored():
         "type": "clip",
         "scissor": scissor,
         "items": [
-            ("l", fitz.Point(50, 50), fitz.Point(150, 50)),
-            ("l", fitz.Point(150, 50), fitz.Point(150, 150)),
-            ("l", fitz.Point(150, 150), fitz.Point(50, 50)),
+            ("l", pymupdf.Point(50, 50), pymupdf.Point(150, 50)),
+            ("l", pymupdf.Point(150, 50), pymupdf.Point(150, 150)),
+            ("l", pymupdf.Point(150, 150), pymupdf.Point(50, 50)),
         ],
     }
 
