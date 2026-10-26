@@ -13,12 +13,15 @@
 """
 
 import hashlib
+import importlib.util
 import io
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
 import tarfile
+import tomllib
 import urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -274,6 +277,94 @@ def test_build_venv_checks_requirements_before_pip_install(monkeypatch, tmp_path
     assert pip_cmds[0][-2:] == ["-r", str(requirements_path)]
 
 
+def test_venv_python_path_uses_scripts_on_windows(tmp_path):
+    assert build_venv.venv_python_path(tmp_path, windows=True) == tmp_path / "Scripts" / "python.exe"
+
+
+def test_venv_python_path_uses_bin_on_posix(tmp_path):
+    assert build_venv.venv_python_path(tmp_path, windows=False) == tmp_path / "bin" / "python"
+
+
+def test_resolve_python_launcher_prefers_py_313(monkeypatch):
+    monkeypatch.setattr(build_venv.shutil, "which", lambda exe: f"/x/{exe}")
+    monkeypatch.setattr(
+        build_venv.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0)
+    )
+    assert build_venv.resolve_python_launcher() == ["/x/py", "-3.13"]
+
+
+def test_install_pins_uses_no_deps_after_format_check(monkeypatch, tmp_path):
+    calls = []
+    pin = tmp_path / "pymupdf-pin.txt"
+    pin.write_text("PyMuPDF==1.28.2\n", encoding="utf-8")
+    monkeypatch.setattr(build_venv, "assert_pin_file", lambda p: calls.append(("check", p)))
+    monkeypatch.setattr(
+        build_venv.subprocess,
+        "run",
+        lambda cmd, **kw: calls.append(("run", list(cmd))) or subprocess.CompletedProcess(cmd, 0),
+    )
+    build_venv.install_pins(tmp_path / "py.exe", [pin])
+    assert calls[0] == ("check", pin)
+    assert calls[1][1] == [str(tmp_path / "py.exe"), "-m", "pip", "install", "--no-deps", "-r", str(pin)]
+
+
+def _fake_healthy_build_venv(monkeypatch, tmp_path):
+    """健全な `.venv-build` を装い、検査と pip の呼び出し列だけを記録する。"""
+    calls: list[tuple] = []
+    project_dir = tmp_path / "proj"
+    venv_python = project_dir / ".venv-build" / "Scripts" / "python.exe"
+    venv_python.parent.mkdir(parents=True)
+    venv_python.write_bytes(b"dummy")
+
+    def fake_run(cmd, **kwargs):
+        if "pip" in cmd:
+            calls.append(("pip", list(cmd)))
+        return subprocess.CompletedProcess(args=cmd, returncode=0)
+
+    monkeypatch.setattr(build_venv.subprocess, "run", fake_run)
+    monkeypatch.setattr(build_venv, "assert_requirements_file", lambda p: calls.append(("req", p)))
+    monkeypatch.setattr(build_venv, "assert_pin_file", lambda p: calls.append(("pin", p)))
+    monkeypatch.setattr(build_venv, "venv_python_path", lambda d, windows=None: d / "Scripts" / "python.exe")
+    return project_dir, calls
+
+
+def test_build_venv_installs_pin_after_requirements(monkeypatch, tmp_path):
+    project_dir, calls = _fake_healthy_build_venv(monkeypatch, tmp_path)
+    req = tmp_path / "requirements.txt"
+    pin = tmp_path / "pymupdf-pin.txt"
+    build_venv.build_venv(project_dir, req, pin_path=pin)
+    kinds = [c[0] for c in calls]
+    assert kinds == ["req", "pip", "pin", "pip"]
+    assert calls[1][1][-2:] == ["-r", str(req)] and "--no-deps" not in calls[1][1]
+    assert calls[3][1][-3:] == ["--no-deps", "-r", str(pin)]
+
+
+def test_build_venv_without_pin_runs_no_no_deps_install(monkeypatch, tmp_path):
+    project_dir, calls = _fake_healthy_build_venv(monkeypatch, tmp_path)
+    build_venv.build_venv(project_dir, tmp_path / "requirements.txt")
+    pip_cmds = [c[1] for c in calls if c[0] == "pip"]
+    assert len(pip_cmds) == 1
+    assert all("--no-deps" not in c for c in pip_cmds)
+
+
+def test_pdf_to_svg_build_passes_pin_path(monkeypatch):
+    spec = importlib.util.spec_from_file_location(
+        "pdftosvg_build", REPO_ROOT / "pdf-to-svg" / "scripts" / "build.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    seen = {}
+
+    def fake_build_venv(project_dir, requirements_path, *, pin_path=None, clean=False):
+        seen["pin_path"] = pin_path
+        return pathlib.Path("py.exe")
+
+    monkeypatch.setattr(mod, "build_venv", fake_build_venv)
+    monkeypatch.setattr(mod.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0))
+    assert mod.main(["--no-pause"]) == 0
+    assert seen["pin_path"] == REPO_ROOT / "pdf-to-svg" / "pymupdf-pin.txt"
+
+
 # ── テスト用の一時 git repo (check_comments のステージ済みファイル列挙のテストで使う) ──
 def _init_git_repo(repo: pathlib.Path) -> None:
     subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
@@ -429,15 +520,58 @@ def test_main_list_requirements_prints_one_path_per_line(capsys):
     assert printed == list(setup_dev.REQUIREMENTS)
 
 
-# ── build_pip_command: 索引を塞がずに PyPI から導入する ──
-def test_build_pip_command_installs_from_index(tmp_path):
+# ── install_requirements: 索引を塞がずに PyPI から 1 回の pip で導入する ──
+def test_install_requirements_passes_all_files_in_one_pip_call(monkeypatch, tmp_path):
     req_a = tmp_path / "requirements.txt"
     req_b = tmp_path / "dev-requirements.txt"
-    cmd = setup_dev.build_pip_command(["py", "-3.13"], [req_a, req_b])
-    assert cmd[:5] == ["py", "-3.13", "-m", "pip", "install"]
-    assert "--no-index" not in cmd
-    assert "--find-links" not in cmd
-    assert cmd[5:] == ["-r", str(req_a), "-r", str(req_b)]
+    cmds: list[list[str]] = []
+    monkeypatch.setattr(build_venv, "assert_requirements_file", lambda p: None)
+    monkeypatch.setattr(
+        build_venv.subprocess,
+        "run",
+        lambda cmd, **kw: cmds.append(list(cmd)) or subprocess.CompletedProcess(cmd, 0),
+    )
+    build_venv.install_requirements(tmp_path / "py.exe", [req_a, req_b])
+    assert len(cmds) == 1
+    assert cmds[0][:4] == [str(tmp_path / "py.exe"), "-m", "pip", "install"]
+    assert "--no-index" not in cmds[0]
+    assert "--find-links" not in cmds[0]
+    assert cmds[0][4:] == ["-r", str(req_a), "-r", str(req_b)]
+
+
+def test_no_requirements_file_lists_pymupdf():
+    # PyMuPDF を requirements へ戻すと、フル版の依存 (onnxruntime・numpy など) が丸ごと入る。
+    banned = {"pymupdf", "pymupdf-lite", "pymupdf4llm", "pymupdf-layout", "fitz"}
+    for rel in setup_dev.REQUIREMENTS:
+        for line in (REPO_ROOT / rel).read_text(encoding="utf-8").splitlines():
+            t = line.split("#", 1)[0].strip()
+            if not t:
+                continue
+            name = re.split(r"[<>=!~\s]", t, maxsplit=1)[0]
+            assert check_requirements.normalize_name(name) not in banned, f"{rel}: {t}"
+
+
+def test_pins_constant_matches_pin_files_in_repository():
+    skip_dirs = {".git", "__pycache__", ".pytest_cache", "local-only", "node_modules"}
+    found = set()
+    for path in REPO_ROOT.rglob("*-pin.txt"):
+        rel = path.relative_to(REPO_ROOT)
+        if any(part in skip_dirs or part.startswith(".venv") for part in rel.parts[:-1]):
+            continue
+        found.add(rel.as_posix())
+    assert found == set(setup_dev.PINS)
+
+
+def test_main_list_pins_prints_one_path_per_line(capsys):
+    assert setup_dev.main(["--list-pins"]) == 0
+    assert capsys.readouterr().out.split() == list(setup_dev.PINS)
+
+
+def test_pyproject_does_not_declare_pymupdf():
+    text = (REPO_ROOT / "pdf-to-svg" / "pyproject.toml").read_text(encoding="utf-8")
+    deps = tomllib.loads(text)["project"]["dependencies"]
+    names = [check_requirements.normalize_name(re.split(r"[<>=!~\s]", d, maxsplit=1)[0]) for d in deps]
+    assert not any(n.startswith("pymupdf") for n in names)
 
 
 def test_setup_dev_has_no_online_flag():

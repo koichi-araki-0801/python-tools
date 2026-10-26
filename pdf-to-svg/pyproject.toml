@@ -4,8 +4,10 @@ version = "0.1.0"
 description = "PDF を SVG 化し、表ヘッダの用語統一(辞書)と不要箇所のトリミングを非エンジニアでも行えるデスクトップツール"
 requires-python = ">=3.13"
 # ここは互換性の下限宣言のみ。インストールの正（== 完全固定）は requirements.txt 側。
+# PyMuPDF はここに書かない。フル版を依存ごと入れると onnxruntime・numpy などが入るため、
+# 版の正は pymupdf-pin.txt に置き、setup-dev（scripts/setup_dev.py）と exe ビルド
+# （scripts/lib/build_venv.py）が --no-deps で入れる。
 dependencies = [
-    "PyMuPDF>=1.28",
     "Pillow>=12.3",
     "fonttools>=4.63",
     "brotli>=1.2",

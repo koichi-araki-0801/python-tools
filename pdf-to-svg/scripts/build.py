@@ -3,7 +3,7 @@
 """PdfToSvg の配布 exe を隔離 venv 内でビルドする。
 
 共通ライブラリ `scripts/lib/build_venv.py` で隔離 venv (`.venv-build`) を用意し、
-依存を install した後、PyInstaller で
+依存を install し、PyMuPDF を `pymupdf-pin.txt` から `--no-deps` で入れた後、PyInstaller で
 `dist/PdfToSvg/PdfToSvg.exe` を生成する。venv 準備ロジックは graph-editor の同名スクリプトと
 共通化してある。ビルド引数の実体は `packaging/pdftosvg.spec` 側が持ち、本スクリプトは
 spec ファイルを渡すだけ。
@@ -25,6 +25,7 @@ from pathlib import Path
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 WORKSPACE = PROJECT_DIR.parent
 REQUIREMENTS = PROJECT_DIR / "requirements.txt"
+PIN = PROJECT_DIR / "pymupdf-pin.txt"
 
 sys.path.insert(0, str(WORKSPACE / "scripts" / "lib"))
 from build_venv import build_venv  # noqa: E402
@@ -49,7 +50,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         venv_python = build_venv(
-            PROJECT_DIR, REQUIREMENTS, clean=(args.action == "clean")
+            PROJECT_DIR, REQUIREMENTS, pin_path=PIN, clean=(args.action == "clean")
         )
 
         print()

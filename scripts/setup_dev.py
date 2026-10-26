@@ -6,15 +6,16 @@
   1. `py -3.13` と Microsoft Edge の存在確認 (どちらもこのリポの前提)。
   2. requirements の形式検査 (`check_requirements`)。
   3. requirements を PyPI から `pip` で導入する。対象は `REQUIREMENTS` の明示リスト
-     (git の管理対象からは探さない。追加・移動時はこの一覧を更新する)。
+     (git の管理対象からは探さない。追加・移動時はこの一覧を更新する)。続けて `PINS` の
+     pin ファイル (PyMuPDF) を `--no-deps` で入れる。
   4. docs の mermaid ランタイムを GitHub Releases から取得する (`fetch_docs_vendor`)。
      取得できなくても警告に留めて続行する — docs の HTML ビルドだけが要る依存で、
      未配置時は整形コード表示へフォールバックするため。
   5. `git config core.hooksPath scripts/hooks` (コメント規約検査の pre-commit フックを有効化)。
   6. 実行内容のサマリを表示する。
 
-`--list-requirements` を付けた場合は上記を一切行わず、導入対象の requirements を
-1 行 1 件で出力して終了する (CI が同じ一覧を参照するための入口)。
+`--list-requirements` / `--list-pins` を付けた場合は上記を一切行わず、導入対象の
+requirements / pin ファイルを 1 行 1 件で出力して終了する (CI が同じ一覧を参照するための入口)。
 """
 
 from __future__ import annotations
@@ -42,12 +43,19 @@ REQUIREMENTS: tuple[str, ...] = (
     "pdf-to-svg/requirements.txt",
 )
 
+# `pip install --no-deps -r` で入れる pin ファイル (リポジトリルートからの相対パス)。PyMuPDF
+# だけをここで入れる (理由は `scripts/lib/build_venv.py` の docstring)。更新漏れは
+# `test_pins_constant_matches_pin_files_in_repository` が落とす。
+PINS: tuple[str, ...] = ("pdf-to-svg/pymupdf-pin.txt",)
+
 # `setup-dev.bat` はスクリプト直接起動 (`py -3.13 "%~dp0scripts\setup_dev.py"`) のため
 # `sys.path[0]` は既に `scripts/` になっているが、`pytest` 等の別経路からの import でも
 # 同様に解決できるよう明示しておく。
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+import build_venv  # noqa: E402
 import fetch_docs_vendor  # noqa: E402
-from check_requirements import assert_requirements_file  # noqa: E402
+from check_requirements import assert_pin_file, assert_requirements_file  # noqa: E402
 
 
 def _run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
@@ -127,6 +135,17 @@ def list_requirements() -> list[Path]:
     return [ROOT / rel for rel in REQUIREMENTS]
 
 
+def list_pins() -> list[Path]:
+    """導入対象の pin ファイルを `PINS` (明示リスト) から解決する。無いものがあれば止める。"""
+    missing = [rel for rel in PINS if not (ROOT / rel).is_file()]
+    if missing:
+        raise RuntimeError(
+            "PINS に列挙したファイルが見つかりません "
+            f"(移動・改名したら scripts/setup_dev.py の一覧も更新してください): {', '.join(missing)}"
+        )
+    return [ROOT / rel for rel in PINS]
+
+
 def check_requirements(requirements: list[Path]) -> None:
     """requirements ファイルが「名前 + バージョン指定子」だけで書かれているかを検査する。
 
@@ -149,19 +168,25 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="導入対象の requirements を 1 行 1 件で出力して終了する (CI から使う)",
     )
+    parser.add_argument(
+        "--list-pins",
+        action="store_true",
+        help="--no-deps で入れる pin ファイルを 1 行 1 件で出力して終了する (CI から使う)",
+    )
     return parser.parse_args(argv)
 
 
-def build_pip_command(py: list[str], requirements: list[Path]) -> list[str]:
-    """requirements を PyPI から導入する pip 呼び出しを組み立てる。
-
-    索引を塞ぐ引数は付けない。解決先を差し替える形の混入は、呼び出しの前に通す
-    `check_requirements` (`assert_requirements_file`) が requirements 側で止める。
-    """
-    cmd = [*py, "-m", "pip", "install"]
-    for req in requirements:
-        cmd += ["-r", str(req)]
-    return cmd
+def _interpreter_path(py: list[str]) -> Path:
+    """ランチャ (`py -3.13`) が起動する Python 本体のパス。`build_venv` の導入部品へ渡す。"""
+    probe = subprocess.run(
+        [*py, "-c", "import sys; print(sys.executable)"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+    )
+    return Path(probe.stdout.strip())
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -174,6 +199,10 @@ def main(argv: list[str] | None = None) -> int:
         for req in list_requirements():
             print(req.relative_to(ROOT).as_posix())
         return 0
+    if args.list_pins:
+        for pin in list_pins():
+            print(pin.relative_to(ROOT).as_posix())
+        return 0
 
     py = resolve_python()
     check_edge()
@@ -183,8 +212,13 @@ def main(argv: list[str] | None = None) -> int:
         print("[error] requirements.txt が 1 件も列挙されていません (REQUIREMENTS が空)。", file=sys.stderr)
         return 1
 
+    pins = list_pins()
     check_requirements(requirements)
-    _run(build_pip_command(py, requirements))
+    for pin in pins:
+        assert_pin_file(pin)
+    interpreter = _interpreter_path(py)
+    build_venv.install_requirements(interpreter, requirements)
+    build_venv.install_pins(interpreter, pins)
 
     # docs の mermaid ランタイム。取得できなくてもセットアップは成功で終える。
     vendor_ok = fetch_docs_vendor.fetch()
@@ -200,6 +234,9 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  requirements : {len(requirements)} 件")
     for req in requirements:
         print(f"    - {req.relative_to(ROOT).as_posix()}")
+    print(f"  pin (--no-deps): {len(pins)} 件")
+    for pin in pins:
+        print(f"    - {pin.relative_to(ROOT).as_posix()}")
     print(f"  docs vendor  : {'配置済み' if vendor_ok else '未取得 (mermaid 図は整形コード表示)'}")
     print(f"  git hooksPath: {HOOKS_PATH} (pre-commit でコメント規約を検査)")
     print()
