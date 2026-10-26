@@ -2,16 +2,24 @@
 # -*- coding: utf-8 -*-
 """python-tools の開発環境セットアップ (`setup-dev.bat` から起動)。
 
+開発とテストはリポジトリ直下の `.venv` で走らせる (フック・bat ランチャ・CI は `.venv` が
+無い、または古いと止まる)。このスクリプトがその `.venv` を作る唯一の入口なので、自身は
+`.venv` の外の `py -3.13` から起動する (`.venv` の Python から起動されたら止める。作り直しで
+自分自身を消すため)。
+
 行うこと:
-  1. `py -3.13` と Microsoft Edge の存在確認 (どちらもこのリポの前提)。
-  2. requirements の形式検査 (`check_requirements`)。
-  3. requirements を PyPI から `pip` で導入する。対象は `REQUIREMENTS` の明示リスト
-     (git の管理対象からは探さない。追加・移動時はこの一覧を更新する)。続けて `PINS` の
-     pin ファイル (PyMuPDF) を `--no-deps` で入れる。
-  4. docs の mermaid ランタイムを GitHub Releases から取得する (`fetch_docs_vendor`)。
+  1. 基になる Python (`py -3.13`。CI では `python`) が 3.13 系であることと、Microsoft Edge の
+     存在を確かめる (Edge は `--ci` で省く。CI では依存の導入後に Playwright で入れる)。
+  2. requirements と pin ファイルの形式検査 (`check_requirements`)。
+  3. `.venv` の stamp (`scripts/lib/dev_venv.py`) が今の requirements と一致していれば導入を
+     省く。一致しない (または `--clean`) なら `.venv` を消して作り直し、`REQUIREMENTS` を PyPI から
+     入れ、続けて `PINS` の pin ファイル (PyMuPDF) を `--no-deps` で入れ、最後に stamp を書く。
+     上書きで入れ直さないのは、requirements から消した依存が残って「入っていないこと」の
+     テストの前提が崩れるため。途中で失敗したら stamp を書かない (次回も必ずやり直しになる)。
+  4. docs の mermaid ランタイムを GitHub Releases から取得する (`fetch_docs_vendor`。`--ci` で省く)。
      取得できなくても警告に留めて続行する — docs の HTML ビルドだけが要る依存で、
      未配置時は整形コード表示へフォールバックするため。
-  5. `git config core.hooksPath scripts/hooks` (コメント規約検査の pre-commit フックを有効化)。
+  5. `git config core.hooksPath scripts/hooks` (`--ci` で省く)。
   6. 実行内容のサマリを表示する。
 
 `--list-requirements` / `--list-pins` を付けた場合は上記を一切行わず、導入対象の
@@ -54,6 +62,7 @@ PINS: tuple[str, ...] = ("pdf-to-svg/pymupdf-pin.txt",)
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import build_venv  # noqa: E402
+import dev_venv  # noqa: E402
 import fetch_docs_vendor  # noqa: E402
 from check_requirements import assert_pin_file, assert_requirements_file  # noqa: E402
 
@@ -64,34 +73,31 @@ def _run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
 
 
 # ── 1. 前提ツールの確認 ──
-def resolve_python() -> list[str]:
-    """`py -3.13` を解決する。無ければ中止する (このリポは Python 3.13 固定が前提)。"""
-    launcher = shutil.which("py")
+def resolve_base_python() -> list[str]:
+    """`.venv` の基になる Python (`py -3.13`、無ければ `python`) を解決し、3.13 系であることを確かめる。"""
+    launcher = build_venv.resolve_python_launcher()
     if launcher is None:
-        print(
-            "[error] Python ランチャ `py` が見つかりません。Python 3.13 を導入し PATH を通してください。",
-            file=sys.stderr,
-        )
-        sys.exit(1)
+        raise RuntimeError("Python が見つかりません。Python 3.13 を導入し PATH を通してください。")
     probe = subprocess.run(
-        [launcher, f"-{PYTHON_VERSION}", "--version"],
+        [*launcher, "--version"],
         capture_output=True,
         text=True,
-        # `py --version` の出力は ASCII のみだが、`text=True` かつ `encoding` 未指定は
-        # Windows既定ロケール依存で decode されるため、他の subprocess 呼び出しと同じ
-        # 規約(UTF-8 固定)へ揃えておく(同一クラスの不具合の再発防止)。
+        # `--version` の出力は ASCII のみだが、`text=True` かつ `encoding` 未指定は Windows 既定
+        # ロケール依存で decode されるため、他の subprocess 呼び出しと同じ規約 (UTF-8 固定) へ揃える。
         encoding="utf-8",
         errors="replace",
     )
-    if probe.returncode != 0:
-        print(
-            f"[error] `py -{PYTHON_VERSION}` が起動しません。Python {PYTHON_VERSION} を導入してください。",
-            file=sys.stderr,
+    version = ((probe.stdout or "") + (probe.stderr or "")).strip()
+    if probe.returncode != 0 or not version.startswith(f"Python {PYTHON_VERSION}."):
+        raise RuntimeError(
+            f"Python {PYTHON_VERSION} が必要です ({' '.join(launcher)} → {version or '起動できません'})。"
         )
-        sys.exit(1)
-    version = (probe.stdout or probe.stderr).strip()
     print(f"[setup] Python: {version}")
-    return [launcher, f"-{PYTHON_VERSION}"]
+    return launcher
+
+
+def _running_inside_dev_venv() -> bool:
+    return Path(sys.prefix).resolve() == (ROOT / dev_venv.VENV_DIRNAME).resolve()
 
 
 def check_edge() -> None:
@@ -173,20 +179,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="--no-deps で入れる pin ファイルを 1 行 1 件で出力して終了する (CI から使う)",
     )
-    return parser.parse_args(argv)
-
-
-def _interpreter_path(py: list[str]) -> Path:
-    """ランチャ (`py -3.13`) が起動する Python 本体のパス。`build_venv` の導入部品へ渡す。"""
-    probe = subprocess.run(
-        [*py, "-c", "import sys; print(sys.executable)"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=True,
+    parser.add_argument(
+        "--ci",
+        action="store_true",
+        help="CI 用。Edge の確認・docs vendor の取得・git hooksPath の設定を省く",
     )
-    return Path(probe.stdout.strip())
+    parser.add_argument(
+        "--clean", action="store_true", help="requirements が変わっていなくても .venv を作り直す"
+    )
+    return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -204,8 +205,17 @@ def main(argv: list[str] | None = None) -> int:
             print(pin.relative_to(ROOT).as_posix())
         return 0
 
-    py = resolve_python()
-    check_edge()
+    if _running_inside_dev_venv():
+        print(
+            "[error] setup-dev を .venv の Python から起動しています。.venv を作り直すと自分自身を"
+            "消すため、リポジトリ直下の setup-dev.bat (py -3.13) から起動してください。",
+            file=sys.stderr,
+        )
+        return 1
+
+    base = resolve_base_python()
+    if not args.ci:
+        check_edge()
 
     requirements = list_requirements()
     if not requirements:
@@ -216,29 +226,42 @@ def main(argv: list[str] | None = None) -> int:
     check_requirements(requirements)
     for pin in pins:
         assert_pin_file(pin)
-    interpreter = _interpreter_path(py)
-    build_venv.install_requirements(interpreter, requirements)
-    build_venv.install_pins(interpreter, pins)
+
+    venv_dir = ROOT / dev_venv.VENV_DIRNAME
+    reason = None if args.clean else dev_venv.check(ROOT)
+    if args.clean or reason is not None:
+        if reason is not None:
+            print(f"[setup] .venv を作り直します: {reason}")
+        venv_python = build_venv.ensure_venv(venv_dir, base, clean=True)
+        build_venv.install_requirements(venv_python, requirements)
+        build_venv.install_pins(venv_python, pins)
+        dev_venv.write_stamp(ROOT)
+        install_note = "作り直して PyPI から導入しました"
+    else:
+        install_note = "requirements が前回と同じため導入を省きました"
 
     # docs の mermaid ランタイム。取得できなくてもセットアップは成功で終える。
-    vendor_ok = fetch_docs_vendor.fetch()
+    vendor_ok = None if args.ci else fetch_docs_vendor.fetch()
 
-    _run(["git", "config", "core.hooksPath", HOOKS_PATH])
+    if not args.ci:
+        _run(["git", "config", "core.hooksPath", HOOKS_PATH])
 
     print()
     print("=" * 60)
     print(" python-tools 開発環境セットアップ完了")
     print("=" * 60)
-    print(f"  Python       : {' '.join(py)}")
-    print("  導入元       : PyPI (オンライン)")
+    print(f"  基の Python  : {' '.join(base)}")
+    print(f"  .venv        : {dev_venv.venv_python(ROOT)}")
+    print(f"  導入         : {install_note}")
     print(f"  requirements : {len(requirements)} 件")
     for req in requirements:
         print(f"    - {req.relative_to(ROOT).as_posix()}")
-    print(f"  pin (--no-deps): {len(pins)} 件")
+    print(f"  pin          : {len(pins)} 件 (PyMuPDF は pymupdf-pin.txt から --no-deps で導入)")
     for pin in pins:
         print(f"    - {pin.relative_to(ROOT).as_posix()}")
-    print(f"  docs vendor  : {'配置済み' if vendor_ok else '未取得 (mermaid 図は整形コード表示)'}")
-    print(f"  git hooksPath: {HOOKS_PATH} (pre-commit でコメント規約を検査)")
+    if not args.ci:
+        print(f"  docs vendor  : {'配置済み' if vendor_ok else '未取得 (mermaid 図は整形コード表示)'}")
+        print(f"  git hooksPath: {HOOKS_PATH} (pre-commit でコメント規約を検査)")
     print()
     return 0
 

@@ -36,6 +36,7 @@ import build_venv  # noqa: E402
 import setup_dev  # noqa: E402
 import fetch_docs_vendor  # noqa: E402
 import check_canon_summary  # noqa: E402
+import dev_venv  # noqa: E402
 import pre_push  # noqa: E402
 import post_commit  # noqa: E402
 
@@ -572,6 +573,164 @@ def test_pyproject_does_not_declare_pymupdf():
     deps = tomllib.loads(text)["project"]["dependencies"]
     names = [check_requirements.normalize_name(re.split(r"[<>=!~\s]", d, maxsplit=1)[0]) for d in deps]
     assert not any(n.startswith("pymupdf") for n in names)
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# scripts/lib/dev_venv.py と setup_dev の .venv 化
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+def _fake_root(tmp_path, *, with_python=True):
+    for rel in setup_dev.REQUIREMENTS + setup_dev.PINS:
+        p = tmp_path / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("x==1\n", encoding="utf-8")
+    if with_python:
+        py = dev_venv.venv_python(tmp_path)
+        py.parent.mkdir(parents=True)
+        py.write_bytes(b"")
+    return tmp_path
+
+
+def test_dev_venv_check_reports_missing_python(tmp_path):
+    assert "見つかりません" in dev_venv.check(_fake_root(tmp_path, with_python=False))
+
+
+def test_dev_venv_check_reports_missing_stamp(tmp_path):
+    assert dev_venv.check(_fake_root(tmp_path)) is not None
+
+
+def test_dev_venv_check_passes_after_write_stamp(tmp_path):
+    root = _fake_root(tmp_path)
+    dev_venv.write_stamp(root)
+    assert dev_venv.check(root) is None
+
+
+def test_dev_venv_check_names_changed_file(tmp_path):
+    root = _fake_root(tmp_path)
+    dev_venv.write_stamp(root)
+    (root / "pdf-to-svg/pymupdf-pin.txt").write_text("PyMuPDF==2.0\n", encoding="utf-8")
+    assert "pdf-to-svg/pymupdf-pin.txt" in dev_venv.check(root)
+
+
+def test_dev_venv_check_reports_unreadable_stamp(tmp_path):
+    root = _fake_root(tmp_path)
+    (root / ".venv" / dev_venv.STAMP_NAME).write_text("{broken", encoding="utf-8")
+    assert dev_venv.check(root) is not None
+
+
+def test_requirements_digest_ignores_comments(tmp_path):
+    root = _fake_root(tmp_path)
+    rel = "pdf-to-svg/requirements.txt"
+    (root / rel).write_text("# 依存\nPillow==12.3.0\n", encoding="utf-8")
+    before = dev_venv.requirements_digest(root)[rel]
+    (root / rel).write_bytes("# 依存（説明を直した）\n\n# もう 1 行\nPillow==12.3.0  # 画像\r\n".encode("utf-8"))
+    # コメント・空行・行内コメント・CRLF だけの変更では変わらない
+    assert dev_venv.requirements_digest(root)[rel] == before
+    (root / rel).write_text("# 依存\nPillow==13.0.0\n", encoding="utf-8")
+    assert dev_venv.requirements_digest(root)[rel] != before  # 版を変えたら変わる
+
+
+def test_dev_venv_stamp_lives_inside_venv(tmp_path):
+    root = _fake_root(tmp_path)
+    dev_venv.write_stamp(root)
+    assert (root / ".venv" / "python-tools-setup.json").is_file()
+
+
+def test_dev_venv_cli_check_exits_1_with_setup_dev_hint(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(dev_venv, "ROOT", _fake_root(tmp_path))
+    assert dev_venv.main(["--check"]) == 1
+    assert "setup-dev.bat" in capsys.readouterr().err
+
+
+def test_dev_venv_cli_check_exits_0_when_fresh(tmp_path, monkeypatch):
+    root = _fake_root(tmp_path)
+    dev_venv.write_stamp(root)
+    monkeypatch.setattr(dev_venv, "ROOT", root)
+    assert dev_venv.main(["--check"]) == 0
+
+
+def _fake_setup(monkeypatch, tmp_path, *, check_result):
+    """setup_dev.main の外部作用をすべて記録する偽物へ差し替える (実際の venv は作らない)。"""
+    calls: list[str] = []
+    root = _fake_root(tmp_path, with_python=False)
+    monkeypatch.setattr(setup_dev, "ROOT", root)
+    monkeypatch.setattr(setup_dev, "resolve_base_python", lambda: ["py", "-3.13"])
+    monkeypatch.setattr(setup_dev, "check_edge", lambda: calls.append("check_edge"))
+    monkeypatch.setattr(setup_dev, "assert_pin_file", lambda p: calls.append("assert_pin_file"))
+    monkeypatch.setattr(setup_dev.dev_venv, "check", lambda r: calls.append("check") or check_result)
+    monkeypatch.setattr(setup_dev.dev_venv, "write_stamp", lambda r: calls.append("write_stamp"))
+    monkeypatch.setattr(
+        setup_dev.build_venv,
+        "ensure_venv",
+        lambda d, launcher, *, clean: calls.append(f"ensure_venv(clean={clean})") or d / "py.exe",
+    )
+    monkeypatch.setattr(
+        setup_dev.build_venv, "install_requirements", lambda py, reqs: calls.append("install_requirements")
+    )
+    monkeypatch.setattr(setup_dev.build_venv, "install_pins", lambda py, pins: calls.append("install_pins"))
+    monkeypatch.setattr(setup_dev.fetch_docs_vendor, "fetch", lambda: calls.append("fetch") or True)
+    monkeypatch.setattr(setup_dev, "_run", lambda cmd, **kw: calls.append("run:" + " ".join(cmd)))
+    return calls
+
+
+def test_setup_dev_skips_install_when_stamp_matches(monkeypatch, tmp_path):
+    calls = _fake_setup(monkeypatch, tmp_path, check_result=None)
+    assert setup_dev.main([]) == 0
+    assert not any(c.startswith(("ensure_venv", "install_", "write_stamp")) for c in calls)
+
+
+def test_setup_dev_rebuilds_venv_when_stamp_differs(monkeypatch, tmp_path):
+    calls = _fake_setup(monkeypatch, tmp_path, check_result="stamp が古い")
+    assert setup_dev.main([]) == 0
+    order = [c for c in calls if c.startswith(("ensure_venv", "install_", "write_stamp"))]
+    assert order == ["ensure_venv(clean=True)", "install_requirements", "install_pins", "write_stamp"]
+
+
+def test_setup_dev_clean_rebuilds_even_when_stamp_matches(monkeypatch, tmp_path):
+    calls = _fake_setup(monkeypatch, tmp_path, check_result=None)
+    assert setup_dev.main(["--clean"]) == 0
+    assert "ensure_venv(clean=True)" in calls and "write_stamp" in calls
+
+
+def test_setup_dev_does_not_write_stamp_when_install_fails(monkeypatch, tmp_path):
+    calls = _fake_setup(monkeypatch, tmp_path, check_result="stamp が古い")
+
+    def boom(py, pins):
+        raise RuntimeError("pin の導入に失敗しました")
+
+    monkeypatch.setattr(setup_dev.build_venv, "install_pins", boom)
+    with pytest.raises(RuntimeError):
+        setup_dev.main([])
+    assert "write_stamp" not in calls
+
+
+def test_setup_dev_refuses_to_run_from_inside_venv(monkeypatch, tmp_path, capsys):
+    calls = _fake_setup(monkeypatch, tmp_path, check_result="stamp が古い")
+    monkeypatch.setattr(setup_dev.sys, "prefix", str(tmp_path / ".venv"))
+    assert setup_dev.main([]) == 1
+    assert not any(c.startswith("ensure_venv") for c in calls)
+    assert "py -3.13" in capsys.readouterr().err
+
+
+def test_setup_dev_ci_skips_edge_vendor_and_hooks(monkeypatch, tmp_path):
+    calls = _fake_setup(monkeypatch, tmp_path, check_result="stamp が古い")
+    assert setup_dev.main(["--ci"]) == 0
+    assert "check_edge" not in calls
+    assert "fetch" not in calls
+    assert not any(c.startswith("run:git config") for c in calls)
+    assert "write_stamp" in calls
+
+
+def test_resolve_base_python_rejects_non_313(monkeypatch):
+    monkeypatch.setattr(setup_dev.build_venv, "resolve_python_launcher", lambda: ["python"])
+    monkeypatch.setattr(
+        setup_dev.subprocess,
+        "run",
+        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, stdout="Python 3.12.9\n", stderr=""),
+    )
+    with pytest.raises(RuntimeError):
+        setup_dev.resolve_base_python()
 
 
 def test_setup_dev_has_no_online_flag():
