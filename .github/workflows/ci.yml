@@ -37,31 +37,25 @@ jobs:
       - name: Check comment conventions
         run: python scripts/check_comments.py
 
-      # requirements の形式検査(`check_requirements.py`)を pip install の**前**に行う。
+      # requirements と pin ファイルの形式検査(`check_requirements.py`)。依存を使わないので、
+      # `.venv` を作る前にランナーの `python` で走らせる(`.venv` の作成に失敗しても結果が見える)。
       # `--find-links <URL>` 等のオプション行が 1 行でも混入すると pip の解決先そのものを
-      # 差し替えられるため、検査を経ない pip 入口を作らない(正典は `scripts/check_requirements.py`
-      # の `KNOWN_PIP_ENTRYPOINTS` — このファイルもそこへ登録済みで、ガードテスト
-      # `scripts/test_python_tools_scripts.py` が検査経由を機械確認する)。
+      # 差し替えられる。導入する `setup_dev.py` も pip の前に同じ検査を掛ける(正典は
+      # `scripts/check_requirements.py` の `KNOWN_PIP_ENTRYPOINTS`)。対象は `setup_dev.py` の
+      # `REQUIREMENTS` / `PINS`(明示リスト)を唯一の正とし、`--list-*` で受け取る(ここへ
+      # パスを書き写すと二重管理になる)。
       - name: Check requirements files
         run: python scripts/check_requirements.py $(python scripts/setup_dev.py --list-requirements) --pin $(python scripts/setup_dev.py --list-pins)
 
-      # 対象は `scripts/setup_dev.py` の `REQUIREMENTS`(明示リスト)を唯一の正とし、
-      # `--list-requirements` で受け取る(ここへパスを書き写すと二重管理になる)。
-      - name: Install Python dependencies
-        run: |
-          set -eu
-          for req in $(python scripts/setup_dev.py --list-requirements); do
-            python -m pip install -r "$req"
-          done
-          # PyMuPDF は pin ファイルから --no-deps で入れる (scripts/lib/build_venv.py の docstring)。
-          for pin in $(python scripts/setup_dev.py --list-pins); do
-            python -m pip install --no-deps -r "$pin"
-          done
+      # 開発機と同じ `setup_dev.py` で `.venv` を作り、依存を入れる(PyMuPDF は pin ファイルから
+      # `--no-deps`)。`--ci` は Edge の確認・docs vendor の取得・git hooksPath の設定を省く。
+      - name: Set up .venv
+        run: python scripts/setup_dev.py --ci
 
       # pdf-to-svg / graph-editor の `browser` マーカー付きテスト(既定収集に含む)は
       # 実 Edge を要する。CI ランナーに msedge は無いため明示導入する。
       - name: Install Edge for browser-marked tests
-        run: python -m playwright install --with-deps msedge
+        run: .venv/bin/python -m playwright install --with-deps msedge
 
       # scripts/ 自身の単体テスト(pip 入口ガード・requirements 検査・docs vendor 取得)を
       # 先に走らせる(依存が薄く早期に失敗を検出できるため)。pdf-to-svg / graph-editor /
@@ -71,7 +65,7 @@ jobs:
       # 走らない(`browser` マーカー単体は既定収集に乗る)。
       - name: Test (pytest)
         run: |
-          python -m pytest scripts
-          python -m pytest pdf-to-svg
-          python -m pytest graph-editor
-          python -m pytest docs/_build
+          .venv/bin/python -m pytest scripts
+          .venv/bin/python -m pytest pdf-to-svg
+          .venv/bin/python -m pytest graph-editor
+          .venv/bin/python -m pytest docs/_build

@@ -1,11 +1,14 @@
 @echo off
 chcp 65001 >nul
-rem 依存(PyYAML / markdown-it-py / python-frontmatter)を用意してから build_all.py を実行する。
-rem pip へ渡す前に requirements の形式を検査する(オプション行・直 URL・ローカルパスを拒否)。
-call "%~dp0..\..\scripts\check-requirements.bat" -Path "%~dp0requirements.txt"
-if errorlevel 1 exit /b 1
-rem py -3.13 を使う(本リポの前提。裸の python は WindowsApps の未導入エイリアスに化ける端末がある)。
-py -3.13 -m pip install -q -r "%~dp0requirements.txt"
-rem 同梱の build_all.py を実行（引数はそのまま転送）。全原稿から閲覧用 HTML（手引き/設計）を一括生成する。
-py -3.13 "%~dp0build_all.py" %*
+rem 同梱の build_all.py を実行する(引数はそのまま転送)。全原稿から閲覧用 HTML(手引き/設計)を一括生成する。
+rem 依存(PyYAML / markdown-it-py / python-frontmatter)は setup-dev が .venv へ入れる(ここでは pip を呼ばない)。
+rem 依存を使うのでリポジトリ直下の .venv の Python で起動する。.venv が無い・古いときは
+rem setup-dev を案内して止める(グローバルの Python へは戻らない)。
+set "VENV_PY=%~dp0..\..\.venv\Scripts\python.exe"
+if not exist "%VENV_PY%" (
+    echo [エラー] .venv がありません。リポジトリ直下で setup-dev.bat を実行してください。
+    exit /b 1
+)
+"%VENV_PY%" "%~dp0..\..\scripts\lib\dev_venv.py" --check || exit /b 1
+"%VENV_PY%" "%~dp0build_all.py" %*
 exit /b %ERRORLEVEL%

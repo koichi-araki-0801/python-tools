@@ -27,7 +27,7 @@
 monorepo の ``scripts/check-canon-summary.mjs`` と同じ仕組みの並行実装で、行の分け方・空白の
 扱い・判定を揃えてある(片方を変えたらもう片方も変える)。
 
-実行: ``py -3.13 scripts/check_canon_summary.py [--update]``
+実行: ``.venv/Scripts/python.exe scripts/check_canon_summary.py [--update]``
 """
 
 from __future__ import annotations
@@ -192,7 +192,7 @@ def main() -> int:
             f"{TAG} NG: {label} が変更されています"
             f"(記録 {sha[:12] + '…' if sha else '未設定'} / 現在 {actual[:12]}…)。"
             " design-canon-summary.md の該当節を直してから"
-            " `py -3.13 scripts/check_canon_summary.py --update` を実行してください。"
+            " `.venv/Scripts/python.exe scripts/check_canon_summary.py --update` を実行してください。"
         )
 
     if update and updated != text:

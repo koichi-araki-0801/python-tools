@@ -125,14 +125,12 @@ def assert_pin_file(path: Path) -> None:
 # ── pip 入口列挙ガード ──
 
 # 「入口」= リポ内で pip install/download を実行するファイル。`.py` / `.yml` / `.yaml` に
-# 加えて `.bat` も走査する(`docs/_build/build_all.bat` のように `.bat` から直接 pip を
-# 呼ぶ実例があるため、拡張子で機械的に対象外にはできない)。
+# 加えて `.bat` も走査する(かつて `docs/_build/build_all.bat` が `.bat` から直接 pip を
+# 呼んでいたように、拡張子で機械的に対象外にはできない)。
 KNOWN_PIP_ENTRYPOINTS = frozenset(
     {
         "scripts/setup_dev.py",
         "scripts/lib/build_venv.py",
-        "docs/_build/build_all.bat",
-        ".github/workflows/ci.yml",
     }
 )
 

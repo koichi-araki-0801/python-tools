@@ -3,7 +3,8 @@
 """pre-push フック本体。check_comments と pytest 一式を順に実行する。
 
 `scripts/hooks/pre-push`(sh シム。`git config core.hooksPath scripts/hooks` で有効化する)
-から `py -3.13` で起動される。
+から、リポジトリ直下の `.venv` の Python で起動される。`.venv` が無い・古いときは
+setup-dev を案内して、どの段も走らせずに止まる。
 
 次を順に実行し、1 つでも失敗したら以降を走らせず終了コードをそのまま返す。`pdf-to-svg` と
 `graph-editor` の `test/` は
@@ -29,6 +30,9 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import dev_venv  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 CHECK_COMMENTS_SCRIPT = ROOT / "scripts" / "check_comments.py"
@@ -97,6 +101,13 @@ def main() -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
+
+    # .venv が無い・古いまま検査やテストを走らせると、exe と違う PyMuPDF を見たまま通ってしまう。
+    reason = dev_venv.check(ROOT)
+    if reason is not None:
+        print(f"[pre-push] {reason}", file=sys.stderr)
+        print(f"[pre-push] {dev_venv.SETUP_HINT}", file=sys.stderr)
+        return 1
 
     started = time.monotonic()
     code = run_check_comments()

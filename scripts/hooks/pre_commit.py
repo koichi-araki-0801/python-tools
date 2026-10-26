@@ -3,9 +3,11 @@
 """pre-commit フック本体。ステージ済みファイルへコメント規約検査を掛ける。
 
 `scripts/hooks/pre-commit`(sh シム。`git config core.hooksPath scripts/hooks` で
-有効化する)から `py -3.13` で起動される。検査ロジックは `scripts/check_comments.py`
-(`--staged`)を呼ぶだけで、フック自身は薄いディスパッチャに留める。今後フックへ検査を
-足す場合もこのファイルへ積み増す。
+有効化する)から、リポジトリ直下の `.venv` の Python で起動される。`.venv` が無い・古いときは
+setup-dev を案内して止める (requirements の stamp の検査は小さなファイル 6 本の SHA256 なので
+コミットの速度には効かない)。検査ロジックは `scripts/check_comments.py` (`--staged`) を
+呼ぶだけで、フック自身は薄いディスパッチャに留める。今後フックへ検査を足す場合もこの
+ファイルへ積み増す。
 """
 
 from __future__ import annotations
@@ -13,6 +15,9 @@ from __future__ import annotations
 import subprocess
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import dev_venv  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 CHECK_COMMENTS = ROOT / "scripts" / "check_comments.py"
@@ -24,6 +29,13 @@ def main() -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
+
+    # .venv が無い・古いまま検査やテストを走らせると、exe と違う PyMuPDF を見たまま通ってしまう。
+    reason = dev_venv.check(ROOT)
+    if reason is not None:
+        print(f"[pre-commit] {reason}", file=sys.stderr)
+        print(f"[pre-commit] {dev_venv.SETUP_HINT}", file=sys.stderr)
+        return 1
 
     result = subprocess.run([sys.executable, str(CHECK_COMMENTS), "--staged"], cwd=ROOT)
     if result.returncode != 0:

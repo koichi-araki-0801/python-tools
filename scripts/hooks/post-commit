@@ -1,7 +1,16 @@
 #!/bin/sh
-# post-commit フック本体 (scripts/hooks/post_commit.py) を py -3.13 で起動する薄いシム。
+# post-commit フック本体 (scripts/hooks/post_commit.py) を、リポジトリ直下の .venv の Python で起動する薄いシム。
 # Git for Windows は core.hooksPath 配下のフックを sh.exe (MinGW) 経由で実行するため、
 # .py を直接フックには置けない (実行属性/インタプリタ解決の両方が絡む)。
+# .venv が無ければ setup-dev を案内して止める (グローバルの Python へは戻らない。テストが exe と同じ
+# --no-deps 構成の PyMuPDF を見るため)。存在確認を -x でなく -f にしたのは、Git for Windows の
+# sh が .exe の実行属性をどう扱うかに頼らないため。
 set -e
 DIR="$(cd "$(dirname "$0")" && pwd)"
-exec py -3.13 "$DIR/post_commit.py" "$@"
+ROOT="$(cd "$DIR/../.." && pwd)"
+PY="$ROOT/.venv/Scripts/python.exe"
+if [ ! -f "$PY" ]; then
+  echo "[hook] .venv がありません。リポジトリ直下で setup-dev.bat を実行してください。" >&2
+  exit 1
+fi
+exec "$PY" "$DIR/post_commit.py" "$@"

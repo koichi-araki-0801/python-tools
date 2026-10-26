@@ -2,9 +2,10 @@
 # -*- coding: utf-8 -*-
 """post-commit フック本体。auto-push のベストエフォート呼び出し。
 
-`scripts/hooks/post-commit`(sh シム)から `py -3.13` で起動される。git はコミットが
-確定した**後**にこのフックを呼ぶため、ここで失敗してもコミット自体は取り消せない。
-処理を警告のみ(exit 0)にとどめ、コミットの成否とは切り離す。
+`scripts/hooks/post-commit`(sh シム)から、リポジトリ直下の `.venv` の Python で起動される。
+`.venv` の stamp がずれていれば警告を出して push しない (push が呼ぶ pre-push が同じ理由で
+止まるため)。git はコミットが確定した**後**にこのフックを呼ぶため、ここで失敗しても
+コミット自体は取り消せない。処理を警告のみ(exit 0)にとどめ、コミットの成否とは切り離す。
 
 行うこと:
   1. auto-push: 現在ブランチを upstream(無ければ `origin HEAD` で新規 upstream 設定)へ
@@ -29,6 +30,9 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Callable
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import dev_venv  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 
@@ -101,6 +105,13 @@ def main() -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
+
+    # .venv が無い・古いまま検査やテストを走らせると、exe と違う PyMuPDF を見たまま通ってしまう。
+    reason = dev_venv.check(ROOT)
+    if reason is not None:
+        print(f"[post-commit] {reason}", file=sys.stderr)
+        print(f"[post-commit] {dev_venv.SETUP_HINT} auto-push は行いません。", file=sys.stderr)
+        return 0
 
     _run_best_effort_step("auto-push", auto_push)
     # post-commit はコミット確定後のフックのため、ベストエフォート処理の失敗を

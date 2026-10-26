@@ -1,5 +1,13 @@
 @echo off
 chcp 65001 >nul
-rem 同梱の build.py を py -3.13 で実行する(引数はそのまま転送。例: build.bat clean)。
-py -3.13 "%~dp0build.py" %*
+rem 同梱の build.py を実行する(引数はそのまま転送。例: build.bat clean)。build.py 自身は標準ライブラリ
+rem だけを使い、ビルド用の .venv-build は build_venv がグローバルの Python 3.13 から作る。起動はほかの入口と揃えて
+rem リポジトリ直下の .venv の Python で行う。
+set "VENV_PY=%~dp0..\..\.venv\Scripts\python.exe"
+if not exist "%VENV_PY%" (
+    echo [エラー] .venv がありません。リポジトリ直下で setup-dev.bat を実行してください。
+    exit /b 1
+)
+"%VENV_PY%" "%~dp0..\..\scripts\lib\dev_venv.py" --check || exit /b 1
+"%VENV_PY%" "%~dp0build.py" %*
 exit /b %ERRORLEVEL%

@@ -3,7 +3,8 @@
 """docs の mermaid ランタイムを GitHub Releases から取得し `docs/_build/vendor/` へ置く。
 
 `setup-dev.bat`(`scripts/setup_dev.py`)から呼ばれるのが通常の入口で、単独実行もできる
-(`py -3.13 scripts\\fetch_docs_vendor.py`)。
+(`.venv/Scripts/python.exe scripts/fetch_docs_vendor.py`。標準ライブラリだけで動くので
+`.venv` の外の Python からでも動く)。
 
 取得先はソース内の定数で固定する。`git remote` から組み立てると、fork やミラーから clone した
 端末が別の配布物を掴む。

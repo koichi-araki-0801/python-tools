@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""`scripts/` 配下の部品の単体テスト。実行: `py -3.13 -m pytest scripts -q`。
+"""`scripts/` 配下の部品の単体テスト。実行: `.venv/Scripts/python.exe -m pytest scripts -q`。
 
 `check_requirements.py` のテストベクタは monorepo `offline/lib/verify.Tests.ps1`
 (`Test-OfflineRequirementLine`) の受理/拒否ケースを逐語移植する。`build_venv.py` は
@@ -39,6 +39,7 @@ import check_canon_summary  # noqa: E402
 import dev_venv  # noqa: E402
 import pre_push  # noqa: E402
 import post_commit  # noqa: E402
+import pre_commit  # noqa: E402
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -227,7 +228,7 @@ def test_main_checks_pin_files(tmp_path, capsys):
 
 # ── build_venv.py の純粋部品 ──
 def test_resolve_python_launcher_finds_py_or_python():
-    # この開発機(Windows)は `py -3.13` の前提を持つ (README / setup_dev.py と同じ前提)。
+    # この開発機(Windows)は `py -3.13` の前提を持つ (`.venv` の基になる Python。setup_dev.py と同じ前提)。
     # CI(ubuntu)は `py` ランチャが無く `python` へフォールバックし、`shutil.which` は
     # フルパス(例 `/opt/hostedtoolcache/python/3.13.15/x64/bin/python`)を返すため、
     # 判定はフルパスそのものでなく basename(`.exe` 有無を問わない)で行う。
@@ -430,11 +431,94 @@ def test_pip_entrypoint_guard_detects_setup_dev_itself():
     assert "scripts/setup_dev.py" in found
 
 
-def test_pip_entrypoint_guard_scans_bat_launchers_too():
-    # `.bat` を走査対象へ含めないと docs/_build/build_all.bat の直接 pip 呼び出しを
-    # 検出できない (未検査の pip 入口が実在するのに無風で通る)。
-    found = check_requirements.find_pip_call_files(REPO_ROOT)
-    assert "docs/_build/build_all.bat" in found
+def test_find_pip_call_files_detects_bat_launcher(tmp_path):
+    # `.bat` を走査対象へ含めないと、bat から直接 pip を呼ぶ入口を検出できない
+    # (未検査の pip 入口が実在するのに無風で通る)。
+    (tmp_path / "x.bat").write_bytes(b"py -3.13 -m pip install -r r.txt\x0d\x0a")
+    assert check_requirements.find_pip_call_files(tmp_path) == {"x.bat"}
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# フック・bat ランチャ・CI を .venv で起動する
+# ═══════════════════════════════════════════════════════════════════════════
+
+HOOK_SHIMS = {"pre-commit": "pre_commit.py", "pre-push": "pre_push.py", "post-commit": "post_commit.py"}
+
+
+@pytest.mark.parametrize("shim,body", HOOK_SHIMS.items())
+def test_hook_shim_runs_repo_venv_python(shim, body):
+    text = (REPO_ROOT / "scripts" / "hooks" / shim).read_text(encoding="utf-8")
+    assert 'PY="$ROOT/.venv/Scripts/python.exe"' in text
+    assert 'if [ ! -f "$PY" ]' in text and "setup-dev.bat" in text
+    assert f'exec "$PY" "$DIR/{body}"' in text
+    assert "py -3.13" not in text
+
+
+BAT_LAUNCHERS = [
+    "pdf-to-svg/run.bat",
+    "docs/_build/build_all.bat",
+    "docs/pdf-to-svg/_build/capture_screens.bat",
+    "pdf-to-svg/scripts/build.bat",
+    "graph-editor/scripts/build.bat",
+]
+
+
+@pytest.mark.parametrize("rel", BAT_LAUNCHERS)
+def test_bat_launcher_resolves_repo_venv_and_checks_stamp(rel):
+    path = REPO_ROOT / rel
+    text = path.read_text(encoding="utf-8")
+    m = re.search(r'set "VENV_PY=%~dp0([^"]*)\\\.venv\\Scripts\\python\.exe"', text)
+    assert m, rel
+    assert (path.parent / m.group(1).replace("\\", "/")).resolve() == REPO_ROOT.resolve()
+    assert 'dev_venv.py" --check' in text
+    assert "py -3.13" not in text
+    assert b"\x0d\x0a" in path.read_bytes()
+
+
+def test_build_all_bat_no_longer_calls_pip():
+    text = (REPO_ROOT / "docs/_build/build_all.bat").read_text(encoding="utf-8")
+    assert check_requirements._PIP_CALL_RE.search(text) is None
+
+
+def test_pre_commit_main_stops_with_setup_dev_hint_when_venv_is_stale(monkeypatch, capsys):
+    monkeypatch.setattr(pre_commit.dev_venv, "check", lambda root: "stamp が古い")
+    monkeypatch.setattr(pre_commit.subprocess, "run", lambda *a, **k: pytest.fail("check_comments を起動しない"))
+    assert pre_commit.main() == 1
+    assert "setup-dev.bat" in capsys.readouterr().err
+
+
+def test_pre_push_main_stops_before_any_step_when_venv_is_stale(monkeypatch, capsys):
+    calls = _stub_pre_push_steps(monkeypatch)
+    monkeypatch.setattr(pre_push.dev_venv, "check", lambda root: "stamp が古い")
+    assert pre_push.main() == 1
+    assert calls == []
+    assert "setup-dev.bat" in capsys.readouterr().err
+
+
+def test_post_commit_skips_auto_push_when_venv_is_stale(monkeypatch, capsys):
+    monkeypatch.setattr(post_commit.dev_venv, "check", lambda root: "stamp が古い")
+    monkeypatch.setattr(post_commit, "auto_push", lambda: pytest.fail("auto_push を呼ばない"))
+    assert post_commit.main() == 0
+    assert "setup-dev.bat" in capsys.readouterr().err
+
+
+def _ci_run_lines() -> list[str]:
+    text = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    return [ln.strip() for ln in text.splitlines() if not ln.strip().startswith("#")]
+
+
+def test_ci_workflow_sets_up_venv_with_setup_dev():
+    lines = _ci_run_lines()
+    assert "run: python scripts/setup_dev.py --ci" in lines
+    assert not any(check_requirements._PIP_CALL_RE.search(ln) for ln in lines)
+
+
+def test_ci_workflow_runs_tests_with_venv_python():
+    lines = _ci_run_lines()
+    for d in ("scripts", "pdf-to-svg", "graph-editor", "docs/_build"):
+        assert f".venv/bin/python -m pytest {d}" in lines
+    assert "run: .venv/bin/python -m playwright install --with-deps msedge" in lines
+    assert not any(".venv/Scripts" in ln for ln in lines)
 
 
 def test_find_pip_call_files_detects_non_ascii_named_file(tmp_path):
@@ -1098,6 +1182,7 @@ def test_run_check_comments_returns_nonzero_on_failure(monkeypatch, tmp_path):
 
 def _stub_pre_push_steps(monkeypatch, comments=0, canon=0, suite=0):
     calls: list[str] = []
+    monkeypatch.setattr(pre_push.dev_venv, "check", lambda root: None)
     monkeypatch.setattr(pre_push, "run_check_comments", lambda: calls.append("check_comments") or comments)
     monkeypatch.setattr(pre_push, "run_check_canon_summary", lambda: calls.append("check_canon_summary") or canon)
     monkeypatch.setattr(pre_push, "run_pytest_suite", lambda: calls.append("pytest_suite") or suite)
@@ -1248,6 +1333,7 @@ def test_main_always_returns_zero_even_when_steps_fail(monkeypatch, capsys):
     def failing_auto_push():
         raise RuntimeError("boom-auto-push")
 
+    monkeypatch.setattr(post_commit.dev_venv, "check", lambda root: None)
     monkeypatch.setattr(post_commit, "auto_push", failing_auto_push)
     assert post_commit.main() == 0
     err = capsys.readouterr().err
