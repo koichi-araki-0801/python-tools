@@ -169,6 +169,58 @@ def test_main_returns_nonzero_when_no_target_given():
     assert check_requirements.main([]) == 1
 
 
+# ── assert_pin_file: PyMuPDF だけを --no-deps で入れる pin ファイルの形式 ──
+def _pin(tmp_path, text):
+    p = tmp_path / "pymupdf-pin.txt"
+    p.write_text(text, encoding="utf-8")
+    return p
+
+
+def test_assert_pin_file_accepts_single_exact_pymupdf_pin(tmp_path):
+    check_requirements.assert_pin_file(_pin(tmp_path, "# comment\n\nPyMuPDF==2.0\n"))
+
+
+@pytest.mark.parametrize("name", ["pymupdf", "PyMuPDF", "PYMUPDF"])
+def test_assert_pin_file_normalizes_name(tmp_path, name):
+    check_requirements.assert_pin_file(_pin(tmp_path, f"{name}==2.0\n"))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",  # 行が 0
+        "PyMuPDF==2.0\nPillow==13.0.0\n",  # 行が 2
+        "pymupdf-lite==2.0\n",  # 名前が違う
+        "py-mupdf==2.0\n",  # 区切りを足した別名 (正規化しても pymupdf にならない)
+        "py_mupdf==2.0\n",  # 同上
+        "PyMuPDF>=2.0\n",  # == ではない
+        "PyMuPDF==2.0,<3\n",  # 指定子が 2 つ
+        "PyMuPDF==2.*\n",  # ワイルドカード
+        "PyMuPDF\n",  # 指定子なし
+        "--no-deps PyMuPDF==2.0\n",  # オプション行 (既存の検査が落とす)
+    ],
+)
+def test_assert_pin_file_rejects(tmp_path, text):
+    with pytest.raises(RuntimeError):
+        check_requirements.assert_pin_file(_pin(tmp_path, text))
+
+
+def test_normalize_name_collapses_separators():
+    assert check_requirements.normalize_name("PyMuPDF") == "pymupdf"
+    assert check_requirements.normalize_name("pymupdf_layout") == "pymupdf-layout"
+    assert check_requirements.normalize_name("Zope..Interface") == "zope-interface"
+
+
+def test_main_checks_pin_files(tmp_path, capsys):
+    good = _pin(tmp_path, "PyMuPDF==2.0\n")
+    req = tmp_path / "requirements.txt"
+    req.write_text("Pillow==13.0.0\n", encoding="utf-8")
+    assert check_requirements.main([str(req), "--pin", str(good)]) == 0
+    bad = tmp_path / "bad-pin.txt"
+    bad.write_text("PyMuPDF>=2.0\n", encoding="utf-8")
+    assert check_requirements.main([str(req), "--pin", str(good), str(bad)]) == 1
+
+
 # ── build_venv.py の純粋部品 ──
 def test_resolve_python_launcher_finds_py_or_python():
     # この開発機(Windows)は `py -3.13` の前提を持つ (README / setup_dev.py と同じ前提)。

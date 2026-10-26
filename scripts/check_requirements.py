@@ -14,7 +14,8 @@ monorepo `offline/lib/verify.ps1` の `Test-OfflineRequirementLine` /
 すべて不可。
 
 CLI は `-Path <file>` (`docs/_build/build_all.bat` 互換) と位置引数の両方を受け付ける。
-複数ファイルを渡すと全件を検査する。
+複数ファイルを渡すと全件を検査する。`--pin <file> ...` で PyMuPDF の pin ファイル
+(`pdf-to-svg/pymupdf-pin.txt`) を `assert_pin_file` の形式で検査する。
 
 pip を呼ぶ入口の列挙ガード(`KNOWN_PIP_ENTRYPOINTS` / `find_pip_call_files`)もここに置く。
 検査を経ない pip 入口を作らないための機械検査で、`scripts/test_python_tools_scripts.py` が
@@ -86,6 +87,39 @@ def assert_requirements_file(path: Path) -> None:
         for v in violations:
             print(f"[requirements] {v}", file=sys.stderr)
         raise RuntimeError(f"requirements の形式検査に失敗しました: {path}")
+
+
+# ── pin ファイル (PyMuPDF だけを --no-deps で入れる) ──
+
+_PIN_NAME = "pymupdf"
+
+
+def normalize_name(name: str) -> str:
+    """PEP 503 の正規化 (小文字化し `-`・`_`・`.` の連続を `-` 1 つに揃える)。"""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def assert_pin_file(path: Path) -> None:
+    """`pymupdf-pin.txt` の形式を検査し、落ちたら `RuntimeError` (`assert_requirements_file` と同じ契約)。
+
+    pin は `pip install --no-deps -r <pin>` で入れる。依存を連れてこないので、ここに
+    PyMuPDF 以外の行や範囲指定が混ざると、その分だけ依存の解決を経ないまま入ってしまう。
+    受け入れるのは「PyMuPDF を `==` で 1 つの版に固定した 1 行」だけにする。
+    """
+    assert_requirements_file(path)
+    lines = [
+        re.sub(r"\s+#.*$", "", line).strip()
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+    if len(lines) != 1:
+        raise RuntimeError(f"pin ファイルには 1 行だけを書けます ({len(lines)} 行): {path}")
+    m = re.match(rf"^({_NAME})\s*(.*)$", lines[0])
+    name, spec = (m.group(1), m.group(2)) if m else ("", "")
+    if normalize_name(name) != _PIN_NAME:
+        raise RuntimeError(f"pin ファイルに書けるのは PyMuPDF だけです: {path}: {lines[0]}")
+    if not re.fullmatch(r"==\s*[A-Za-z0-9][A-Za-z0-9.+!-]*", spec):
+        raise RuntimeError(f"pin ファイルの版は == で 1 つに固定してください: {path}: {lines[0]}")
 
 
 # ── pip 入口列挙ガード ──
@@ -204,6 +238,13 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "paths", nargs="*", help="検査対象 requirements.txt (複数可。-Path 未指定時に使う)"
     )
+    parser.add_argument(
+        "--pin",
+        nargs="+",
+        action="extend",
+        default=[],
+        help="検査対象 pin ファイル (複数可。assert_pin_file の形式で検査する)",
+    )
     return parser.parse_args(argv)
 
 
@@ -226,6 +267,15 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"[requirements] {v}", file=sys.stderr)
         else:
             print(f"[ok] {t}")
+
+    for pin in args.pin:
+        try:
+            assert_pin_file(Path(pin))
+        except RuntimeError as exc:
+            ok = False
+            print(f"[requirements] {exc}", file=sys.stderr)
+        else:
+            print(f"[ok] {pin} (pin)")
 
     if not ok:
         print("requirements の形式検査に失敗しました", file=sys.stderr)
