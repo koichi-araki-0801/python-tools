@@ -1562,3 +1562,30 @@ def test_repo_manifest_lists_both_runtime_files():
     assert set(entries) == {"mermaid.min.js", "mermaid-layout-elk.min.js"}
     assert all(len(v) == 64 for v in entries.values())
 
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# 文書: requirements の参照切れと、依存ごと入れてしまう手順の残り
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+def test_requirements_comments_point_to_existing_sections():
+    # §8.5・§4.5 は monorepo 時代の設計書の節番号で、このリポジトリの設計書には無い。
+    for rel in setup_dev.REQUIREMENTS:
+        text = (REPO_ROOT / rel).read_text(encoding="utf-8")
+        assert "§8.5" not in text and "§4.5" not in text, rel
+        assert "オフラインバンドル" not in text, rel
+
+
+def test_docs_do_not_tell_users_to_pip_install_dependencies():
+    # PyMuPDF を依存ごと入れてしまう手順が利用者向けの文書に残っていないこと (入れ方の正は setup-dev)。
+    for rel in [
+        "pdf-to-svg/README.md",
+        "graph-editor/README.md",
+        "README.md",
+        "docs/pdf-to-svg/src/デプロイ運用手順書.md",
+        "docs/graph-editor/src/デプロイ運用手順書.md",
+    ]:
+        text = (REPO_ROOT / rel).read_text(encoding="utf-8")
+        assert "pip install -e ." not in text and "pip install PyMuPDF" not in text, rel
+        assert not re.search(r"python -m pip install (pyinstaller|pytest|-r requirements)", text), rel

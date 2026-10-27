@@ -20,21 +20,28 @@ PDF を編集可能な **SVG** に変換し、非エンジニアでも
 
 ## かんたん操作（バッチ・ダブルクリック）
 
-コマンド不要。リポジトリ直下の .bat をダブルクリックするだけ。
+コマンド不要。リポジトリ直下の .bat をダブルクリックするだけ。初回だけ、python-tools の
+リポジトリ直下の `setup-dev.bat` を実行して開発用の `.venv` を作っておく（下の 2 つの .bat は
+`.venv` の Python で動き、無ければ setup-dev を案内して止まる）。
 
 | バッチ | 役割 |
 |---|---|
 | **`run.bat`** | アプリを起動（exe を作らずソースから手軽に動かす） |
-| **`scripts\build.bat`** | 依存導入 + `dist\PdfToSvg\PdfToSvg.exe` を生成 |
+| **`scripts\build.bat`** | ビルド用の隔離 venv（`.venv-build`）へ依存を導入し、`dist\PdfToSvg\PdfToSvg.exe` を生成 |
 
 ## 動かし方（開発・コマンド）
 
 ```powershell
-# 依存インストール
-python -m pip install -e .            # もしくは pip install PyMuPDF Pillow fonttools brotli
-# 起動
-python run.py
+# 依存の導入（python-tools のリポジトリ直下で。.venv を作る）
+setup-dev.bat
+# 起動（pdf-to-svg\ で）
+..\.venv\Scripts\python.exe run.py
 ```
+
+依存を `pip` で直接入れない。PyMuPDF は `pymupdf-pin.txt` に書いた版を `pip install --no-deps`
+で入れる決まりで（`requirements.txt` と `pyproject.toml` の `dependencies` には書いていない）、
+setup-dev がその手順で `.venv` を作る。依存ごと入れると、pdf-to-svg が使わない onnxruntime・
+numpy などまで入る（理由は設計書 14 章）。
 
 ## 基本操作（4 ステップ・ウィザード）
 
@@ -102,9 +109,12 @@ PDF → engine(PyMuPDF抽出 + vector/scan判定) → model(Document/Page/Elemen
 ## テスト
 
 ```powershell
-python -m pip install pytest
-python -m pytest
+# python-tools のリポジトリ直下で（pytest は setup-dev が .venv へ入れる）
+.venv\Scripts\python.exe -m pytest pdf-to-svg
 ```
+
+テストは `.venv` で流す。グローバルの Python で流すと、PyMuPDF の依存が入っていないことを
+確かめる `test/test_pymupdf_no_deps.py` が落ちる。
 
 抽出→辞書適用→クロップ→SVG 書き出し、正規化、ストア照合、スキャン画像埋め込み、RPC
 ディスパッチ・Undo スタック・SVG 書き出しを網羅。コアは UI/Qt 非依存のため Qt 無しで走る。
@@ -121,17 +131,21 @@ python -m pytest
 通常は `scripts\build.bat`（隔離 venv で依存導入 + ビルド）をダブルクリックすればよい。手動の場合:
 
 ```powershell
-python -m pip install pyinstaller
-pyinstaller packaging/pdftosvg.spec --clean --noconfirm --distpath dist --workpath build
+# pdf-to-svg\ で。.venv-build は scripts\build.bat が一度作ったもの（PyInstaller もここに入っている）
+.venv-build\Scripts\python.exe -m PyInstaller packaging/pdftosvg.spec --clean --noconfirm --distpath dist --workpath build
 # 出力: dist/PdfToSvg/PdfToSvg.exe (onedir)
 ```
+
+手動で PyInstaller を呼んだときは、`build.bat` がビルドの後に行う検査（`_internal` に
+onnxruntime・numpy・pymupdf4llm・pymupdf_layout が無いこと）が走らないので、自分で確かめる。
+PyMuPDF の版を上げたあとの初回は `scripts\build.bat clean` で `.venv-build` を作り直す。
 
 配布はこの onedir フォルダ (`dist\PdfToSvg\`) をそのままコピーするポータブル方式。
 
 > UI は OS 標準の **Edge をアプリモード**で開くため、QtWebEngine（Chromium）を同梱しない。
 > `packaging/pdftosvg.spec` は `PySide6` / `shiboken6` を除外しており、`dist\PdfToSvg\` に
 > `QtWebEngineProcess.exe` / `*.pak` / `locales\` / ICU / Qt DLL が **無い**こと（従来比
-> ~120〜150MB 縮小）、`fitz`（PyMuPDF）のネイティブが揃っていること、ネットワーク遮断下でも
+> ~120〜150MB 縮小）、PyMuPDF（`pymupdf`）のネイティブが揃っていること、ネットワーク遮断下でも
 > 起動・書き出しができることをビルド後に確認する。Edge は Windows 10/11 に標準搭載。
 
 ---

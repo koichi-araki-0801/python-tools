@@ -1,5 +1,5 @@
 # 開発・テスト専用の依存（pytest + playwright-python。exe ビルド venv へは入れない）。
-# 命名を「*requirements.txt」に合わせるのは、オフラインバンドルの content-key・
-# 許可リスト検査の対象グロブに乗せるため（設計書 §4.5）。
+# 命名を「*requirements.txt」に合わせるのは、setup-dev の導入対象の一覧（REQUIREMENTS）との
+# 突き合わせ（test_requirements_constant_matches_files_in_repository）に乗せるため。
 pytest==9.1.1
 playwright==1.64.1

@@ -1,6 +1,6 @@
 # PdfToSvg exe ビルド/実行に必要な依存
-# scripts\build.bat が隔離 venv 内へ install する。
-# 版は == で完全固定する（ピンの正典。pyproject.toml 側は互換宣言のみ。設計書 §8.5）。
+# scripts\build.bat が隔離 venv (.venv-build) へ、setup-dev が開発用の .venv へ install する。
+# 版は == で完全固定する（ピンの正典。pyproject.toml 側は互換宣言のみ。設計書 14 章）。
 # PyMuPDF はここに書かない（pymupdf-pin.txt から --no-deps で入れる）。
 Pillow==13.0.0
 fonttools==4.67.0
