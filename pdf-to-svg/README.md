@@ -137,7 +137,8 @@ PDF → engine(PyMuPDF抽出 + vector/scan判定) → model(Document/Page/Elemen
 ```
 
 手動で PyInstaller を呼んだときは、`build.bat` がビルドの後に行う検査（`_internal` に
-onnxruntime・numpy・pymupdf4llm・pymupdf_layout の配布物が無いこと）が走らないので、自分で確かめる。
+onnxruntime・numpy・pymupdf4llm・pymupdf_layout の配布物が無いこと、`build\pdftosvg\PYZ-00.toc` に
+pymupdf4llm・pymupdf.layout が無いこと）が走らないので、自分で確かめる。
 PyMuPDF の版を上げたあとの初回は `scripts\build.bat clean` で `.venv-build` を作り直す。
 
 配布はこの onedir フォルダ (`dist\PdfToSvg\`) をそのままコピーするポータブル方式。
