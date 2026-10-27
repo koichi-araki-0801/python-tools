@@ -736,6 +736,16 @@ def test_requirements_digest_ignores_comments(tmp_path):
     assert dev_venv.requirements_digest(root)[rel] != before  # 版を変えたら変わる
 
 
+def test_requirements_digest_ignores_line_order(tmp_path):
+    root = _fake_root(tmp_path)
+    rel = "pdf-to-svg/requirements.txt"
+    (root / rel).write_text("Pillow==13.0.0\nfonttools==4.67.0\n", encoding="utf-8")
+    before = dev_venv.requirements_digest(root)[rel]
+    # 行の順序は pip の解決に効かないので、並べ替えただけでは変わらない
+    (root / rel).write_text("fonttools==4.67.0\nPillow==13.0.0\n", encoding="utf-8")
+    assert dev_venv.requirements_digest(root)[rel] == before
+
+
 def test_dev_venv_clear_stamp_makes_check_fail(tmp_path):
     root = _fake_root(tmp_path)
     dev_venv.write_stamp(root)

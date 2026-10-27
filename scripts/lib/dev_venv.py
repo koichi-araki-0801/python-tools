@@ -12,8 +12,8 @@ bat ランチャ・CI は `check` (CLI は `--check`) で突き合わせ、ず�
 やり直しを求めて止まる。stamp を `.venv` の中に置くので、`.venv` を消せば stamp も消える。
 
 ダイジェストはファイルの生バイトではなく、コメント行と空行・行内コメント・前後の空白を
-除いた行から取る。コメントや改行コードだけを直したときに `.venv` の作り直しを求めないため
-(版を変えれば必ず変わる)。
+除いた行を並べ替えてから取る。コメントや改行コード、行の順序だけを直したときに `.venv` の
+作り直しを求めないため (行の順序は pip の解決に効かない。版を変えれば必ず変わる)。
 
 標準ライブラリと `build_venv` だけを使い、`.venv` の外の Python からでも import できる。
 
@@ -67,14 +67,14 @@ def normalized_lines(text: str) -> list[str]:
 
 
 def requirements_digest(root: Path, files: Sequence[str] | None = None) -> dict[str, str]:
-    """相対パス → 正規化した行の SHA256。無いファイルは `"missing"`。"""
+    """相対パス → 正規化して並べ替えた行の SHA256。無いファイルは `"missing"`。"""
     digest: dict[str, str] = {}
     for rel in files if files is not None else tracked_files():
         path = root / rel
         if not path.is_file():
             digest[rel] = "missing"
             continue
-        body = "\n".join(normalized_lines(path.read_text(encoding="utf-8")))
+        body = "\n".join(sorted(normalized_lines(path.read_text(encoding="utf-8"))))
         digest[rel] = hashlib.sha256(body.encode("utf-8")).hexdigest()
     return digest
 
