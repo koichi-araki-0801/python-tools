@@ -8,9 +8,9 @@ requires-python = ">=3.13"
 # 版の正は pymupdf-pin.txt に置き、setup-dev（scripts/setup_dev.py）と exe ビルド
 # （scripts/lib/build_venv.py）が --no-deps で入れる。
 dependencies = [
-    "Pillow>=12.3",
-    "fonttools>=4.63",
-    "brotli>=1.2",
+    "Pillow>=13.0",
+    "fonttools>=4.67",
+    "brotli>=1.2.1",
 ]
 # UI は OS 標準の Edge をアプリモードで開く方式 (web.server + resources/web) のため
 # PySide6 / QtWebEngine への依存は撤廃した (配布物が大幅に小さくなる)。

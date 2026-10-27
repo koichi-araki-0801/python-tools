@@ -1,4 +1,4 @@
 # PyMuPDF だけはここで版を固定する。setup-dev (scripts/setup_dev.py) と exe ビルド
 # (scripts/lib/build_venv.py) が pip install --no-deps -r でこのファイルを入れる。
 # requirements.txt へ戻さない (フル版の依存 onnxruntime・numpy などが丸ごと入るため)。
-PyMuPDF==1.28.2
+PyMuPDF==2.0
