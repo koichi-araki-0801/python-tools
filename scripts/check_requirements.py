@@ -13,7 +13,9 @@ monorepo `offline/lib/verify.ps1` の `Test-OfflineRequirementLine` /
 「名前 + 省略可能なバージョン指定子」だけ。extras / 環境マーカ / URL / パス / ハッシュ指定は
 すべて不可。
 
-CLI は `-Path <file>` (`docs/_build/build_all.bat` 互換) と位置引数の両方を受け付ける。
+CLI は `-Path <file>` と位置引数の両方を受け付ける。`-Path` は、monorepo の
+`docs/_build/build_all.bat` (本リポの `docs/_build/` と対で保守する) が monorepo 側の
+`check-requirements.bat` を `-Path` 付きで呼ぶ形と揃えるために残す。
 複数ファイルを渡すと全件を検査する。`--pin <file> ...` で PyMuPDF の pin ファイル
 (`pdf-to-svg/pymupdf-pin.txt`) を `assert_pin_file` の形式で検査する。
 
@@ -231,7 +233,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         "-Path",
         dest="path_flag",
         default=None,
-        help="検査対象 requirements.txt (docs/_build/build_all.bat 互換の呼び出し形)",
+        help="検査対象 requirements.txt (monorepo の build_all.bat と同じ -Path 付きの呼び出し形)",
     )
     parser.add_argument(
         "paths", nargs="*", help="検査対象 requirements.txt (複数可。-Path 未指定時に使う)"
