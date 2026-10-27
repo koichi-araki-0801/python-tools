@@ -88,6 +88,15 @@ def write_stamp(root: Path) -> None:
     _stamp_path(root).write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
+def clear_stamp(root: Path) -> None:
+    """stamp を消す (無ければ何もしない)。`.venv` の作り直しを始める前に呼ぶ。
+
+    `shutil.rmtree` は底から消すので、使用中の `Scripts/python.exe` で止まると `.venv` 直下の
+    stamp が残り、site-packages の無い半端な `.venv` が「新しい」と判定されてしまう。
+    """
+    _stamp_path(root).unlink(missing_ok=True)
+
+
 def check(root: Path) -> str | None:
     """`.venv` が使える状態なら `None`、使えなければ理由の 1 行を返す。"""
     py = venv_python(root)

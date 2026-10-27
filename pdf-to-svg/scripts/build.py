@@ -98,7 +98,10 @@ def main(argv: list[str] | None = None) -> int:
         if result.returncode != 0:
             raise RuntimeError("ビルドに失敗しました。")
 
-        forbidden = find_forbidden_bundled(PROJECT_DIR / "dist" / "PdfToSvg" / "_internal")
+        internal = PROJECT_DIR / "dist" / "PdfToSvg" / "_internal"
+        if not internal.is_dir():
+            raise RuntimeError(f"ビルド成果物が見つかりません: {internal}")
+        forbidden = find_forbidden_bundled(internal)
         if forbidden:
             raise RuntimeError(
                 f"exe に入れない依存が同梱されています: {', '.join(forbidden)} "

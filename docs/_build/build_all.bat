@@ -7,8 +7,12 @@ rem setup-dev を案内して止める(グローバルの Python へは戻らな
 set "VENV_PY=%~dp0..\..\.venv\Scripts\python.exe"
 if not exist "%VENV_PY%" (
     echo [エラー] .venv がありません。リポジトリ直下で setup-dev.bat を実行してください。
+    pause
     exit /b 1
 )
-"%VENV_PY%" "%~dp0..\..\scripts\lib\dev_venv.py" --check || exit /b 1
+"%VENV_PY%" "%~dp0..\..\scripts\lib\dev_venv.py" --check || (
+    pause
+    exit /b 1
+)
 "%VENV_PY%" "%~dp0build_all.py" %*
 exit /b %ERRORLEVEL%

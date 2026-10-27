@@ -232,6 +232,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.clean or reason is not None:
         if reason is not None:
             print(f"[setup] .venv を作り直します: {reason}")
+        dev_venv.clear_stamp(ROOT)
         venv_python = build_venv.ensure_venv(venv_dir, base, clean=True)
         build_venv.install_requirements(venv_python, requirements)
         build_venv.install_pins(venv_python, pins)

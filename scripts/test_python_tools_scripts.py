@@ -349,7 +349,7 @@ def test_build_venv_without_pin_runs_no_no_deps_install(monkeypatch, tmp_path):
     assert all("--no-deps" not in c for c in pip_cmds)
 
 
-def test_pdf_to_svg_build_passes_pin_path(monkeypatch):
+def test_pdf_to_svg_build_passes_pin_path(monkeypatch, tmp_path):
     spec = importlib.util.spec_from_file_location(
         "pdftosvg_build", REPO_ROOT / "pdf-to-svg" / "scripts" / "build.py"
     )
@@ -363,6 +363,10 @@ def test_pdf_to_svg_build_passes_pin_path(monkeypatch):
 
     monkeypatch.setattr(mod, "build_venv", fake_build_venv)
     monkeypatch.setattr(mod.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0))
+    # ビルド後の同梱検査は `PROJECT_DIR/dist/PdfToSvg/_internal` を見る。実リポの成果物の有無に
+    # 結果を左右させない (CI と fresh clone には dist が無い)。
+    monkeypatch.setattr(mod, "PROJECT_DIR", tmp_path)
+    (tmp_path / "dist" / "PdfToSvg" / "_internal").mkdir(parents=True)
     assert mod.main(["--no-pause"]) == 0
     assert seen["pin_path"] == REPO_ROOT / "pdf-to-svg" / "pymupdf-pin.txt"
 
@@ -715,6 +719,40 @@ def test_requirements_digest_ignores_comments(tmp_path):
     assert dev_venv.requirements_digest(root)[rel] != before  # 版を変えたら変わる
 
 
+def test_dev_venv_clear_stamp_makes_check_fail(tmp_path):
+    root = _fake_root(tmp_path)
+    dev_venv.write_stamp(root)
+    dev_venv.clear_stamp(root)
+    assert dev_venv.check(root) is not None
+    dev_venv.clear_stamp(root)  # 無くても例外にしない
+
+
+def test_setup_dev_clears_stamp_before_rmtree_fails(monkeypatch, tmp_path):
+    # rmtree が使用中の python.exe で止まる状況を、ensure_venv の失敗で模す。stamp は先に消えている。
+    calls = _fake_setup(monkeypatch, tmp_path, check_result=None)
+
+    def busy(d, launcher, *, clean):
+        raise PermissionError("python.exe は使用中")
+
+    monkeypatch.setattr(setup_dev.build_venv, "ensure_venv", busy)
+    with pytest.raises(PermissionError):
+        setup_dev.main(["--clean"])
+    assert "clear_stamp" in calls and "write_stamp" not in calls
+
+
+@pytest.mark.parametrize(
+    "rel", ["pdf-to-svg/scripts/build.bat", "graph-editor/scripts/build.bat", "docs/_build/build_all.bat",
+            "docs/pdf-to-svg/_build/capture_screens.bat", "pdf-to-svg/run.bat"]
+)
+def test_bat_launcher_pauses_before_exiting_on_venv_failure(rel):
+    # ダブルクリック起動で案内を読めずに窓が閉じないよう、.venv の検査に落ちたら pause してから終える。
+    text = (REPO_ROOT / rel).read_text(encoding="utf-8")
+    assert "exit /b 1" in text
+    for m in re.finditer(r"exit /b 1", text):
+        before = text[: m.start()].rstrip().splitlines()[-1].strip()
+        assert before == "pause", f"{rel}: {before}"
+
+
 def test_dev_venv_stamp_lives_inside_venv(tmp_path):
     root = _fake_root(tmp_path)
     dev_venv.write_stamp(root)
@@ -744,6 +782,7 @@ def _fake_setup(monkeypatch, tmp_path, *, check_result):
     monkeypatch.setattr(setup_dev, "assert_pin_file", lambda p: calls.append("assert_pin_file"))
     monkeypatch.setattr(setup_dev.dev_venv, "check", lambda r: calls.append("check") or check_result)
     monkeypatch.setattr(setup_dev.dev_venv, "write_stamp", lambda r: calls.append("write_stamp"))
+    monkeypatch.setattr(setup_dev.dev_venv, "clear_stamp", lambda r: calls.append("clear_stamp"))
     monkeypatch.setattr(
         setup_dev.build_venv,
         "ensure_venv",
@@ -769,6 +808,8 @@ def test_setup_dev_rebuilds_venv_when_stamp_differs(monkeypatch, tmp_path):
     assert setup_dev.main([]) == 0
     order = [c for c in calls if c.startswith(("ensure_venv", "install_", "write_stamp"))]
     assert order == ["ensure_venv(clean=True)", "install_requirements", "install_pins", "write_stamp"]
+    # 作り直しを始める前に stamp を消す (rmtree が途中で止まっても stamp が残らない)。
+    assert calls.index("clear_stamp") < calls.index("ensure_venv(clean=True)")
 
 
 def test_setup_dev_clean_rebuilds_even_when_stamp_matches(monkeypatch, tmp_path):

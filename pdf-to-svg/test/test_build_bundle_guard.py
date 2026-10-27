@@ -74,3 +74,13 @@ def test_main_passes_when_bundle_is_clean(monkeypatch, tmp_path):
     monkeypatch.setattr(build.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0))
     _tree(tmp_path, "dist/PdfToSvg/_internal/pymupdf/_mupdf.pyd")
     assert build.main(["--no-pause"]) == 0
+
+
+def test_main_reports_missing_bundle_dir(monkeypatch, tmp_path, capsys):
+    import subprocess
+
+    monkeypatch.setattr(build, "PROJECT_DIR", tmp_path)
+    monkeypatch.setattr(build, "build_venv", lambda *a, **k: Path("py.exe"))
+    monkeypatch.setattr(build.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0))
+    assert build.main(["--no-pause"]) == 1
+    assert "ビルド成果物が見つかりません" in capsys.readouterr().out

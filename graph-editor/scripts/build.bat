@@ -6,8 +6,12 @@ rem リポジトリ直下の .venv の Python で行う。
 set "VENV_PY=%~dp0..\..\.venv\Scripts\python.exe"
 if not exist "%VENV_PY%" (
     echo [エラー] .venv がありません。リポジトリ直下で setup-dev.bat を実行してください。
+    pause
     exit /b 1
 )
-"%VENV_PY%" "%~dp0..\..\scripts\lib\dev_venv.py" --check || exit /b 1
+"%VENV_PY%" "%~dp0..\..\scripts\lib\dev_venv.py" --check || (
+    pause
+    exit /b 1
+)
 "%VENV_PY%" "%~dp0build.py" %*
 exit /b %ERRORLEVEL%
