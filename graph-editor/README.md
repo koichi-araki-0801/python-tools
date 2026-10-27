@@ -78,10 +78,11 @@ scripts\build.bat
 `dist\LabelEditor.exe`（**単一ファイル・~10MB**）が生成されます。**この exe を配布**すれば、受け取った人は
 Python も WebView2 も無しに、Windows 10 / 11 で起動できます（描画は Windows 標準の Edge）。
 
-手動で実行する場合：
+手動で実行する場合は、`graph-editor\` を作業ディレクトリにして、`scripts\build.bat` が一度作った `.venv-build` の
+Python で実行します：
 
 ```bat
-python -m PyInstaller --noconfirm --onefile --windowed --name LabelEditor ^
+.venv-build\Scripts\python.exe -m PyInstaller --noconfirm --clean --onefile --windowed --name LabelEditor ^
   --add-data "resources/web/ui.html;." ^
   --add-data "resources/web/styles.css;." ^
   --add-data "resources/web/js;js" ^
