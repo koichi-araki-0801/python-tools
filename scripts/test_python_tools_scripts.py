@@ -250,7 +250,8 @@ def test_build_venv_checks_requirements_before_pip_install(monkeypatch, tmp_path
     # 既存の健全な venv を装う(python.exe が存在し --version が成功する)ことで、実際の
     # `python -m venv` 作成(重い実処理)を経由せずに、検査 → pip install の呼び出し順序
     # だけを確認する。
-    venv_python = project_dir / ".venv-build" / "Scripts" / "python.exe"
+    # 場所は OS で変わる (Windows は Scripts/python.exe、CI の Linux は bin/python)。
+    venv_python = build_venv.venv_python_path(project_dir / ".venv-build")
     venv_python.parent.mkdir(parents=True)
     venv_python.write_bytes(b"dummy")
 
