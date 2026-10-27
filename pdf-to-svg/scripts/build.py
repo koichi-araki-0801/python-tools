@@ -6,7 +6,8 @@
 依存を install し、PyMuPDF を `pymupdf-pin.txt` から `--no-deps` で入れた後、PyInstaller で
 `dist/PdfToSvg/PdfToSvg.exe` を生成する。venv 準備ロジックは graph-editor の同名スクリプトと
 共通化してある。ビルド引数の実体は `packaging/pdftosvg.spec` 側が持ち、本スクリプトは
-spec ファイルを渡すだけ。
+spec ファイルを渡すだけ。ビルドの後で `_internal` を見て、入れない依存 (`FORBIDDEN_BUNDLE_RE`)
+が同梱されていたら失敗にする。
 
 作業ディレクトリはプロジェクトルート (`pdf-to-svg/`) へ固定して PyInstaller を呼ぶ
 (`--distpath dist` / `--workpath build` の相対前提を保つため)。
@@ -18,6 +19,7 @@ spec ファイルを渡すだけ。
 from __future__ import annotations
 
 import argparse
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -29,6 +31,27 @@ PIN = PROJECT_DIR / "pymupdf-pin.txt"
 
 sys.path.insert(0, str(WORKSPACE / "scripts" / "lib"))
 from build_venv import build_venv  # noqa: E402
+
+
+# exe に入れない依存。PyMuPDF フル版の依存 (レイアウト解析の一式) で、`--no-deps` で入れていれば
+# `.venv-build` に無いはずのもの。配布物の名前で見る (`pymupdf/layout` は wheel 本体に含まれる
+# 下位ディレクトリなので対象外。禁じると常にビルドが落ちる)。
+FORBIDDEN_BUNDLE_RE = re.compile(r"^(onnxruntime|numpy|pymupdf4llm|pymupdf_layout)([-._]|$)", re.IGNORECASE)
+
+
+def find_forbidden_bundled(internal_dir: Path) -> list[str]:
+    """`internal_dir` 直下と 1 段下で `FORBIDDEN_BUNDLE_RE` に当たる名前を、相対パスの昇順で返す。"""
+    hits: list[str] = []
+    for entry in internal_dir.iterdir():
+        if FORBIDDEN_BUNDLE_RE.match(entry.name):
+            hits.append(entry.relative_to(internal_dir).as_posix())
+        elif entry.is_dir():
+            hits += [
+                child.relative_to(internal_dir).as_posix()
+                for child in entry.iterdir()
+                if FORBIDDEN_BUNDLE_RE.match(child.name)
+            ]
+    return sorted(hits)
 
 
 def _pause(message: str = "続行するには Enter キーを押してください . . . ") -> None:
@@ -74,6 +97,13 @@ def main(argv: list[str] | None = None) -> int:
         )
         if result.returncode != 0:
             raise RuntimeError("ビルドに失敗しました。")
+
+        forbidden = find_forbidden_bundled(PROJECT_DIR / "dist" / "PdfToSvg" / "_internal")
+        if forbidden:
+            raise RuntimeError(
+                f"exe に入れない依存が同梱されています: {', '.join(forbidden)} "
+                "(PyMuPDF は pymupdf-pin.txt から --no-deps で入れる前提。build.bat clean で作り直してください)"
+            )
 
         print()
         print("=" * 44)
