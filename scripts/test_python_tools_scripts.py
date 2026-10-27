@@ -226,6 +226,22 @@ def test_main_checks_pin_files(tmp_path, capsys):
     assert check_requirements.main([str(req), "--pin", str(good), str(bad)]) == 1
 
 
+def test_main_checks_pin_files_without_requirements(tmp_path, capsys):
+    good = _pin(tmp_path, "PyMuPDF==2.0\n")
+    assert check_requirements.main(["--pin", str(good)]) == 0
+    assert "(pin)" in capsys.readouterr().out
+
+
+def test_main_treats_values_after_pin_as_pin_files(tmp_path, capsys):
+    # `--pin` は後ろの値をすべて pin として受け取る (CI が複数の pin を 1 つの `--pin` の後ろに
+    # 並べるため)。requirements を後ろに置くと pin の検査に落ちて止まり、黙っては通らない。
+    good = _pin(tmp_path, "PyMuPDF==2.0\n")
+    req = tmp_path / "requirements.txt"
+    req.write_text("Pillow==13.0.0\n", encoding="utf-8")
+    assert check_requirements.main(["--pin", str(good), str(req)]) == 1
+    assert "pin ファイル" in capsys.readouterr().err
+
+
 # ── build_venv.py の純粋部品 ──
 def test_resolve_python_launcher_finds_py_or_python():
     # この開発機(Windows)は `py -3.13` の前提を持つ (`.venv` の基になる Python。setup_dev.py と同じ前提)。

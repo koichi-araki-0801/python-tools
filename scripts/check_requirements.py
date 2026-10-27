@@ -241,7 +241,10 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         nargs="+",
         action="extend",
         default=[],
-        help="検査対象 pin ファイル (複数可。assert_pin_file の形式で検査する)",
+        help=(
+            "検査対象 pin ファイル (複数可。assert_pin_file の形式で検査する)。"
+            "後ろの値はすべて pin として扱うので、位置引数より後ろに置く"
+        ),
     )
     return parser.parse_args(argv)
 
@@ -249,9 +252,10 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     targets = [args.path_flag] if args.path_flag else list(args.paths)
-    if not targets:
+    if not targets and not args.pin:
         print(
-            "[error] 検査対象の requirements.txt を指定してください (-Path または位置引数)",
+            "[error] 検査対象の requirements.txt か pin ファイルを指定してください"
+            " (-Path・位置引数・--pin)",
             file=sys.stderr,
         )
         return 1
