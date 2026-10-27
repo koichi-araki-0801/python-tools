@@ -190,6 +190,10 @@ def test_env_flag_unknown_value_is_off(monkeypatch, value, expected):
     assert app._env_flag("PDFTOSVG_TEST_FLAG") is expected
 
 
+# Windows でだけ流す。ドライブ文字と UNC は Windows のパスの規則 (`ntpath`) でしか意味を持たず、
+# CI の Linux では `os.path` が `posixpath` になって `C:\a` を 1 つのファイル名として扱うため、
+# このテストは成り立たない。exe も開発機も Windows なので、確かめるべきは Windows での挙動だけ。
+@pytest.mark.skipif(os.name != "nt", reason="ドライブ文字・UNC は Windows のパスでだけ意味を持つ")
 def test_is_within_treats_other_drives_and_unc_as_outside():
     # リポジトリや配布物を UNC パス (`\\server\share\...`) に置いて実行すると、ログの置き場
     # (`LOCALAPPDATA` = C:) と配布物の隣 (UNC) のドライブが違う。`os.path.commonpath` は
