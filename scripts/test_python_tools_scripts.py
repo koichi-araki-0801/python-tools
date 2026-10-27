@@ -380,10 +380,13 @@ def test_pdf_to_svg_build_passes_pin_path(monkeypatch, tmp_path):
 
     monkeypatch.setattr(mod, "build_venv", fake_build_venv)
     monkeypatch.setattr(mod.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0))
-    # ビルド後の同梱検査は `PROJECT_DIR/dist/PdfToSvg/_internal` を見る。実リポの成果物の有無に
-    # 結果を左右させない (CI と fresh clone には dist が無い)。
+    # ビルド後の同梱検査は `PROJECT_DIR/dist/PdfToSvg/_internal` と `PROJECT_DIR/build/pdftosvg/PYZ-00.toc`
+    # を見る。実リポの成果物の有無に結果を左右させない (CI と fresh clone には dist も build も無い)。
     monkeypatch.setattr(mod, "PROJECT_DIR", tmp_path)
     (tmp_path / "dist" / "PdfToSvg" / "_internal").mkdir(parents=True)
+    toc = tmp_path / "build" / "pdftosvg" / "PYZ-00.toc"
+    toc.parent.mkdir(parents=True)
+    toc.write_text(repr(("PYZ-00.pyz", [("pymupdf", "pymupdf.py", "PYMODULE")])), encoding="utf-8")
     assert mod.main(["--no-pause"]) == 0
     assert seen["pin_path"] == REPO_ROOT / "pdf-to-svg" / "pymupdf-pin.txt"
 

@@ -36,10 +36,15 @@ binaries = collect_dynamic_libs("pymupdf")
 # PySide6 / QtWebEngine は実行時に一切使わないため明示的に除外し、Qt ランタイム
 # (QtWebEngineProcess.exe / *.pak / locales / ICU / 各 Qt DLL) の同梱を防ぐ。
 # これで配布サイズが従来比 ~120〜150MB 縮む。tkinter も未使用。
+# pymupdf4llm と pymupdf.layout は PyMuPDF フル版の wheel が同梱する一式で、依存の numpy・
+# onnxruntime を --no-deps で入れないため exe では使えない。`import pymupdf` は両方を
+# try で読むので、外しても起動は変わらない。入っていないことは scripts/build.py が PYZ で検査する。
 excludes = [
     "PySide6",
     "shiboken6",
     "tkinter",
+    "pymupdf4llm",
+    "pymupdf.layout",
 ]
 
 a = Analysis(

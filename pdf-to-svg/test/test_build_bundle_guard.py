@@ -55,6 +55,77 @@ def test_find_forbidden_bundled_checks_one_level_down(tmp_path):
     assert build.find_forbidden_bundled(root) == ["lib/onnxruntime.dll"]
 
 
+def _toc(root, *names):
+    """`build/pdftosvg/PYZ-00.toc` を PyInstaller と同じ形 (`(pyz, [(名前, パス, 種別), ...])`) で置く。"""
+    toc = root / "build" / "pdftosvg" / "PYZ-00.toc"
+    toc.parent.mkdir(parents=True, exist_ok=True)
+    entries = [(n, f"C:\\site-packages\\{n}.py", "PYMODULE") for n in names]
+    toc.write_text(repr(("PYZ-00.pyz", entries)), encoding="utf-8")
+    return toc
+
+
+def test_find_forbidden_pyz_modules_reports_llm_and_layout(tmp_path):
+    toc = _toc(
+        tmp_path,
+        "pymupdf",
+        "pymupdf.table",
+        "pymupdf4llm",
+        "pymupdf4llm.helpers",
+        "pymupdf4llmish",
+        "pymupdf.layout",
+        "pymupdf.layout.x",
+        "PIL",
+    )
+    assert build.find_forbidden_pyz_modules(toc) == [
+        "pymupdf.layout",
+        "pymupdf.layout.x",
+        "pymupdf4llm",
+        "pymupdf4llm.helpers",
+    ]
+
+
+def test_spec_excludes_llm_and_layout():
+    spec = (PROJECT_DIR / "packaging" / "pdftosvg.spec").read_text(encoding="utf-8")
+    assert '"pymupdf4llm"' in spec
+    assert '"pymupdf.layout"' in spec
+
+
+def test_main_fails_build_when_forbidden_module_in_pyz(monkeypatch, tmp_path, capsys):
+    import subprocess
+
+    monkeypatch.setattr(build, "PROJECT_DIR", tmp_path)
+    monkeypatch.setattr(build, "build_venv", lambda *a, **k: Path("py.exe"))
+    monkeypatch.setattr(build.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0))
+    _tree(tmp_path, "dist/PdfToSvg/_internal/pymupdf/_mupdf.pyd")
+    _toc(tmp_path, "pymupdf", "pymupdf4llm")
+    assert build.main(["--no-pause"]) == 1
+    assert "pymupdf4llm" in capsys.readouterr().out
+
+
+def test_main_fails_build_when_pyz_toc_is_missing(monkeypatch, tmp_path, capsys):
+    import subprocess
+
+    monkeypatch.setattr(build, "PROJECT_DIR", tmp_path)
+    monkeypatch.setattr(build, "build_venv", lambda *a, **k: Path("py.exe"))
+    monkeypatch.setattr(build.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0))
+    _tree(tmp_path, "dist/PdfToSvg/_internal/pymupdf/_mupdf.pyd")
+    assert build.main(["--no-pause"]) == 1
+    assert "PYZ-00.toc" in capsys.readouterr().out
+
+
+def test_main_fails_build_when_pyz_toc_is_unreadable(monkeypatch, tmp_path, capsys):
+    import subprocess
+
+    monkeypatch.setattr(build, "PROJECT_DIR", tmp_path)
+    monkeypatch.setattr(build, "build_venv", lambda *a, **k: Path("py.exe"))
+    monkeypatch.setattr(build.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0))
+    _tree(tmp_path, "dist/PdfToSvg/_internal/pymupdf/_mupdf.pyd")
+    toc = _toc(tmp_path)
+    toc.write_text("not a toc", encoding="utf-8")
+    assert build.main(["--no-pause"]) == 1
+    assert "PYZ-00.toc" in capsys.readouterr().out
+
+
 def test_main_fails_build_when_forbidden_bundled(monkeypatch, tmp_path, capsys):
     import subprocess
 
@@ -73,6 +144,7 @@ def test_main_passes_when_bundle_is_clean(monkeypatch, tmp_path):
     monkeypatch.setattr(build, "build_venv", lambda *a, **k: Path("py.exe"))
     monkeypatch.setattr(build.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0))
     _tree(tmp_path, "dist/PdfToSvg/_internal/pymupdf/_mupdf.pyd")
+    _toc(tmp_path, "pymupdf", "pymupdf.table", "PIL")
     assert build.main(["--no-pause"]) == 0
 
 
