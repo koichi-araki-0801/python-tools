@@ -311,7 +311,7 @@ def _scan_inputs(page: "pymupdf.Page") -&gt; Tuple[int, float, float]:
         if bbox:
             r = pymupdf.Rect(bbox)
             image_area += abs(r.width * r.height)
-    return text_chars, page_area, image_area</code></pre></div><p>呼び出しは <code>_extract_page</code> の <code>classify.is_scanned(*_scan_inputs(page))</code> の 1 か所である。画像面積を <code>pymupdf.Rect</code> の幅・高さから出しているのは、逆向きの矩形の幅をどう扱うかを <code>Rect</code> に任せたまま変えないためである（bbox のタプルから引き算で出すと、そこが変わりうる）。</p><p>判定の遷移を状態遷移図で示す。しきい値は <code>MIN_TEXT_CHARS = 10</code>（文字数）と <code>IMAGE_COVERAGE_RATIO = 0.5</code>（画像被覆率）の 2 つで、<strong>両条件が成立したときだけ</strong>スキャン扱いに なる（迷ったらベクター = テキスト編集を優先）:</p><pre class="mermaid">stateDiagram-v2
+    return text_chars, page_area, image_area</code></pre></div><p>呼び出しは <code>_extract_page</code> の <code>classify.is_scanned(*_scan_inputs(page))</code> の 1 か所である。画像面積を <code>pymupdf.Rect</code> の幅・高さから出しているのは、逆向きの矩形の幅をどう扱うかを <code>Rect</code> に任せたまま変えないためである（bbox のタプルから引き算で出すと、そこが変わりうる）。</p><p><code>_scan_inputs</code> は文字数に関係なく、すべてのページで <code>get_image_info()</code> を呼ぶ。判定を純粋関数に分ける前の <code>is_scanned_page</code> は、文字が十分あるとそこで返り、画像の情報を取らなかった。判定の結果は変わらない。増える費用は、ページごとに画像の情報を 1 回取る分である。</p><p>判定の遷移を状態遷移図で示す。しきい値は <code>MIN_TEXT_CHARS = 10</code>（文字数）と <code>IMAGE_COVERAGE_RATIO = 0.5</code>（画像被覆率）の 2 つで、<strong>両条件が成立したときだけ</strong>スキャン扱いに なる（迷ったらベクター = テキスト編集を優先）:</p><pre class="mermaid">stateDiagram-v2
   [*] --> テキスト量判定
   テキスト量判定 --> ベクター: 文字数 >= 10
   テキスト量判定 --> 画像被覆率判定: 文字数 &lt; 10
@@ -3281,5 +3281,5 @@ Consider installing the package or pass your own 'workerFactory' to ELK's constr
 <script>if(window.mermaidLayoutElk)mermaid.registerLayoutLoaders(window.mermaidLayoutElk);</script>
 <script>mermaid.initialize({startOnLoad:true,theme:'base',layout:'elk',flowchart:{curve:'linear'},themeVariables:{primaryColor:'#EAF2FB',primaryBorderColor:'#1F5C99',primaryTextColor:'#20242C',lineColor:'#606874',secondaryColor:'#F5F8FB',tertiaryColor:'#FFFFFF',fontFamily:'BIZ UDPGothic,sans-serif'}});</script>
 <script>(()=>{const links=[...document.querySelectorAll('nav.toc a[href^="#"]')];const map=new Map(links.map(a=>[a.getAttribute('href').slice(1),a]));const obs=new IntersectionObserver(es=>{for(const e of es){if(!e.isIntersecting)continue;const a=map.get(e.target.id);if(!a)continue;links.forEach(x=>x.classList.remove('now'));a.classList.add('now');}},{rootMargin:'0px 0px -75% 0px'});document.querySelectorAll('main h1[id],main h2[id],main h3[id],main h4[id],main section[id]').forEach(el=>obs.observe(el));})();</script>
-<footer style="margin:2rem auto 1rem;max-width:60rem;text-align:center;font-size:.75rem;color:var(--muted)">この文書の正典は python-tools リポジトリ（docs/pdf-to-svg/src/）です。生成日: 2026-10-27</footer>
+<footer style="margin:2rem auto 1rem;max-width:60rem;text-align:center;font-size:.75rem;color:var(--muted)">この文書の正典は python-tools リポジトリ（docs/pdf-to-svg/src/）です。生成日: 2026-10-28</footer>
 </body></html>
