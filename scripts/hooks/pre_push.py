@@ -16,6 +16,8 @@ setup-dev を案内して、どの段も走らせずに止まる。
      検査し直し、失敗したら pytest 一式は走らせない)
   0.5. `python scripts/check_canon_summary.py`(設計正典の要約の同期検査。`.claude/` は
      git 管理外で CI が見られないため、ここが唯一のゲート)
+  0.7. `python scripts/check_blocks.py`(JS の if / for / while の本体を波括弧で囲む規範。
+     Node の lint 基盤が無いので、構文木でなく字句で判定する)
   1. `pytest scripts`
   2. `pytest docs/_build`
   3. `pytest pdf-to-svg`
@@ -37,6 +39,7 @@ import dev_venv  # noqa: E402
 ROOT = Path(__file__).resolve().parent.parent.parent
 CHECK_COMMENTS_SCRIPT = ROOT / "scripts" / "check_comments.py"
 CHECK_CANON_SUMMARY_SCRIPT = ROOT / "scripts" / "check_canon_summary.py"
+CHECK_BLOCKS_SCRIPT = ROOT / "scripts" / "check_blocks.py"
 
 # 実行順(README の個別検証コマンドと同じ並び)。要素は `python -m pytest` へ渡す追加引数。
 PYTEST_STEPS: tuple[tuple[str, ...], ...] = (
@@ -83,6 +86,21 @@ def run_check_canon_summary(*, cwd: Path = ROOT) -> int:
     return result.returncode
 
 
+def run_check_blocks(*, cwd: Path = ROOT) -> int:
+    """`scripts/check_blocks.py` を実行する。
+
+    JS の制御構文の本体を波括弧で囲む規範を守らせる。本リポは Node の lint 基盤を持たないので、
+    字句で判定する Python 製の検査をここで走らせる。
+    """
+    cmd = [sys.executable, str(CHECK_BLOCKS_SCRIPT)]
+    print(f"[pre-push] $ {' '.join(cmd)}")
+    started = time.monotonic()
+    result = subprocess.run(cmd, cwd=cwd)
+    elapsed = time.monotonic() - started
+    print(f"[pre-push]   -> {elapsed:.1f}s (exit {result.returncode})")
+    return result.returncode
+
+
 def run_pytest_suite(*, cwd: Path = ROOT) -> int:
     """`PYTEST_STEPS` を順に実行する。各ステップの所要を出力し、失敗したら即座に返す。"""
     for extra in PYTEST_STEPS:
@@ -113,6 +131,8 @@ def main() -> int:
     code = run_check_comments()
     if code == 0:
         code = run_check_canon_summary()
+    if code == 0:
+        code = run_check_blocks()
     if code == 0:
         code = run_pytest_suite()
     elapsed = time.monotonic() - started

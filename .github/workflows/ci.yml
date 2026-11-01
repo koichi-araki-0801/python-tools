@@ -37,6 +37,11 @@ jobs:
       - name: Check comment conventions
         run: python scripts/check_comments.py
 
+      # JS の if / for / while の本体を波括弧で囲む規範(`check_blocks.py`)。標準ライブラリだけで
+      # 動くので、`.venv` を作る前に走らせる。pre-push と同じ検査をここにも置く。
+      - name: Check block statements (JS)
+        run: python scripts/check_blocks.py
+
       # requirements と pin ファイルの形式検査(`check_requirements.py`)。依存を使わないので、
       # `.venv` を作る前にランナーの `python` で走らせる(`.venv` の作成に失敗しても結果が見える)。
       # `--find-links <URL>` 等のオプション行が 1 行でも混入すると pip の解決先そのものを

@@ -36,6 +36,7 @@ import build_venv  # noqa: E402
 import setup_dev  # noqa: E402
 import fetch_docs_vendor  # noqa: E402
 import check_canon_summary  # noqa: E402
+import check_blocks  # noqa: E402
 import dev_venv  # noqa: E402
 import pre_push  # noqa: E402
 import post_commit  # noqa: E402
@@ -1251,11 +1252,12 @@ def test_run_check_comments_returns_nonzero_on_failure(monkeypatch, tmp_path):
     assert pre_push.run_check_comments(cwd=tmp_path) == 1
 
 
-def _stub_pre_push_steps(monkeypatch, comments=0, canon=0, suite=0):
+def _stub_pre_push_steps(monkeypatch, comments=0, canon=0, blocks=0, suite=0):
     calls: list[str] = []
     monkeypatch.setattr(pre_push.dev_venv, "check", lambda root: None)
     monkeypatch.setattr(pre_push, "run_check_comments", lambda: calls.append("check_comments") or comments)
     monkeypatch.setattr(pre_push, "run_check_canon_summary", lambda: calls.append("check_canon_summary") or canon)
+    monkeypatch.setattr(pre_push, "run_check_blocks", lambda: calls.append("check_blocks") or blocks)
     monkeypatch.setattr(pre_push, "run_pytest_suite", lambda: calls.append("pytest_suite") or suite)
     return calls
 
@@ -1273,10 +1275,105 @@ def test_main_stops_before_pytest_when_canon_summary_fails(monkeypatch):
     assert calls == ["check_comments", "check_canon_summary"]
 
 
+def test_main_stops_before_pytest_when_check_blocks_fails(monkeypatch):
+    calls = _stub_pre_push_steps(monkeypatch, blocks=1)
+    assert pre_push.main() == 1
+    assert calls == ["check_comments", "check_canon_summary", "check_blocks"]
+
+
 def test_main_runs_all_steps_in_order_when_all_pass(monkeypatch):
     calls = _stub_pre_push_steps(monkeypatch)
     assert pre_push.main() == 0
-    assert calls == ["check_comments", "check_canon_summary", "pytest_suite"]
+    assert calls == ["check_comments", "check_canon_summary", "check_blocks", "pytest_suite"]
+
+
+def test_run_check_blocks_invokes_script(monkeypatch, tmp_path):
+    calls: list[list[str]] = []
+
+    def fake_run(cmd, cwd=None):
+        calls.append(list(cmd))
+        return subprocess.CompletedProcess(args=cmd, returncode=1)
+
+    monkeypatch.setattr(pre_push.subprocess, "run", fake_run)
+    assert pre_push.run_check_blocks(cwd=tmp_path) == 1
+    assert calls == [[sys.executable, str(pre_push.CHECK_BLOCKS_SCRIPT)]]
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# scripts/check_blocks.py(if / for / while / else の本体を波括弧で囲む規範の検査)
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+def _block_lines(src: str) -> list[int]:
+    return [v.line for v in check_blocks.find_violations(src)]
+
+
+# ── 検出する形 ──
+@pytest.mark.parametrize(
+    ("src", "lines"),
+    [
+        ("if (a) return;\n", [1]),
+        ("if (a)\n  b();\n", [1]),
+        ("if (a) { b(); } else c();\n", [1]),
+        ("for (let i = 0; i < n; i++) x(i);\n", [1]),
+        ("for (const k of ks) x(k);\n", [1]),
+        ("while (go()) step();\n", [1]),
+        ("do step(); while (go());\n", [1]),
+        ("if (f(a, (b))) x();\n", [1]),
+        ("x();\nif (a) {\n} else if (b) y();\n", [3]),
+    ],
+)
+def test_check_blocks_detects_unbraced_bodies(src, lines):
+    assert _block_lines(src) == lines
+
+
+# ── 検出しない形 ──
+@pytest.mark.parametrize(
+    "src",
+    [
+        "if (a) { return; }\n",
+        "if (a) {\n  b();\n} else if (c) {\n  d();\n} else {\n  e();\n}\n",
+        "for (const k of ks) { x(k); }\n",
+        "for await (const k of ks) { x(k); }\n",
+        "do { step(); } while (go());\n",
+        "while (go()) { step(); }\n",
+        "// if (a) return;\n",
+        "/* if (a) return; */\n",
+        "const s = 'if (a) return;';\n",
+        'const s = "else x();";\n',
+        "const s = `if (a) ${b} return;`;\n",
+        "const t = `${'if (a) x();'}`;\n",
+        "const re = /if (a) x();/;\n",
+        "const o = { if: 1, for: 2 };\n",
+        "obj.if(a); obj.while(b);\n",
+        "const elsewhere = 1; const iffy = 2;\n",
+    ],
+)
+def test_check_blocks_accepts_braced_or_non_statement_text(src):
+    assert _block_lines(src) == []
+
+
+def test_check_blocks_division_after_paren_is_not_a_regex():
+    # `)` の後ろの `/` は割り算。正規表現と取り違えると、後ろの本当の違反を読み飛ばす。
+    src = "const r = (a + b) / 2;\nif (r) x();\n"
+    assert _block_lines(src) == [2]
+
+
+def test_check_blocks_main_reports_and_fails(tmp_path, capsys):
+    web = tmp_path / "graph-editor" / "resources" / "web" / "js"
+    web.mkdir(parents=True)
+    (web / "ok.js").write_text("if (a) { b(); }\n", encoding="utf-8")
+    (web / "ng.js").write_text("x();\nif (a) b();\n", encoding="utf-8")
+    assert check_blocks.main([], root=tmp_path) == 1
+    out = capsys.readouterr().out
+    assert "ng.js:2" in out and "ok.js" not in out
+
+
+def test_check_blocks_main_passes_on_clean_tree(tmp_path):
+    web = tmp_path / "pdf-to-svg" / "resources" / "web"
+    web.mkdir(parents=True)
+    (web / "ok.js").write_text("if (a) { b(); }\n", encoding="utf-8")
+    assert check_blocks.main([], root=tmp_path) == 0
 
 
 def test_run_check_canon_summary_invokes_script(monkeypatch, tmp_path):
