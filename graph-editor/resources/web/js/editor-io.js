@@ -40,19 +40,19 @@ function abortLoad(ed, message) {
  *
  *  @returns {Promise<boolean>} 実際に読み込んだか (キャンセルなら false) */
 async function switchTo(ed, item) {
-  if (!item) return false;
+  if (!item) { return false; }
   if (item.id !== ed.currentId && ed.labels.some((s) => ed.isLabelEdited(s))) {
     const ok = window.confirm(
       `「${ed.name}」の調整は保存されていません。破棄して「${item.name}」を開きます。よろしいですか？`,
     );
-    if (!ok) return false;
+    if (!ok) { return false; }
   }
   await load(ed, item);
   return true;
 }
 
 async function load(ed, item) {
-  if (!item || typeof item.content !== "string") return;
+  if (!item || typeof item.content !== "string") { return; }
   const seq = ++ed._loadSeq; // この呼び出しの世代 (後勝ち判定用)
   ed.name = item.name;
   ed.currentId = item.id;
@@ -116,7 +116,7 @@ async function load(ed, item) {
     /* fonts API 非対応でも続行 */
   }
   // await 中に別ファイルが読み込まれていたら後勝ち。古い継続は中断する。
-  if (seq !== ed._loadSeq) return;
+  if (seq !== ed._loadSeq) { return; }
 
   // 各ラベルにヒット領域を付与 + 状態構築。
   // **測定 (`getBBox`) と DOM 変更を交互にしない**: ヒット矩形を 1 個挿しては次のラベルを
@@ -128,7 +128,7 @@ async function load(ed, item) {
   labelGroups.forEach((g) => {
     // `<text>` を持たない `g.label` は `LabelState` が組み立てられない (以降の描画も
     // 成立しない)。細工 SVG で確実に踏めるので、例外で読込全体を落とさず読み飛ばす。
-    if (!g.querySelector("text")) return;
+    if (!g.querySelector("text")) { return; }
     ed.labels.push(new LabelState(g, ed));
   });
   // 読み相: DOM を 1 バイトも変更しない (ここで書くと次の `getBBox` が再レイアウトを強いる)。
@@ -143,7 +143,7 @@ async function load(ed, item) {
 
   // 背景クリックで選択解除
   svg.addEventListener("pointerdown", (e) => {
-    if (e.target === svg || e.target.closest("#slices")) ed.selectLabel(null);
+    if (e.target === svg || e.target.closest("#slices")) { ed.selectLabel(null); }
   });
 
   ed.markDirty({ overlay: true, inspector: true });
@@ -182,7 +182,7 @@ function attachHitArea(ed, s, bbox) {
 // ── 2. 保存 (baking → ダウンロード) ──
 
 async function save(ed) {
-  if (!ed.svg) return;
+  if (!ed.svg) { return; }
   // 保留中の描画を確定させてから DOM を読む
   ed.flushNow();
   const out = bakeSvg(ed);
@@ -204,7 +204,7 @@ async function save(ed) {
   }
   const markSaved = () => {
     const it = ed.items.find((i) => i.id === ed.currentId);
-    if (it) it.edited = true;
+    if (it) { it.edited = true; }
     ed.renderList();
     ed.highlightActiveInList();
   };
@@ -221,8 +221,8 @@ async function save(ed) {
       ed.setStatus(`保存しました → ${handle.name}`, "ok");
       markSaved();
     } catch (e) {
-      if (e && e.name === "AbortError") ed.setStatus("保存をキャンセルしました");
-      else ed.setStatus(`保存に失敗しました: ${e}`, "err");
+      if (e && e.name === "AbortError") { ed.setStatus("保存をキャンセルしました"); }
+      else { ed.setStatus(`保存に失敗しました: ${e}`, "err"); }
     }
   } else {
     // 非対応ブラウザ: `Blob` をダウンロード (ブラウザの保存先へ)
@@ -271,7 +271,7 @@ function bakeSvg(ed) {
         text.setAttribute("x", round(x));
         text.setAttribute("y", round(y));
         text.querySelectorAll("tspan").forEach((ts) => {
-          if (ts.hasAttribute("x")) ts.setAttribute("x", round(parseFloat(ts.getAttribute("x")) + t.x));
+          if (ts.hasAttribute("x")) { ts.setAttribute("x", round(parseFloat(ts.getAttribute("x")) + t.x)); }
           // `dy` は相対値なので不変
         });
         text.removeAttribute("transform");
@@ -285,7 +285,7 @@ function bakeSvg(ed) {
         // 表示用に付けた `display` だけ消す。入力由来の inline `style` 属性は
         // サニタイザが通さないので、ここに残るのはエディタが書いたものだけ。
         path.style.removeProperty("display");
-        if (!path.getAttribute("style")) path.removeAttribute("style");
+        if (!path.getAttribute("style")) { path.removeAttribute("style"); }
       }
     }
   });
@@ -328,7 +328,7 @@ async function openFiles(ed) {
 
 /** ドラッグ＆ドロップされた .svg ファイルを取り込む (手順1 のドロップゾーン) */
 async function handleDrop(ed, dt) {
-  if (!dt) return;
+  if (!dt) { return; }
   const dropped = [...(dt.files || [])].filter((f) => /\.svg$/i.test(f.name) || f.type === "image/svg+xml");
   if (!dropped.length) { ed.setStatus("SVG ファイルをドロップしてください"); return; }
   const files = [];
@@ -362,7 +362,7 @@ function pickFilesFallback() {
     input.style.display = "none";
     let done = false;
     const finish = async () => {
-      if (done) return;
+      if (done) { return; }
       done = true;
       const out = [];
       for (const file of [...(input.files || [])]) {

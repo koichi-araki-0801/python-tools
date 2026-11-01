@@ -28,7 +28,7 @@ function buildFigRail(navId) {
     html += '<div class="pl-file"><span class="fname">' + esc(f.name) + "</span></div>";
     for (var p = 0; p < f.pages; p++) {
       var gg = g + p;
-      var pg = S.PAGES[gg]; if (!pg) continue; // ページ列を再取得中などで一時的に欠けることがある (figSelPeek と同じ流儀)
+      var pg = S.PAGES[gg]; if (!pg) { continue; } // ページ列を再取得中などで一時的に欠けることがある (figSelPeek と同じ流儀)
       var n = figSelPeek(gg).length;
       var cand = (S.figCand[figKey(pg)] || []).length;
       var cls = n ? "done" : (cand ? "pending" : "none");
@@ -50,7 +50,7 @@ function buildFigRail(navId) {
  *  `adoptedFigures()` は `S.expMode` に関係なく全ページ分を返すので、一覧は書き出し範囲の
  *  設定を変えても変わらない (範囲はあくまで書き出し対象を絞るだけ)。 */
 function buildFigSelist(elId) {
-  var el = document.getElementById(elId); if (!el) return;
+  var el = document.getElementById(elId); if (!el) { return; }
   var list = adoptedFigures();
   if (!list.length) {
     el.innerHTML = '<div class="empty">まだ図を採用していません。ページ上の候補をクリックしてください。</div>';
@@ -72,11 +72,11 @@ function buildFigSelist(elId) {
 /** 候補 (点線) と採用 (実線) を host に重ねる。呼ぶたびに全部描き直す */
 function drawFigOverlay(host) {
   host.querySelectorAll(".fig-cand").forEach(function (b) { b.remove(); });
-  var svgEl = host.querySelector("svg"); if (!svgEl || !S.PAGES[S.page]) return;
+  var svgEl = host.querySelector("svg"); if (!svgEl || !S.PAGES[S.page]) { return; }
   var sel = figSelOf(S.page);
   var cands = S.figCand[figKey(S.PAGES[S.page])] || [];
   cands.forEach(function (r, i) {
-    if (sel.some(function (s) { return rectIoU(s, r) >= CAND_HIDE_IOU; })) return; // 採用済みは実線側で描く
+    if (sel.some(function (s) { return rectIoU(s, r) >= CAND_HIDE_IOU; })) { return; } // 採用済みは実線側で描く
     var box = document.createElement("div");
     box.className = "fig-cand"; box.setAttribute("role", "button"); box.tabIndex = 0;
     box.innerHTML = '<span class="tag">候補 ' + (i + 1) + "</span>";
@@ -110,9 +110,9 @@ function drawFigOverlay(host) {
 /** 空白ドラッグで矩形追加、角ハンドルで伸縮。起動時に一度だけ張る (多重登録防止) */
 function installFigDrag(host) {
   host.addEventListener("mousedown", function (e) {
-    if (S.phase !== 4 || !S.gray) return;
-    if (e.target.closest(".fig-cand")) return;
-    if (!host.querySelector("svg")) return;
+    if (S.phase !== 4 || !S.gray) { return; }
+    if (e.target.closest(".fig-cand")) { return; }
+    if (!host.querySelector("svg")) { return; }
     var rubber = document.createElement("div");
     rubber.className = "crop-rubber";
     host.appendChild(rubber);
@@ -120,8 +120,8 @@ function installFigDrag(host) {
     e.preventDefault();
   });
   window.addEventListener("mousemove", function (e) {
-    var d = S.figDrag; if (!d) return;
-    var svgEl = host.querySelector("svg"); if (!svgEl) return;
+    var d = S.figDrag; if (!d) { return; }
+    var svgEl = host.querySelector("svg"); if (!svgEl) { return; }
     if (d.mode === "add") {
       var hb = host.getBoundingClientRect();
       var x1 = Math.min(d.origin.x, e.clientX), y1 = Math.min(d.origin.y, e.clientY);
@@ -134,18 +134,18 @@ function installFigDrag(host) {
     var rect = resizeFromPointer(svgEl, d, e.clientX, e.clientY);
     figSelOf(S.page)[d.index] = rect;
     var box = host.querySelector('.fig-cand.sel[data-sel="' + d.index + '"]');
-    if (box) placeRect(box, rect, svgEl, host);
+    if (box) { placeRect(box, rect, svgEl, host); }
   });
   window.addEventListener("mouseup", function (e) {
-    var d = S.figDrag; if (!d) return;
+    var d = S.figDrag; if (!d) { return; }
     S.figDrag = null;
     if (d.mode === "resize") { ui.render(); return; }
     d.rubber.remove();
-    var svgEl = host.querySelector("svg"); if (!svgEl) return;
+    var svgEl = host.querySelector("svg"); if (!svgEl) { return; }
     var a = clientToPage(svgEl, d.origin.x, d.origin.y);
     var b = clientToPage(svgEl, e.clientX, e.clientY);
     var r = rectFromDrag(a, b, pageSizeOf(svgEl)); // ページ外までドラッグしても採用矩形はページ内に収める
-    if (!r) return;
+    if (!r) { return; }
     figSelOf(S.page).push(r);
     ui.render();
   });

@@ -29,7 +29,7 @@ function initCover(deps) {
 
 /** 選んでいる上書きの語を入力欄へ。未選択 (`item === null`) なら「次に置く語」へ戻す */
 function syncTextInput(item) {
-  var input = document.getElementById("cover-text"); if (!input) return;
+  var input = document.getElementById("cover-text"); if (!input) { return; }
   input.value = item ? item.text : S.coverText;
 }
 
@@ -46,7 +46,7 @@ async function commitCoverText(text) {
   var pg = ui.pageOf();
   var res = await ui.rpc("coverList", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile });
   var cur = (res.covers || []).find(function (c) { return c.elId === S.coverSel; });
-  if (!cur || cur.text === text) return;
+  if (!cur || cur.text === text) { return; }
   await ui.rpc("updateCover", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elId: S.coverSel, text: text });
   await ui.afterEdit();
 }

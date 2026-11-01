@@ -95,9 +95,9 @@ function isAllowedElement(localName, namespaceURI) {
  *  `utils.js` 側は `setAttribute` しか使わない = 出力に名前空間つき属性を 1 つも作らない、
  *  という不変条件を保つため (テストはこの不変条件そのものを主張する)。 */
 function isAllowedAttr(localName, namespaceURI, elementLocalName) {
-  if (namespaceURI !== null) return false;
-  if (localName === "type") return elementLocalName === "style";
-  if (ALLOWED_ATTRS.has(localName)) return true;
+  if (namespaceURI !== null) { return false; }
+  if (localName === "type") { return elementLocalName === "style"; }
+  if (ALLOWED_ATTRS.has(localName)) { return true; }
   return localName.startsWith("data-") && !RESERVED_DATA_ATTRS.has(localName);
 }
 
@@ -151,16 +151,16 @@ const NAMED_COLORS = new Set(
  *  `red;background-image:url(https://…)` のような宣言の継ぎ足しと
  *  `#fff"><img src=x onerror=…>` のような markup 脱出の双方をここで落とす。 */
 function safeCssColor(value) {
-  if (typeof value !== "string") return null;
+  if (typeof value !== "string") { return null; }
   const v = value.trim();
-  if (!v || v.length > 64) return null;
-  if (CONTROL_CHARS.test(v)) return null;
+  if (!v || v.length > 64) { return null; }
+  if (CONTROL_CHARS.test(v)) { return null; }
   // 宣言・マークアップ・エスケープの区切り文字が 1 つでもあれば色ではない。
-  if (/[;<>"'\\{}]/.test(v)) return null;
-  if (HEX_COLOR.test(v)) return v;
-  if (COLOR_FN.test(v)) return v;
-  if (CSS_VAR.test(v)) return v;
-  if (NAMED_COLORS.has(v.toLowerCase())) return v;
+  if (/[;<>"'\\{}]/.test(v)) { return null; }
+  if (HEX_COLOR.test(v)) { return v; }
+  if (COLOR_FN.test(v)) { return v; }
+  if (CSS_VAR.test(v)) { return v; }
+  if (NAMED_COLORS.has(v.toLowerCase())) { return v; }
   return null;
 }
 
@@ -169,7 +169,7 @@ function safeCssColor(value) {
  *  入れていないため、通しても解決できない参照が残るだけになる。 */
 function safePaint(value) {
   const v = String(value).trim();
-  if (v.toLowerCase() === "none") return v;
+  if (v.toLowerCase() === "none") { return v; }
   return safeCssColor(v);
 }
 
@@ -178,12 +178,12 @@ function safePaint(value) {
  *  必要は無い (逆に正規表現でスキームを弾く実装へ戻すと制御文字迂回が復活する)。
  *  残っているのは「値そのものに意味がある」paint と `<style type>` の 2 つだけ。 */
 function sanitizeAttrValue(elementLocalName, attrLocalName, value) {
-  if (typeof value !== "string") return null;
+  if (typeof value !== "string") { return null; }
   const limit = LONG_VALUE_ATTRS.has(attrLocalName) ? MAX_PATH_VALUE : MAX_ATTR_VALUE;
-  if (value.length > limit) return null;
-  if (CONTROL_CHARS.test(value)) return null;
-  if (attrLocalName === "fill" || attrLocalName === "stroke") return safePaint(value);
-  if (attrLocalName === "type") return value.trim().toLowerCase() === "text/css" ? "text/css" : null;
+  if (value.length > limit) { return null; }
+  if (CONTROL_CHARS.test(value)) { return null; }
+  if (attrLocalName === "fill" || attrLocalName === "stroke") { return safePaint(value); }
+  if (attrLocalName === "type") { return value.trim().toLowerCase() === "text/css" ? "text/css" : null; }
   return value;
 }
 
@@ -243,7 +243,7 @@ function splitTopLevel(text, sep) {
   for (const ch of text) {
     if (quote) {
       cur += ch;
-      if (ch === quote) quote = "";
+      if (ch === quote) { quote = ""; }
       continue;
     }
     if (ch === '"' || ch === "'") {
@@ -251,8 +251,8 @@ function splitTopLevel(text, sep) {
       cur += ch;
       continue;
     }
-    if (ch === "(") depth++;
-    else if (ch === ")") depth--;
+    if (ch === "(") { depth++; }
+    else if (ch === ")") { depth--; }
     if (ch === sep && depth === 0) {
       out.push(cur);
       cur = "";
@@ -269,23 +269,23 @@ function parseFontFaceBody(body) {
   const decls = [];
   for (const raw of splitTopLevel(body, ";")) {
     const part = raw.trim();
-    if (!part) continue;
+    if (!part) { continue; }
     const colon = part.indexOf(":");
-    if (colon < 0) return null;
+    if (colon < 0) { return null; }
     const prop = part.slice(0, colon).trim().toLowerCase();
     const value = part.slice(colon + 1).trim().replace(/\s+/g, " ");
-    if (!value) return null;
+    if (!value) { return null; }
     if (prop === "src") {
       const items = splitTopLevel(value, ",").map((s) => s.trim());
-      if (!items.length || items.some((s) => !FONT_SRC_ITEM.test(s))) return null;
+      if (!items.length || items.some((s) => !FONT_SRC_ITEM.test(s))) { return null; }
       decls.push(`src:${items.join(",")};`);
       continue;
     }
     // `prop` は攻撃者が綴れる文字列なので、表の**自前キーだけ**を引く。`Object.hasOwn` を
     // 挟まないと `constructor` / `__proto__` が継承値を返し、`re.test` が関数でなくなる。
-    if (!Object.hasOwn(FONT_FACE_VALUE, prop)) return null;
+    if (!Object.hasOwn(FONT_FACE_VALUE, prop)) { return null; }
     const re = FONT_FACE_VALUE[prop];
-    if (!re || !re.test(value)) return null;
+    if (!re || !re.test(value)) { return null; }
     decls.push(`${prop}:${value};`);
   }
   return decls;
@@ -296,33 +296,33 @@ function parseFontFaceBody(body) {
  *  無い (= `]]>` や `</style>` の混入が文法上ありえない)。全体が文法に一致しない場合は
  *  空文字列を返し、呼び出し側は `<style>` ごと出力から外して除去件数へ数える。 */
 function sanitizeFontFaceCss(cssText) {
-  if (typeof cssText !== "string") return "";
+  if (typeof cssText !== "string") { return ""; }
   const s = cssText;
-  if (!s.trim() || s.length > MAX_CSS_INPUT) return "";
+  if (!s.trim() || s.length > MAX_CSS_INPUT) { return ""; }
   // バックスラッシュは CSS のエスケープ表記 (`@\69mport`) の入口。文法側でも弾けるが、
   // 「識別子を綴り替えて allowlist を素通りさせる」道を入口で閉じておく。
-  if (s.includes("\\") || CONTROL_CHARS.test(s)) return "";
+  if (s.includes("\\") || CONTROL_CHARS.test(s)) { return ""; }
   const blocks = [];
   let i = 0;
   const skipWs = () => {
-    while (i < s.length && /\s/.test(s[i])) i++;
+    while (i < s.length && /\s/.test(s[i])) { i++; }
   };
   skipWs();
   while (i < s.length) {
-    if (s.slice(i, i + 10).toLowerCase() !== "@font-face") return "";
+    if (s.slice(i, i + 10).toLowerCase() !== "@font-face") { return ""; }
     i += 10;
     skipWs();
-    if (s[i] !== "{") return "";
+    if (s[i] !== "{") { return ""; }
     i++;
     const end = s.indexOf("}", i);
-    if (end < 0) return "";
+    if (end < 0) { return ""; }
     const body = s.slice(i, end);
     // 本体に `{` があれば入れ子の規則。文法外なので全体を捨てる。
-    if (body.includes("{")) return "";
+    if (body.includes("{")) { return ""; }
     i = end + 1;
     const decls = parseFontFaceBody(body);
-    if (!decls) return "";
-    if (decls.length) blocks.push(`@font-face{${decls.join("")}}`);
+    if (!decls) { return ""; }
+    if (decls.length) { blocks.push(`@font-face{${decls.join("")}}`); }
     skipWs();
   }
   return blocks.join("");

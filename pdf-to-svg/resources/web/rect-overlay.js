@@ -52,7 +52,7 @@ function createRectOverlay(opts) {
   function clearOverlaySel() {
     opts.setSel(null);
     opts.onSelect(null);
-    if (ui.syncDeleteButton) ui.syncDeleteButton();
+    if (ui.syncDeleteButton) { ui.syncDeleteButton(); }
   }
 
   /** `opts.isActive()` が真の間だけ、ページ上の矩形を箱で重ねる。呼ぶたびに描き直す */
@@ -60,14 +60,14 @@ function createRectOverlay(opts) {
     var seq = ++drawSeq;
     host.querySelectorAll("." + opts.boxClass).forEach(function (b) { b.remove(); });
     if (!opts.isActive()) { clearOverlaySel(); return; }
-    var svgEl = host.querySelector("svg"); if (!svgEl) { if (ui.syncDeleteButton) ui.syncDeleteButton(); return; }
+    var svgEl = host.querySelector("svg"); if (!svgEl) { if (ui.syncDeleteButton) { ui.syncDeleteButton();  }return; }
     var pg = ui.pageOf();
     var res = await ui.rpc(opts.listRpc, { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile });
-    if (seq !== drawSeq) return;                     // 取得中に新しい draw() が始まった (追い越された)
-    if (host.querySelector("svg") !== svgEl) return; // 取得中にページが変わった
+    if (seq !== drawSeq) { return; }                     // 取得中に新しい draw() が始まった (追い越された)
+    if (host.querySelector("svg") !== svgEl) { return; } // 取得中にページが変わった
     var items = res[opts.listKey] || [];
     var sel = opts.getSel();
-    if (sel !== null && !items.some(function (c) { return c.elId === sel; })) clearOverlaySel();
+    if (sel !== null && !items.some(function (c) { return c.elId === sel; })) { clearOverlaySel(); }
     items.forEach(function (c) {
       var box = document.createElement("div");
       box.className = opts.boxClass + (c.elId === opts.getSel() ? " sel" : "");
@@ -88,15 +88,15 @@ function createRectOverlay(opts) {
       host.appendChild(box);
     });
     var cur = items.find(function (c) { return c.elId === opts.getSel(); });
-    if (cur) opts.onSelect(cur);
-    if (ui.syncDeleteButton) ui.syncDeleteButton();
+    if (cur) { opts.onSelect(cur); }
+    if (ui.syncDeleteButton) { ui.syncDeleteButton(); }
   }
 
   /** 移動・伸縮のドラッグ。起動時に一度だけ張る (多重登録防止) */
   function installDrag(host) {
     window.addEventListener("mousemove", function (e) {
-      var d = opts.getDrag(); if (!d) return;
-      var svgEl = host.querySelector("svg"); if (!svgEl) return;
+      var d = opts.getDrag(); if (!d) { return; }
+      var svgEl = host.querySelector("svg"); if (!svgEl) { return; }
       var sz = pageSizeOf(svgEl);
       d.moved = true;
       if (d.mode === "move") {
@@ -113,7 +113,7 @@ function createRectOverlay(opts) {
       placeRect(d.box, d.rect, svgEl, host);
     });
     window.addEventListener("mouseup", async function () {
-      var d = opts.getDrag(); if (!d) return;
+      var d = opts.getDrag(); if (!d) { return; }
       opts.setDrag(null);
       opts.setSel(d.elId);
       if (!d.moved) {
@@ -123,10 +123,10 @@ function createRectOverlay(opts) {
         // (矩形・見た目は据え置きのままなので再取得も不要)。
         host.querySelectorAll("." + opts.boxClass).forEach(function (b) { b.classList.toggle("sel", b.dataset.elId === String(d.elId)); });
         opts.onSelect(d.item);
-        if (ui.syncDeleteButton) ui.syncDeleteButton();
+        if (ui.syncDeleteButton) { ui.syncDeleteButton(); }
         return;
       }
-      var svgEl = host.querySelector("svg"); if (!svgEl) { if (ui.syncDeleteButton) ui.syncDeleteButton(); return; }
+      var svgEl = host.querySelector("svg"); if (!svgEl) { if (ui.syncDeleteButton) { ui.syncDeleteButton();  }return; }
       var sz = pageSizeOf(svgEl);
       var r = clampToPage(d.rect, sz.w, sz.h);
       if (r.w < MIN_SIZE_PT || r.h < MIN_SIZE_PT) { await draw(host); return; }

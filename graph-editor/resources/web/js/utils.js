@@ -33,7 +33,7 @@ function round(n) {
 /** SVG 要素を生成し属性をまとめて設定する (値は `setAttribute` へ渡り文字列化される)。 */
 function createSvgEl(tag, attrs = {}) {
   const el = document.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  for (const [k, v] of Object.entries(attrs)) { el.setAttribute(k, v); }
   return el;
 }
 
@@ -75,7 +75,7 @@ const MAX_SVG_NODES = 20000;
  *  `XMLSerializer` が宣言を再生成するので、これは除去ではなく再構築だから。 */
 function copyAllowedAttrs(srcEl, dstEl, removed) {
   for (const attr of srcEl.attributes) {
-    if (attr.namespaceURI === XMLNS_NS) continue;
+    if (attr.namespaceURI === XMLNS_NS) { continue; }
     if (!isAllowedAttr(attr.localName, attr.namespaceURI, srcEl.localName)) {
       removed.attrs++;
       continue;
@@ -95,13 +95,13 @@ function copyAllowedAttrs(srcEl, dstEl, removed) {
  *  `budget.remaining` を使い切ったら `false` を返して打ち切る (呼び出し側は全体を捨てる)。 */
 function buildAllowedChildren(srcEl, dstEl, removed, depth, budget) {
   for (const node of srcEl.childNodes) {
-    if (budget.remaining <= 0) return false;
+    if (budget.remaining <= 0) { return false; }
     if (node.nodeType === Node.TEXT_NODE || node.nodeType === Node.CDATA_SECTION_NODE) {
       budget.remaining--;
       dstEl.appendChild(document.createTextNode(node.data));
       continue;
     }
-    if (node.nodeType !== Node.ELEMENT_NODE) continue;
+    if (node.nodeType !== Node.ELEMENT_NODE) { continue; }
     if (!isAllowedElement(node.localName, node.namespaceURI) || depth >= MAX_SVG_DEPTH) {
       removed.elements++;
       continue;
@@ -110,7 +110,7 @@ function buildAllowedChildren(srcEl, dstEl, removed, depth, budget) {
     if (node.localName === "style") {
       const css = sanitizeFontFaceCss(node.textContent);
       if (!css) {
-        if ((node.textContent || "").trim()) removed.styles++;
+        if ((node.textContent || "").trim()) { removed.styles++; }
         continue;
       }
       const styleEl = document.createElementNS(SVG_NS, "style");
@@ -121,7 +121,7 @@ function buildAllowedChildren(srcEl, dstEl, removed, depth, budget) {
     }
     const out = document.createElementNS(SVG_NS, node.localName);
     copyAllowedAttrs(node, out, removed);
-    if (!buildAllowedChildren(node, out, removed, depth + 1, budget)) return false;
+    if (!buildAllowedChildren(node, out, removed, depth + 1, budget)) { return false; }
     dstEl.appendChild(out);
   }
   return true;
@@ -138,19 +138,19 @@ function buildAllowedChildren(srcEl, dstEl, removed, depth, budget) {
  *  XHTML `<iframe>` や `<animate attributeName="href">` のように「危険物リストに
  *  載っていなかっただけ」の経路が復活する。許可集合は `svg-policy.js` が正典。 */
 function sanitizeSvg(svgText) {
-  if (typeof svgText !== "string" || !svgText || svgText.length > MAX_SVG_INPUT_CHARS) return null;
+  if (typeof svgText !== "string" || !svgText || svgText.length > MAX_SVG_INPUT_CHARS) { return null; }
   const doc = new DOMParser().parseFromString(svgText, "image/svg+xml");
   const src = doc.documentElement;
-  if (!src || src.nodeName === "parsererror" || src.querySelector("parsererror")) return null;
+  if (!src || src.nodeName === "parsererror" || src.querySelector("parsererror")) { return null; }
   // ルートも名前空間つきで判定する (`nodeName.toLowerCase()` はプレフィックス付き
   // 別名前空間の `<x:svg>` を取りこぼす)。
-  if (!isAllowedElement(src.localName, src.namespaceURI) || src.localName !== "svg") return null;
+  if (!isAllowedElement(src.localName, src.namespaceURI) || src.localName !== "svg") { return null; }
   const removed = { elements: 0, attrs: 0, styles: 0 };
   const root = document.createElementNS(SVG_NS, "svg");
   copyAllowedAttrs(src, root, removed);
   // ノード数の予算。使い切ったら組み立てを打ち切り、途中の木は返さない (`null`)。
   const budget = { remaining: MAX_SVG_NODES };
-  if (!buildAllowedChildren(src, root, removed, 1, budget)) return null;
+  if (!buildAllowedChildren(src, root, removed, 1, budget)) { return null; }
   return { root, removed };
 }
 
@@ -200,16 +200,16 @@ const STATE_FIELDS = {
 /** 状態を持つ側 (`LabelState` 実体でも `snapshot()` の結果でもよい) 同士を
  *  `STATE_FIELDS` の等値判定で比べる。片方が欠けていれば「等しくない」。 */
 function stateEquals(a, b) {
-  if (!a || !b) return false;
+  if (!a || !b) { return false; }
   for (const [k, f] of Object.entries(STATE_FIELDS)) {
     const va = a[k];
     const vb = b[k];
     // 未設定 (読込直後に片方だけ欠ける等) は同値判定へ持ち込まず素の比較へ落とす。
     if (va == null || vb == null) {
-      if (va !== vb) return false;
+      if (va !== vb) { return false; }
       continue;
     }
-    if (!f.equals(va, vb)) return false;
+    if (!f.equals(va, vb)) { return false; }
   }
   return true;
 }
@@ -237,11 +237,11 @@ function extractPercentText(tspans, name, percentAttr) {
   for (let i = 0; i < tspans.length; i++) {
     if (tspans[i].hasX) { lastRow = i; rowCount++; }
   }
-  if (rowCount >= 2) return tspans.slice(lastRow).map((t) => t.text).join("").trim();
+  if (rowCount >= 2) { return tspans.slice(lastRow).map((t) => t.text).join("").trim(); }
 
   // 1 行構成は名前とパーセントが同一チャンクに流し込まれているので、名前の分を落とす。
   const whole = tspans.map((t) => t.text).join("").trim();
-  if (name && whole.startsWith(name)) return whole.slice(name.length).trim();
+  if (name && whole.startsWith(name)) { return whole.slice(name.length).trim(); }
   const attr = percentAttr == null ? "" : String(percentAttr).trim();
   return attr === "" ? "" : `${attr}%`;
 }
@@ -264,10 +264,10 @@ function extractPercentText(tspans, name, percentAttr) {
  */
 function acceptsShortcut(active, phase, scope) {
   const tag = active && active.tagName ? String(active.tagName).toUpperCase() : "";
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return false;
-  if (active && active.isContentEditable) return false;
-  if (scope === "open") return true;
-  if (scope === "save") return phase >= 2;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") { return false; }
+  if (active && active.isContentEditable) { return false; }
+  if (scope === "open") { return true; }
+  if (scope === "save") { return phase >= 2; }
   return phase === 2;
 }
 

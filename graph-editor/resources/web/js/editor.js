@@ -58,7 +58,7 @@ class Editor {
       this.dom.status.className = "skip-note" + (kind ? " " + kind : "");
     }
     // 完了/失敗はトーストでも通知
-    if (kind === "ok" || kind === "err") showToast(msg);
+    if (kind === "ok" || kind === "err") { showToast(msg); }
   }
 
   // ── 3. ウィザード (手順の切替) ──
@@ -70,7 +70,7 @@ class Editor {
     if (n >= 2 && !this.svg) { showToast("先に SVG を開いてください"); n = 1; }
     this.phase = n;
     const screens = { 1: this.dom.scOpen, 2: this.dom.scEdit, 3: this.dom.scSave };
-    for (const [k, el] of Object.entries(screens)) { if (el) el.classList.toggle("on", +k === n); }
+    for (const [k, el] of Object.entries(screens)) { if (el) { el.classList.toggle("on", +k === n);  }}
     // ステップバー
     if (this.dom.stepbar) {
       this.dom.stepbar.querySelectorAll(".step").forEach((st) => {
@@ -80,13 +80,13 @@ class Editor {
       });
     }
     // フッターのボタン
-    if (this.dom.btnBack) this.dom.btnBack.disabled = n === 1;
+    if (this.dom.btnBack) { this.dom.btnBack.disabled = n === 1; }
     if (this.dom.btnNext) {
       const last = n === 3;
       this.dom.btnNext.style.display = last ? "none" : "";
       this.dom.btnNext.disabled = n === 1 && !this.svg;
     }
-    if (this.dom.navHint) this.dom.navHint.style.display = n === 2 ? "" : "none";
+    if (this.dom.navHint) { this.dom.navHint.style.display = n === 2 ? "" : "none"; }
     this.updateChrome();
   }
 
@@ -103,7 +103,7 @@ class Editor {
 
   /** 円(パイ)の中心・半径を slice パスから推定 (リーダー後付けの既定座標に使用) */
   getPieGeometry() {
-    if (this._pie) return this._pie;
+    if (this._pie) { return this._pie; }
     const slicePath = this.svg && this.svg.querySelector("#slices .slice path, #slices path");
     const geom =
       (slicePath && parsePieGeometry(slicePath.getAttribute("d"))) ||
@@ -114,13 +114,13 @@ class Editor {
 
   /** `data-name` → スライス `<path>` の `Map` を一度だけ構築 (属性エスケープ回避のため走査) */
   _sliceMap() {
-    if (this._sliceByName) return this._sliceByName;
+    if (this._sliceByName) { return this._sliceByName; }
     const map = new Map();
     const slices = this.svg ? this.svg.querySelectorAll("#slices g.slice") : [];
     slices.forEach((g) => {
       const name = g.getAttribute("data-name");
       const path = g.querySelector("path");
-      if (name != null && path && !map.has(name)) map.set(name, path);
+      if (name != null && path && !map.has(name)) { map.set(name, path); }
     });
     this._sliceByName = map;
     return map;
@@ -131,8 +131,8 @@ class Editor {
    *  パス全長の中央 = 中心角リム点になる (`getPointAtLength(total/2)`)。
    *  スライス未発見/楔形でない (例: 100% 単一スライスは L 無し+2連 A) 場合は `null`。 */
   sliceMidAnchor(name) {
-    if (!this._sliceAnchor) this._sliceAnchor = new Map();
-    if (this._sliceAnchor.has(name)) return this._sliceAnchor.get(name);
+    if (!this._sliceAnchor) { this._sliceAnchor = new Map(); }
+    if (this._sliceAnchor.has(name)) { return this._sliceAnchor.get(name); }
     let anchor = null;
     const path = this._sliceMap().get(name);
     const d = path && (path.getAttribute("d") || "");
@@ -152,13 +152,13 @@ class Editor {
 
   /** 既存 leader から stroke 系属性を借用 (無ければ既定値) */
   leaderStyleTemplate() {
-    if (this._leaderStyle) return this._leaderStyle;
+    if (this._leaderStyle) { return this._leaderStyle; }
     const style = { ...DEFAULT_LEADER_STYLE };
     const existing = this.svg && this.svg.querySelector('#labels path[fill="none"]');
     if (existing) {
       for (const k of Object.keys(style)) {
         const v = existing.getAttribute(k);
-        if (v != null) style[k] = v;
+        if (v != null) { style[k] = v; }
       }
     }
     this._leaderStyle = style;
@@ -170,7 +170,7 @@ class Editor {
    *  算出本体は `pie-rules.js` の `computeDefaultLeaderPts` (純粋関数)。 */
   defaultLeaderPts(s, bbox) {
     const pie = this.getPieGeometry();
-    if (!bbox) bbox = safeGetBBox(s.text, { x: pie.cx, y: pie.cy, width: 0, height: 0 });
+    if (!bbox) { bbox = safeGetBBox(s.text, { x: pie.cx, y: pie.cy, width: 0, height: 0 }); }
     return computeDefaultLeaderPts(pie, labelBox(bbox, s.textTx), this.sliceMidAnchor(s.name), CONFIG.vecEpsilon);
   }
 
@@ -178,7 +178,7 @@ class Editor {
    *  手前の点をラベル矩形へクランプ = 外枠上の最近点。`bbox` は素の `getBBox` 値。 */
   snapEndpointToFrame(s, bbox) {
     const n = s.leaderPts.length;
-    if (n < 2) return;
+    if (n < 2) { return; }
     s.leaderPts[n - 1] = clampPointToBox(s.leaderPts[n - 2], labelBox(bbox, s.textTx));
   }
 
@@ -190,7 +190,7 @@ class Editor {
     if (pts.length >= 2 && this.isOutsideRim(s, bbox)) {
       s.leaderPts = pts.map((q) => ({ ...q })); // アンカー/曲げ点を保持
       this.snapEndpointToFrame(s, bbox);
-      if (s.whiteType) s.fill = BLACK;
+      if (s.whiteType) { s.fill = BLACK; }
     } else {
       this.applyRimLeaderRule(s, bbox);
     }
@@ -201,7 +201,7 @@ class Editor {
     let b = bbox;
     if (!b) {
       b = safeGetBBox(s.text, null);
-      if (!b) return null;
+      if (!b) { return null; }
     }
     return labelCenter(b, s.textTx);
   }
@@ -209,7 +209,7 @@ class Editor {
   /** ラベル中心が円周の外にあるか。`bbox` 省略時は `getBBox`。 */
   isOutsideRim(s, bbox) {
     const c = this.labelCenterPoint(s, bbox);
-    if (!c) return false;
+    if (!c) { return false; }
     return isOutsidePie(c, this.getPieGeometry());
   }
 
@@ -228,7 +228,7 @@ class Editor {
         s.leaderVisible = true;
       }
       // 手動 leader (_auto=false) は pts も可視性も触れない。
-      if (s.whiteType) s.fill = BLACK;
+      if (s.whiteType) { s.fill = BLACK; }
     } else {
       if (s._auto) {
         // 自動生成分のみ除去。手動 leader は保持する。
@@ -236,7 +236,7 @@ class Editor {
         s.leaderVisible = false;
         s._auto = false;
       }
-      if (s.whiteType) s.fill = WHITE;
+      if (s.whiteType) { s.fill = WHITE; }
     }
   }
 
@@ -245,16 +245,16 @@ class Editor {
   /** 描画要求を dirty フラグへ立て、1 フレーム最大 1 回の flush を予約する */
   markDirty(flags) {
     Object.assign(this._dirty, flags);
-    if (!this._frame) this._frame = requestAnimationFrame(() => this._flush());
+    if (!this._frame) { this._frame = requestAnimationFrame(() => this._flush()); }
   }
 
   _flush() {
     this._frame = 0;
     const d = this._dirty;
     this._dirty = { dom: false, overlay: false, inspector: false };
-    if (d.dom && this.selected) this.selected.renderToDom();
-    if (d.overlay) render.syncOverlay(this);
-    if (d.inspector) render.renderInspector(this);
+    if (d.dom && this.selected) { this.selected.renderToDom(); }
+    if (d.overlay) { render.syncOverlay(this); }
+    if (d.inspector) { render.renderInspector(this); }
   }
 
   /** 保留中の描画を同期的に確定させる (保存前の DOM 読出しや、即時反映が要る操作で使用) */
@@ -265,21 +265,21 @@ class Editor {
 
   /** 全ラベルの状態を実 DOM へ反映 (Undo/読込時の一括同期) */
   renderAllToDom() {
-    for (const s of this.labels) s.renderToDom();
+    for (const s of this.labels) { s.renderToDom(); }
   }
 
   // ── 6. Undo 履歴 (全ラベルのスナップショット) ──
 
   pushHistory() {
     this.history.push(this.labels.map((s) => s.snapshot()));
-    if (this.history.length > CONFIG.historyLimit) this.history.shift();
+    if (this.history.length > CONFIG.historyLimit) { this.history.shift(); }
     // 新規操作は redo の分岐履歴を破棄 (一般的な Undo/Redo の挙動)
     this.redoStack = [];
     this.updateToolbar();
   }
 
   undo() {
-    if (!this.history.length) return;
+    if (!this.history.length) { return; }
     // 復元前の現在状態を redo へ退避
     this.redoStack.push(this.labels.map((s) => s.snapshot()));
     const snap = this.history.pop();
@@ -291,10 +291,10 @@ class Editor {
   }
 
   redo() {
-    if (!this.redoStack.length) return;
+    if (!this.redoStack.length) { return; }
     // 復元前の現在状態を undo へ積み戻す (undo と対称)
     this.history.push(this.labels.map((s) => s.snapshot()));
-    if (this.history.length > CONFIG.historyLimit) this.history.shift();
+    if (this.history.length > CONFIG.historyLimit) { this.history.shift(); }
     const snap = this.redoStack.pop();
     this.labels.forEach((s, i) => s.apply(snap[i]));
     this.renderAllToDom();
@@ -305,7 +305,7 @@ class Editor {
 
   updateToolbar() {
     this.dom.btnUndo.disabled = this.history.length === 0;
-    if (this.dom.btnRedo) this.dom.btnRedo.disabled = this.redoStack.length === 0;
+    if (this.dom.btnRedo) { this.dom.btnRedo.disabled = this.redoStack.length === 0; }
     this.dom.btnReset.disabled = !this.svg;
     this.dom.btnSave.disabled = !this.svg;
   }
@@ -375,12 +375,12 @@ class Editor {
   // ── 9. 選択 & インスペクタ ──
 
   selectLabel(s) {
-    if (this.selected === s) return;
+    if (this.selected === s) { return; }
     // 予約 `data-editor-sel`(class ではなく)を使う: `class` は出口 `sanitizeSvg` が
     // 値無検査で通す許可属性なので、素のクラス名だと列挙漏れが検知網の外へ出る。
-    if (this.selected) this.selected.g.removeAttribute("data-editor-sel");
+    if (this.selected) { this.selected.g.removeAttribute("data-editor-sel"); }
     this.selected = s;
-    if (s) s.g.setAttribute("data-editor-sel", "1");
+    if (s) { s.g.setAttribute("data-editor-sel", "1"); }
     this.markDirty({ overlay: true, inspector: true });
     this.flushNow();
   }
@@ -401,11 +401,11 @@ class Editor {
   inspectorAction(act) {
     const s = this.selected;
     const a = INSPECTOR_ACTIONS[act];
-    if (!s || !a || !a.guard(s)) return;
+    if (!s || !a || !a.guard(s)) { return; }
     this.pushHistory();
     a.run(this, s);
     this.markDirty({ dom: true, overlay: true, inspector: true });
-    if (a.resnapLeader) this.resnapLeaderToFrame(s);
+    if (a.resnapLeader) { this.resnapLeaderToFrame(s); }
   }
 
   /** ラベルの外枠が変わった後に leader 末尾端点を外枠上へ引き戻す。
@@ -413,10 +413,10 @@ class Editor {
    *  枠の内側へ浮く / 縮んだ枠から取り残される)。`flushNow` を先に呼ぶのは、`tspan` の
    *  組み直しが保留のままだと旧寸法を測ってしまうため。 */
   resnapLeaderToFrame(s) {
-    if (!s || s.leaderPts.length < 2) return;
+    if (!s || s.leaderPts.length < 2) { return; }
     this.flushNow();
     const bbox = safeGetBBox(s.text, null);
-    if (!bbox) return;
+    if (!bbox) { return; }
     this.snapEndpointToFrame(s, bbox);
     this.markDirty({ dom: true, overlay: true });
   }
@@ -424,7 +424,7 @@ class Editor {
   /** 名前の長体率 (横圧縮) を確定し、変わった外枠へ leader 端点を引き戻す。
    *  スライダのドラッグ中 (`input`) はライブ反映だけにして、確定 (`change`) でここを通す。 */
   setNameScaleX(s, v) {
-    if (!s) return;
+    if (!s) { return; }
     s.nameScaleX = v;
     this.markDirty({ dom: true });
     this.resnapLeaderToFrame(s);
@@ -435,8 +435,8 @@ class Editor {
    *  それ以前の操作が戻せなくなる)。 */
   nudge(dx, dy, coalesceHistory = false) {
     const s = this.selected;
-    if (!s) return;
-    if (!coalesceHistory) this.pushHistory();
+    if (!s) { return; }
+    if (!coalesceHistory) { this.pushHistory(); }
     s.textTx = { x: s.textTx.x + dx, y: s.textTx.y + dy };
     // 端点を外枠へ再スナップ。円周を跨いだ場合の自動生成/削除も内包。
     this.followLeaderAfterMove(s, safeGetBBox(s.text, null));
@@ -453,7 +453,7 @@ class Editor {
   // ── 11. ズーム ──
 
   applyZoom() {
-    if (!this.svg) return;
+    if (!this.svg) { return; }
     this.svg.setAttribute("width", this.baseW * this.zoom);
     this.svg.setAttribute("height", this.baseH * this.zoom);
   }
@@ -461,7 +461,7 @@ class Editor {
   setZoom(z) {
     const prev = this.zoom;
     z = Math.max(CONFIG.zoomMin, Math.min(CONFIG.zoomMax, z));
-    if (z === prev) return;
+    if (z === prev) { return; }
     // 表示中心を保ったまま拡縮 (左上基準だと中心がずれて見づらいため)
     const pane = this.dom.canvas.parentElement; // `#canvasPane` (スクロール容器)
     const r = z / prev;
@@ -493,7 +493,7 @@ class Editor {
    *  スナップショットの複製も `JSON.stringify` も挟まず `STATE_FIELDS` の等値判定だけで比べる
    *  (直列化で比べると 1 フレームにつきラベル数 × 2 回の直列化になる)。 */
   isLabelEdited(s) {
-    if (!s) return false;
+    if (!s) { return false; }
     return !stateEquals(s, s.initial);
   }
 

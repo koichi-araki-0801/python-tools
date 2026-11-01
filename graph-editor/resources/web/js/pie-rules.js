@@ -19,10 +19,10 @@ function parsePieGeometry(d) {
   const src = d || "";
   // `[^A-Za-z]*` は `L` / `A` と文字集合が交わらないので、貪欲に取っても候補は 1 通りに
   // 決まる (下の NUM と同じく、非マッチ時の試行が長さの二乗へ膨らまない形)。
-  if (!/M[^A-Za-z]*L[^A-Za-z]*A/.test(src)) return null;
+  if (!/M[^A-Za-z]*L[^A-Za-z]*A/.test(src)) { return null; }
   const m = src.match(new RegExp(`M\\s*(${NUM})[ ,]+(${NUM})`));
   const a = src.match(new RegExp(`A\\s*(${NUM})[ ,]+(${NUM})`));
-  if (!m || !a) return null;
+  if (!m || !a) { return null; }
   return { cx: parseFloat(m[1]), cy: parseFloat(m[2]), r: parseFloat(a[1]) };
 }
 

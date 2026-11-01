@@ -105,7 +105,7 @@ export function parseSpec(text, maxPages) {
     .split(",")
     .forEach(function (tok) {
       tok = tok.trim();
-      if (!tok) return;
+      if (!tok) { return; }
       var m = tok.match(/^(\d+)\s*-\s*(\d+)$/);
       var a, b;
       if (m) {
@@ -113,7 +113,7 @@ export function parseSpec(text, maxPages) {
         b = +m[2];
       } else if (/^\d+$/.test(tok)) {
         a = b = +tok;
-      } else return;
+      } else { return; }
       if (a > b) {
         var t = a;
         a = b;
@@ -121,7 +121,7 @@ export function parseSpec(text, maxPages) {
       }
       a = Math.max(1, a);
       b = Math.min(maxPages, b);
-      for (var n = a; n <= b; n++) got[n] = true;
+      for (var n = a; n <= b; n++) { got[n] = true; }
     });
   return Object.keys(got)
     .map(Number)

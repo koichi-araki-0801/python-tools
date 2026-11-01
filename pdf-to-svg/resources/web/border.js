@@ -31,8 +31,8 @@ function initBorder(deps) {
 function syncStyleInputs(item) {
   var color = document.getElementById("border-color");
   var width = document.getElementById("border-width");
-  if (color) color.value = item ? item.color : S.borderColor;
-  if (width) width.value = String(item ? item.width : S.borderWidth);
+  if (color) { color.value = item ? item.color : S.borderColor; }
+  if (width) { width.value = String(item ? item.width : S.borderWidth); }
 }
 
 function drawBorderOverlay(host) { return overlay.draw(host); }
@@ -45,19 +45,19 @@ function clearBorderSel() { overlay.clearSel(); }
  *  紛れ込む — `cover.js` の置換語と同じ守り方) */
 async function commitBorderStyle(patch) {
   if (S.borderSel === null) {
-    if (patch.color !== undefined) S.borderColor = patch.color;
-    if (patch.width !== undefined) S.borderWidth = patch.width;
+    if (patch.color !== undefined) { S.borderColor = patch.color; }
+    if (patch.width !== undefined) { S.borderWidth = patch.width; }
     return;
   }
   var pg = ui.pageOf();
   var res = await ui.rpc("borderList", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile });
   var cur = (res.borders || []).find(function (b) { return b.elId === S.borderSel; });
-  if (!cur) return;
-  if (patch.color !== undefined && cur.color === patch.color) return;
-  if (patch.width !== undefined && cur.width === patch.width) return;
+  if (!cur) { return; }
+  if (patch.color !== undefined && cur.color === patch.color) { return; }
+  if (patch.width !== undefined && cur.width === patch.width) { return; }
   var args = { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elId: S.borderSel };
-  if (patch.color !== undefined) args.color = patch.color;
-  if (patch.width !== undefined) args.width = patch.width;
+  if (patch.color !== undefined) { args.color = patch.color; }
+  if (patch.width !== undefined) { args.width = patch.width; }
   await ui.rpc("updateBorder", args);
   await ui.afterEdit();
 }

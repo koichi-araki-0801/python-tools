@@ -27,9 +27,9 @@ const ICONS = {
 };
 function drawIcons(scope) {
   (scope || document).querySelectorAll("i[data-ic]").forEach((el) => {
-    if (el.dataset.drawn) return;
+    if (el.dataset.drawn) { return; }
     const k = el.getAttribute("data-ic");
-    if (!ICONS[k]) return;
+    if (!ICONS[k]) { return; }
     const stroke = el.hasAttribute("data-accent") ? "var(--accent)" : "currentColor";
     el.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="${stroke}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${ICONS[k]}</svg>`;
     el.style.display = "inline-flex";
@@ -41,10 +41,10 @@ function drawIcons(scope) {
 let _toastTimer = 0;
 function showToast(msg) {
   const t = dom.toast;
-  if (!t) return;
+  if (!t) { return; }
   t.textContent = msg;
   t.classList.add("on");
-  if (_toastTimer) clearTimeout(_toastTimer);
+  if (_toastTimer) { clearTimeout(_toastTimer); }
   _toastTimer = setTimeout(() => t.classList.remove("on"), 2200);
 }
 

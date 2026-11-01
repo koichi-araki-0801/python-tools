@@ -25,13 +25,13 @@ function rowTag(g) {
   var parts = [];
   if (S.phase === 2) {
     var m = S.matches2[g] || { applied: 0, pending: 0 };
-    if (m.applied) parts.push("置換 " + m.applied);
-    if (m.pending) parts.push("未置換 " + m.pending);
+    if (m.applied) { parts.push("置換 " + m.applied); }
+    if (m.pending) { parts.push("未置換 " + m.pending); }
   } else {
     var e = S.edits3[g] || { removed: 0, borders: 0, covers: 0 };
-    if (e.removed) parts.push("削除 " + e.removed);
-    if (e.borders) parts.push("枠線 " + e.borders);
-    if (e.covers) parts.push("上書き " + e.covers);
+    if (e.removed) { parts.push("削除 " + e.removed); }
+    if (e.borders) { parts.push("枠線 " + e.borders); }
+    if (e.covers) { parts.push("上書き " + e.covers); }
   }
   return parts.length ? '<span class="tg t-count">' + parts.join(" ・ ") + "</span>" : "";
 }
@@ -57,7 +57,7 @@ function buildRail(navId) {
   S.FILES.forEach(function (f, fi) {
     var start = S.FILE_START[fi] || 0;
     var idxs = visible.filter(function (g) { return g >= start && g < start + f.pages; });
-    if (idxs.length === 0) return;
+    if (idxs.length === 0) { return; }
     anyRow = true;
     var key = S.phase + ":" + fi; var isColl = !!S.collapsed[key];
     html += '<div class="pl-file' + (isColl ? " collapsed" : "") + '">' +
@@ -72,7 +72,7 @@ function buildRail(navId) {
       });
     }
   });
-  if (!anyRow) html += '<div class="empty-note" style="padding:48px 16px"><div class="et">' + EMPTY_NOTE + "</div></div>";
+  if (!anyRow) { html += '<div class="empty-note" style="padding:48px 16px"><div class="et">' + EMPTY_NOTE + "</div></div>"; }
   html += "</div>";
   var nav = document.getElementById(navId);
   nav.innerHTML = html;

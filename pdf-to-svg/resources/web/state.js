@@ -59,13 +59,13 @@ function svgKey(fi, pi) { return svgKeys(fi, pi)[S.gray ? 1 : 0]; }
 /** 通しページ g の採用矩形配列 (無ければ作る)。呼ぶだけで `S.figSel` に空配列を作ってしまうため、
  *  「まだ候補を記録していない」を見分けたい側 (`seedFigSel`) からは使わない (`figSelPeek` を使う)。 */
 function figSelOf(g) {
-  var pg = S.PAGES[g]; if (!pg) return [];
+  var pg = S.PAGES[g]; if (!pg) { return []; }
   var k = figKey(pg);
   return (S.figSel[k] = S.figSel[k] || []);
 }
 /** 通しページ g の採用矩形配列を作らずに覗く (無ければ空配列を返すだけ) */
 function figSelPeek(g) {
-  var pg = S.PAGES[g]; if (!pg) return [];
+  var pg = S.PAGES[g]; if (!pg) { return []; }
   return S.figSel[figKey(pg)] || [];
 }
 function figCount() { var n = 0; S.PAGES.forEach(function (pg, g) { n += figSelPeek(g).length; }); return n; }
@@ -74,7 +74,7 @@ function figCount() { var n = 0; S.PAGES.forEach(function (pg, g) { n += figSelP
  *  (判定は `S.figSel` の有無ではなく `S.figCand` の Array 判定で行う。取得中に置く `null` の
  *  途中経過も未記録として扱いたいため、`undefined` と `null` の両方を「初回」とみなす)。 */
 function seedFigSel(g, rects) {
-  var pg = S.PAGES[g]; if (!pg) return;
+  var pg = S.PAGES[g]; if (!pg) { return; }
   var k = figKey(pg);
   var firstTime = !Array.isArray(S.figCand[k]);
   S.figCand[k] = rects.map(function (r) { return { x: r.x, y: r.y, w: r.w, h: r.h }; });
@@ -89,7 +89,7 @@ function seedFigSel(g, rects) {
 // `state` を取り直すため、ファイル追加・削除が絡まない限りページ列自体は変わらない。
 // この判定を通ったときだけ折り畳み・図の候補・採用を引き継ぐ (`applyState` 参照)。
 function samePageList(oldPages, newPages) {
-  if (oldPages.length !== newPages.length) return false;
+  if (oldPages.length !== newPages.length) { return false; }
   return oldPages.every(function (pg, i) {
     return pg.fileIndex === newPages[i].fileIndex && pg.pageInFile === newPages[i].pageInFile;
   });
@@ -118,7 +118,7 @@ function applyState(st) {
   S.FILE_START = []; var s = 0;
   S.FILES.forEach(function (f, i) { S.FILE_START[i] = s; s += f.pages; });
   S.svgCache = {}; S.elSel = {};
-  if (S.page >= S.TOTAL) S.page = 0;
+  if (S.page >= S.TOTAL) { S.page = 0; }
 }
 
 /** 通しページ g の辞書一致の件数 (置換済み + 未置換)。0 なら「辞書に一致しないページ」 */
@@ -133,9 +133,9 @@ function railPages(phase) {
   var filt = S.filterFor[phase]; var out = [];
   S.PAGES.forEach(function (_pg, g) {
     if (phase === 2) {
-      if (S.scanned[g]) return;
-      if (filt === "matched" && !matchCount(g)) return;
-    } else if (filt === "edited" && !editCount(g)) return;
+      if (S.scanned[g]) { return; }
+      if (filt === "matched" && !matchCount(g)) { return; }
+    } else if (filt === "edited" && !editCount(g)) { return; }
     out.push(g);
   });
   return out;
@@ -143,15 +143,15 @@ function railPages(phase) {
 /** 手順 2 の「次の一致ページ」。from より後ろで辞書に一致 (スキャン以外) のページ、無ければ先頭から。
  *  無ければ -1 */
 function nextMatched(from) {
-  for (var i = from + 1; i < S.TOTAL; i++) if (!S.scanned[i] && matchCount(i)) return i;
-  for (var j = 0; j < from; j++) if (!S.scanned[j] && matchCount(j)) return j;
+  for (var i = from + 1; i < S.TOTAL; i++) { if (!S.scanned[i] && matchCount(i)) { return i; } }
+  for (var j = 0; j < from; j++) { if (!S.scanned[j] && matchCount(j)) { return j; } }
   return -1;
 }
 /** ファイル fi のスキャンページ数 (手順 1 のカードのバッジ) */
 function scannedCountOf(fi) {
-  var f = S.FILES[fi]; if (!f) return 0;
+  var f = S.FILES[fi]; if (!f) { return 0; }
   var start = S.FILE_START[fi] || 0; var n = 0;
-  for (var p = 0; p < f.pages; p++) if (S.scanned[start + p]) n++;
+  for (var p = 0; p < f.pages; p++) { if (S.scanned[start + p]) { n++; } }
   return n;
 }
 /** スキャンページの総数 (手順 1 のバナー・手順 2 の見出し) */
@@ -160,9 +160,9 @@ function scannedTotal() { return S.scanned.filter(Boolean).length; }
 function matchTotals() {
   var t = { applied: 0, pending: 0, pages: 0, scanned: scannedTotal() };
   S.matches2.forEach(function (m, g) {
-    if (S.scanned[g]) return;
+    if (S.scanned[g]) { return; }
     t.applied += m.applied; t.pending += m.pending;
-    if (matchCount(g)) t.pages++;
+    if (matchCount(g)) { t.pages++; }
   });
   return t;
 }
@@ -171,7 +171,7 @@ function editTotals() {
   var t = { pages: 0, removed: 0, borders: 0, covers: 0 };
   S.edits3.forEach(function (e, g) {
     t.removed += e.removed; t.borders += e.borders; t.covers += e.covers;
-    if (editCount(g)) t.pages++;
+    if (editCount(g)) { t.pages++; }
   });
   return t;
 }
@@ -181,14 +181,14 @@ function skipsPhase2() { return S.TOTAL > 0 && S.scanned.every(Boolean); }
 /** 手順 2 に入ったとき表示するページ: 辞書に一致 (スキャン以外) の最初、無ければスキャン以外の最初、
  *  無ければ 0 */
 function firstEditablePage2() {
-  for (var i = 0; i < S.TOTAL; i++) if (!S.scanned[i] && matchCount(i)) return i;
-  for (var j = 0; j < S.TOTAL; j++) if (!S.scanned[j]) return j;
+  for (var i = 0; i < S.TOTAL; i++) { if (!S.scanned[i] && matchCount(i)) { return i; } }
+  for (var j = 0; j < S.TOTAL; j++) { if (!S.scanned[j]) { return j; } }
   return 0;
 }
 /** 手順 2 に入る直前に呼ぶ。表示中のページがスキャンならレールに出ているページへ差し替える
  *  (レールに無いページに立つと、キャンバスに画像だけが出て何の画面か分からない)。スキャン以外に
  *  居るときは動かさない (「戻る」で見ていたページを保つ)。 */
-function landOnPhase2() { if (S.scanned[S.page]) S.page = firstEditablePage2(); }
+function landOnPhase2() { if (S.scanned[S.page]) { S.page = firstEditablePage2();  }}
 /** 手順 1 の「次へ」の行き先。グレーモードが最優先、次に手順 2 の省略 */
 function phaseAfterLoad() { return S.gray ? 4 : (skipsPhase2() ? 3 : 2); }
 /** 手順 3 の「戻る」の行き先。手順 2 を省略していれば手順 1 へ */
@@ -197,8 +197,8 @@ function phaseBeforeTrim() { return skipsPhase2() ? 1 : 2; }
 function phaseBeforeExport() { return S.gray ? 1 : 3; }
 /** ステップバーのクリックで移ってよい手順か */
 function stepAllowed(n) {
-  if (S.gray) return n === 1 || n === 4;
-  if (skipsPhase2() && n === 2) return false;
+  if (S.gray) { return n === 1 || n === 4; }
+  if (skipsPhase2() && n === 2) { return false; }
   return true;
 }
 
@@ -224,16 +224,16 @@ function resetPhaseUi() {
 /** 手順を 1 つ進める (2→3 / 3→4)。手順 3 の一時状態も戻す。再描画は呼び出し側 */
 function advancePhase() {
   resetPhaseUi();
-  if (S.phase === 2) { S.phase = 3; S.page = 0; } else if (S.phase === 3) S.phase = 4;
+  if (S.phase === 2) { S.phase = 3; S.page = 0; } else if (S.phase === 3) { S.phase = 4; }
 }
 
 // ── 4. 書き出し範囲の算出 (spec 入力値は引数で受ける — DOM 非依存) ──
 
 /** 現在のモードで書き出す [{fileIndex, pageInFile}] を返す (page モードは対象外) */
 function exportPageList(specValue, parseSpecFn) {
-  if (S.expMode === "all") return S.PAGES.slice();
+  if (S.expMode === "all") { return S.PAGES.slice(); }
   if (S.expMode === "spec") {
-    var fi = S.expFile; if (!S.FILES[fi]) return [];
+    var fi = S.expFile; if (!S.FILES[fi]) { return []; }
     return parseSpecFn(specValue, S.FILES[fi].pages)
       .map(function (n) { return { fileIndex: fi, pageInFile: n - 1 }; });
   }
@@ -249,7 +249,7 @@ function exportFigureList() {
   var pages = S.expMode === "page" ? [S.page] : S.PAGES.map(function (_pg, g) { return g; });
   var out = [];
   pages.forEach(function (g) {
-    var pg = S.PAGES[g]; if (!pg) return;
+    var pg = S.PAGES[g]; if (!pg) { return; }
     figSelPeek(g).forEach(function (r, i) {
       out.push({ fileIndex: pg.fileIndex, pageInFile: pg.pageInFile,
         clip: { x: r.x, y: r.y, w: r.w, h: r.h }, figIndex: i + 1, grayscale: true });
@@ -289,7 +289,7 @@ function chunkBySize(items, sizeOf, budget) {
     if (cur.length && sum + n > budget) { chunks.push(cur); cur = []; sum = 0; }
     cur.push(it); sum += n;
   });
-  if (cur.length) chunks.push(cur);
+  if (cur.length) { chunks.push(cur); }
   return chunks;
 }
 

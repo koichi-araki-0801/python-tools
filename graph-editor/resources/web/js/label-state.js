@@ -23,7 +23,7 @@ class LabelState {
     // 読込時から円側端点をスライス中心角リム点へ固定 (`initial` スナップショットにも反映)
     if (this.leaderPts.length >= 2) {
       const a = editor.sliceMidAnchor(this.name);
-      if (a) this.leaderPts[0] = { x: a.x, y: a.y };
+      if (a) { this.leaderPts[0] = { x: a.x, y: a.y }; }
     }
     this.leaderVisible = !!path;
     this.originalFill = text.getAttribute("fill");
@@ -69,25 +69,25 @@ class LabelState {
 
   snapshot() {
     const snap = {};
-    for (const [k, f] of Object.entries(STATE_FIELDS)) snap[k] = f.copy(this[k]);
+    for (const [k, f] of Object.entries(STATE_FIELDS)) { snap[k] = f.copy(this[k]); }
     return snap;
   }
 
   apply(snap) {
-    for (const [k, f] of Object.entries(STATE_FIELDS)) this[k] = f.copy(snap[k]);
+    for (const [k, f] of Object.entries(STATE_FIELDS)) { this[k] = f.copy(snap[k]); }
   }
 
   /** ヒット矩形を text と同じ transform へ追従させる */
   syncHit() {
     const rect = this._hitRect;
-    if (!rect) return;
-    if (this.textTx.x || this.textTx.y) rect.setAttribute("transform", `translate(${this.textTx.x},${this.textTx.y})`);
-    else rect.removeAttribute("transform");
+    if (!rect) { return; }
+    if (this.textTx.x || this.textTx.y) { rect.setAttribute("transform", `translate(${this.textTx.x},${this.textTx.y})`); }
+    else { rect.removeAttribute("transform"); }
   }
 
   /** `this.path` が無ければ leader `<path>` を生成し `text` の背面へ挿入 */
   ensurePath() {
-    if (this.path) return this.path;
+    if (this.path) { return this.path; }
     const path = createSvgEl("path", { fill: "none", ...this.editor.leaderStyleTemplate() });
     // text (とヒット矩形) の背面に置く
     this.g.insertBefore(path, this.text);
@@ -108,9 +108,9 @@ class LabelState {
     const sx = this.nameScaleX;
     // baseline ごとの 1 行目 `dy` (生成側と一致)
     let firstDy;
-    if (this.baselineRaw === "text-before-edge") firstDy = "0em";
-    else if (this.baselineRaw === "text-after-edge") firstDy = two ? `${-(this.lineCount - 1) * L}em` : "0em";
-    else firstDy = two ? `${(-(this.lineCount - 1) * L) / 2}em` : "0em";
+    if (this.baselineRaw === "text-before-edge") { firstDy = "0em"; }
+    else if (this.baselineRaw === "text-after-edge") { firstDy = two ? `${-(this.lineCount - 1) * L}em` : "0em"; }
+    else { firstDy = two ? `${(-(this.lineCount - 1) * L) / 2}em` : "0em"; }
 
     const nameT = createSvgEl("tspan", { x, dy: firstDy });
     // 2行+長体: 横圧縮(`textLength`)は行位置(`dy`)を持つ `tspan` に同居させると Chromium で
@@ -146,8 +146,8 @@ class LabelState {
 
     // `<g>` の `data-*` 属性も実態に合わせる (保存後に再読込しても状態が残るように)
     this.g.setAttribute("data-line-count", two ? "2" : "1");
-    if (sx < 1) this.g.setAttribute("data-name-scale-x", String(sx));
-    else this.g.removeAttribute("data-name-scale-x");
+    if (sx < 1) { this.g.setAttribute("data-name-scale-x", String(sx)); }
+    else { this.g.removeAttribute("data-name-scale-x"); }
 
     this.refreshHitRect();
   }
@@ -155,9 +155,9 @@ class LabelState {
   /** `text` の現 bbox からヒット矩形を再計測 (行数/長体で寸法が変わった後に呼ぶ) */
   refreshHitRect() {
     const rect = this._hitRect;
-    if (!rect) return;
+    if (!rect) { return; }
     const bbox = safeGetBBox(this.text, null);
-    if (!bbox) return;
+    if (!bbox) { return; }
     const pad = CONFIG.hitPadding;
     rect.setAttribute("x", bbox.x - pad);
     rect.setAttribute("y", bbox.y - pad);
@@ -180,11 +180,11 @@ class LabelState {
       this.text.setAttribute("transform", `translate(${this.textTx.x},${this.textTx.y})`);
     }
     // `fill` が無い `text` (`originalFill=null`) は属性を触らない ("null" 焼き込み防止)
-    if (this.fill != null && this.fill !== "") this.text.setAttribute("fill", this.fill);
+    if (this.fill != null && this.fill !== "") { this.text.setAttribute("fill", this.fill); }
     if (this.leaderPts.length >= 2) {
       // 円側端点は常にスライス中心角リム点へロック (生成/編集経路を問わず固定)
       const a = this.editor.sliceMidAnchor(this.name);
-      if (a) this.leaderPts[0] = { x: a.x, y: a.y };
+      if (a) { this.leaderPts[0] = { x: a.x, y: a.y }; }
       this.ensurePath();
       this.path.setAttribute("d", buildPath(this.leaderPts));
       this.path.style.display = this.leaderVisible ? "" : "none";

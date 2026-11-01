@@ -61,7 +61,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
       body: buf,
     });
     var j = await res.json();
-    if (!j.ok) throw new Error(j.error || "アップロードに失敗しました");
+    if (!j.ok) { throw new Error(j.error || "アップロードに失敗しました"); }
     return j.data;
   }
 
@@ -80,7 +80,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
         var h = await window.showSaveFilePicker({ suggestedName: suggestedName, types: [{ description: descr, accept: accept }] });
         var w = await h.createWritable(); await w.write(text); await w.close();
         return true;
-      } catch (e) { if (e && e.name === "AbortError") return false; throw e; }
+      } catch (e) { if (e && e.name === "AbortError") { return false;  }throw e; }
     }
     downloadBlob(suggestedName, text, mime); return true;
   }
@@ -96,7 +96,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
   function b64ToBytes(b64) {
     var bin = atob(b64);
     var out = new Uint8Array(bin.length);
-    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    for (var i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }
     return out;
   }
 
@@ -105,7 +105,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
   var _toastTimer = null;
   function toast(msg) {
     var t = document.getElementById("toast");
-    if (!t) return;
+    if (!t) { return; }
     t.textContent = msg;
     t.classList.add("on");
     clearTimeout(_toastTimer);
@@ -133,7 +133,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
     degradedNoticed.truncated = st.truncated || 0;
     degradedNoticed.noBackground = st.noBackground || 0;
     degradedNoticed.ocrPages = st.ocrPages || 0;
-    if (msgs.length) toast(msgs.join(" / "));
+    if (msgs.length) { toast(msgs.join(" / ")); }
   }
 
   // File 配列を順にアップロードして状態を更新する (クリック選択・D&D 共用)。
@@ -152,7 +152,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
         failures.push("「" + files[i].name + "」を読み込めませんでした: " + String((e && e.message) || e));
       }
     }
-    if (failures.length) toast(failures.join(" / "));
+    if (failures.length) { toast(failures.join(" / ")); }
     await reloadState();
     renderFileCards();
     render();
@@ -205,7 +205,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
     var k = svgKey(fi, pi);
     if (!S.svgCache[k]) {
       S.svgCache[k] = await rpc("pageSvg", { fileIndex: fi, pageInFile: pi, grayscale: S.gray });
-      if (S.svgCache[k].coverFallback) toast("背景色を採れなかった " + S.svgCache[k].coverFallback + " 箇所は白で上書きしました");
+      if (S.svgCache[k].coverFallback) { toast("背景色を採れなかった " + S.svgCache[k].coverFallback + " 箇所は白で上書きしました"); }
     }
     return S.svgCache[k];
   }
@@ -227,7 +227,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
   function curZoom() { return S.zoomFor[S.phase] || 1; }
   function updateZoomLabel() {
     var el = app.querySelector('[data-screen="' + S.phase + '"] .zoom-ctrl .zpct');
-    if (el) el.textContent = Math.round(curZoom() * 100) + "%";
+    if (el) { el.textContent = Math.round(curZoom() * 100) + "%"; }
   }
   function setZoom(z) {
     S.zoomFor[S.phase] = Math.max(0.25, Math.min(6, z));
@@ -236,14 +236,14 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
   // 再フェッチせず現在表示中の SVG にスケールだけ当て直す。
   function rescaleCurrent() {
     var host = document.getElementById(S.phase === 2 ? "doc-master" : (S.phase === 3 ? "trim-stage" : "fig-stage"));
-    if (!host) return;
+    if (!host) { return; }
     var svgEl = host.querySelector("svg");
     var pg = S.PAGES[S.page];
     var data = pg && S.svgCache[svgKey(pg.fileIndex, pg.pageInFile)];
     if (svgEl && data) {
       scalePage(svgEl, data.width, data.height, app.querySelector('[data-screen="' + S.phase + '"] .editor'));
-      if (S.phase === 3) drawSelBoxes(host); // sel-box は host 相対なので再計算
-      if (S.phase === 4) drawFigOverlay(host);
+      if (S.phase === 3) { drawSelBoxes(host); } // sel-box は host 相対なので再計算
+      if (S.phase === 4) { drawFigOverlay(host); }
     }
     updateZoomLabel();
   }
@@ -270,18 +270,18 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
     try {
       data = await ensureSvg(pg.fileIndex, pg.pageInFile);
     } catch (e) {
-      if (host.dataset.token !== token) return; // ページが変わった
+      if (host.dataset.token !== token) { return; } // ページが変わった
       host.classList.remove("empty");
       host.innerHTML = '<div class="page-loading" style="padding:24px">ページの表示に失敗しました<br>' + esc(e && e.message || e) + "</div>";
       return;
     }
-    if (host.dataset.token !== token) return; // ページが変わった
+    if (host.dataset.token !== token) { return; } // ページが変わった
     host.classList.remove("empty");
     host.innerHTML = data.svg;
     var svgEl = host.querySelector("svg");
-    if (svgEl) scalePage(svgEl, data.width, data.height, editorEl);
+    if (svgEl) { scalePage(svgEl, data.width, data.height, editorEl); }
     if (withSelect) { drawSelBoxes(host); }
-    if (onMounted) onMounted();
+    if (onMounted) { onMounted(); }
   }
 
   // ── 8. 左: ページ一覧 — rail.js の buildRail が担う (initRail で render を注入) ──
@@ -306,13 +306,13 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
     try {
       data = await rpc("planPage", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile });
     } catch (e) {
-      if (token !== S.PAGES[S.page].fileIndex + ":" + S.PAGES[S.page].pageInFile) return; // ページが変わった
+      if (token !== S.PAGES[S.page].fileIndex + ":" + S.PAGES[S.page].pageInFile) { return; } // ページが変わった
       S.lastChanges = [];
       drawChangeMarkers([]);
       renderPaneError(el, "変更の一覧を取得できませんでした: " + String((e && e.message) || e));
       return;
     }
-    if (token !== S.PAGES[S.page].fileIndex + ":" + S.PAGES[S.page].pageInFile) return; // ページが変わった
+    if (token !== S.PAGES[S.page].fileIndex + ":" + S.PAGES[S.page].pageInFile) { return; } // ページが変わった
     var applied = data.changes.filter(function (c) { return c.state === "applied"; }).length;
     var pending = data.changes.length - applied;
     var rows = data.changes.map(function (ch, i) {
@@ -355,13 +355,13 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
         render();
       }
       var revert = row.querySelector(".act-revert");
-      if (revert) revert.addEventListener("click", async function (e) {
+      if (revert) { revert.addEventListener("click", async function (e) {
         e.stopPropagation(); await rpc("revertDictMatch", args); await after();
-      });
+      }); }
       var apply = row.querySelector(".act-apply");
-      if (apply) apply.addEventListener("click", async function (e) {
+      if (apply) { apply.addEventListener("click", async function (e) {
         e.stopPropagation(); await rpc("applyDictMatch", args); await after();
-      });
+      }); }
     });
   }
   // ペインの取得が失敗したときの表示。旧ページの行 (とそのクリック結線) を残すと、
@@ -370,7 +370,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
     el.innerHTML = '<div class="empty-note" style="flex:1"><div class="et">' + esc(msg) +
       '</div><button type="button" class="btn ghost" data-retry="1">再試行</button></div>';
     var btn = el.querySelector("[data-retry]");
-    if (btn) btn.addEventListener("click", function () { render(); });
+    if (btn) { btn.addEventListener("click", function () { render(); }); }
   }
 
   function noChangeNote(msg) {
@@ -380,8 +380,8 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
 
   function flashElement(hostId, elId) {
     var host = document.getElementById(hostId);
-    var svgEl = host.querySelector("svg"); if (!svgEl) return;
-    var target = svgEl.querySelector('[data-el="' + elId + '"]'); if (!target) return;
+    var svgEl = host.querySelector("svg"); if (!svgEl) { return; }
+    var target = svgEl.querySelector('[data-el="' + elId + '"]'); if (!target) { return; }
     var hb = host.getBoundingClientRect(); var tb = target.getBoundingClientRect();
     var box = document.createElement("div");
     box.className = "sel-box";
@@ -395,12 +395,12 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
   // 一覧の行に乗せている間だけ該当要素を枠で示す (`flashElement` の持続版)。
   function highlightElement(hostId, elId, on) {
     var host = document.getElementById(hostId);
-    if (!host) return;
+    if (!host) { return; }
     var old = host.querySelector('.sel-box[data-hl="' + elId + '"]');
-    if (old) old.remove();
-    if (!on) return;
-    var svgEl = host.querySelector("svg"); if (!svgEl) return;
-    var target = svgEl.querySelector('[data-el="' + elId + '"]'); if (!target) return;
+    if (old) { old.remove(); }
+    if (!on) { return; }
+    var svgEl = host.querySelector("svg"); if (!svgEl) { return; }
+    var target = svgEl.querySelector('[data-el="' + elId + '"]'); if (!target) { return; }
     var hb = host.getBoundingClientRect(); var tb = target.getBoundingClientRect();
     var box = document.createElement("div");
     box.className = "sel-box"; box.dataset.hl = elId;
@@ -415,10 +415,10 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
   function drawChangeMarkers(changes) {
     var host = document.getElementById("doc-master");
     var svgEl = host && host.querySelector("svg");
-    if (!svgEl) return;
+    if (!svgEl) { return; }
     var old = svgEl.querySelector("[data-editor-marks]");
-    if (old) old.remove();
-    if (!changes.length) return;
+    if (old) { old.remove(); }
+    if (!changes.length) { return; }
     var vb = svgEl.viewBox.baseVal;
     var r = Math.max(4, Math.min(vb.width, vb.height) * 0.012); // ページ寸法に対する相対サイズ
     var g = document.createElementNS(SVG_NS, "g");
@@ -428,7 +428,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
     g.setAttribute("font-size", String(r * 1.3));
     g.setAttribute("pointer-events", "none");
     changes.forEach(function (ch, i) {
-      var t = svgEl.querySelector('[data-el="' + ch.elId + '"]'); if (!t) return;
+      var t = svgEl.querySelector('[data-el="' + ch.elId + '"]'); if (!t) { return; }
       var bb = t.getBBox();
       var m = document.createElementNS(SVG_NS, "g");
       var c = document.createElementNS(SVG_NS, "circle");
@@ -464,11 +464,11 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
     try {
       lists = await Promise.all([rpc("removedList", args), rpc("borderList", args), rpc("coverList", args)]);
     } catch (e) {
-      if (token !== S.PAGES[S.page].fileIndex + ":" + S.PAGES[S.page].pageInFile) return; // ページが変わった
+      if (token !== S.PAGES[S.page].fileIndex + ":" + S.PAGES[S.page].pageInFile) { return; } // ページが変わった
       renderPaneError(el, "このページの編集の一覧を取得できませんでした: " + String((e && e.message) || e));
       return;
     }
-    if (token !== S.PAGES[S.page].fileIndex + ":" + S.PAGES[S.page].pageInFile) return; // ページが変わった
+    if (token !== S.PAGES[S.page].fileIndex + ":" + S.PAGES[S.page].pageInFile) { return; } // ページが変わった
     var removed = lists[0].removed, borders = lists[1].borders, covers = lists[2].covers;
     var rows = removed.map(function (r) {
       return '<div class="edit-row" data-kind="removed"><span class="k">削除</span><span class="rlabel">' + esc(r.label) + '</span><button class="row-btn" data-restore="' + r.elId + '">戻す</button></div>';
@@ -507,15 +507,15 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
    *  ずれて目が迷う。選択が変わる 3 経路 (`render()`・クリック選択・オーバーレイの選択) から呼ぶ。 */
   function syncDeleteButton() {
     var del = document.getElementById("btn-deletesel");
-    if (del) del.disabled = !Object.keys(curElSel()).length && S.coverSel === null && S.borderSel === null;
+    if (del) { del.disabled = !Object.keys(curElSel()).length && S.coverSel === null && S.borderSel === null; }
   }
 
   function drawSelBoxes(host) {
     host.querySelectorAll(".sel-box").forEach(function (b) { b.remove(); });
-    var svgEl = host.querySelector("svg"); if (!svgEl) return;
+    var svgEl = host.querySelector("svg"); if (!svgEl) { return; }
     var sel = curElSel(); var hb = host.getBoundingClientRect();
     Object.keys(sel).forEach(function (id) {
-      var t = svgEl.querySelector('[data-el="' + id + '"]'); if (!t) return;
+      var t = svgEl.querySelector('[data-el="' + id + '"]'); if (!t) { return; }
       var tb = t.getBoundingClientRect();
       var box = document.createElement("div"); box.className = "sel-box";
       box.style.left = (tb.left - hb.left - 2) + "px"; box.style.top = (tb.top - hb.top - 2) + "px";
@@ -529,14 +529,14 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
   // crop/border/cover ドラッグのリスナーは wireStatic で一度だけ張る (多重登録防止)。
   function wireTrimStage() {
     var host = document.getElementById("trim-stage");
-    var svgEl = host.querySelector("svg"); if (!svgEl) return;
+    var svgEl = host.querySelector("svg"); if (!svgEl) { return; }
     svgEl.addEventListener("click", function (e) {
       // ドラッグで矩形を引いた直後にも click は飛ぶ。そのまま拾うと、引き終わった位置の
       // 要素が意図せず選択される (範囲削除の直後に無関係な要素が青枠になる)。
       if (S.dragMoved) { S.dragMoved = false; return; }
-      var t = e.target.closest("[data-el]"); if (!t) return;
+      var t = e.target.closest("[data-el]"); if (!t) { return; }
       var id = t.getAttribute("data-el"); var sel = curElSel();
-      if (sel[id]) delete sel[id]; else sel[id] = true;
+      if (sel[id]) { delete sel[id];  }else { sel[id] = true; }
       drawSelBoxes(host);
       syncDeleteButton();
     });
@@ -547,11 +547,11 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
   function installCropDrag() {
     var host = document.getElementById("trim-stage");
     host.addEventListener("mousedown", function (e) {
-      if (S.phase !== 3 || (S.tool !== "crop" && S.tool !== "border" && S.tool !== "cover")) return;
-      if (e.target.closest(".cover-box") || e.target.closest(".border-box")) return; // オーバーレイ上の移動・伸縮・選択は cover.js / border.js が扱う
-      if (!host.querySelector("svg")) return;
-      if (S.tool === "cover") clearCoverSel(); // 上書きの空白クリックは選択解除 (新規追加のラバーバンドへ進む)
-      if (S.tool === "border") clearBorderSel(); // 枠線も同様
+      if (S.phase !== 3 || (S.tool !== "crop" && S.tool !== "border" && S.tool !== "cover")) { return; }
+      if (e.target.closest(".cover-box") || e.target.closest(".border-box")) { return; } // オーバーレイ上の移動・伸縮・選択は cover.js / border.js が扱う
+      if (!host.querySelector("svg")) { return; }
+      if (S.tool === "cover") { clearCoverSel(); } // 上書きの空白クリックは選択解除 (新規追加のラバーバンドへ進む)
+      if (S.tool === "border") { clearBorderSel(); } // 枠線も同様
       blurTextEntry(); // 選択を解いたあとで外す (順序を入れ替えると確定 RPC が飛ぶ)
       var rubber = document.createElement("div");
       rubber.className = S.tool === "border" ? "border-rubber" : S.tool === "cover" ? "cover-rubber" : "crop-rubber";
@@ -560,7 +560,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
       e.preventDefault();
     });
     window.addEventListener("mousemove", function (e) {
-      if (!S.cropDrag) return;
+      if (!S.cropDrag) { return; }
       S.dragMoved = true;
       var hb = host.getBoundingClientRect();
       var x1 = Math.min(S.cropDrag.origin.x, e.clientX), y1 = Math.min(S.cropDrag.origin.y, e.clientY);
@@ -569,13 +569,13 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
       S.cropDrag.rubber.style.width = (x2 - x1) + "px"; S.cropDrag.rubber.style.height = (y2 - y1) + "px";
     });
     window.addEventListener("mouseup", async function (e) {
-      if (!S.cropDrag) return;
+      if (!S.cropDrag) { return; }
       var d = S.cropDrag; S.cropDrag = null; d.rubber.remove();
-      var svgEl = host.querySelector("svg"); if (!svgEl) return;
+      var svgEl = host.querySelector("svg"); if (!svgEl) { return; }
       var a = clientToPage(svgEl, d.origin.x, d.origin.y);
       var b = clientToPage(svgEl, e.clientX, e.clientY);
       var rect = rectFromDrag(a, b, pageSizeOf(svgEl));
-      if (!rect) return;
+      if (!rect) { return; }
       var pg = S.PAGES[S.page];
       // `rectFromDrag` は 3 ツールとも同じ「ページ内へクランプした矩形」を渡す。crop
       // (範囲削除) はページ外の矩形でも要素との交差判定にしか使わないので無害、border は
@@ -646,8 +646,8 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
     // 壊れた要素は黙って消さない: 起動時に捨てた件数・読めなかった事実を利用者へ返す。
     if (!dictLoadNoticeShown) {
       dictLoadNoticeShown = true;
-      if (dictState.loadFailed) toast("辞書ファイルを読み込めませんでした。空の辞書で開始します");
-      else if (dictState.loadSkipped) toast("辞書ファイルの " + dictState.loadSkipped + " 件を読み飛ばしました（形式が不正）");
+      if (dictState.loadFailed) { toast("辞書ファイルを読み込めませんでした。空の辞書で開始します"); }
+      else if (dictState.loadSkipped) { toast("辞書ファイルの " + dictState.loadSkipped + " 件を読み飛ばしました（形式が不正）"); }
     }
     renderDict();
   }
@@ -679,7 +679,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
     app.querySelectorAll('[data-screen="2"] .tabpane').forEach(function (p) {
       p.classList.toggle("on", p.dataset.pane === name);
     });
-    if (name === "dict") loadDict();
+    if (name === "dict") { loadDict(); }
   }
 
   // 機能1: 手順2 のページ上の文字クリック → 「元の語」に取り込む。
@@ -690,12 +690,12 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
   function wireConfirmPick() {
     var host = document.getElementById("doc-master");
     var svgEl = host.querySelector("svg");
-    if (!svgEl) return;
+    if (!svgEl) { return; }
     svgEl.addEventListener("click", async function (e) {
       var t = e.target.closest("[data-el]");
-      if (!t || t.tagName.toLowerCase() !== "text") return;
+      if (!t || t.tagName.toLowerCase() !== "text") { return; }
       var txt = (t.textContent || "").trim();
-      if (!txt) return;
+      if (!txt) { return; }
       activateTab("dict");
       var pg = S.PAGES[S.page];
       var joined = false;
@@ -721,17 +721,17 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
   function exportSummaryRows() {
     var mt = matchTotals(), et = editTotals();
     var terms = [];
-    if (mt.applied) terms.push("置換 <b>" + mt.applied + "</b> か所（<b>" + mt.pages + "</b> ページ）");
-    if (mt.pending) terms.push("未置換 <b>" + mt.pending + "</b> か所");
-    if (mt.scanned) terms.push("対象外（スキャン画像） <b>" + mt.scanned + "</b> ページ");
-    if (!terms.length) terms.push("辞書に一致した語はありません");
+    if (mt.applied) { terms.push("置換 <b>" + mt.applied + "</b> か所（<b>" + mt.pages + "</b> ページ）"); }
+    if (mt.pending) { terms.push("未置換 <b>" + mt.pending + "</b> か所"); }
+    if (mt.scanned) { terms.push("対象外（スキャン画像） <b>" + mt.scanned + "</b> ページ"); }
+    if (!terms.length) { terms.push("辞書に一致した語はありません"); }
     var edits = [];
     if (et.pages) {
       edits.push("編集したページ <b>" + et.pages + "</b>");
-      if (et.removed) edits.push("削除 <b>" + et.removed + "</b>");
-      if (et.borders) edits.push("枠線 <b>" + et.borders + "</b>");
-      if (et.covers) edits.push("上書き <b>" + et.covers + "</b>");
-    } else edits.push("編集したページはありません");
+      if (et.removed) { edits.push("削除 <b>" + et.removed + "</b>"); }
+      if (et.borders) { edits.push("枠線 <b>" + et.borders + "</b>"); }
+      if (et.covers) { edits.push("上書き <b>" + et.covers + "</b>"); }
+    } else { edits.push("編集したページはありません"); }
     function row(th, items) { return "<tr><th>" + th + "</th><td>" + items.map(function (x) { return "<span>" + x + "</span>"; }).join("") + "</td></tr>"; }
     return row("PDF", ["<b>" + S.FILES.length + "</b> ファイル・全 <b>" + S.TOTAL + "</b> ページ"]) +
       row("用語の置換", terms) + row("削除・枠線", edits);
@@ -741,7 +741,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
   // 「未取得か」の判定と二重要求ガードは呼び出し側 (`ensureFigCand`/`prefetchFigCand`) が持つ
   // (ここでは無条件に取得しに行く)。取得中は `null` を立てる (`seedFigSel` の初回判定にも使う印)。
   async function fetchFigCand(g) {
-    var pg = S.PAGES[g]; if (!pg) return;
+    var pg = S.PAGES[g]; if (!pg) { return; }
     var k = figKey(pg);
     S.figCand[k] = null;
     try {
@@ -755,15 +755,15 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
 
   // 候補を未取得のページだけ取りに行き、届いたら 1 回だけ再描画する (取得済みなら何もしないので再帰しない)。
   async function ensureFigCand(g) {
-    var pg = S.PAGES[g]; if (!pg) return;
-    if (S.figCand[figKey(pg)] !== undefined) return;
+    var pg = S.PAGES[g]; if (!pg) { return; }
+    if (S.figCand[figKey(pg)] !== undefined) { return; }
     try {
       await fetchFigCand(g);
     } catch (e) {
       toast("図の検出に失敗しました: " + String((e && e.message) || e));
       return;
     }
-    if (S.phase === 4 && S.gray) render();
+    if (S.phase === 4 && S.gray) { render(); }
   }
 
   // 手順 4 (グレーモード) に入った直後、全ページの候補をまとめて取りに行き、最初に検出できた
@@ -771,15 +771,15 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
   // 探すことになり自動化の趣旨に反する (spec §2.4/§8.2)。
   var figPrefetching = false;
   async function prefetchFigCand() {
-    if (figPrefetching) return;
+    if (figPrefetching) { return; }
     figPrefetching = true;
     var startPage = S.page;
     var toastedFailure = false; // 複数ページが失敗しても通知は 1 回に抑える (連打しない)
     try {
       for (var g = 0; g < S.TOTAL; g++) {
-        if (!S.gray || S.phase !== 4) break; // 途中でグレーモードを抜けたら追跡をやめる
-        var pg = S.PAGES[g]; if (!pg) continue;
-        if (Array.isArray(S.figCand[figKey(pg)])) continue; // 取得済みはスキップ
+        if (!S.gray || S.phase !== 4) { break; } // 途中でグレーモードを抜けたら追跡をやめる
+        var pg = S.PAGES[g]; if (!pg) { continue; }
+        if (Array.isArray(S.figCand[figKey(pg)])) { continue; } // 取得済みはスキップ
         setHint("図を探しています " + (g + 1) + "/" + S.TOTAL);
         try {
           await fetchFigCand(g);
@@ -793,14 +793,14 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
     } finally {
       figPrefetching = false;
     }
-    if (!S.gray || S.phase !== 4) return;
+    if (!S.gray || S.phase !== 4) { return; }
     if (S.page === startPage) {
       // 利用者がまだページを動かしていなければ、最初に検出できたページへ連れて行く。
       var found = -1;
       for (var i = 0; i < S.TOTAL; i++) { if (figSelPeek(i).length) { found = i; break; } }
-      if (found >= 0) S.page = found;
+      if (found >= 0) { S.page = found; }
       render();
-      if (found < 0) setHint("図が見つかりませんでした。ページを選び、範囲をドラッグで指定してください");
+      if (found < 0) { setHint("図が見つかりませんでした。ページを選び、範囲をドラッグで指定してください"); }
     } else {
       render(); // 利用者が既に動かしていたら位置は変えず、レールの件数表示だけ最新化する
     }
@@ -861,7 +861,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
       var pg4 = S.PAGES[S.page];
       setHint("図を確認して書き出します。採用 <b>" + figCount() + "</b> 図");
       // pg4 はページ列の再取得中などで一時的に欠けうる (figSelPeek と同じ流儀。無ければ表示だけ諦める)
-      if (pg4) ctxText.textContent = S.FILES[pg4.fileIndex].name + " ・ " + (pg4.pageInFile + 1) + "/" + S.FILES[pg4.fileIndex].pages + " ページ";
+      if (pg4) { ctxText.textContent = S.FILES[pg4.fileIndex].name + " ・ " + (pg4.pageInFile + 1) + "/" + S.FILES[pg4.fileIndex].pages + " ページ"; }
       refreshExport();
       document.getElementById("export-summary").innerHTML =
         S.FILES.length + "ファイル・全" + S.TOTAL + "ページ<br/>採用 " + figCount() + " 図・グレースケール";
@@ -902,9 +902,9 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
       // 押下表示は `S.tool` から毎回付け直す (手順の移動で `resetPhaseUi` がツールを戻す経路もあるため)
       app.querySelectorAll(".float-tools [data-tool]").forEach(function (x) { x.setAttribute("aria-pressed", x.dataset.tool === S.tool ? "true" : "false"); });
       var bo = document.getElementById("border-opts");
-      if (bo) bo.hidden = S.tool !== "border";
+      if (bo) { bo.hidden = S.tool !== "border"; }
       var co = document.getElementById("cover-opts");
-      if (co) co.hidden = S.tool !== "cover";
+      if (co) { co.hidden = S.tool !== "cover"; }
       syncDeleteButton();
       mountPage(document.getElementById("trim-stage"), ed3, true, function () {
         wireTrimStage();
@@ -934,11 +934,11 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
   // ── 15. ナビゲーション ──
   function tryNext() {
     if (S.phase === 1) {
-      if (!S.TOTAL) return;
+      if (!S.TOTAL) { return; }
       S.phase = phaseAfterLoad(); S.page = 0; resetPhaseUi();
-      if (S.phase === 2) S.page = firstEditablePage2();
+      if (S.phase === 2) { S.page = firstEditablePage2(); }
       render();
-      if (S.gray) prefetchFigCand();
+      if (S.gray) { prefetchFigCand(); }
       return;
     }
     if (S.phase === 2 || S.phase === 3) { advancePhase(); render(); }
@@ -947,10 +947,10 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
   // (ページ番号は全手順で共通の通し index なので、そのまま引き継げる)。
   function back() {
     resetPhaseUi();
-    if (S.phase === 2) S.phase = 1;
-    else if (S.phase === 3) S.phase = phaseBeforeTrim();
-    else if (S.phase === 4) S.phase = phaseBeforeExport();
-    if (S.phase === 2) landOnPhase2();
+    if (S.phase === 2) { S.phase = 1; }
+    else if (S.phase === 3) { S.phase = phaseBeforeTrim(); }
+    else if (S.phase === 4) { S.phase = phaseBeforeExport(); }
+    if (S.phase === 2) { landOnPhase2(); }
     render();
   }
 
@@ -978,7 +978,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
     document.getElementById("btn-pick").addEventListener("click", doLoad);
     var dz = document.getElementById("dropzone");
     dz.addEventListener("click", function (e) {
-      if (e.target.closest("#btn-pick")) return; doLoad();
+      if (e.target.closest("#btn-pick")) { return;  }doLoad();
     });
     // `tabindex=0` の div のため Enter/Space のキーボード起動を自前で足す (index.html 参照)。
     dz.addEventListener("keydown", function (e) {
@@ -994,7 +994,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
     dz.addEventListener("drop", function (e) {
       var fl = (e.dataTransfer && e.dataTransfer.files) ? [].slice.call(e.dataTransfer.files) : [];
       var pdfs = fl.filter(function (f) { return f.type === "application/pdf" || /\.pdf$/i.test(f.name); });
-      if (pdfs.length) addFiles(pdfs);
+      if (pdfs.length) { addFiles(pdfs); }
     });
     // ゾーン外に落としてもブラウザが PDF を開いて遷移しないようにする (バックストップ)
     ["dragover", "drop"].forEach(function (ev) {
@@ -1006,8 +1006,8 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
       S.svgCache = {};    // カラー/グレーで SVG が違う (キーも違うが、古い方を持ち続けない)
       render();
     }
-    document.getElementById("mode-gray").addEventListener("change", function () { if (this.checked) setGray(true); });
-    document.getElementById("mode-normal").addEventListener("change", function () { if (this.checked) setGray(false); });
+    document.getElementById("mode-gray").addEventListener("change", function () { if (this.checked) { setGray(true);  }});
+    document.getElementById("mode-normal").addEventListener("change", function () { if (this.checked) { setGray(false);  }});
   }
 
   /** 手順2/3: キャンバス内ズーム (＋/−/リセット・Ctrl+ホイール) */
@@ -1015,13 +1015,13 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
     app.querySelectorAll(".zoom-ctrl [data-zoomact]").forEach(function (b) {
       b.addEventListener("click", function () {
         var act = b.dataset.zoomact;
-        if (act === "reset") setZoom(1);
-        else setZoom(curZoom() * (act === "in" ? 1.25 : 0.8));
+        if (act === "reset") { setZoom(1); }
+        else { setZoom(curZoom() * (act === "in" ? 1.25 : 0.8)); }
       });
     });
     app.querySelectorAll('[data-screen="2"] .editor, [data-screen="3"] .editor, [data-screen="4"] .editor').forEach(function (ed) {
       ed.addEventListener("wheel", function (e) {
-        if (!e.ctrlKey || (S.phase !== 2 && S.phase !== 3 && S.phase !== 4)) return;
+        if (!e.ctrlKey || (S.phase !== 2 && S.phase !== 3 && S.phase !== 4)) { return; }
         e.preventDefault();
         setZoom(curZoom() * (e.deltaY < 0 ? 1.1 : 1 / 1.1));
       }, { passive: false });
@@ -1036,11 +1036,11 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
     document.getElementById("btn-redo").addEventListener("click", async function () { await rpc("redo"); await afterEdit(); });
     app.querySelectorAll("#stepbar .step").forEach(function (st) {
       st.addEventListener("click", function () {
-        var n = +st.dataset.step; if (n > S.phase || !S.TOTAL || !stepAllowed(n)) return;
+        var n = +st.dataset.step; if (n > S.phase || !S.TOTAL || !stepAllowed(n)) { return; }
         // `back` と同じく表示中のページを保つ。今いる手順を押しただけなら編集中の選択・ツールは残す
-        if (n !== S.phase) resetPhaseUi();
+        if (n !== S.phase) { resetPhaseUi(); }
         S.phase = n;
-        if (n === 2) landOnPhase2();
+        if (n === 2) { landOnPhase2(); }
         render();
       });
     });
@@ -1069,13 +1069,13 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
     // 触れると、選択を解いたあとに置く枠線へ編集中の値が紛れ込む)。確定 (`change`/Enter) は
     // `border.js` の `commitBorderStyle` へ渡し、選択の有無での書き分けもそちら 1 箇所に持たせる。
     var colorInput = document.getElementById("border-color");
-    colorInput.addEventListener("input", function () { if (S.borderSel === null) S.borderColor = this.value; });
+    colorInput.addEventListener("input", function () { if (S.borderSel === null) { S.borderColor = this.value;  }});
     colorInput.addEventListener("change", function () { commitBorderStyle({ color: this.value }); });
     var widthInput = document.getElementById("border-width");
     widthInput.addEventListener("input", function () {
       var v = parseFloat(this.value);
       var lo = parseFloat(this.min), hi = parseFloat(this.max);
-      if (!isNaN(v) && v >= lo && v <= hi && S.borderSel === null) S.borderWidth = v;
+      if (!isNaN(v) && v >= lo && v <= hi && S.borderSel === null) { S.borderWidth = v; }
     });
     widthInput.addEventListener("change", function () {
       // 範囲の正典は HTML の min / max (index.html の #border-width)。ここで数字を書かず属性から
@@ -1097,17 +1097,17 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
     // 紛れ込む)。確定 (`change`/Enter) は `cover.js` の `commitCoverText` へ渡し、
     // 選択の有無での書き分けもそちら 1 箇所に持たせる。
     var coverInput = document.getElementById("cover-text");
-    coverInput.addEventListener("input", function () { if (S.coverSel === null) S.coverText = this.value; });
+    coverInput.addEventListener("input", function () { if (S.coverSel === null) { S.coverText = this.value;  }});
     coverInput.addEventListener("change", function () { commitCoverText(this.value); });
     coverInput.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); this.blur(); } });
     document.getElementById("btn-deletesel").addEventListener("click", async function () {
-      var pg = S.PAGES[S.page]; if (!pg) return;
+      var pg = S.PAGES[S.page]; if (!pg) { return; }
       var ids = Object.keys(curElSel());
       // 上書きツールで選んだ上書き (緑枠) も同じ削除経路へ載せる。ツールを切り替えると要素の選択は解けるため、
       // 実際に入るのはどちらか片方だけ
-      if (S.coverSel !== null && ids.indexOf(String(S.coverSel)) < 0) ids.push(String(S.coverSel));
-      if (S.borderSel !== null && ids.indexOf(String(S.borderSel)) < 0) ids.push(String(S.borderSel));
-      if (!ids.length) return;
+      if (S.coverSel !== null && ids.indexOf(String(S.coverSel)) < 0) { ids.push(String(S.coverSel)); }
+      if (S.borderSel !== null && ids.indexOf(String(S.borderSel)) < 0) { ids.push(String(S.borderSel)); }
+      if (!ids.length) { return; }
       // 削除する要素の選択を即座に解く (elIds はここまでに ids へ確定済みなので、この後 RPC 往復を
       // 待たずに消しても削除自体には影響しない)。`await rpc` の後まで残すと、`afterEdit` →
       // `render()` → `syncDeleteButton()` が削除予定の id をまだ選択中と見て有効のままにし、
@@ -1127,7 +1127,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
   function wireDictPane() {
     document.getElementById("dict-add").addEventListener("click", async function () {
       var src = document.getElementById("dict-src"); var tgt = document.getElementById("dict-tgt");
-      if (!src.value.trim()) return;
+      if (!src.value.trim()) { return; }
       try {
         dictState = await rpc("dictAdd", { source: src.value, target: tgt.value, joined: pendingJoined });
       } catch (e) {
@@ -1153,30 +1153,30 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
       var r = await rpc("reapplyDict");
       await reloadState();
       var msg = "辞書を再適用しました（" + r.count + " 件置換";
-      if (r.warnings) msg += ", うち " + r.warnings + " 件 幅超過";
+      if (r.warnings) { msg += ", うち " + r.warnings + " 件 幅超過"; }
       setHint(msg + "）");
       render();
     });
     document.getElementById("btn-reapply-page").addEventListener("click", async function () {
-      if (S.page >= S.TOTAL) return;
+      if (S.page >= S.TOTAL) { return; }
       var pg = S.PAGES[S.page];
       var r = await rpc("reapplyDictPage", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile });
       invalidate(pg.fileIndex, pg.pageInFile);  // 置換で SVG が変わるため当該ページを再生成
       await reloadState();
       var msg = "このページに再適用しました（" + r.count + " 件置換";
-      if (r.warnings) msg += ", うち " + r.warnings + " 件 幅超過";
+      if (r.warnings) { msg += ", うち " + r.warnings + " 件 幅超過"; }
       setHint(msg + "）");
       render();
     });
     document.getElementById("btn-dict-export").addEventListener("click", async function () {
       var r = await rpc("dictJson");
       var ok = await saveTextFile("dictionary.json", r.json, "JSON", "application/json", ".json");
-      if (!ok) return;
+      if (!ok) { return; }
       setHint("辞書を書き出しました（" + (r.count || 0) + " 件）");
     });
     document.getElementById("btn-dict-import").addEventListener("click", async function () {
       var f = await pickOneFile("JSON", "application/json", ".json");
-      if (!f) return;
+      if (!f) { return; }
       var text = await f.text();
       var r;
       try {
@@ -1190,7 +1190,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
       dictState = r; renderDict();
       // 捨てた件数も必ず出す (取り込み件数だけ見せると、壊れた要素が黙って消える)。
       var msg = "辞書を読み込みました（" + (r.imported || 0) + " 件";
-      if (r.skipped) msg += "、" + r.skipped + " 件は形式が不正のため読み飛ばし";
+      if (r.skipped) { msg += "、" + r.skipped + " 件は形式が不正のため読み飛ばし"; }
       setHint(msg + "）");
     });
   }
@@ -1198,7 +1198,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
   // 文字入力中の要素か。入力欄では Ctrl+Z が「打った文字を戻す」意味になるため、
   // 文書側のショートカットはそちらへ譲る。
   function isTextEntry(target) {
-    if (!target || !target.tagName) return false;
+    if (!target || !target.tagName) { return false; }
     var tag = target.tagName.toLowerCase();
     return tag === "input" || tag === "textarea" || !!target.isContentEditable;
   }
@@ -1214,7 +1214,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
    *  (選択中の要素があると確定 RPC → 再マウント → ドラッグ中の箱が消えるため)。 */
   function blurTextEntry() {
     var el = document.activeElement;
-    if (isTextEntry(el)) el.blur();
+    if (isTextEntry(el)) { el.blur(); }
   }
 
   /** 書き出し範囲・実行・ショートカット・進捗 */
@@ -1228,11 +1228,11 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
     // ショートカット。ページが 1 つも無い間は後処理が現在ページを前提にできないので撃たず、
     // 入力欄でのキー操作はブラウザ標準の取り消しへ譲る。押さえた時だけ既定動作を止める。
     window.addEventListener("keydown", function (e) {
-      if (!e.ctrlKey) return;
+      if (!e.ctrlKey) { return; }
       var key = e.key.toLowerCase();
-      if (key !== "z" && key !== "y") return;
-      if (isTextEntry(e.target)) return;
-      if (!S.TOTAL || !S.PAGES[S.page]) return;
+      if (key !== "z" && key !== "y") { return; }
+      if (isTextEntry(e.target)) { return; }
+      if (!S.TOTAL || !S.PAGES[S.page]) { return; }
       e.preventDefault();
       rpc(key === "z" ? "undo" : "redo").then(afterEdit);
     });
@@ -1248,13 +1248,13 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
       b.setAttribute("aria-pressed", b.dataset.mode === S.expMode ? "true" : "false");
     });
     var specRow = document.getElementById("exp-spec-row");
-    if (specRow) specRow.style.display = S.expMode === "spec" ? "flex" : "none";
+    if (specRow) { specRow.style.display = S.expMode === "spec" ? "flex" : "none"; }
     var sel = document.getElementById("exp-file");
     if (sel) {
       sel.innerHTML = S.FILES.map(function (f, i) {
         return '<option value="' + i + '">' + esc(f.name) + "（" + f.pages + "ページ）</option>";
       }).join("");
-      if (S.expFile >= S.FILES.length) S.expFile = 0;
+      if (S.expFile >= S.FILES.length) { S.expFile = 0; }
       sel.value = String(S.expFile);
     }
     var num = S.gray ? (S.expMode === "page" ? figSelOf(S.page).length : figCount()) : expCount(expSpecValue(), parseSpec);
@@ -1268,7 +1268,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
         : num + " 個の SVG を zip にまとめて保存します");
     }
     var btn = document.getElementById("btn-export");
-    if (btn) btn.disabled = S.gray && num === 0;
+    if (btn) { btn.disabled = S.gray && num === 0; }
   }
 
   // 書き出し完了トーストへ連結する「背景色を採れなかった箇所」の追記。件数が 0 なら
@@ -1300,7 +1300,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
         var pg = S.PAGES[S.page] || { fileIndex: 0, pageInFile: 0 };
         var one = await rpc("exportSvg", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile });
         var ok = await saveTextFile(one.name, one.svg, "SVG", "image/svg+xml", ".svg");
-        if (!ok) return;
+        if (!ok) { return; }
         setHint('<b style="color:var(--good-ink)">1個のSVGを書き出しました。</b>');
         toast("1個のSVGを書き出しました" + coverSuffix(one.coverFallback));
         return;
@@ -1313,8 +1313,8 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
       toast(String((e && e.message) || "書き出しに失敗しました"));
       setHint("書き出しに失敗しました。内容を確認して、もう一度お試しください。");
     } finally {
-      if (btn) btn.disabled = false;
-      if (prog) prog.hidden = true;
+      if (btn) { btn.disabled = false; }
+      if (prog) { prog.hidden = true; }
     }
   }
 
@@ -1323,7 +1323,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
   async function exportEntries(list, btn, prog) {
     // 変換中はボタンを止め、総数が既知の i/N を進捗バーでも示す (フッター文字だけでは
     // 固まったように見える)。SVG 変換はページごとに `exportSvg` を呼んで進捗を刻む。
-    if (btn) btn.disabled = true;
+    if (btn) { btn.disabled = true; }
     if (prog) { prog.hidden = false; prog.max = list.length; prog.value = 0; }
     var entries = [];
     var coverFallbackTotal = 0;
@@ -1343,7 +1343,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
       }
       coverFallbackTotal += item.coverFallback || 0;
       entries.push({ name: item.name, text: item.svg });
-      if (prog) prog.value = i + 1;
+      if (prog) { prog.value = i + 1; }
     }
     if (entries.length === 1) {
       // `downloadBlob` はブラウザ任せの保存で、ブロックされたかを Web API から検知できない。

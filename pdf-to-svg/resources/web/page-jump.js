@@ -16,15 +16,15 @@ function initPageJump(deps) { ui = deps; }
 /** ファイル fileIndex のページ番号 value (1 始まりの文字列) を通し index にする。
  *  番号は 1〜そのファイルのページ数へ丸め、数字でなければ 1 とみなす。ファイルが無ければ -1 */
 function resolveJump(files, fileStart, fileIndex, value) {
-  var f = files[fileIndex]; if (!f) return -1;
+  var f = files[fileIndex]; if (!f) { return -1; }
   var n = parseInt(value, 10);
-  if (!isFinite(n)) n = 1;
+  if (!isFinite(n)) { n = 1; }
   n = Math.max(1, Math.min(f.pages, n));
   return (fileStart[fileIndex] || 0) + (n - 1);
 }
 
 function buildPageJump(hostId) {
-  var host = document.getElementById(hostId); if (!host) return;
+  var host = document.getElementById(hostId); if (!host) { return; }
   var pg = S.PAGES[S.page]; if (!pg) { host.innerHTML = ""; return; }
   var f = S.FILES[pg.fileIndex];
   host.innerHTML =
@@ -39,7 +39,7 @@ function buildPageJump(hostId) {
   var sel = host.querySelector(".pj-file"), num = host.querySelector(".pj-num");
   function go() {
     var g = resolveJump(S.FILES, S.FILE_START, +sel.value, num.value);
-    if (g < 0) return;
+    if (g < 0) { return; }
     S.page = g; ui.render();
   }
   host.querySelector('[data-pj="go"]').addEventListener("click", go);

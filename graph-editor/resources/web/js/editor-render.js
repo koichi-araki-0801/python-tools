@@ -22,7 +22,7 @@ function handleSize(ed) {
 /** ハンドル構成 (選択ラベル・表示状態・頂点数) を表すシグネチャ */
 function overlaySignature(ed) {
   const s = ed.selected;
-  if (!s || !ed.overlay || !s.leaderVisible || !s.leaderPts.length) return "none";
+  if (!s || !ed.overlay || !s.leaderVisible || !s.leaderPts.length) { return "none"; }
   return `${ed.labels.indexOf(s)}|${s.leaderPts.length}`;
 }
 
@@ -38,11 +38,11 @@ function syncOverlay(ed) {
 
 /** ハンドル円を作り直す (頂点数・選択が変わった時だけ呼ばれる) */
 function buildOverlay(ed) {
-  if (ed.overlay) ed.overlay.replaceChildren();
+  if (ed.overlay) { ed.overlay.replaceChildren(); }
   ed._handles = [];
   const s = ed.selected;
-  if (!s || !ed.overlay) return;
-  if (!(s.leaderVisible && s.leaderPts.length)) return;
+  if (!s || !ed.overlay) { return; }
+  if (!(s.leaderVisible && s.leaderPts.length)) { return; }
   const r = handleSize(ed);
   const last = s.leaderPts.length - 1;
   s.leaderPts.forEach((p, i) => {
@@ -64,12 +64,12 @@ function buildOverlay(ed) {
 /** 既存ハンドル円の cx/cy (+ズーム時の r/stroke) だけを更新 */
 function positionHandles(ed) {
   const s = ed.selected;
-  if (!s || !ed._handles.length) return;
+  if (!s || !ed._handles.length) { return; }
   const r = handleSize(ed);
   const sw = 1 / ed.zoom;
   s.leaderPts.forEach((p, i) => {
     const c = ed._handles[i];
-    if (!c) return;
+    if (!c) { return; }
     c.setAttribute("cx", p.x);
     c.setAttribute("cy", p.y);
     c.setAttribute("r", r);
@@ -152,9 +152,9 @@ function fillInspector(ed, box, s) {
   const hasBend = s.leaderPts.length >= 3;
 
   const sw = box.querySelector(".selname .sw");
-  if (sw) sw.style.backgroundColor = safeCssColor(ed.sliceColor(s.name)) ?? "var(--sunk)";
+  if (sw) { sw.style.backgroundColor = safeCssColor(ed.sliceColor(s.name)) ?? "var(--sunk)"; }
   const nm = box.querySelector(".selname .nm");
-  if (nm) nm.textContent = s.percentText ? `${s.name} ${s.percentText}` : s.name;
+  if (nm) { nm.textContent = s.percentText ? `${s.name} ${s.percentText}` : s.name; }
 
   // 引出線の「表示」は leader が無ければ追加(`leaderAdd`)、有れば表示(`leaderOn`)。
   const pressed = {
@@ -169,13 +169,13 @@ function fillInspector(ed, box, s) {
   };
   for (const [key, [act, on]] of Object.entries(pressed)) {
     const btn = box.querySelector(`button[data-act="${key}"]`);
-    if (!btn) continue;
+    if (!btn) { continue; }
     btn.setAttribute("data-act", act);
     btn.setAttribute("aria-pressed", String(on));
   }
 
   const dep = box.querySelector('.ctl[data-dep="leader"]');
-  if (dep) dep.classList.toggle("off", !hasLeader);
+  if (dep) { dep.classList.toggle("off", !hasLeader); }
 
   const range = box.querySelector("#scaleRange");
   if (range) {
@@ -184,13 +184,13 @@ function fillInspector(ed, box, s) {
     range.value = String(s.nameScaleX);
   }
   const valEl = box.querySelector("#scaleVal");
-  if (valEl) valEl.textContent = `${Math.round(s.nameScaleX * 100)}%`;
+  if (valEl) { valEl.textContent = `${Math.round(s.nameScaleX * 100)}%`; }
 }
 
 /** インスペクタの構造を表すシグネチャ (座標 `dx`/`dy` は含めない = 構造再構築の対象外) */
 function inspectorSignature(ed) {
   const s = ed.selected;
-  if (!s) return "none";
+  if (!s) { return "none"; }
   return [ed.labels.indexOf(s), s.leaderPts.length, s.leaderVisible, s.fill === WHITE, s.lineCount, s.nameScaleX].join("|");
 }
 
@@ -228,17 +228,17 @@ function buildInspector(ed) {
     range.addEventListener("pointerdown", begin);
     range.addEventListener("keydown", begin);
     range.addEventListener("input", () => {
-      if (!ed.selected) return;
+      if (!ed.selected) { return; }
       if (!pushed) { ed.pushHistory(); pushed = true; }
       const v = parseFloat(range.value);
       ed.selected.nameScaleX = v;
-      if (valEl) valEl.textContent = `${Math.round(v * 100)}%`;
+      if (valEl) { valEl.textContent = `${Math.round(v * 100)}%`; }
       ed.markDirty({ dom: true });
     });
     // 確定 (`change`) で外枠の変化を leader 端点へ反映する。ドラッグ中の毎 `input` で
     // 測ると 1 操作あたり数十回の強制同期レイアウトになるので、終わりに 1 度だけ。
     range.addEventListener("change", () => {
-      if (ed.selected) ed.setNameScaleX(ed.selected, parseFloat(range.value));
+      if (ed.selected) { ed.setNameScaleX(ed.selected, parseFloat(range.value)); }
     });
   }
   ed.dom.inspectorBody.replaceChildren(box);
@@ -250,7 +250,7 @@ function buildInspector(ed) {
 /** 左レール: ファイル一覧 + 選択中ファイルのラベル一覧 */
 function buildRail(ed) {
   const list = ed.dom.list;
-  if (!list) return;
+  if (!list) { return; }
   list.replaceChildren();
   if (!ed.items.length) {
     list.innerHTML = EMPTY_LIST_HTML;
@@ -263,12 +263,12 @@ function buildRail(ed) {
     item.className = "fileitem" + (isCur ? " cur" : "");
     item.dataset.id = it.id;
     let status = "";
-    if (it.edited) status = '<span class="rok"><i data-ic="check"></i></span>';
-    else if (isCur) status = '<span class="rdot" title="編集中"></span>';
+    if (it.edited) { status = '<span class="rok"><i data-ic="check"></i></span>'; }
+    else if (isCur) { status = '<span class="rdot" title="編集中"></span>'; }
     item.innerHTML = `<span class="rp"></span><span class="rn">${escapeHtml(it.name.replace(/\.svg$/i, ""))}</span>${status}`;
     item.addEventListener("click", (e) => {
-      if (e.target.closest(".lblrow")) return;
-      if (it.id !== ed.currentId) ed.switchTo(it);
+      if (e.target.closest(".lblrow")) { return; }
+      if (it.id !== ed.currentId) { ed.switchTo(it); }
     });
     list.appendChild(item);
     // 選択中ファイルの直下にラベル一覧 (`.lblsub`)
@@ -294,8 +294,8 @@ function buildRail(ed) {
 /** 手順1 の「開いたファイル」一覧 */
 function renderOpenList(ed) {
   const el = ed.dom.openList;
-  if (!el) return;
-  if (ed.dom.openCount) ed.dom.openCount.textContent = ed.items.length ? `${ed.items.length} 件` : "";
+  if (!el) { return; }
+  if (ed.dom.openCount) { ed.dom.openCount.textContent = ed.items.length ? `${ed.items.length} 件` : ""; }
   el.replaceChildren();
   for (const it of ed.items) {
     const card = document.createElement("div");
@@ -304,7 +304,7 @@ function renderOpenList(ed) {
       `<div class="fic"><i data-ic="file"></i></div>` +
       `<div class="fmeta"><div class="fname">${escapeHtml(it.name)}</div><div class="fsub">${it.edited ? "保存済み" : "未保存"}</div></div>` +
       (it.edited ? '<span class="rok"><i data-ic="check"></i></span>' : "");
-    card.addEventListener("click", async () => { if (await ed.switchTo(it)) ed.goPhase(2); });
+    card.addEventListener("click", async () => { if (await ed.switchTo(it)) { ed.goPhase(2);  }});
     el.appendChild(card);
   }
   drawIcons(el);
@@ -312,26 +312,26 @@ function renderOpenList(ed) {
 
 /** トップバー / ページナビ / ズーム% / 保存画面 の文言を最新化 */
 function updateChrome(ed) {
-  if (ed.dom.fileChip) ed.dom.fileChip.textContent = ed.name || "ファイル未選択";
+  if (ed.dom.fileChip) { ed.dom.fileChip.textContent = ed.name || "ファイル未選択"; }
   if (ed.dom.pgInfo) {
-    if (!ed.svg) ed.dom.pgInfo.textContent = "ファイル未選択";
-    else if (ed.selected) ed.dom.pgInfo.innerHTML = `選択中：<b>${escapeHtml(ed.selected.name)}</b>（ラベル ${ed.labels.length} 個）`;
-    else ed.dom.pgInfo.innerHTML = `ラベル <b>${ed.labels.length}</b> 個（クリックで選択）`;
+    if (!ed.svg) { ed.dom.pgInfo.textContent = "ファイル未選択"; }
+    else if (ed.selected) { ed.dom.pgInfo.innerHTML = `選択中：<b>${escapeHtml(ed.selected.name)}</b>（ラベル ${ed.labels.length} 個）`; }
+    else { ed.dom.pgInfo.innerHTML = `ラベル <b>${ed.labels.length}</b> 個（クリックで選択）`; }
   }
-  if (ed.dom.zoomLvl) ed.dom.zoomLvl.textContent = `${Math.round(ed.zoom * 100)}%`;
-  if (ed.dom.saveName) ed.dom.saveName.textContent = ed.name || "ファイル未選択";
-  if (ed.dom.saveSub) ed.dom.saveSub.textContent = ed.svg ? `ラベル ${ed.labels.length} 個` : "—";
+  if (ed.dom.zoomLvl) { ed.dom.zoomLvl.textContent = `${Math.round(ed.zoom * 100)}%`; }
+  if (ed.dom.saveName) { ed.dom.saveName.textContent = ed.name || "ファイル未選択"; }
+  if (ed.dom.saveSub) { ed.dom.saveSub.textContent = ed.svg ? `ラベル ${ed.labels.length} 個` : "—"; }
 }
 
 /** レールのラベル行の選択/編集済み表示だけを軽量更新 (毎フレーム可) */
 function syncRail(ed) {
   const list = ed.dom.list;
-  if (!list) return;
+  if (!list) { return; }
   list.querySelectorAll(".lblrow").forEach((r) => {
     const s = ed.labels[+r.dataset.idx];
     r.classList.toggle("on", s === ed.selected);
     const ld = r.querySelector(".ld");
-    if (ld) ld.classList.toggle("ed", ed.isLabelEdited(s));
+    if (ld) { ld.classList.toggle("ed", ed.isLabelEdited(s)); }
   });
   updateChrome(ed);
 }

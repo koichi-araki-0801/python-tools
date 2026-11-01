@@ -33,7 +33,7 @@ function wireOpen(ed) {
       ed.handleDrop(e.dataTransfer);
     });
   }
-  if (ed.dom.btnOpenRail) ed.dom.btnOpenRail.addEventListener("click", () => ed.openFiles());
+  if (ed.dom.btnOpenRail) { ed.dom.btnOpenRail.addEventListener("click", () => ed.openFiles()); }
 }
 
 // ── 2. ツールバー (保存 / Undo / Redo / 全体リセット / ズーム) ──
@@ -41,14 +41,14 @@ function wireOpen(ed) {
 function wireToolbar(ed) {
   ed.dom.btnSave.addEventListener("click", () => ed.save());
   ed.dom.btnUndo.addEventListener("click", () => ed.undo());
-  if (ed.dom.btnRedo) ed.dom.btnRedo.addEventListener("click", () => ed.redo());
+  if (ed.dom.btnRedo) { ed.dom.btnRedo.addEventListener("click", () => ed.redo()); }
   ed.dom.btnReset.addEventListener("click", () => {
     const it = ed.items.find((i) => i.id === ed.currentId);
-    if (!it) return;
+    if (!it) { return; }
     // 表示中ファイルの調整を全破棄する破壊的操作のため確認を挟む (Undo でも戻れない
     // `load` による再構築)。フレームワーク無しのため `window.confirm` で足りる。
     const ok = window.confirm(`「${it.name}」の調整をすべて破棄して、開いた時の状態に戻します。よろしいですか？`);
-    if (ok) ed.load(it);
+    if (ok) { ed.load(it); }
   });
   ed.dom.btnZoomIn.addEventListener("click", () => ed.setZoom(ed.zoom * CONFIG.zoomStep));
   ed.dom.btnZoomOut.addEventListener("click", () => ed.setZoom(ed.zoom / CONFIG.zoomStep));
@@ -57,8 +57,8 @@ function wireToolbar(ed) {
 // ── 3. ウィザード遷移 (フッター / ステップバー) ──
 
 function wireWizard(ed) {
-  if (ed.dom.btnBack) ed.dom.btnBack.addEventListener("click", () => ed.goPhase(ed.phase - 1));
-  if (ed.dom.btnNext) ed.dom.btnNext.addEventListener("click", () => ed.goPhase(ed.phase + 1));
+  if (ed.dom.btnBack) { ed.dom.btnBack.addEventListener("click", () => ed.goPhase(ed.phase - 1)); }
+  if (ed.dom.btnNext) { ed.dom.btnNext.addEventListener("click", () => ed.goPhase(ed.phase + 1)); }
   if (ed.dom.stepbar) {
     ed.dom.stepbar.querySelectorAll(".step").forEach((st) => {
       st.addEventListener("click", () => ed.goPhase(+st.dataset.step));
@@ -77,20 +77,20 @@ function wireKeyboard(ed) {
     const k = e.key.toLowerCase();
 
     if (ctrl && k === "o") {
-      if (!acceptsShortcut(active, ed.phase, "open")) return;
+      if (!acceptsShortcut(active, ed.phase, "open")) { return; }
       e.preventDefault();
       ed.openFiles();
       return;
     }
     if (ctrl && k === "s") {
-      if (!acceptsShortcut(active, ed.phase, "save")) return;
+      if (!acceptsShortcut(active, ed.phase, "save")) { return; }
       e.preventDefault();
       ed.save();
       return;
     }
 
     // ここから下は文書に紐づく操作。
-    if (!acceptsShortcut(active, ed.phase, "document")) return;
+    if (!acceptsShortcut(active, ed.phase, "document")) { return; }
 
     // Redo: Ctrl+Y / Ctrl+Shift+Z
     if (ctrl && (k === "y" || (e.shiftKey && k === "z"))) {
@@ -107,7 +107,7 @@ function wireKeyboard(ed) {
       ed.selectLabel(null);
       return;
     }
-    if (!ed.selected) return;
+    if (!ed.selected) { return; }
     const step = e.shiftKey ? CONFIG.nudgeStepFast : CONFIG.nudgeStep;
     const map = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
     if (map[e.key]) {

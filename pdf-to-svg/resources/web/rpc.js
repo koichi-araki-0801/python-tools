@@ -43,7 +43,7 @@
       body: JSON.stringify({ method: method, args: args || {} }),
     });
     var j = await res.json();
-    if (j.ok) return j.data;
+    if (j.ok) { return j.data; }
     throw new Error(j.error || "RPC error");
   };
 })();
