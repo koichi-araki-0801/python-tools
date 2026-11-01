@@ -1,0 +1,6 @@
+# git blame で無視する、挙動を変えない一斉修正のコミット。
+# 有効にするには: git config blame.ignoreRevsFile .git-blame-ignore-revs
+# (GitHub の blame 表示はこのファイルを自動で読む)
+
+# if / for / while の本体を常に波括弧で囲む (2026-11-02)
+fcfd6418f354b9f1c599a1bcd1a520c3b09c7c24
