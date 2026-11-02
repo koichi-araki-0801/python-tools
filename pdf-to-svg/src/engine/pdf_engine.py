@@ -26,10 +26,10 @@ from engine import classify
 from engine.colors import int_to_hex, rgbf_to_hex
 
 # span flags ビット
-FLAG_ITALIC = 1 << 1
-FLAG_BOLD = 1 << 4
+_FLAG_ITALIC = 1 << 1
+_FLAG_BOLD = 1 << 4
 
-SCAN_RENDER_SCALE = 2.0  # スキャンページのラスタ化倍率
+_SCAN_RENDER_SCALE = 2.0  # スキャンページのラスタ化倍率
 
 # ラスタ化の資源上限。MediaBox は攻撃者が自由に書ける値で、実測では 20000x20000 pt・実体
 # 3,610 バイトの PDF が素通りし 40000x40000 = 4.8 GB を確保して 36〜42 秒かかった。
@@ -37,8 +37,8 @@ SCAN_RENDER_SCALE = 2.0  # スキャンページのラスタ化倍率
 # 可視な劣化のほうがまし)。縮小しても収まらないページは背景を諦めて None を返す。
 MAX_RASTER_PIXELS = 16_000_000  # 1 ページの出力ピクセル数 (A4 @2.0 = 2.2M px の約 7 倍)
 MIN_RENDER_SCALE = 0.25  # これ以下には縮めない (縮めても読めないため諦めへ倒す)
-MAX_DOC_RASTER_PIXELS = 128_000_000  # 文書全体のラスタ予算 (ページ上限だけでは足りない)
-MAX_PAGES = 2_000  # 解析するページ数の上限
+_MAX_DOC_RASTER_PIXELS = 128_000_000  # 文書全体のラスタ予算 (ページ上限だけでは足りない)
+_MAX_PAGES = 2_000  # 解析するページ数の上限
 
 # 要素数の資源上限。ラスタ予算がページ寸法を押さえるのと同じ理由で、**ベクターページの
 # 要素数**も PDF 作成者が自由に決められる値である。要素数は seqno 照合・折返しグループ化
@@ -46,7 +46,7 @@ MAX_PAGES = 2_000  # 解析するページ数の上限
 # 上限に当たったページは要素を切り捨てて `Page.truncated` を立てる (無言で固まるより、
 # 可視な劣化のほうがまし = ラスタ背景の degrade と同じ判断)。
 MAX_PAGE_ELEMENTS = 12_000     # 1 ページに積む要素数 (実運用の密なページで 1〜2 千)
-MAX_DOC_ELEMENTS = 60_000      # 文書全体 (上限内のページを大量に並べる形を止める)
+_MAX_DOC_ELEMENTS = 60_000      # 文書全体 (上限内のページを大量に並べる形を止める)
 
 # クリップ 1 個あたりの item 数上限。PDF 作成者 (= 攻撃者) が決められる値なので、
 # 巨大なパスで `d` 文字列を膨らませる形を止める。超過したクリップは
@@ -98,7 +98,7 @@ class RasterBudget:
     """文書全体のラスタ化ピクセル予算。1 ページの上限だけでは「上限内のページを大量に
     並べる」形を止められないので、`LcsBudget` と同じく文書単位の予算を持ち回る。"""
 
-    def __init__(self, total: int = MAX_DOC_RASTER_PIXELS) -> None:
+    def __init__(self, total: int = _MAX_DOC_RASTER_PIXELS) -> None:
         self.remaining = total
 
     def take(self, pixels: int) -> bool:
@@ -114,7 +114,7 @@ class ElementBudget:
     1 ページの上限だけでは「上限内のページを大量に並べる」形を止められない。
     """
 
-    def __init__(self, total: int = MAX_DOC_ELEMENTS) -> None:
+    def __init__(self, total: int = _MAX_DOC_ELEMENTS) -> None:
         self.remaining = total
 
     def take(self, count: int = 1) -> bool:
@@ -165,9 +165,9 @@ def load_document(path: str) -> Document:
                 "パスワード保護された PDF は読み込めません (開封パスワードを解除して"
                 "ください)。"
             )
-        if pdf.page_count > MAX_PAGES:
+        if pdf.page_count > _MAX_PAGES:
             raise ValueError(
-                f"PDF has {pdf.page_count} pages (limit {MAX_PAGES}); refusing to load."
+                f"PDF has {pdf.page_count} pages (limit {_MAX_PAGES}); refusing to load."
             )
         for i, page in enumerate(pdf):
             doc.pages.append(_extract_page(page, i, budget, elements))
@@ -413,14 +413,14 @@ class _SeqnoIndex:
 def _render_background(
     page: "pymupdf.Page", budget: "RasterBudget | None" = None
 ) -> "RasterBackground | None":
-    """スキャンページ全面を PNG にラスタ化して背景要素にする (倍率 `SCAN_RENDER_SCALE`)。
+    """スキャンページ全面を PNG にラスタ化して背景要素にする (倍率 `_SCAN_RENDER_SCALE`)。
 
     ページ寸法は攻撃者が書ける値なので、**確保の直前**に目標ピクセル数を見て倍率を
     下げる。`MIN_RENDER_SCALE` まで下げても上限を超えるページ、および文書全体の予算を
     使い切った以降のページは背景を作らず ``None`` を返す (通知経路は `_extract_page` の注記)。
     """
     r = page.rect
-    scale = SCAN_RENDER_SCALE
+    scale = _SCAN_RENDER_SCALE
     while scale > MIN_RENDER_SCALE and r.width * scale * r.height * scale > MAX_RASTER_PIXELS:
         scale /= 2
     pixels = int(r.width * scale * r.height * scale)
@@ -451,7 +451,7 @@ def _text_element(span: dict, z: int, invisible: bool = False) -> Optional[TextE
     # ウェイトはフォント名由来 (Light/Regular/Medium/Bold) を尊重し、名前に重み指定が
     # 無く PyMuPDF の bold フラグだけ立つ場合に限り太字へ持ち上げる。
     weight = mapped.weight
-    if (flags & FLAG_BOLD) and weight < 600:
+    if (flags & _FLAG_BOLD) and weight < 600:
         weight = 700
     return TextElement(
         bbox=Rect.from_xyxy(*bbox),
@@ -460,7 +460,7 @@ def _text_element(span: dict, z: int, invisible: bool = False) -> Optional[TextE
         font_family=mapped.family,
         font_size=float(span.get("size", 12.0)),
         weight=weight,
-        italic=bool(flags & FLAG_ITALIC) or mapped.italic,
+        italic=bool(flags & _FLAG_ITALIC) or mapped.italic,
         color=int_to_hex(span.get("color", 0)),
         origin_x=origin[0],
         origin_y=origin[1],

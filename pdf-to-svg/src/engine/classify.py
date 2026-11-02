@@ -11,15 +11,15 @@
 from __future__ import annotations
 
 # ── しきい値 ──
-MIN_TEXT_CHARS = 10          # これ未満の文字数ならテキストはほぼ無いとみなす
-IMAGE_COVERAGE_RATIO = 0.5   # 画像がページ面積のこれ以上を覆えば画像主体
+_MIN_TEXT_CHARS = 10          # これ未満の文字数ならテキストはほぼ無いとみなす
+_IMAGE_COVERAGE_RATIO = 0.5   # 画像がページ面積のこれ以上を覆えば画像主体
 
 
 # ── 判定本体 ──
 def is_scanned(text_chars: int, page_area: float, image_area: float) -> bool:
     """スキャン (画像主体) なら True。テキスト量と画像被覆率の両方で判定する。"""
-    if text_chars >= MIN_TEXT_CHARS:
+    if text_chars >= _MIN_TEXT_CHARS:
         return False
     if page_area <= 0:
         return False
-    return image_area / page_area >= IMAGE_COVERAGE_RATIO
+    return image_area / page_area >= _IMAGE_COVERAGE_RATIO

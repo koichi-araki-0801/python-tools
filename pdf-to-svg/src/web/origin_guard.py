@@ -140,13 +140,13 @@ _LOG_DETAIL_MAX = 64
 _log = logging.getLogger("pdftosvg")
 
 
-def allowed_hosts(port: int) -> frozenset[str]:
+def _allowed_hosts(port: int) -> frozenset[str]:
     """許可する `Host` ヘッダ値。ブラウザは Host を書き換えられないので、これが
     DNS リバインディング (攻撃者ドメイン名のまま 127.0.0.1 へ解決) の決定的な壁になる。"""
     return frozenset({f"127.0.0.1:{port}", f"localhost:{port}"})
 
 
-def allowed_origins(port: int) -> frozenset[str]:
+def _allowed_origins(port: int) -> frozenset[str]:
     """許可する `Origin` ヘッダ値。`null` (sandbox iframe・`file://`・`data:`) は含めない。
     IPv6 の `[::1]` も含めない (127.0.0.1 に bind しているので到達しない)。"""
     return frozenset({f"http://127.0.0.1:{port}", f"http://localhost:{port}"})
@@ -168,8 +168,8 @@ def configure_guard(server, port: int, token: str) -> None:
     """サーバへ許可リストとセッショントークンを固定する。**bind 後の実ポート**で呼ぶこと
     (port 0 で組むと全滅する)。設定されていないサーバは `unconfigured` で全拒否になり、
     トークンだけが空なら非安全メソッドが全拒否になる (いずれも fail closed)。"""
-    server.guard_hosts = allowed_hosts(port)
-    server.guard_origins = allowed_origins(port)
+    server.guard_hosts = _allowed_hosts(port)
+    server.guard_origins = _allowed_origins(port)
     server.guard_token = token
     server.guard_reject_counts = {}
 

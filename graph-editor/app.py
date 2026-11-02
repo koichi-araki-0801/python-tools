@@ -36,7 +36,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 # (`/ping`) が途絶してからこの秒数で self-shutdown する。本来の終了契機は窓を閉じたときの
 # `/quit` ビーコンで、これはビーコン不達/タブクラッシュ時にゾンビプロセスを残さないための保険。
 # バックグラウンドタブはタイマーが ~1/分 に絞られるため、十分に余裕を持たせる。
-IDLE_TIMEOUT = 60
+_IDLE_TIMEOUT = 60
 
 try:
     import winreg  # Windows のみ (Edge のパス探索に使用)
@@ -44,9 +44,9 @@ except ImportError:  # pragma: no cover - 非 Windows 開発時
     winreg = None
 
 # Edge 探索用の定数 (App Paths レジストリ → 既知のインストール先 env)
-EDGE_EXE = "msedge.exe"
-EDGE_APP_PATHS_KEY = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe"
-EDGE_INSTALL_ENV_DIRS = ("ProgramFiles(x86)", "ProgramFiles", "LocalAppData")
+_EDGE_EXE = "msedge.exe"
+_EDGE_APP_PATHS_KEY = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe"
+_EDGE_INSTALL_ENV_DIRS = ("ProgramFiles(x86)", "ProgramFiles", "LocalAppData")
 
 
 # ── 同梱リソースの解決 ──
@@ -54,19 +54,19 @@ EDGE_INSTALL_ENV_DIRS = ("ProgramFiles(x86)", "ProgramFiles", "LocalAppData")
 # 同梱ファイルの基準ディレクトリ。PyInstaller 実行時は展開先 `_MEIPASS`(ui.html 等を
 # ルート直下へ収録: `scripts/build.ps1` の --add-data 配置先を参照)、開発実行時は Web 資産を
 # 集約した `resources/web/`(`pdf-to-svg` と同じ構成)。
-RESOURCE_BASE = getattr(
+_RESOURCE_BASE = getattr(
     sys, "_MEIPASS", os.path.join(os.path.dirname(os.path.abspath(__file__)), "resources", "web")
 )
 
 
 def resource_path(rel: str) -> str:
     """開発実行でも PyInstaller 実行でも同梱ファイルへ解決する。"""
-    return os.path.join(RESOURCE_BASE, rel)
+    return os.path.join(_RESOURCE_BASE, rel)
 
 
 # 追加の静的アセット (`styles.css` / `js/*.js`) の配信を許す拡張子と MIME。
 # ここに無い拡張子は 404。`/` と `/lib/leader_geom.cjs` は `do_GET` 側で個別配信する。
-STATIC_TYPES = {
+_STATIC_TYPES = {
     ".css": "text/css; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
 }
@@ -75,7 +75,7 @@ STATIC_TYPES = {
 # 同梱 UI 資産 (`ui.html` / `lib/leader_geom.cjs`) の配信キャッシュ。
 # **import 時には読まない** (`_load_resources` を見よ)。
 UI_HTML = None
-LEADER_GEOM = None
+_LEADER_GEOM = None
 
 
 def _load_resources():
@@ -88,14 +88,14 @@ def _load_resources():
     呼んで失敗を `startup.log` へ残す。`do_GET` 側の遅延読込は `main()` を通らない経路
     (テストの使い捨てサーバ) の保険。
     """
-    global UI_HTML, LEADER_GEOM
+    global UI_HTML, _LEADER_GEOM
     if UI_HTML is None:
         with open(resource_path("ui.html"), "rb") as f:
             UI_HTML = f.read()
-    if LEADER_GEOM is None:
+    if _LEADER_GEOM is None:
         # `ui.html` が `<script src>` で読む共有純粋関数。
         with open(resource_path(os.path.join("lib", "leader_geom.cjs")), "rb") as f:
-            LEADER_GEOM = f.read()
+            _LEADER_GEOM = f.read()
 
 
 # ── 同一オリジン検査 + セッショントークン認可 (CSRF / frame 埋め込み / 別プロセス) ──
@@ -219,7 +219,7 @@ def _new_session_token():
     return secrets.token_urlsafe(32)
 
 
-def configure_guard(server, port, token):
+def _configure_guard(server, port, token):
     """サーバへ許可リストとセッショントークンを固定する。**bind 後の実ポート**で呼ぶこと
     (port 0 で組むと全滅する)。設定されていないサーバは `unconfigured` で全拒否になり、
     トークンだけが空なら非安全メソッドが全拒否になる (いずれも fail closed)。"""
@@ -272,7 +272,7 @@ class _GuardedHandler(http.server.BaseHTTPRequestHandler):
 
         安全メソッドは Origin 無しでも通す (G3/G4) ため、`do_GET` 側で無条件に更新すると
         クロスオリジンの no-cors GET (`<img src>` / `<link href>` の連打) で
-        `IDLE_TIMEOUT` を永久に先送りでき、ゾンビサーバを維持できてしまう。正規の
+        `_IDLE_TIMEOUT` を永久に先送りでき、ゾンビサーバを維持できてしまう。正規の
         ハートビートは `resources/web/js/main.js` の `POST /ping` で必ず Origin を伴うので、
         Origin 無しの経路を延命へ使わせない。
         """
@@ -598,7 +598,7 @@ class _Handler(_GuardedHandler):
         if path in ("/", "/index.html", "/ui.html"):
             self._send(200, UI_HTML, "text/html; charset=utf-8")
         elif path == "/lib/leader_geom.cjs":
-            self._send(200, LEADER_GEOM, "text/javascript; charset=utf-8")
+            self._send(200, _LEADER_GEOM, "text/javascript; charset=utf-8")
         elif path == "/favicon.ico":
             self._send(204)
         else:
@@ -606,15 +606,15 @@ class _Handler(_GuardedHandler):
 
     def _serve_static(self, path):
         """同梱の追加静的アセット (`styles.css` / `js/*.js`) を配信する。
-        防御: 拡張子ホワイトリスト (`STATIC_TYPES`) に一致し、かつ解決後パスが
-        `RESOURCE_BASE` 配下に収まるものだけを返す (パストラバーサル防止)。それ以外は 404。"""
+        防御: 拡張子ホワイトリスト (`_STATIC_TYPES`) に一致し、かつ解決後パスが
+        `_RESOURCE_BASE` 配下に収まるものだけを返す (パストラバーサル防止)。それ以外は 404。"""
         rel = path.split("?", 1)[0].split("#", 1)[0].lstrip("/")
-        ctype = STATIC_TYPES.get(os.path.splitext(rel)[1].lower())
+        ctype = _STATIC_TYPES.get(os.path.splitext(rel)[1].lower())
         if not rel or ctype is None:
             self._send(404, b"not found")
             return
-        full = os.path.normpath(os.path.join(RESOURCE_BASE, rel))
-        if full != RESOURCE_BASE and not full.startswith(RESOURCE_BASE + os.sep):
+        full = os.path.normpath(os.path.join(_RESOURCE_BASE, rel))
+        if full != _RESOURCE_BASE and not full.startswith(_RESOURCE_BASE + os.sep):
             self._send(404, b"not found")
             return
         try:
@@ -647,28 +647,28 @@ def _find_edge():
     if winreg is not None:
         for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
             try:
-                with winreg.OpenKey(hive, EDGE_APP_PATHS_KEY) as k:
+                with winreg.OpenKey(hive, _EDGE_APP_PATHS_KEY) as k:
                     path, _ = winreg.QueryValueEx(k, None)
                     if path and os.path.exists(path):
                         return path
             except OSError:
                 pass
-    for env in EDGE_INSTALL_ENV_DIRS:
+    for env in _EDGE_INSTALL_ENV_DIRS:
         base = os.environ.get(env)
         if base:
-            cand = os.path.join(base, "Microsoft", "Edge", "Application", EDGE_EXE)
+            cand = os.path.join(base, "Microsoft", "Edge", "Application", _EDGE_EXE)
             if os.path.exists(cand):
                 return cand
     return None
 
 
 def _idle_watchdog(server):
-    """ハートビート途絶を見張り、最終アクセスから `IDLE_TIMEOUT` 秒で self-shutdown する。
+    """ハートビート途絶を見張り、最終アクセスから `_IDLE_TIMEOUT` 秒で self-shutdown する。
     Edge 経路・フォールバック経路の共通の終了バックストップ。窓を閉じた時の `/quit` ビーコンが
     本来の終了契機で、これはビーコン不達/タブクラッシュ時の保険。
     `quit_event` が立つまで `IDLE_TIMEOUT/4` ごとに起きて経過を確認する。"""
-    while not server.quit_event.wait(IDLE_TIMEOUT / 4):
-        if time.monotonic() - server.last_seen > IDLE_TIMEOUT:
+    while not server.quit_event.wait(_IDLE_TIMEOUT / 4):
+        if time.monotonic() - server.last_seen > _IDLE_TIMEOUT:
             server.quit_event.set()
             return
 
@@ -996,7 +996,7 @@ class _BoundedThreadingHTTPServer(http.server.ThreadingHTTPServer):
 def create_server(port=0, token=None, max_connections=None):
     """127.0.0.1 で待ち受けるサーバを構築する (まだ serve はしない)。既定の `port=0` は空きポート。
 
-    `ThreadingHTTPServer` を手組みせず**必ずこの関数を通す**こと: `configure_guard` を忘れた
+    `ThreadingHTTPServer` を手組みせず**必ずこの関数を通す**こと: `_configure_guard` を忘れた
     サーバは `unconfigured` の全拒否になり (fail closed なので黙って穴が開くことはないが、
     構築経路が複数あると設定漏れを作れる)、同時接続の上限 (`_BoundedThreadingHTTPServer`) も
     落ちる。許可リストは bind 後の実ポートから作る。
@@ -1010,7 +1010,7 @@ def create_server(port=0, token=None, max_connections=None):
                                         max_connections=max_connections)
     server.quit_event = threading.Event()  # `/quit` ビーコン or watchdog で立てる
     server.last_seen = time.monotonic()    # 最終リクエスト時刻 (watchdog 用)
-    configure_guard(server, server.server_address[1], token or _new_session_token())
+    _configure_guard(server, server.server_address[1], token or _new_session_token())
     return server
 
 
@@ -1069,7 +1069,7 @@ def main():
         # `/quit` ビーコン (窓閉鎖) か watchdog (ハートビート途絶) かを `last_seen` から推定。
         idle = time.monotonic() - server.last_seen
         log.info("shutting down (reason=%s, idle=%.1fs)",
-                 "idle-timeout" if idle > IDLE_TIMEOUT else "quit-beacon", idle)
+                 "idle-timeout" if idle > _IDLE_TIMEOUT else "quit-beacon", idle)
     finally:
         server.shutdown()
         server.server_close()

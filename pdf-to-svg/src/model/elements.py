@@ -14,7 +14,7 @@ from typing import List, Optional
 _id_counter = itertools.count(1)
 
 
-def new_id() -> int:
+def _new_id() -> int:
     return next(_id_counter)
 
 
@@ -134,7 +134,7 @@ class Element:
     bbox: Rect = field(default_factory=lambda: Rect(0, 0, 0, 0))
     z: int = 0
     deleted: bool = False
-    id: int = field(default_factory=new_id)
+    id: int = field(default_factory=_new_id)
 
 
 @dataclass

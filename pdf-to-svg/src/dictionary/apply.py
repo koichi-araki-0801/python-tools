@@ -15,18 +15,18 @@ from model.document import Page
 from model.elements import DictMatch, DictRevertInfo, Rect, TextElement
 from dictionary.store import DictionaryStore
 
-TOP_BAND_RATIO = 0.25  # ページ上端からこの割合内の最初の行をヘッダ候補とする
-ROW_TOLERANCE = 3.0    # 同一行とみなす baseline の許容差(pt)
+_TOP_BAND_RATIO = 0.25  # ページ上端からこの割合内の最初の行をヘッダ候補とする
+_ROW_TOLERANCE = 3.0    # 同一行とみなす baseline の許容差(pt)
 
 # 折返しヘッダ (複数行に分割されたセル) を 1 語として連結照合するためのしきい値。
 # PyMuPDF は折返し各行を別 span = 別 TextElement に分けるため、縦に隣接する
 # 同一列・同一サイズの要素を 1 グループに束ねて辞書を引く (照合・置換時のみ連結。
 # 描画は従来どおり行ごとの <text> のまま)。
-COLUMN_OVERLAP_RATIO = 0.5  # 同一列とみなす bbox 横方向オーバーラップ率 (狭い方基準)
+_COLUMN_OVERLAP_RATIO = 0.5  # 同一列とみなす bbox 横方向オーバーラップ率 (狭い方基準)
 # 縦隣接とみなす baseline 差 (フォントサイズ比)。折返し leading は実測で font*1.0〜1.2
 # が標準。表の行ピッチ (= 別行のセル) を巻き込んで誤連結しないよう上限を 1.3 に絞る。
-LINE_GAP_RATIO = 1.3
-FONT_SIZE_TOL = 0.5         # 同一スタイルとみなす font_size 許容差(pt)
+_LINE_GAP_RATIO = 1.3
+_FONT_SIZE_TOL = 0.5         # 同一スタイルとみなす font_size 許容差(pt)
 
 # `_wrap_groups` の走査上限。要素は y 昇順に並ぶので通常は「縦ギャップが上限を超えた」
 # 時点で打ち切れるが、**同じ y 帯へ大量の要素を並べる**細工ページでは打ち切りが効かず
@@ -40,7 +40,7 @@ _GAP_SORT_EPS = 0.1
 
 
 @dataclass
-class Replacement:
+class _Replacement:
     element: TextElement
     source: str
     target: str
@@ -110,9 +110,9 @@ def _is_wrap_follower(top: TextElement, below: TextElement) -> bool:
     """below が top の直下に折り返された同一セルの続き行とみなせるか。"""
     gap = below.origin_y - top.origin_y
     return (
-        0 < gap <= max(top.font_size, below.font_size) * LINE_GAP_RATIO
-        and _x_overlap_ratio(top, below) >= COLUMN_OVERLAP_RATIO
-        and abs(top.font_size - below.font_size) <= FONT_SIZE_TOL
+        0 < gap <= max(top.font_size, below.font_size) * _LINE_GAP_RATIO
+        and _x_overlap_ratio(top, below) >= _COLUMN_OVERLAP_RATIO
+        and abs(top.font_size - below.font_size) <= _FONT_SIZE_TOL
     )
 
 
@@ -154,7 +154,7 @@ def _wrap_groups(texts: List[TextElement]) -> List[List[TextElement]]:
         scanned = 0
         while j < n and scanned < MAX_WRAP_SCAN:
             u = ordered[j]
-            limit = max(cur.font_size, suffix_max_font[j]) * LINE_GAP_RATIO
+            limit = max(cur.font_size, suffix_max_font[j]) * _LINE_GAP_RATIO
             if u.origin_y - cur.origin_y > limit + _GAP_SORT_EPS:
                 break  # 以降はさらに下 = どれも追随になりえない
             scanned += 1
@@ -174,17 +174,17 @@ def detect_headers(page: Page) -> None:
         return
 
     # 最上段の行バンド (top band 内で最小 y のクラスタ)
-    band_limit = page.height_pt * TOP_BAND_RATIO
+    band_limit = page.height_pt * _TOP_BAND_RATIO
     top_candidates = [t for t in texts if t.origin_y <= band_limit]
     top_row_ys: List[float] = []
     if top_candidates:
         min_y = min(t.origin_y for t in top_candidates)
         top_row_ys = [
-            t.origin_y for t in top_candidates if abs(t.origin_y - min_y) <= ROW_TOLERANCE
+            t.origin_y for t in top_candidates if abs(t.origin_y - min_y) <= _ROW_TOLERANCE
         ]
 
     for t in texts:
-        in_top_row = any(abs(t.origin_y - y) <= ROW_TOLERANCE for y in top_row_ys)
+        in_top_row = any(abs(t.origin_y - y) <= _ROW_TOLERANCE for y in top_row_ys)
         t.is_header = bool(t.bold or in_top_row)
 
     # 折返しヘッダ: 先頭行がヘッダのグループは後続行も is_header にする
@@ -275,7 +275,7 @@ def _iter_replacements(page: Page, store: DictionaryStore):
             # 折返しは結合テキストをグループ全体の合成領域へ据え直す。縦は下揃え
             # (最終行のベースライン) 固定、横は元の折返し行の揃えを検出して踏襲する。
             box = _merged_bbox(group)
-            yield Replacement(
+            yield _Replacement(
                 top, source, target, extras=group[1:], new_bbox=box,
                 align=_detect_wrap_align(group), baseline_y=group[-1].origin_y,
                 warning=_overflow_warning(target, top.font_size, box.w),
@@ -288,13 +288,13 @@ def _iter_replacements(page: Page, store: DictionaryStore):
             continue
         target = store.lookup(el.text)
         if target is not None and target != el.text:
-            yield Replacement(
+            yield _Replacement(
                 el, el.text, target,
                 warning=_overflow_warning(target, el.font_size, el.bbox.w),
             )
 
 
-def plan_replacements(page: Page, store: DictionaryStore) -> List[Replacement]:
+def plan_replacements(page: Page, store: DictionaryStore) -> List[_Replacement]:
     """辞書に一致する置換案を列挙する (実際の書き換えはしない)。ヘッダ・本文を問わない。"""
     return list(_iter_replacements(page, store))
 
@@ -311,7 +311,7 @@ def has_replacement_candidate(page: Page, store: DictionaryStore) -> bool:
     return next(_iter_replacements(page, store), None) is not None
 
 
-def apply_replacement(rep: Replacement) -> None:
+def _apply_replacement(rep: _Replacement) -> None:
     """置換案をモデルへ反映 (初期自動適用用。Undo が要る場面では Command を使う)。"""
     # 箇所単位の「戻す」が復元に使う置換前状態 (`ReplaceTextCommand` と同じ内容)。
     rep.element.dict_revert = DictRevertInfo(
@@ -339,5 +339,5 @@ def auto_apply(page: Page, store: DictionaryStore) -> int:
     detect_headers(page)
     plans = plan_replacements(page, store)
     for rep in plans:
-        apply_replacement(rep)
+        _apply_replacement(rep)
     return len(plans)

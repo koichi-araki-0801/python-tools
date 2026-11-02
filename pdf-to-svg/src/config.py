@@ -31,7 +31,7 @@ def _app_base_dir() -> Path:
     return Path(__file__).resolve().parents[1]
 
 
-def resource_dir() -> Path:
+def _resource_dir() -> Path:
     """同梱リソース (icons / fonts 等) のルート。
 
     - frozen 時: ``sys._MEIPASS/resources`` (spec の datas が ``resources`` 配下へ展開)
@@ -43,10 +43,10 @@ def resource_dir() -> Path:
 
 
 def resource_path(*parts: str) -> Path:
-    return resource_dir().joinpath(*parts)
+    return _resource_dir().joinpath(*parts)
 
 
-def font_dir() -> Path:
+def _font_dir() -> Path:
     """同梱フォントのルート (本プロジェクト配下の ``fonts/``)。
 
     BIZ UDPGothic (TTF) / Noto Serif JP を pdf-to-svg 専用に同梱する置き場
@@ -60,7 +60,7 @@ def font_dir() -> Path:
 
 
 def font_path(*parts: str) -> Path:
-    return font_dir().joinpath(*parts)
+    return _font_dir().joinpath(*parts)
 
 
 # 可変状態の置き場を明示指定する環境変数。可搬運用 (USB・共有フォルダから持ち歩く)

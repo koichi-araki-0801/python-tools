@@ -67,7 +67,7 @@ class WebSession:
 # ---- 状態のスナップショット ----
 
 def _page_match_counts(page: Page, store: DictionaryStore) -> Tuple[int, int]:
-    """手順 2 のページ件数 `[置換済み, 未置換]`。`rpc_planPage` が返す行と同じ述語で数える
+    """手順 2 のページ件数 `[置換済み, 未置換]`。`_rpc_planPage` が返す行と同じ述語で数える
     (置換済み = `dict_match` を持つ文字要素、未置換 = 辞書に一致するが未適用の候補)。
     レールのタグ・件数カード・手順 4 のまとめはこの数から描くため、`planPage` の行数と
     ここの数が食い違うと画面の中で件数が合わなくなる。"""
@@ -78,7 +78,7 @@ def _page_match_counts(page: Page, store: DictionaryStore) -> Tuple[int, int]:
     )
     if not store.all():
         return applied, 0
-    # 候補 (未置換) は `plan_replacements` の結果から直接数える。`rpc_planPage` は候補を
+    # 候補 (未置換) は `plan_replacements` の結果から直接数える。`_rpc_planPage` は候補を
     # 「`dict_match` が無い文字要素」の側からも絞るが、`_iter_replacements` が返す要素は
     # その条件を満たすものだけなので、再走査せずに数えても行数は一致する。
     pending = sum(
@@ -90,7 +90,7 @@ def _page_match_counts(page: Page, store: DictionaryStore) -> Tuple[int, int]:
 
 def _folded_ids(page: Page) -> set:
     """辞書の折返し畳み込みで隠した後続行の id。利用者が削除したものではないので
-    「削除した要素」から除く (`rpc_removedList` と `_page_edit_counts` が共有する)。"""
+    「削除した要素」から除く (`_rpc_removedList` と `_page_edit_counts` が共有する)。"""
     folded = set()
     for el in page.elements:
         if isinstance(el, TextElement) and not el.deleted and el.dict_revert is not None:
@@ -134,7 +134,7 @@ def _file_size_str(doc: Document) -> str:
     return _human_size(n)
 
 
-def rpc_state(s: WebSession, _args: dict) -> dict:
+def _rpc_state(s: WebSession, _args: dict) -> dict:
     """ファイル・ページ一覧と、各ページの置換・編集の件数を返す。"""
     files = []
     pages = []
@@ -234,7 +234,7 @@ def _parse_clip(args: dict, pg: Page) -> Optional[Rect]:
     return _parse_rect_arg(args, "clip", pg)
 
 
-def rpc_figureCandidates(s: WebSession, args: dict) -> dict:
+def _rpc_figureCandidates(s: WebSession, args: dict) -> dict:
     """指定ページのスチュワードシップ図の候補矩形 (0 または 1 件)。
 
     検出の想定外例外はページ単位で握って候補なしにする (1 ページで全体を止めない)。
@@ -248,7 +248,7 @@ def rpc_figureCandidates(s: WebSession, args: dict) -> dict:
     return {"rects": [] if r is None else [{"x": r.x, "y": r.y, "w": r.w, "h": r.h}]}
 
 
-def rpc_pageSvg(s: WebSession, args: dict) -> dict:
+def _rpc_pageSvg(s: WebSession, args: dict) -> dict:
     pg = s.page(args["fileIndex"], args["pageInFile"])
     report = ExportReport()
     svg = page_to_svg(
@@ -264,7 +264,7 @@ def rpc_pageSvg(s: WebSession, args: dict) -> dict:
     }
 
 
-def rpc_planPage(s: WebSession, args: dict) -> dict:
+def _rpc_planPage(s: WebSession, args: dict) -> dict:
     """確認一覧の行。置換済み (`applied`) と未適用の候補 (`pending` = 戻した箇所・まだ
     当てていない箇所) を要素の出現順に混ぜて返す。UI はこの順で通し番号を振り、ページ上の
     番号マーカーと対応させる。"""
@@ -312,7 +312,7 @@ _KIND_LABEL = {
 }
 
 
-def rpc_removedList(s: WebSession, args: dict) -> dict:
+def _rpc_removedList(s: WebSession, args: dict) -> dict:
     pg = s.page(args["fileIndex"], args["pageInFile"])
     # 辞書の折返し畳み込みで隠した後続行は利用者が削除したものではない。ここで戻せると
     # 連結済みテキストの下に旧 2 行目が再表示され、箇所単位の戻し (dict_revert) と食い違う。
@@ -347,11 +347,11 @@ def _dict_payload(s: WebSession) -> dict:
     }
 
 
-def rpc_dictList(s: WebSession, _args: dict) -> dict:
+def _rpc_dictList(s: WebSession, _args: dict) -> dict:
     return _dict_payload(s)
 
 
-def rpc_dictAdd(s: WebSession, args: dict) -> dict:
+def _rpc_dictAdd(s: WebSession, args: dict) -> dict:
     src = (args.get("source") or "").strip()
     tgt = (args.get("target") or "").strip()
     if src:
@@ -361,12 +361,12 @@ def rpc_dictAdd(s: WebSession, args: dict) -> dict:
     return _dict_payload(s)
 
 
-def rpc_dictDelete(s: WebSession, args: dict) -> dict:
+def _rpc_dictDelete(s: WebSession, args: dict) -> dict:
     s.store.delete(int(args["id"]))
     return _dict_payload(s)
 
 
-def rpc_dictSuggest(s: WebSession, args: dict) -> dict:
+def _rpc_dictSuggest(s: WebSession, args: dict) -> dict:
     """クリックした文字要素から辞書「元の語」候補を返す。
 
     `suggest_join` が ON のとき、折返しで複数行に分かれた 1 文 (セル) はマッチャと
@@ -383,7 +383,7 @@ def rpc_dictSuggest(s: WebSession, args: dict) -> dict:
     return {"source": source, "joined": joined}
 
 
-def rpc_setSuggestJoin(s: WebSession, args: dict) -> dict:
+def _rpc_setSuggestJoin(s: WebSession, args: dict) -> dict:
     s.suggest_join = bool(args.get("value", False))
     return {"suggestJoin": s.suggest_join}
 
@@ -416,7 +416,7 @@ def _apply_plans(s: WebSession, plans) -> dict:
     return {"count": len(plans), "warnings": warnings}
 
 
-def rpc_reapplyDict(s: WebSession, _args: dict) -> dict:
+def _rpc_reapplyDict(s: WebSession, _args: dict) -> dict:
     """全ファイル・全ページに辞書を再適用 (Undo 可・1 マクロ)。置換件数を返す。"""
     plans = []
     for _fi, _pi, pg in s.all_pages():
@@ -425,7 +425,7 @@ def rpc_reapplyDict(s: WebSession, _args: dict) -> dict:
     return _apply_plans(s, plans)
 
 
-def rpc_reapplyDictPage(s: WebSession, args: dict) -> dict:
+def _rpc_reapplyDictPage(s: WebSession, args: dict) -> dict:
     """指定ページにのみ辞書を再適用 (Undo 可・1 マクロ)。置換件数を返す。"""
     pg = s.page(int(args["fileIndex"]), int(args["pageInFile"]))
     dict_apply.detect_headers(pg)  # 確認一覧の「ヘッダ/本文」表示 (loc) 用
@@ -440,7 +440,7 @@ def _find_text_element(pg: Page, el_id: int) -> Optional[TextElement]:
     )
 
 
-def rpc_revertDictMatch(s: WebSession, args: dict) -> dict:
+def _rpc_revertDictMatch(s: WebSession, args: dict) -> dict:
     """辞書置換を 1 箇所だけ置換前へ戻す (Undo 可)。復元情報が無ければ no-op。
     戻しはその場限りで、次の再適用ではまた置換される (恒久除外のフラグは持たない)。"""
     pg = s.page(int(args["fileIndex"]), int(args["pageInFile"]))
@@ -453,7 +453,7 @@ def rpc_revertDictMatch(s: WebSession, args: dict) -> dict:
     return {"reverted": True}
 
 
-def rpc_applyDictMatch(s: WebSession, args: dict) -> dict:
+def _rpc_applyDictMatch(s: WebSession, args: dict) -> dict:
     """指定要素 1 件だけ辞書を当てる (Undo 可・1 マクロ)。候補でなければ no-op。"""
     pg = s.page(int(args["fileIndex"]), int(args["pageInFile"]))
     el_id = int(args["elId"])
@@ -463,7 +463,7 @@ def rpc_applyDictMatch(s: WebSession, args: dict) -> dict:
 
 # ---- 編集 ----
 
-def rpc_applyDelete(s: WebSession, args: dict) -> dict:
+def _rpc_applyDelete(s: WebSession, args: dict) -> dict:
     pg = s.page(args["fileIndex"], args["pageInFile"])
     ids = set(int(i) for i in args.get("elIds", []))
     els = [e for e in pg.elements if e.id in ids and not e.deleted]
@@ -472,7 +472,7 @@ def rpc_applyDelete(s: WebSession, args: dict) -> dict:
     return {}
 
 
-def rpc_restoreElements(s: WebSession, args: dict) -> dict:
+def _rpc_restoreElements(s: WebSession, args: dict) -> dict:
     """削除一覧の行ごとの「戻す」。指定要素だけを再表示する (Undo 可)。
 
     グローバルな ``undo`` は直近 1 件しか戻せず、複数回に分けて削除した後や別ページで
@@ -493,7 +493,7 @@ def _bbox_hits(bbox: Rect, rect: Rect) -> bool:
     return bbox.intersects(rect)
 
 
-def rpc_deleteRegion(s: WebSession, args: dict) -> dict:
+def _rpc_deleteRegion(s: WebSession, args: dict) -> dict:
     """ドラッグした矩形に重なる live 要素をまとめて削除する (範囲削除)。"""
     pg = s.page(args["fileIndex"], args["pageInFile"])
     rect = _parse_rect_arg(args, "rect", pg, inside_page=False)
@@ -505,7 +505,7 @@ def rpc_deleteRegion(s: WebSession, args: dict) -> dict:
     return {}
 
 
-def rpc_removeFile(s: WebSession, args: dict) -> dict:
+def _rpc_removeFile(s: WebSession, args: dict) -> dict:
     """追加済み PDF を 1 つ一覧から取り除く。Undo 履歴は旧 doc の要素を参照する
     ため無効化する (アップロードと同方針)。クライアントは直後に state を取り直す。"""
     fi = int(args["fileIndex"])
@@ -523,14 +523,14 @@ def _border_width(args: dict) -> float:
     (片方だけ緩むのを防ぐ)。"""
     raw = args.get("width")
     width = float(raw) if raw is not None else 1.0
-    if not math.isfinite(width) or not (BORDER_WIDTH_MIN <= width <= BORDER_WIDTH_MAX):
+    if not math.isfinite(width) or not (_BORDER_WIDTH_MIN <= width <= _BORDER_WIDTH_MAX):
         raise ValueError(
-            f"width must be a finite number in [{BORDER_WIDTH_MIN}, {BORDER_WIDTH_MAX}]: {width!r}"
+            f"width must be a finite number in [{_BORDER_WIDTH_MIN}, {_BORDER_WIDTH_MAX}]: {width!r}"
         )
     return width
 
 
-def rpc_addBorder(s: WebSession, args: dict) -> dict:
+def _rpc_addBorder(s: WebSession, args: dict) -> dict:
     """ドラッグした矩形に塗りなしの枠線 (RectElement) を 1 つ追加する (Undo 可)。"""
     pg = s.page(args["fileIndex"], args["pageInFile"])
     rect = _parse_rect_arg(args, "rect", pg)
@@ -561,7 +561,7 @@ def _manual_border(pg: Page, el_id) -> RectElement:
     raise ValueError(f"elId {el_id!r} is not a manual border on this page")
 
 
-def rpc_borderList(s: WebSession, args: dict) -> dict:
+def _rpc_borderList(s: WebSession, args: dict) -> dict:
     """ページ上の枠線 (未削除) を要素の並び順で返す。UI のオーバーレイの元データ
     (表示 SVG から座標を拾わず、モデルを正にする)。"""
     pg = s.page(args["fileIndex"], args["pageInFile"])
@@ -578,7 +578,7 @@ def rpc_borderList(s: WebSession, args: dict) -> dict:
     return {"borders": borders}
 
 
-def rpc_updateBorder(s: WebSession, args: dict) -> dict:
+def _rpc_updateBorder(s: WebSession, args: dict) -> dict:
     """枠線の矩形 (`rect`)・色 (`color`)・太さ (`width`) のどれか以上を変える (Undo 可)。
 
     3 つとも省かれた呼び出しは拒否する。受け入れると変化の無い 1 段が Undo スタックへ積まれ、
@@ -601,11 +601,11 @@ MAX_COVER_TEXT_CHARS = 200
 # 枠線の太さの範囲 (pt)。正典は `resources/web/index.html` の `#border-width` の `min` / `max` で、
 # クライアントはその属性を読んで検査する。サーバは HTML を読めないので同じ値をここに持つ。
 # 片方だけ変えると、UI で打てる値がサーバで拒否される (または逆)。
-BORDER_WIDTH_MIN = 0.5
-BORDER_WIDTH_MAX = 20.0
+_BORDER_WIDTH_MIN = 0.5
+_BORDER_WIDTH_MAX = 20.0
 
 
-def cover_font_size(h: float) -> float:
+def _cover_font_size(h: float) -> float:
     """上書き矩形の高さから文字サイズを決める (矩形の縦に収まる 0.7 倍。4〜200pt に丸める)。"""
     return min(200.0, max(4.0, h * 0.7))
 
@@ -637,7 +637,7 @@ def _manual_cover(pg: Page, el_id) -> TextElement:
     raise ValueError(f"elId {el_id!r} is not a manual cover on this page")
 
 
-def rpc_addCover(s: WebSession, args: dict) -> dict:
+def _rpc_addCover(s: WebSession, args: dict) -> dict:
     """ドラッグした矩形へ手動の上書き (背景色の矩形 + 置換語) を 1 つ置く (Undo 可)。
 
     要素は「不可視かつ置換済み扱いの `TextElement`」で、描画は自動置換と同じ経路
@@ -651,7 +651,7 @@ def rpc_addCover(s: WebSession, args: dict) -> dict:
     mapped = fonts.map_font("sans-serif", text)  # フォント名は無いので文字種の既定へ倒す
     z = max((e.z for e in pg.elements), default=0) + 1
     el = TextElement(
-        bbox=rect, z=z, text=text, font_family=mapped.family, font_size=cover_font_size(rect.h),
+        bbox=rect, z=z, text=text, font_family=mapped.family, font_size=_cover_font_size(rect.h),
         weight=mapped.weight, italic=mapped.italic, origin_x=rect.x, origin_y=rect.y1,
         invisible=True, manual_cover=True, dict_match=DictMatch(source="", target=text),
     )
@@ -659,7 +659,7 @@ def rpc_addCover(s: WebSession, args: dict) -> dict:
     return {"elId": el.id}
 
 
-def rpc_coverList(s: WebSession, args: dict) -> dict:
+def _rpc_coverList(s: WebSession, args: dict) -> dict:
     """ページ上の手動の上書き (未削除) を要素の並び順で返す。UI のオーバーレイの元データ
     (表示 SVG から座標を拾わず、モデルを正にする)。"""
     pg = s.page(args["fileIndex"], args["pageInFile"])
@@ -675,7 +675,7 @@ def rpc_coverList(s: WebSession, args: dict) -> dict:
     return {"covers": covers}
 
 
-def rpc_updateCover(s: WebSession, args: dict) -> dict:
+def _rpc_updateCover(s: WebSession, args: dict) -> dict:
     """手動の上書きの矩形 (`rect`) と置換語 (`text`) のどちらか以上を変える (Undo 可)。"""
     pg = s.page(args["fileIndex"], args["pageInFile"])
     el = _manual_cover(pg, args.get("elId"))
@@ -683,18 +683,18 @@ def rpc_updateCover(s: WebSession, args: dict) -> dict:
     text = _cover_text(args) if "text" in args else None
     if rect is None and text is None:
         raise ValueError("rect or text is required")
-    font_size = cover_font_size(rect.h) if rect is not None else None
+    font_size = _cover_font_size(rect.h) if rect is not None else None
     s.undo.push(UpdateCoverCommand(el, rect, text, font_size))
     return {}
 
 
-def rpc_undo(s: WebSession, _args: dict) -> dict:
+def _rpc_undo(s: WebSession, _args: dict) -> dict:
     if s.undo.canUndo():
         s.undo.undo()
     return {}
 
 
-def rpc_redo(s: WebSession, _args: dict) -> dict:
+def _rpc_redo(s: WebSession, _args: dict) -> dict:
     if s.undo.canRedo():
         s.undo.redo()
     return {}
@@ -702,7 +702,7 @@ def rpc_redo(s: WebSession, _args: dict) -> dict:
 
 # ---- 書き出し (SVG 文字列を返す。ファイル保存はブラウザの FSA が行う) ----
 
-def rpc_exportSvg(s: WebSession, args: dict) -> dict:
+def _rpc_exportSvg(s: WebSession, args: dict) -> dict:
     """指定ページの SVG 文字列と推奨ファイル名を返す (annotate なし=書き出し用。``page_to_svg`` の docstring 参照)。
 
     ``clip`` があれば ``_fig<k>``、``grayscale`` なら ``_gray`` をファイル名に足す。
@@ -749,7 +749,7 @@ def _unique_entry_name(name: str, used: set[str]) -> str:
     return unique
 
 
-def rpc_zipEntries(_s: WebSession, args: dict) -> dict:
+def _rpc_zipEntries(_s: WebSession, args: dict) -> dict:
     """``{name, text}`` のリストを ZIP 1 本へ固め base64 で返す。
 
     複数 SVG を個別ダウンロードすると N 回の保存が走り、Edge の連続ダウンロード確認にも
@@ -771,7 +771,7 @@ def rpc_zipEntries(_s: WebSession, args: dict) -> dict:
 
 # ---- 辞書 JSON (文字列ベース。ファイル保存/読込はブラウザの FSA が行う) ----
 
-def rpc_dictJson(s: WebSession, _args: dict) -> dict:
+def _rpc_dictJson(s: WebSession, _args: dict) -> dict:
     """現在の辞書を共有用 JSON 文字列 (実体ファイルと同形式) で返す。"""
     data = [
         {"source": m.source_raw, "target": m.target, "enabled": m.enabled,
@@ -781,7 +781,7 @@ def rpc_dictJson(s: WebSession, _args: dict) -> dict:
     return {"json": json.dumps(data, ensure_ascii=False, indent=2), "count": len(data)}
 
 
-def rpc_dictImportJson(s: WebSession, args: dict) -> dict:
+def _rpc_dictImportJson(s: WebSession, args: dict) -> dict:
     """JSON 文字列から辞書を取り込む。取り込み件数・捨てた件数と一覧を返す。
 
     件数上限を超える取り込みは `import_json` が `ValueError` を投げ、dispatch 経由で
@@ -805,41 +805,41 @@ def rpc_dictImportJson(s: WebSession, args: dict) -> dict:
 
 
 # メソッド名 → 関数。load (アップロード) は server.py が、ファイル保存はブラウザが扱う。
-HANDLERS: Dict[str, Callable[[WebSession, dict], dict]] = {
-    "state": rpc_state,
-    "figureCandidates": rpc_figureCandidates,
-    "pageSvg": rpc_pageSvg,
-    "planPage": rpc_planPage,
-    "removedList": rpc_removedList,
-    "dictList": rpc_dictList,
-    "dictAdd": rpc_dictAdd,
-    "dictDelete": rpc_dictDelete,
-    "dictSuggest": rpc_dictSuggest,
-    "dictJson": rpc_dictJson,
-    "dictImportJson": rpc_dictImportJson,
-    "exportSvg": rpc_exportSvg,
-    "zipEntries": rpc_zipEntries,
-    "setSuggestJoin": rpc_setSuggestJoin,
-    "reapplyDict": rpc_reapplyDict,
-    "reapplyDictPage": rpc_reapplyDictPage,
-    "revertDictMatch": rpc_revertDictMatch,
-    "applyDictMatch": rpc_applyDictMatch,
-    "applyDelete": rpc_applyDelete,
-    "restoreElements": rpc_restoreElements,
-    "deleteRegion": rpc_deleteRegion,
-    "removeFile": rpc_removeFile,
-    "addBorder": rpc_addBorder,
-    "borderList": rpc_borderList,
-    "updateBorder": rpc_updateBorder,
-    "addCover": rpc_addCover,
-    "coverList": rpc_coverList,
-    "updateCover": rpc_updateCover,
-    "undo": rpc_undo,
-    "redo": rpc_redo,
+_HANDLERS: Dict[str, Callable[[WebSession, dict], dict]] = {
+    "state": _rpc_state,
+    "figureCandidates": _rpc_figureCandidates,
+    "pageSvg": _rpc_pageSvg,
+    "planPage": _rpc_planPage,
+    "removedList": _rpc_removedList,
+    "dictList": _rpc_dictList,
+    "dictAdd": _rpc_dictAdd,
+    "dictDelete": _rpc_dictDelete,
+    "dictSuggest": _rpc_dictSuggest,
+    "dictJson": _rpc_dictJson,
+    "dictImportJson": _rpc_dictImportJson,
+    "exportSvg": _rpc_exportSvg,
+    "zipEntries": _rpc_zipEntries,
+    "setSuggestJoin": _rpc_setSuggestJoin,
+    "reapplyDict": _rpc_reapplyDict,
+    "reapplyDictPage": _rpc_reapplyDictPage,
+    "revertDictMatch": _rpc_revertDictMatch,
+    "applyDictMatch": _rpc_applyDictMatch,
+    "applyDelete": _rpc_applyDelete,
+    "restoreElements": _rpc_restoreElements,
+    "deleteRegion": _rpc_deleteRegion,
+    "removeFile": _rpc_removeFile,
+    "addBorder": _rpc_addBorder,
+    "borderList": _rpc_borderList,
+    "updateBorder": _rpc_updateBorder,
+    "addCover": _rpc_addCover,
+    "coverList": _rpc_coverList,
+    "updateCover": _rpc_updateCover,
+    "undo": _rpc_undo,
+    "redo": _rpc_redo,
 }
 
 
 def dispatch(session: WebSession, method: str, args: Optional[dict]) -> dict:
     """純粋メソッドを実行して結果 dict を返す。未知メソッドは KeyError。"""
-    handler = HANDLERS[method]
+    handler = _HANDLERS[method]
     return handler(session, args or {})

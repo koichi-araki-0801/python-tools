@@ -26,11 +26,11 @@ import threading
 import time
 
 # リポジトリルートからの相対解決 (このファイルは <repo>/docs/pdf-to-svg/_build/ にある)。
-REPO = pathlib.Path(__file__).resolve().parents[3]
-ROOT = REPO / "pdf-to-svg"
-sys.path.insert(0, str(ROOT / "src"))
+_REPO = pathlib.Path(__file__).resolve().parents[3]
+_ROOT = _REPO / "pdf-to-svg"
+sys.path.insert(0, str(_ROOT / "src"))
 # 共通撮影ヘルパ (docs/_build/shot.py)。launch/コンテキスト/解像度規約を集約。
-sys.path.insert(0, str(REPO / "docs" / "_build"))
+sys.path.insert(0, str(_REPO / "docs" / "_build"))
 
 import pymupdf  # noqa: E402
 
@@ -40,31 +40,31 @@ from web.rpc_methods import WebSession  # noqa: E402
 from web.server import create_server  # noqa: E402
 from web.undo_stack import UndoStack  # noqa: E402
 
-OUT = REPO / "docs" / "pdf-to-svg" / "images"
-OUT.mkdir(parents=True, exist_ok=True)
+_OUT = _REPO / "docs" / "pdf-to-svg" / "images"
+_OUT.mkdir(parents=True, exist_ok=True)
 # 実体は pdf-to-svg/test/fixtures/ (tests/ ではない)。pytest 未実行の環境でも撮影できるよう
 # 無ければ ensure_vector_sample() がその場で作る。
-SAMPLE = ROOT / "test" / "fixtures" / "vector_sample.pdf"
+_SAMPLE = _ROOT / "test" / "fixtures" / "vector_sample.pdf"
 
 
-def ensure_vector_sample() -> None:
-    """`SAMPLE` が無ければ `test/conftest.py::vector_pdf` と同じ PyMuPDF のコードで生成する。
+def _ensure_vector_sample() -> None:
+    """`_SAMPLE` が無ければ `test/conftest.py::vector_pdf` と同じ PyMuPDF のコードで生成する。
     既に pytest 実行済みで存在する場合はそのまま使い回す（session フィクスチャの内容と
     同一なので撮影結果に差は出ない）。"""
-    if SAMPLE.exists():
+    if _SAMPLE.exists():
         return
-    SAMPLE.parent.mkdir(parents=True, exist_ok=True)
+    _SAMPLE.parent.mkdir(parents=True, exist_ok=True)
     doc = pymupdf.open()
     page = doc.new_page(width=300, height=200)
     page.insert_text((50, 50), "Header A", fontsize=14, color=(0, 0, 0))
     page.insert_text((50, 80), "Value 123", fontsize=11, color=(0.2, 0.2, 0.8))
     page.draw_line((40, 100), (260, 100), color=(0, 0, 0), width=1.5)
     page.draw_rect(pymupdf.Rect(40, 120, 260, 170), color=(0, 0, 0), fill=(0.9, 0.9, 0.9), width=1)
-    doc.save(str(SAMPLE))
+    doc.save(str(_SAMPLE))
     doc.close()
 
 
-def build_stewardship_pdf(tmpdir: str) -> pathlib.Path:
+def _build_stewardship_pdf(tmpdir: str) -> pathlib.Path:
     """`test_pdftosvg_app_flow_e2e.py::stewardship_pdf` と同じ PyMuPDF のコードで、実 PDF を
     模した合成 2 ページを一時ディレクトリへ生成する（コミットしない）。1 ページ目は図の
     無い見出し・本文のみ、2 ページ目に図（見出し・本文・帯・曲線・ラベル・QR 枠）を置き、
@@ -110,7 +110,7 @@ def build_stewardship_pdf(tmpdir: str) -> pathlib.Path:
     return path
 
 
-def start_server():
+def _start_server():
     """一時辞書を仕込んだ WebSession でローカルサーバを起動し (server, url) を返す。
     `url` には起動時発行のセッショントークンを `?token=` で載せる（`rpc.js` が
     `window.location.search` から読むのはここだけなので、無いと非安全メソッドが
@@ -119,19 +119,19 @@ def start_server():
     store = DictionaryStore(pathlib.Path(tmpdir) / "dictionary.json")
     store.add("Header A", "見出し A")  # ステップ2で実際の置換を見せるための種
     session = WebSession(store, UndoStack())
-    server = create_server(str(ROOT / "resources" / "web"), session)
+    server = create_server(str(_ROOT / "resources" / "web"), session)
     port = server.server_address[1]
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, f"http://127.0.0.1:{port}/?token={server.guard_token}"
 
 
-def shot(page, name):
-    path = OUT / name
+def _shot(page, name):
+    path = _OUT / name
     page.screenshot(path=str(path))
     print("  saved", path.name)
 
 
-def clear_session_files(page):
+def _clear_session_files(page):
     """サーバ側セッションに残っているファイルを rpc で 1 件ずつ外す。サーバは色モード撮影
     (main) と共有しており `vector_sample.pdf` が読み込まれたままなので、グレーモード撮影の
     前に空へ戻す（E2E `test_pdftosvg_app_flow_e2e.py::reset_session` と同じ手当て）。"""
@@ -145,7 +145,7 @@ def clear_session_files(page):
     }""")
 
 
-def capture_gray(browser, url, sample_pdf):
+def _capture_gray(browser, url, sample_pdf):
     """グレーモード（「図だけをグレースケールで書き出す」）の撮影。色モードと同じサーバを
     使い回すブラウザ新規ページで、チェック ON → ファイル選択 → 手順 4 の図の選択画面まで
     進めて撮る。"""
@@ -157,7 +157,7 @@ def capture_gray(browser, url, sample_pdf):
         )
         page.goto(url)
         page.wait_for_selector("#btn-pick")
-        clear_session_files(page)
+        _clear_session_files(page)
 
         # ---- ステップ1: グレーモードのチェックを ON にしてから PDF を選ぶ ----
         page.check("#mode-gray")
@@ -167,7 +167,7 @@ def capture_gray(browser, url, sample_pdf):
         fc.value.set_files(str(sample_pdf))
         page.wait_for_selector("#file-cards .file-card", timeout=15000)
         time.sleep(0.6)
-        shot(page, "step1b_gray_check.png")
+        _shot(page, "step1b_gray_check.png")
 
         # ---- ステップ4: 図の選択画面 (ON のため 2・3 は自動で飛ばされる) ----
         page.click("#btn-next")
@@ -179,19 +179,19 @@ def capture_gray(browser, url, sample_pdf):
         page.wait_for_selector('#exp-num:text-is("1")', timeout=15000)
         page.wait_for_selector("#fig-stage .fig-cand.sel", timeout=15000)
         time.sleep(0.8)
-        shot(page, "step4b_gray_figure.png")
+        _shot(page, "step4b_gray_figure.png")
 
         # ---- 右ペイン (採用した図の一覧・書き出し) の拡大 ----
-        page.locator("#export-center").screenshot(path=str(OUT / "step4c_gray_panel.png"))
+        page.locator("#export-center").screenshot(path=str(_OUT / "step4c_gray_panel.png"))
         print("  saved step4c_gray_panel.png")
 
 
 def main():
-    ensure_vector_sample()
-    server, url = start_server()
+    _ensure_vector_sample()
+    server, url = _start_server()
     print("server:", url)
     gray_tmpdir = tempfile.mkdtemp(prefix="pdftosvg-shots-gray-")
-    stewardship_pdf = build_stewardship_pdf(gray_tmpdir)
+    stewardship_pdf = _build_stewardship_pdf(gray_tmpdir)
     try:
         # ローカル HTTP サーバ（start_server）の実画面を撮影するため http: の取得が要る。
         # allowed_schemes=None を明示し、意図的な素通しであることを示す。
@@ -209,10 +209,10 @@ def main():
                 # ---- ステップ1: PDF を選ぶ ----
                 with page.expect_file_chooser() as fc:
                     page.click("#btn-pick")
-                fc.value.set_files(str(SAMPLE))
+                fc.value.set_files(str(_SAMPLE))
                 page.wait_for_selector("#file-cards .file-card", timeout=15000)
                 time.sleep(0.6)
-                shot(page, "step1_select.png")
+                _shot(page, "step1_select.png")
 
                 # ---- ステップ2: 用語を置換（確認タブ）----
                 page.click("#btn-next")
@@ -225,16 +225,16 @@ def main():
                 page.click('[data-tab="confirm"]')
                 page.wait_for_selector("#doc-master svg", timeout=15000)
                 time.sleep(1.0)
-                shot(page, "step2_replace.png")
+                _shot(page, "step2_replace.png")
 
                 # ---- ステップ2(辞書タブ) ----
                 page.click('[data-tab="dict"]')
                 page.wait_for_selector('[data-pane="dict"].on', timeout=5000)
                 time.sleep(0.5)
-                shot(page, "step2b_dict.png")
+                _shot(page, "step2b_dict.png")
                 # 辞書共有ボタン (JSON書き出し/読み込み) の拡大。8章「辞書の共有」用。
                 page.locator('[data-pane="dict"] .panel-foot').screenshot(
-                    path=str(OUT / "step2c_dict_share.png")
+                    path=str(_OUT / "step2c_dict_share.png")
                 )
                 print("  saved step2c_dict_share.png")
                 page.click('[data-tab="confirm"]')  # 確認タブに戻す
@@ -244,7 +244,7 @@ def main():
                 page.wait_for_selector('.screen[data-screen="3"].on', timeout=10000)
                 page.wait_for_selector("#trim-stage svg", timeout=15000)
                 time.sleep(1.0)
-                shot(page, "step3_edit.png")
+                _shot(page, "step3_edit.png")
 
                 # ---- ステップ3: 範囲削除 (ドラッグ中のラバーバンド) ----
                 # 先に範囲削除を撮る (枠線を先に撮って Ctrl+Z すると、取り消した枠線が
@@ -255,7 +255,7 @@ def main():
                 page.mouse.down()
                 page.mouse.move(stage["x"] + stage["width"] * 0.7, stage["y"] + stage["height"] * 0.5, steps=8)
                 time.sleep(0.3)
-                shot(page, "step3c_region.png")
+                _shot(page, "step3c_region.png")
                 page.mouse.up()
                 time.sleep(0.5)
                 page.keyboard.press("Control+z")  # 範囲削除を取り消す (要素が全て戻る)
@@ -268,7 +268,7 @@ def main():
                 page.mouse.move(stage["x"] + stage["width"] * 0.75, stage["y"] + stage["height"] * 0.45, steps=8)
                 page.mouse.up()
                 time.sleep(0.8)
-                shot(page, "step3b_border.png")
+                _shot(page, "step3b_border.png")
                 page.keyboard.press("Control+z")  # 枠線を取り消す
                 time.sleep(0.5)
                 page.click('[data-tool="border"]')  # 押下中のタブを再度押して無選択へ戻る
@@ -277,10 +277,10 @@ def main():
                 page.click("#btn-next")
                 page.wait_for_selector('.screen[data-screen="4"].on', timeout=10000)
                 time.sleep(0.6)
-                shot(page, "step4_export.png")
+                _shot(page, "step4_export.png")
 
             # ---- グレーモード (別ページで同じサーバ・ブラウザを使い回す) ----
-            capture_gray(browser, url, stewardship_pdf)
+            _capture_gray(browser, url, stewardship_pdf)
     finally:
         server.shutdown()
         server.server_close()

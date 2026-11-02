@@ -4,9 +4,9 @@
 残る。置換箇所を隠す矩形の色を画像から採り、白抜き文字の帯でも読めるよう文字色も同じ領域から
 採る。PyMuPDF には依存しない (AGPL 依存は ``engine/pdf_engine.py`` に隔離する)。
 
-採り方: bbox 内の画素を各チャンネル 16 階調 (``QUANT_SHIFT``) に量子化し、最も多い箱を背景・
+採り方: bbox 内の画素を各チャンネル 16 階調 (``_QUANT_SHIFT``) に量子化し、最も多い箱を背景・
 2 番目を文字色にする。代表色は箱に入った画素の平均 (箱の中心値だと白い紙が ``#f8f8f8`` になる)。
-2 番目が無い、または背景との差が ``MIN_CONTRAST`` 未満なら、背景の輝度で黒か白へ倒す。
+2 番目が無い、または背景との差が ``_MIN_CONTRAST`` 未満なら、背景の輝度で黒か白へ倒す。
 """
 from __future__ import annotations
 
@@ -23,13 +23,13 @@ from model.elements import Rect
 # 画像 1 枚あたりのデコード上限画素数。`grayscale.MAX_GRAY_IMAGE_PIXELS` と同値 (片方を変えたら両方)。
 MAX_COVER_IMAGE_PIXELS = 16_000_000
 # 量子化の右シフト量。4 = 各チャンネル 16 階調 (JPEG ノイズで最頻色が割れるのを防ぐ)。
-QUANT_SHIFT = 4
+_QUANT_SHIFT = 4
 # 文字色と背景色のチャンネル差の最大がこれ未満なら、文字色を黒/白へ倒す。
-MIN_CONTRAST = 48
-FALLBACK_BACKGROUND = "#ffffff"
-FALLBACK_FOREGROUND = "#000000"
+_MIN_CONTRAST = 48
+_FALLBACK_BACKGROUND = "#ffffff"
+_FALLBACK_FOREGROUND = "#000000"
 
-_QUANT_TABLE = [v >> QUANT_SHIFT for v in range(256)] * 3
+_QUANT_TABLE = [v >> _QUANT_SHIFT for v in range(256)] * 3
 
 
 @dataclass(frozen=True)
@@ -41,7 +41,7 @@ class CoverColors:
     fallback: bool
 
 
-_FALLBACK = CoverColors(FALLBACK_BACKGROUND, FALLBACK_FOREGROUND, True)
+_FALLBACK = CoverColors(_FALLBACK_BACKGROUND, _FALLBACK_FOREGROUND, True)
 
 
 def decode_image(img_bytes: bytes, ext: str) -> Optional[Image.Image]:
@@ -135,7 +135,7 @@ def sample_colors(img: Optional[Image.Image], img_rect: Rect, bbox: Rect) -> Cov
         return _FALLBACK
     region = img.crop(px)
     quantized = region.point(_QUANT_TABLE)
-    max_colors = 1 << (3 * (8 - QUANT_SHIFT))
+    max_colors = 1 << (3 * (8 - _QUANT_SHIFT))
     colors: List[Tuple[int, Tuple[int, int, int]]] = quantized.getcolors(max_colors) or []
     if not colors:
         return _FALLBACK
@@ -145,7 +145,7 @@ def sample_colors(img: Optional[Image.Image], img_rect: Rect, bbox: Rect) -> Cov
     fg: Optional[Tuple[int, int, int]] = None
     if len(ranked) > 1:
         fg = _box_mean(region, quantized, ranked[1][1])
-        if max(abs(a - b) for a, b in zip(bg, fg)) < MIN_CONTRAST:
+        if max(abs(a - b) for a, b in zip(bg, fg)) < _MIN_CONTRAST:
             fg = None
     if fg is None:
         fg = (0, 0, 0) if _luma(*bg) >= 128 else (255, 255, 255)

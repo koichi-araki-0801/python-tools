@@ -6,9 +6,9 @@
 依存を install し、PyMuPDF を `pymupdf-pin.txt` から `--no-deps` で入れた後、PyInstaller で
 `dist/PdfToSvg/PdfToSvg.exe` を生成する。venv 準備ロジックは graph-editor の同名スクリプトと
 共通化してある。ビルド引数の実体は `packaging/pdftosvg.spec` 側が持ち、本スクリプトは
-spec ファイルを渡すだけ。ビルドの後で `_internal` を見て、入れない依存 (`FORBIDDEN_BUNDLE_RE`)
+spec ファイルを渡すだけ。ビルドの後で `_internal` を見て、入れない依存 (`_FORBIDDEN_BUNDLE_RE`)
 が同梱されていたら失敗にする。あわせて PYZ の一覧 (`build/pdftosvg/PYZ-00.toc`) を見て、spec の
-excludes で外したモジュール (`FORBIDDEN_PYZ_MODULES`) が入っていたら失敗にする。
+excludes で外したモジュール (`_FORBIDDEN_PYZ_MODULES`) が入っていたら失敗にする。
 
 作業ディレクトリはプロジェクトルート (`pdf-to-svg/`) へ固定して PyInstaller を呼ぶ
 (`--distpath dist` / `--workpath build` の相対前提を保つため)。
@@ -27,26 +27,26 @@ import sys
 from pathlib import Path
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
-WORKSPACE = PROJECT_DIR.parent
-REQUIREMENTS = PROJECT_DIR / "requirements.txt"
-PIN = PROJECT_DIR / "pymupdf-pin.txt"
+_WORKSPACE = PROJECT_DIR.parent
+_REQUIREMENTS = PROJECT_DIR / "requirements.txt"
+_PIN = PROJECT_DIR / "pymupdf-pin.txt"
 
-sys.path.insert(0, str(WORKSPACE / "scripts" / "lib"))
+sys.path.insert(0, str(_WORKSPACE / "scripts" / "lib"))
 from build_venv import build_venv  # noqa: E402
 
 
 # exe に入れない依存。PyMuPDF フル版の依存 (レイアウト解析の一式) で、`--no-deps` で入れていれば
 # `.venv-build` に無いはずのもの。配布物の名前で見る (`pymupdf/layout` は wheel 本体の下位
 # ディレクトリで、配布物の pymupdf_layout とは別物なので、ここでは禁じない)。
-FORBIDDEN_BUNDLE_RE = re.compile(r"^(onnxruntime|numpy|pymupdf4llm|pymupdf_layout)([-._]|$)", re.IGNORECASE)
+_FORBIDDEN_BUNDLE_RE = re.compile(r"^(onnxruntime|numpy|pymupdf4llm|pymupdf_layout)([-._]|$)", re.IGNORECASE)
 
 # PYZ に入れないモジュール。PyMuPDF フル版の wheel が同梱するが、依存が無く exe では使えない
 # ので spec の excludes で外す。excludes が消えたときに気づけるよう、ビルドの後に PYZ で確かめる。
-FORBIDDEN_PYZ_MODULES = ("pymupdf4llm", "pymupdf.layout")
+_FORBIDDEN_PYZ_MODULES = ("pymupdf4llm", "pymupdf.layout")
 
 
 def find_forbidden_pyz_modules(toc_path: Path) -> list[str]:
-    """PYZ の一覧 `toc_path` から `FORBIDDEN_PYZ_MODULES` とその下位モジュールを、名前の昇順で返す。
+    """PYZ の一覧 `toc_path` から `_FORBIDDEN_PYZ_MODULES` とその下位モジュールを、名前の昇順で返す。
 
     一覧は PyInstaller が書く `(pyz のパス, [(モジュール名, ソースのパス, 種別), ...])` の repr。
     読めない、または形が違うときは `RuntimeError` (検査できないまま通さない)。
@@ -59,21 +59,21 @@ def find_forbidden_pyz_modules(toc_path: Path) -> list[str]:
     return sorted(
         name
         for name in names
-        if any(name == m or name.startswith(m + ".") for m in FORBIDDEN_PYZ_MODULES)
+        if any(name == m or name.startswith(m + ".") for m in _FORBIDDEN_PYZ_MODULES)
     )
 
 
 def find_forbidden_bundled(internal_dir: Path) -> list[str]:
-    """`internal_dir` 直下と 1 段下で `FORBIDDEN_BUNDLE_RE` に当たる名前を、相対パスの昇順で返す。"""
+    """`internal_dir` 直下と 1 段下で `_FORBIDDEN_BUNDLE_RE` に当たる名前を、相対パスの昇順で返す。"""
     hits: list[str] = []
     for entry in internal_dir.iterdir():
-        if FORBIDDEN_BUNDLE_RE.match(entry.name):
+        if _FORBIDDEN_BUNDLE_RE.match(entry.name):
             hits.append(entry.relative_to(internal_dir).as_posix())
         elif entry.is_dir():
             hits += [
                 child.relative_to(internal_dir).as_posix()
                 for child in entry.iterdir()
-                if FORBIDDEN_BUNDLE_RE.match(child.name)
+                if _FORBIDDEN_BUNDLE_RE.match(child.name)
             ]
     return sorted(hits)
 
@@ -97,7 +97,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         venv_python = build_venv(
-            PROJECT_DIR, REQUIREMENTS, pin_path=PIN, clean=(args.action == "clean")
+            PROJECT_DIR, _REQUIREMENTS, pin_path=_PIN, clean=(args.action == "clean")
         )
 
         print()

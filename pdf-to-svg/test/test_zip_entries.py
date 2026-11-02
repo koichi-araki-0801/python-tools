@@ -7,11 +7,11 @@ import base64
 import io
 import zipfile
 
-from web.rpc_methods import rpc_zipEntries
+from web.rpc_methods import _rpc_zipEntries
 
 
 def _names(entries):
-    res = rpc_zipEntries(None, {"entries": entries})
+    res = _rpc_zipEntries(None, {"entries": entries})
     buf = io.BytesIO(base64.b64decode(res["zipBase64"]))
     with zipfile.ZipFile(buf) as zf:
         return zf.namelist(), res["count"]
@@ -54,7 +54,7 @@ def test_連番を足した名前がさらに衝突しても重ならない():
 
 
 def test_中身は名前の変更後も対応するエントリのまま():
-    res = rpc_zipEntries(
+    res = _rpc_zipEntries(
         None,
         {
             "entries": [

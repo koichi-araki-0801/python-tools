@@ -29,16 +29,16 @@ from web.undo_stack import UndoStack
 # 既定ブラウザ(フォールバック)経路ではプロセスハンドルが無いため、UI からの定期
 # ハートビート (/ping) が途絶してからこの秒数で self-shutdown する。本来の終了契機は
 # 窓を閉じたときの /quit ビーコン。これはビーコン不達/タブクラッシュ時の保険。
-IDLE_TIMEOUT = 60
+_IDLE_TIMEOUT = 60
 
 try:
     import winreg  # Windows のみ (Edge のパス探索に使用)
 except ImportError:  # pragma: no cover - 非 Windows 開発時
     winreg = None
 
-EDGE_EXE = "msedge.exe"
-EDGE_APP_PATHS_KEY = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe"
-EDGE_INSTALL_ENV_DIRS = ("ProgramFiles(x86)", "ProgramFiles", "LocalAppData")
+_EDGE_EXE = "msedge.exe"
+_EDGE_APP_PATHS_KEY = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe"
+_EDGE_INSTALL_ENV_DIRS = ("ProgramFiles(x86)", "ProgramFiles", "LocalAppData")
 
 
 def _find_edge():
@@ -46,16 +46,16 @@ def _find_edge():
     if winreg is not None:
         for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
             try:
-                with winreg.OpenKey(hive, EDGE_APP_PATHS_KEY) as k:
+                with winreg.OpenKey(hive, _EDGE_APP_PATHS_KEY) as k:
                     path, _ = winreg.QueryValueEx(k, None)
                     if path and os.path.exists(path):
                         return path
             except OSError:
                 pass
-    for env in EDGE_INSTALL_ENV_DIRS:
+    for env in _EDGE_INSTALL_ENV_DIRS:
         base = os.environ.get(env)
         if base:
-            cand = os.path.join(base, "Microsoft", "Edge", "Application", EDGE_EXE)
+            cand = os.path.join(base, "Microsoft", "Edge", "Application", _EDGE_EXE)
             if os.path.exists(cand):
                 return cand
     return None
@@ -66,8 +66,8 @@ def _idle_watchdog(server):
     Edge 経路・フォールバック経路の共通の終了バックストップ。窓を閉じた時の /quit ビーコンが
     本来の終了契機で、これはビーコン不達/タブクラッシュ時の保険。
     quit_event が立つまで IDLE_TIMEOUT/4 ごとに確認する。"""
-    while not server.quit_event.wait(IDLE_TIMEOUT / 4):
-        if time.monotonic() - server.last_seen > IDLE_TIMEOUT:
+    while not server.quit_event.wait(_IDLE_TIMEOUT / 4):
+        if time.monotonic() - server.last_seen > _IDLE_TIMEOUT:
             server.quit_event.set()
             return
 
@@ -292,7 +292,7 @@ def main() -> int:
         # /quit ビーコン (窓閉鎖) か watchdog (ハートビート途絶) かを last_seen から推定。
         idle = time.monotonic() - server.last_seen
         log.info("shutting down (reason=%s, idle=%.1fs)",
-                 "idle-timeout" if idle > IDLE_TIMEOUT else "quit-beacon", idle)
+                 "idle-timeout" if idle > _IDLE_TIMEOUT else "quit-beacon", idle)
     finally:
         server.shutdown()
         server.server_close()

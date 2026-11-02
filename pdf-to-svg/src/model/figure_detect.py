@@ -22,7 +22,7 @@ from model.document import Page
 from model.elements import Element, ImageElement, LineElement, PathElement, Rect, RectElement, TextElement
 
 # 見出し (NFKC 正規化 + 空白除去した文字列に含まれれば一致)
-STEWARDSHIP_HEADING = "当社のスチュワードシップ活動"
+_STEWARDSHIP_HEADING = "当社のスチュワードシップ活動"
 # 図内ラベル。同じ語は直後の本文段落にも出るので、幅 (LABEL_MAX_WIDTH_RATIO) で本文を除外する。
 STEWARDSHIP_LABELS: Tuple[str, ...] = (
     "投資リターンの最大化",
@@ -33,10 +33,10 @@ STEWARDSHIP_LABELS: Tuple[str, ...] = (
     "stewardship_initiatives",
 )
 MIN_LABEL_HITS = 3            # これ未満なら「図が無い / 文言が変わった」と判断して None
-FIGURE_EXPAND_TOL = 16.0      # 近傍として取り込む距離 (pt)
-LABEL_MAX_WIDTH_RATIO = 0.5   # ラベルとみなす文字要素の最大幅 (ページ幅比)。本文段落は 0.8 超
-BACKGROUND_AREA_RATIO = 0.5   # これ以上の面積の図形はページ背景とみなして取り込まない
-BAND_WIDTH_RATIO = 0.9        # これ以上の幅の図形はヘッダ帯・区切り罫とみなして取り込まない
+_FIGURE_EXPAND_TOL = 16.0      # 近傍として取り込む距離 (pt)
+_LABEL_MAX_WIDTH_RATIO = 0.5   # ラベルとみなす文字要素の最大幅 (ページ幅比)。本文段落は 0.8 超
+_BACKGROUND_AREA_RATIO = 0.5   # これ以上の面積の図形はページ背景とみなして取り込まない
+_BAND_WIDTH_RATIO = 0.9        # これ以上の幅の図形はヘッダ帯・区切り罫とみなして取り込まない
 
 _SHAPE_TYPES = (RectElement, PathElement, LineElement, ImageElement)
 
@@ -70,12 +70,12 @@ def detect_stewardship_figure(page: Page) -> Optional[Rect]:
     elements: List[Element] = page.live_elements()
     texts = [(normalize_label_text(e.text), e) for e in elements if isinstance(e, TextElement)]
 
-    heads = [e for t, e in texts if STEWARDSHIP_HEADING in t]
+    heads = [e for t, e in texts if _STEWARDSHIP_HEADING in t]
     if not heads:
         return None
     head_y = min(e.bbox.y for e in heads)
 
-    max_label_w = width * LABEL_MAX_WIDTH_RATIO
+    max_label_w = width * _LABEL_MAX_WIDTH_RATIO
     labels = [
         e for t, e in texts
         if e.bbox.y > head_y and e.bbox.w < max_label_w and any(k in t for k in STEWARDSHIP_LABELS)
@@ -94,13 +94,13 @@ def detect_stewardship_figure(page: Page) -> Optional[Rect]:
     pending = [
         e for e in elements
         if isinstance(e, _SHAPE_TYPES)
-        and e.bbox.w * e.bbox.h < page_area * BACKGROUND_AREA_RATIO
-        and e.bbox.w < width * BAND_WIDTH_RATIO
+        and e.bbox.w * e.bbox.h < page_area * _BACKGROUND_AREA_RATIO
+        and e.bbox.w < width * _BAND_WIDTH_RATIO
     ]
     grew = True
     while grew and pending:
         grew = False
-        probe = _grow(box, FIGURE_EXPAND_TOL)
+        probe = _grow(box, _FIGURE_EXPAND_TOL)
         rest = []
         for e in pending:
             if _overlaps(e.bbox, probe):

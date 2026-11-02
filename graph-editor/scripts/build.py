@@ -26,11 +26,11 @@ import subprocess
 import sys
 from pathlib import Path
 
-PROJECT_DIR = Path(__file__).resolve().parent.parent
-WORKSPACE = PROJECT_DIR.parent
-REQUIREMENTS = PROJECT_DIR / "requirements.txt"
+_PROJECT_DIR = Path(__file__).resolve().parent.parent
+_WORKSPACE = _PROJECT_DIR.parent
+_REQUIREMENTS = _PROJECT_DIR / "requirements.txt"
 
-sys.path.insert(0, str(WORKSPACE / "scripts" / "lib"))
+sys.path.insert(0, str(_WORKSPACE / "scripts" / "lib"))
 from build_venv import build_venv  # noqa: E402
 
 
@@ -53,7 +53,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         venv_python = build_venv(
-            PROJECT_DIR, REQUIREMENTS, clean=(args.action == "clean")
+            _PROJECT_DIR, _REQUIREMENTS, clean=(args.action == "clean")
         )
 
         print()
@@ -81,7 +81,7 @@ def main(argv: list[str] | None = None) -> int:
                 "resources/web/lib/leader_geom.cjs;lib",
                 "app.py",
             ],
-            cwd=PROJECT_DIR,
+            cwd=_PROJECT_DIR,
         )
         if result.returncode != 0:
             raise RuntimeError(

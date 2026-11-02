@@ -64,7 +64,7 @@ def _replace_with_retry(src: str, dst: Path) -> None:
 
 
 @dataclass
-class ImportResult:
+class _ImportResult:
     """`import_json` の結果。取り込めた件数と、壊れていて捨てた件数。
 
     捨てた件数を返すのは「黙って消さない」ため (`docs/pdf-to-svg/src/設計正典.md`
@@ -76,7 +76,7 @@ class ImportResult:
 
 
 @dataclass
-class Mapping:
+class _Mapping:
     """辞書 1 エントリ。`source_raw` は入力原文、`target` は置換後、`enabled` で適用可否。
 
     `joined` は「元の語が折返し 2 行の連結取り込み由来か」の記録。一括適用の連結照合
@@ -96,13 +96,13 @@ class DictionaryStore:
 
     def __init__(self, json_path: Path):
         self.path = Path(json_path)
-        self._mappings: List[Mapping] = []
+        self._mappings: List[_Mapping] = []
         self._next_id = 1
-        self._index: Dict[str, Mapping] = {}  # source_norm -> Mapping (enabled のみ)
+        self._index: Dict[str, _Mapping] = {}  # source_norm -> Mapping (enabled のみ)
         # source_norm -> Mapping (enabled 問わず・先勝ち)。`_find_by_norm` が引く索引で、
         # `upsert` を O(1) にするために持つ (`_index` は enabled 限定なので upsert の
         # 同一性判定には使えない)。
-        self._norm_index: Dict[str, Mapping] = {}
+        self._norm_index: Dict[str, _Mapping] = {}
         # 読み込み時に壊れていて捨てたエントリ数と、ファイルを丸ごと読めなかったか。
         # UI が起動後に通知する (`rpc_methods._dict_payload` → `app.js`)。実体は `_load` が入れる。
         self.load_skipped = 0
@@ -171,7 +171,7 @@ class DictionaryStore:
                     continue
                 src, target, enabled, joined = entry
                 self._mappings.append(
-                    Mapping(
+                    _Mapping(
                         id=self._next_id, source_raw=src, target=target,
                         enabled=enabled, joined=joined,
                     )
@@ -293,8 +293,8 @@ class DictionaryStore:
         except OSError:
             self._disk_state = None
 
-    def _find_by_norm(self, source_raw: str) -> Optional[Mapping]:
-        """`source_raw` の正規化キーに一致する最初の `Mapping` を返す (無ければ None)。"""
+    def _find_by_norm(self, source_raw: str) -> Optional[_Mapping]:
+        """`source_raw` の正規化キーに一致する最初の `_Mapping` を返す (無ければ None)。"""
         return self._norm_index.get(normalize(source_raw))
 
     # ── CRUD ──
@@ -307,7 +307,7 @@ class DictionaryStore:
                 f"辞書の登録件数が上限 ({MAX_DICT_ENTRIES} 件) に達しています。"
                 "不要な語を削除してください。"
             )
-        m = Mapping(
+        m = _Mapping(
             id=self._next_id, source_raw=source_raw, target=target,
             enabled=enabled, joined=joined,
         )
@@ -335,11 +335,11 @@ class DictionaryStore:
         self._rebuild_index()
         self._save()
 
-    def all(self) -> List[Mapping]:
+    def all(self) -> List[_Mapping]:
         """全エントリを `source_raw` 昇順のコピーで返す (内部状態は不変)。"""
         return sorted(
             (
-                Mapping(m.id, m.source_raw, m.target, m.enabled, m.joined)
+                _Mapping(m.id, m.source_raw, m.target, m.enabled, m.joined)
                 for m in self._mappings
             ),
             key=lambda m: m.source_raw,
@@ -360,7 +360,7 @@ class DictionaryStore:
         return m.target if (m is not None and m.joined) else None
 
     # ── JSON 入力 (共有用。実体ファイルと同形式。書き出しは rpc_dictJson が文字列で返す) ──
-    def import_json(self, path: Path) -> ImportResult:
+    def import_json(self, path: Path) -> _ImportResult:
         """`path` の JSON をまとめて取り込み、取り込み件数と捨てた件数を返す。
 
         **1 件ごとに `upsert` を呼ばない**のが要点である。`upsert` は 1 回ごとに
@@ -410,7 +410,7 @@ class DictionaryStore:
                 existing.source_raw = src
                 existing.joined = joined
                 continue
-            m = Mapping(
+            m = _Mapping(
                 id=self._next_id, source_raw=src, target=target, joined=joined,
             )
             self._next_id += 1
@@ -418,4 +418,4 @@ class DictionaryStore:
             self._norm_index[key] = m
         self._rebuild_index()
         self._save()
-        return ImportResult(imported=len(pending), skipped=skipped)
+        return _ImportResult(imported=len(pending), skipped=skipped)

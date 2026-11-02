@@ -104,8 +104,8 @@ def _mime(ext: str) -> str:
     return _IMAGE_MIME.get(ext.lower(), "application/octet-stream")
 
 
-ColorFn = Callable[[Optional[str]], Optional[str]]
-ImageFn = Callable[[bytes, str], Tuple[bytes, str]]
+_ColorFn = Callable[[Optional[str]], Optional[str]]
+_ImageFn = Callable[[bytes, str], Tuple[bytes, str]]
 
 
 def _identity_image(data: bytes, ext: str) -> Tuple[bytes, str]:
@@ -139,8 +139,8 @@ def page_to_svg(
 
     report を渡すと degrade 件数 (上書き矩形の採色失敗など) を書き込む。
     """
-    color_fn: ColorFn = to_gray_color if grayscale else sanitize_color
-    image_fn: ImageFn = to_gray_image if grayscale else _identity_image
+    color_fn: _ColorFn = to_gray_color if grayscale else sanitize_color
+    image_fn: _ImageFn = to_gray_image if grayscale else _identity_image
     # 要素の取捨は clip そのもの、viewBox と `<clipPath>` は余白を足した矩形で行う。
     select = clip if clip is not None else page.export_rect()
     rect = _with_margin(clip, page) if clip is not None else select
@@ -331,7 +331,7 @@ def _cover_svg(el: TextElement, colors: cover.CoverColors) -> str:
 
 
 def _cover_sampler(
-    live: List[Element], image_fn: ImageFn, background: Optional[RasterBackground]
+    live: List[Element], image_fn: _ImageFn, background: Optional[RasterBackground]
 ) -> Callable[[TextElement], cover.CoverColors]:
     """要素の bbox の下にある画像 (z 最大の `ImageElement` → スキャン背景の順) から採色する。
 
@@ -403,7 +403,7 @@ def _mergeable_fill(el) -> Optional[str]:
     return fill
 
 
-def _merged_rects_svg(run: List[RectElement], color_fn: ColorFn) -> str:
+def _merged_rects_svg(run: List[RectElement], color_fn: _ColorFn) -> str:
     """同じ塗りの矩形の並びを 1 本の ``<path>`` にする。矩形 1 個 = サブパス 1 個で、形は
     ``pdf_engine._items_to_path_d`` の ``re`` と同じ ``M x0,y0 H x1 V y1 H x0 Z`` を、同じく
     空白で区切って並べる。"""
@@ -422,7 +422,7 @@ def _merged_rects_svg(run: List[RectElement], color_fn: ColorFn) -> str:
     )
 
 
-def _element_to_svg(el, color_fn: ColorFn = sanitize_color, image_fn: ImageFn = _identity_image) -> str:
+def _element_to_svg(el, color_fn: _ColorFn = sanitize_color, image_fn: _ImageFn = _identity_image) -> str:
     if isinstance(el, TextElement):
         return _text_to_svg(el, color_fn)
     if isinstance(el, LineElement):
@@ -492,7 +492,7 @@ def _attr(name: str, value) -> str:
     return f"{name}={quoteattr(str(value))}"
 
 
-def _paint(attr: str, color, color_fn: ColorFn = sanitize_color) -> str:
+def _paint(attr: str, color, color_fn: _ColorFn = sanitize_color) -> str:
     """塗り/線の色属性。**出口側の関門**で、入口 (``rpc_addBorder``) を迂回して
     モデルへ直接不正な色を入れられても、ここで ``ValueError`` になる。
     ``color_fn`` はグレー化のための差し替え点で、``to_gray_color`` も内部で
@@ -525,7 +525,7 @@ def _fullwidth_punct_anchor(text: str) -> Optional[str]:
 
 def _text_to_svg(
     el: TextElement,
-    color_fn: ColorFn = sanitize_color,
+    color_fn: _ColorFn = sanitize_color,
     *,
     fill: Optional[str] = None,
     transparent: bool = False,
