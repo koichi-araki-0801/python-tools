@@ -87,7 +87,7 @@ def test_non_joined_entry_not_wrap_matched(tmp_path):
 
 def test_wide_gap_stack_not_joined(tmp_path):
     """縦間隔が広い (font*1.6) 同列セルは折返しとみなさず連結しない (誤判定の回帰防止)。"""
-    # gap = 12*1.6 = 19.2 → LINE_GAP_RATIO(1.3) 超過。別々の単独行として扱う。
+    # gap = 12*1.6 = 19.2 → _LINE_GAP_RATIO(1.3) 超過。別々の単独行として扱う。
     top = _text("商品", x=50, oy=40)
     bottom = _text("名称", x=50, oy=40 + 12 * 1.6)  # 直下だが行間が広い
     pg = _page([top, bottom])
@@ -245,7 +245,7 @@ def _detect(pg):
 
 
 def test_apply_replacement_writes_dict_revert(tmp_path):
-    """バッチ用 `apply_replacement` も Command と同じく復元情報を残す。"""
+    """バッチ用 `_apply_replacement` も Command と同じく復元情報を残す。"""
     top = _text("商品", x=50, oy=40)
     bottom = _text("名称", x=50, oy=52)
     pg = _page([top, bottom])

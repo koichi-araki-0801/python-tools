@@ -53,7 +53,7 @@ _CSS_TOKENS = {
     "rule2": "#CDD5DD",    # 見出し下罫線
     "ng_txt": "#B3403F", "ng_fill": "#FDECEC",   # 警告文字・地（callout-WARN / 画像未取得）
 }
-# callout-NOTE の中立地 #EFF1F4 は CALLOUT_STYLE["NOTE"] が持つ（トークン化しない）。
+# callout-NOTE の中立地 #EFF1F4 は _CALLOUT_STYLE["NOTE"] が持つ（トークン化しない）。
 # callout の `[!TAG]` → 地色 / 枠色。意味で色を分ける: WARN=赤 / INFO=青(情報) /
 # NOTE=中立グレー(補足) / TIP=金。NOTE を中立グレーにするのは INFO と同系色だと判別不能になるため。
 _CALLOUT_STYLE = {

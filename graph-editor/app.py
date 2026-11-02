@@ -666,7 +666,7 @@ def _idle_watchdog(server):
     """ハートビート途絶を見張り、最終アクセスから `_IDLE_TIMEOUT` 秒で self-shutdown する。
     Edge 経路・フォールバック経路の共通の終了バックストップ。窓を閉じた時の `/quit` ビーコンが
     本来の終了契機で、これはビーコン不達/タブクラッシュ時の保険。
-    `quit_event` が立つまで `IDLE_TIMEOUT/4` ごとに起きて経過を確認する。"""
+    `quit_event` が立つまで `_IDLE_TIMEOUT/4` ごとに起きて経過を確認する。"""
     while not server.quit_event.wait(_IDLE_TIMEOUT / 4):
         if time.monotonic() - server.last_seen > _IDLE_TIMEOUT:
             server.quit_event.set()

@@ -98,8 +98,8 @@ class DictionaryStore:
         self.path = Path(json_path)
         self._mappings: List[_Mapping] = []
         self._next_id = 1
-        self._index: Dict[str, _Mapping] = {}  # source_norm -> Mapping (enabled のみ)
-        # source_norm -> Mapping (enabled 問わず・先勝ち)。`_find_by_norm` が引く索引で、
+        self._index: Dict[str, _Mapping] = {}  # source_norm -> _Mapping (enabled のみ)
+        # source_norm -> _Mapping (enabled 問わず・先勝ち)。`_find_by_norm` が引く索引で、
         # `upsert` を O(1) にするために持つ (`_index` は enabled 限定なので upsert の
         # 同一性判定には使えない)。
         self._norm_index: Dict[str, _Mapping] = {}
@@ -359,7 +359,7 @@ class DictionaryStore:
         m = self._index.get(normalize(text))
         return m.target if (m is not None and m.joined) else None
 
-    # ── JSON 入力 (共有用。実体ファイルと同形式。書き出しは rpc_dictJson が文字列で返す) ──
+    # ── JSON 入力 (共有用。実体ファイルと同形式。書き出しは _rpc_dictJson が文字列で返す) ──
     def import_json(self, path: Path) -> _ImportResult:
         """`path` の JSON をまとめて取り込み、取り込み件数と捨てた件数を返す。
 

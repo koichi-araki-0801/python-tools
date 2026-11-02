@@ -209,7 +209,7 @@ def _extract_page(
 
     if scanned:
         # `None` = ラスタ化を省略した (上限超過)。背景無しのまま返し、`web/rpc_methods.py` の
-        # `rpc_state` が `noBackground` として数え `app.js` がトーストで伝える
+        # `_rpc_state` が `noBackground` として数え `app.js` がトーストで伝える
         # (`Page.truncated` と同じ通知経路。無言で欠落させない)。
         p.background = _render_background(page, budget)
         return p

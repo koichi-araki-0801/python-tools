@@ -23,7 +23,7 @@ from model.elements import Element, ImageElement, LineElement, PathElement, Rect
 
 # 見出し (NFKC 正規化 + 空白除去した文字列に含まれれば一致)
 _STEWARDSHIP_HEADING = "当社のスチュワードシップ活動"
-# 図内ラベル。同じ語は直後の本文段落にも出るので、幅 (LABEL_MAX_WIDTH_RATIO) で本文を除外する。
+# 図内ラベル。同じ語は直後の本文段落にも出るので、幅 (_LABEL_MAX_WIDTH_RATIO) で本文を除外する。
 STEWARDSHIP_LABELS: Tuple[str, ...] = (
     "投資リターンの最大化",
     "エンゲージメント",

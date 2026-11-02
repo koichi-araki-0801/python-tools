@@ -52,7 +52,7 @@ def test_single_color_picks_text_by_luma():
 
 
 def test_low_contrast_runner_up_falls_back_to_black_or_white():
-    marks = [((x, 2), (215, 215, 215)) for x in range(0, 4)]  # 背景 200 との差 15 < MIN_CONTRAST
+    marks = [((x, 2), (215, 215, 215)) for x in range(0, 4)]  # 背景 200 との差 15 < _MIN_CONTRAST
     im = _image(8, 8, (200, 200, 200), marks)
     c = cover.sample_colors(im, Rect(0, 0, 8, 8), Rect(0, 0, 8, 8))
     assert c.background == "#c8c8c8"

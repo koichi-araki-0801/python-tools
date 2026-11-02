@@ -105,7 +105,7 @@ _DRAIN_LIMIT = 1 << 20
 # `_DRAIN_LIMIT` (1 MiB) 到達までスレッドを握り続けられるため、**期限は接続単位**で持つ。
 _LINGER_TIMEOUT = 0.5
 
-# 1 要求あたりの実時間の絶対上限 (秒)。`Handler.timeout` (= `REQUEST_TIMEOUT`) は **recv ごとに
+# 1 要求あたりの実時間の絶対上限 (秒)。`_Handler.timeout` (= `_REQUEST_TIMEOUT`) は **recv ごとに
 # 再武装される無通信上限**なので、「N 秒ごとに 1 バイト」を送り続ける相手は 1 要求を無限に
 # 引き延ばして 1 スレッドを恒久占有できる (リクエスト行は改行が来るまで終わらず、`readline` の
 # バイト上限 65537 に達するまで日単位で握れる)。要求の読み取りは `_DeadlineSocketIO` が
@@ -217,7 +217,7 @@ class GuardedHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
 
         安全メソッドは Origin 無しでも通す (G3/G4) ため、`do_GET` 側で無条件に更新すると
         クロスオリジンの no-cors GET (`<img src>` / `<link href>` の連打) で
-        `IDLE_TIMEOUT` を永久に先送りでき、ゾンビサーバを維持できてしまう。正規の
+        `_IDLE_TIMEOUT` を永久に先送りでき、ゾンビサーバを維持できてしまう。正規の
         ハートビートは `resources/web/app.js` の `POST /ping` で必ず Origin を伴うので、
         Origin 無しの経路を延命へ使わせない。
         """

@@ -43,7 +43,7 @@ from web.undo_stack import UndoStack  # noqa: E402
 _OUT = _REPO / "docs" / "pdf-to-svg" / "images"
 _OUT.mkdir(parents=True, exist_ok=True)
 # 実体は pdf-to-svg/test/fixtures/ (tests/ ではない)。pytest 未実行の環境でも撮影できるよう
-# 無ければ ensure_vector_sample() がその場で作る。
+# 無ければ _ensure_vector_sample() がその場で作る。
 _SAMPLE = _ROOT / "test" / "fixtures" / "vector_sample.pdf"
 
 
@@ -193,7 +193,7 @@ def main():
     gray_tmpdir = tempfile.mkdtemp(prefix="pdftosvg-shots-gray-")
     stewardship_pdf = _build_stewardship_pdf(gray_tmpdir)
     try:
-        # ローカル HTTP サーバ（start_server）の実画面を撮影するため http: の取得が要る。
+        # ローカル HTTP サーバ（_start_server）の実画面を撮影するため http: の取得が要る。
         # allowed_schemes=None を明示し、意図的な素通しであることを示す。
         with shot_helper.chromium() as browser:
             with shot_helper.page_context(browser, 1280, 880, allowed_schemes=None) as page:

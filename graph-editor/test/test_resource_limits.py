@@ -1,4 +1,4 @@
-"""接続の資源上限 (`app.py` の `REQUEST_TIMEOUT` / `MAX_CONNECTIONS`) の退行ガード。
+"""接続の資源上限 (`app.py` の `_REQUEST_TIMEOUT` / `_MAX_CONNECTIONS`) の退行ガード。
 
 「正しい入力を正しく処理する」ではなく**「迂回入力で破綻しない」**を主張する形で書く。
 所要時間ではなく**上限が効くこと**を見る (実時間はマシン依存で脆い): 上限に当たったら
@@ -73,7 +73,7 @@ def test_dripping_connection_is_closed_by_the_request_deadline(monkeypatch):
     """改行を送らずに少しずつ送り続ける接続も、**要求単位の絶対期限**で閉じられる。
 
     per-recv の `timeout` は recv ごとに再武装されるので、per-recv より短い間隔で 1 バイトずつ
-    送り続ければ `readline` を無限に引き延ばして 1 スレッドを恒久占有できた。`MAX_REQUEST_SECONDS`
+    送り続ければ `readline` を無限に引き延ばして 1 スレッドを恒久占有できた。`_MAX_REQUEST_SECONDS`
     はこれを閉じる。per-recv を十分長く (5s)、期限を短く (1s) して、閉じているのが期限であること
     を主張する (pdf-to-svg 側と同一挙動)。
     """
@@ -116,7 +116,7 @@ def test_connection_cap_accepts_exactly_the_cap_and_refuses_the_next(monkeypatch
     切断は同じように観測できてしまい、テストは通り抜ける。
     """
     monkeypatch.setattr(app._Handler, "timeout", 5.0)
-    # 拒否は accept スレッド上なので `CLIENT_CLOSE_WAIT` を待ってはならない (待つと拒否 1 本ごとに
+    # 拒否は accept スレッド上なので `_CLIENT_CLOSE_WAIT` を待ってはならない (待つと拒否 1 本ごとに
     # accept ループが止まり、その間の正規の接続が待ち行列から溢れる)。期限を長くして時間で見る。
     monkeypatch.setattr(app, "_CLIENT_CLOSE_WAIT", 5.0)
     cap = 2
@@ -178,7 +178,7 @@ def test_concurrent_requests_within_the_cap_all_succeed(monkeypatch):
     上限の数倍を捌かせ、**取得と解放が競合する下でも**拒否が混ざらないことを見る。
 
     多重度は上限の半分にする。枠は接続が閉じ終わるまで (クライアントの FIN をサーバが受け取る
-    まで、`CLIENT_CLOSE_WAIT`) 保持されるので、閉じた直後に張り直すと、直前の接続の枠がまだ
+    まで、`_CLIENT_CLOSE_WAIT`) 保持されるので、閉じた直後に張り直すと、直前の接続の枠がまだ
     返っていない瞬間がある。上限ぴったりの多重度で即座に張り直す形は、その瞬間に上限を超えて
     拒否されうる (実運用の Edge は 1 つのサーバへ最大 6 本で、上限 32 に対して十分な余裕がある)。
     """
@@ -205,7 +205,7 @@ def test_connection_slot_is_released_when_the_handler_thread_cannot_start(monkey
     """
     monkeypatch.setattr(app._Handler, "timeout", 5.0)
     # この経路も accept スレッド上 (`_handle_request_noblock` が例外の後に `shutdown_request` を
-    # 呼ぶ)。`CLIENT_CLOSE_WAIT` を待つと accept ループが止まる。期限を長くして時間で見る。
+    # 呼ぶ)。`_CLIENT_CLOSE_WAIT` を待つと accept ループが止まる。期限を長くして時間で見る。
     monkeypatch.setattr(app, "_CLIENT_CLOSE_WAIT", 5.0)
     cap = 2
     server = _serve(max_connections=cap)
@@ -297,7 +297,7 @@ def test_server_lets_the_client_close_first():
 
 
 def test_server_closes_after_the_wait_limit_when_the_client_stays(monkeypatch):
-    """クライアントが閉じなければ、`CLIENT_CLOSE_WAIT` で閉じて枠を返す。"""
+    """クライアントが閉じなければ、`_CLIENT_CLOSE_WAIT` で閉じて枠を返す。"""
     monkeypatch.setattr(app, "_CLIENT_CLOSE_WAIT", 0.3)
     server = _serve()
     port = server.server_address[1]

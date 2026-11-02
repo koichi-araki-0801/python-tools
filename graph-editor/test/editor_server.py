@@ -1,7 +1,7 @@
 # =============================================================================
 # editor_server.py — E2E 用の依存ゼロ静的サーバ(pytest fixture から起動)
 # =============================================================================
-# graph-editor/resources/web を配信する。防御ヘッダは app.py の SECURITY_HEADERS
+# graph-editor/resources/web を配信する。防御ヘッダは app.py の _SECURITY_HEADERS
 # (タプル列)を直接 import して載せる(editor_server.mjs の逐語複製と違い drift しない)。
 # `.cjs` の MIME は明示登録する: 既定の guess_type は .cjs を知らず octet-stream になり、
 # nosniff 下で ui.html の classic script(lib/leader_geom.cjs)が実行拒否される。

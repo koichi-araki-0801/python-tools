@@ -118,7 +118,7 @@ def test_broken_entry_is_skipped_instead_of_crashing_startup(tmp_path):
 
     assert s.lookup("A") == "あ"
     assert len(s.all()) == 1
-    # 黙って消さない: 捨てた件数を利用者へ返す経路 (`rpc_dictList` → `app.js`)。
+    # 黙って消さない: 捨てた件数を利用者へ返す経路 (`_rpc_dictList` → `app.js`)。
     assert s.load_skipped == 5
     assert s.load_failed is False
     s.close()

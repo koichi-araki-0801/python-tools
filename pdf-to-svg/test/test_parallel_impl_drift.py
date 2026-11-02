@@ -2,7 +2,7 @@
 
 2 つのローカル HTTP サーバは同一仕様の並行実装で、両プロジェクトの設計正典に「片方を変えたら
 必ず両方」と書いてある。それでも**片側だけの変更は実際に起きた**: 接続の資源上限
-(`REQUEST_TIMEOUT` / `MAX_CONNECTIONS` / linger 期限) は pdf-to-svg にだけ入り、Edge の
+(`_REQUEST_TIMEOUT` / `_MAX_CONNECTIONS` / linger 期限) は pdf-to-svg にだけ入り、Edge の
 verbose ログ既定 OFF は graph-editor にだけ入った。申し送りではなく機械で落とすのが本ファイル
 の役目である。
 
@@ -114,7 +114,7 @@ def test_html_escape_map_matches():
 def test_security_headers_and_token_transport_match():
     """防御ヘッダとセッショントークンの運び方が**逐語で一致**すること。
 
-    `SECURITY_HEADERS` は 1 応答でも欠ければ frame 化の足がかりになる性質のもので、
+    `_SECURITY_HEADERS` は 1 応答でも欠ければ frame 化の足がかりになる性質のもので、
     片側だけ緩めると「片方のアプリだけ守られていない」状態が黙って成立する。"""
     other = _graph_editor_app()
     assert origin_guard._SECURITY_HEADERS == other._SECURITY_HEADERS
@@ -135,7 +135,7 @@ def test_security_headers_are_attached_at_end_headers_on_both_sides():
     """
     other = _graph_editor_app()
     # クラス名は両側で揃っていない(pdf-to-svg=`GuardedHTTPRequestHandler` /
-    # graph-editor=`GuardedHandler`)。揃えるべきは名前ではなく**付与のやり方**なので、
+    # graph-editor=`_GuardedHandler`)。揃えるべきは名前ではなく**付与のやり方**なので、
     # それぞれの基底ハンドラを名指しで取る。
     for mod, handler in (
         (origin_guard, origin_guard.GuardedHTTPRequestHandler),
@@ -151,7 +151,7 @@ def test_session_token_is_minted_and_compared_the_same_way():
     """セッショントークンの**作り方と突き合わせ方**が一致すること。
 
     値ではなく手段の一致を見る。片側だけ `secrets.token_urlsafe(16)` へ縮めたり、
-    `hmac.compare_digest` を素の `==` へ戻したりしても、`TOKEN_HEADER` / `TOKEN_QUERY` の
+    `hmac.compare_digest` を素の `==` へ戻したりしても、`_TOKEN_HEADER` / `_TOKEN_QUERY` の
     照合(運び方の検査)は通ってしまう。前者は総当たりの現実味を、後者は一致した接頭辞の
     長さに比例する所要時間のオラクルを、片側にだけ作る。
     """
@@ -182,8 +182,8 @@ def test_guard_decision_table_matches():
 def test_connection_resource_limits_match():
     """接続の資源上限が一致すること (今回の drift の本体)。
 
-    - `REQUEST_TIMEOUT`: 無言の接続はガードに届かないので、ハンドラ側の期限だけが閉じられる。
-    - `MAX_CONNECTIONS`: `ThreadingHTTPServer` は接続ごとに無制限にスレッドを起こす。
+    - `_REQUEST_TIMEOUT`: 無言の接続はガードに届かないので、ハンドラ側の期限だけが閉じられる。
+    - `_MAX_CONNECTIONS`: `ThreadingHTTPServer` は接続ごとに無制限にスレッドを起こす。
     - `_LINGER_TIMEOUT`: 拒否後の読み捨ての期限。**接続単位**で持つこと自体が仕様の一部で、
       per-recv に戻すと少しずつ送り続ける相手にスレッドを握られる (値の一致だけでは
       その退行を捕まえられないので、挙動は `test_resource_limits.py` 側が持つ)。

@@ -154,13 +154,13 @@ def test_clearly_chromatic_color_still_converts():
 
 
 # --- 画像のトーン補正 ---------------------------------------------------------
-# ベクタの色は SMTAM_MONO_COLORS で公式モノクロ版の値そのものに合わせられるが、埋め込み画像
+# ベクタの色は _SMTAM_MONO_COLORS で公式モノクロ版の値そのものに合わせられるが、埋め込み画像
 # (螺旋・矢印) はモノクロ版が別アセットのため対応表を作れない。カラー版を輝度変換した結果と
 # モノクロ版を画素ごとに突き合わせた回帰でガンマ 0.8 が最良だった (平均絶対誤差 24.1 → 10.9)。
 
 
 def test_chromatic_image_gets_tone_correction():
-    # #ff0000 の輝度 76 に IMAGE_TONE_GAMMA を掛けた値。輝度そのままでは公式版より暗い。
+    # #ff0000 の輝度 76 に _IMAGE_TONE_GAMMA を掛けた値。輝度そのままでは公式版より暗い。
     data, _ = to_gray_image(_png("RGB", (255, 0, 0)), "png")
     with Image.open(io.BytesIO(data)) as im:
         assert im.getpixel((0, 0)) == grayscale.tone_curve(76)

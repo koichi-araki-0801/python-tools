@@ -62,7 +62,7 @@ title: PdfToSvg 仕様一覧（画面項目 / 入出力 / RPC・HTTP / テスト
 | 6 | 入力 | 書き出す範囲 | `表示中のページのみ / 全ページ / ページを指定` | ページ選別 |
 | 6.1 | 入力 | 上書きの矩形/置換語 | `{x,y,w,h}` / 200 文字まで | 手動の上書き |
 | 7 | 出力 | SVGファイル | `決定的SVG` | 実<text>保持・使用グリフのみWOFF2埋込 |
-| 8 | 出力 | PNG背景 | `ラスタ（SCAN_RENDER_SCALE=2.0）` | スキャンページ背景 |
+| 8 | 出力 | PNG背景 | `ラスタ（_SCAN_RENDER_SCALE=2.0）` | スキャンページ背景 |
 | 8.1 | 出力 | 上書き矩形 | `<g><rect><text>` | 不可視OCR文字の置換箇所・手動の上書き。色は画像から採色 |
 | 8.2 | 出力 | 小さな塗り四角のまとめ | `<path>`（四角 1 個 = サブパス 1 個） | 重なり順が続いている同じ色の小さな四角（16 個以上。幅・高さが 0 以上 5pt 以下・線なし・不透明）を、書き出しでは 1 つの図形にまとめる。1 マスずつ別々に塗られた QR コードのセル間に白い線が出ない。同じ条件を満たす点線・網点もまとまる（見た目は変わらない）。横に続くセルを 1 本の四角で描いた QR や、セルが 5pt を超える QR は対象外。編集画面ではセルごとに選べる（プレビューには白い線が残る） |
 | 9 | 設定 | config.py | `frozen exe / ソース共通` | データ置き場（既定 %LOCALAPPDATA%\PdfToSvg\data）に辞書・ログ・作業領域。`PDFTOSVG_DATA_DIR` で明示指定可 |
@@ -119,7 +119,7 @@ title: PdfToSvg 仕様一覧（画面項目 / 入出力 / RPC・HTTP / テスト
 | 15 | `test_pdftosvg_app_flow_e2e.py::test_gray_figure_flow` | チェックON→手順4直行→候補が採用済み→書き出しファイル名に`_fig1_gray`が付く（E2E） | 一連の動線が通る | 未 |
 | 16 | `test_image_clip.py` | クリップ下で描かれた画像に`clip_d`が入る、SVGに`<clipPath>`と`clip-path`が出る、クリップ無しの画像は`clip_d`が空、items が矩形1個だけのclipは索引へ入れない | 切り抜き形状が再現される | 未 |
 | 17 | `test_ocr_layer.py` | 不可視span への`invisible`付与、未置換の書き出し省略/編集画面の透明描画、置換済みの`<g><rect><text>`と採色（帯色・単色領域の黒白倒し）、グレー化での灰色化、`MAX_COVER_IMAGE_PIXELS`超過時の白フォールバックと`ExportReport.cover_fallback`、不可視文字を持たないPDFのバイト一致、書き出さない不可視文字をフォント埋込対象から除外、スキャン背景からの採色 | 不可視OCR文字層の検出・隠し描画が正しい | 未 |
-| 18 | `test_cover.py` | 量子化16階調での最頻色/次点色の決定性、代表色は箱の平均値、`MIN_CONTRAST`未満での黒/白への倒し、bboxの画像範囲へのクランプ、`MAX_COVER_IMAGE_PIXELS`超過・壊れた画像の`None`化 | `cover.py`の採色ロジックが正しい | 未 |
+| 18 | `test_cover.py` | 量子化16階調での最頻色/次点色の決定性、代表色は箱の平均値、`_MIN_CONTRAST`未満での黒/白への倒し、bboxの画像範囲へのクランプ、`MAX_COVER_IMAGE_PIXELS`超過・壊れた画像の`None`化 | `cover.py`の採色ロジックが正しい | 未 |
 | 19 | `test_pdftosvg_app_flow_e2e.py::test_ocr_layer_upload_notifies` | 画像+不可視OCR文字層のPDFアップロード時のトースト通知（E2E） | 検出ページ数が通知される | 未 |
 | 20 | `test_pdftosvg_app_flow_e2e.py::test_manual_cover_tool_places_cover` ほか | 「上書き」ツールでのドラッグ配置、角ハンドルでの伸縮、置換語の変更（選択中の編集が次の上書きへ漏れないこと含む）、Undoでの巻き戻し（E2E） | 手動の上書きの配置・編集が正しく反映される | 未 |
 | 21 | `test_ocr_layer.py::test_grayscale_cover_matches_the_grayscaled_image` ほか | グレー書き出しの上書き矩形の色が、書き出しに乗るグレー化後の画像から採った色と一致する（元のカラー画像から採らない）、カラー書き出しの採色は従来どおり元画像から採ったまま変わらない（`test_color_cover_is_unchanged_by_the_grayscale_fix`） | 採色元と書き出し画像の色が一致 | 未 |
@@ -147,5 +147,5 @@ title: PdfToSvg 仕様一覧（画面項目 / 入出力 / RPC・HTTP / テスト
 | 43 | `test_pdftosvg_app_flow_e2e.py::test_all_scanned_pdf_shows_banner_and_skips_step2_without_a_dialog` / `::test_mixed_scanned_and_vector_pdfs_hide_scanned_rows_without_a_dialog` | 全ページ純スキャンなら手順 1 に常設バナーとファイルカードのバッジが出て、モーダルは出ず、「次へ」で止まらずに手順 3 へ進み、ステップバーの 2 が消え、手順 3 の「戻る」が手順 1 へ戻り、手順 4 のまとめに「対象外」が出ること。混在なら手順 2 へ進み、レールにスキャン行が無く表示ページがベクター側になること（E2E） | スキャン画像だけの PDF で手順 2 に迷い込まず、案内が常に画面に出ている | 未 |
 | 44 | `test_pdftosvg_page_jump_js.py`、`test_pdftosvg_app_flow_e2e.py::test_page_jump_moves_by_number_and_arrows_including_pages_hidden_from_the_rail` / `::test_page_jump_file_select_resets_number_and_arrows_cross_files` | `resolveJump` がファイル内のページ番号を通し index へ変換し、範囲外は 1〜ページ数へ丸め、数字でない値は 1 とみなし、未知のファイルは -1 を返すこと（実ブラウザ単体）。実画面で番号入力・「移動」・前後ボタンによりページが変わり、レールの絞り込みに出ていないページへも移れること、ファイル選択を変えると番号と上限だけが戻り「移動」で確定すること、前後ボタンがファイルの境をまたぐこと（E2E） | レールに出ないページへも確実にたどり着ける | 未 |
 | 45 | `test_export_rect_merge.py` | 書き出し（`annotate=False`）で、z 順に途切れず続く各辺 5pt 以下・線なし・不透明な同色の塗り矩形が 16 個以上あれば 1 本の `<path>` になること。15 個以下（書き出し範囲外のセルは数えず、範囲外の要素が間に挟まっても途切れない）・幅または高さが 5pt 超・負の幅/高さ・線あり・半透明（`#rgba` / `#rrggbbaa`、前後の空白付きを含む）・色違い・大きな矩形や文字（不可視 OCR 文字を含む）が挟まる場合はまとめないこと、色が切り替わると並びごとに `<path>` を z 順に出すこと、`annotate=True` はセルごとの `<rect data-el>` のまま、グレー化・切り出し・削除済みセルとの組み合わせ、1 セルずつ描いた QR 風 PDF（`qr_cells_pdf`）の抽出から書き出しまで | 1 セル 1 四角・各辺 5pt 以下の QR のセル間に白い格子線が出ず、条件を満たさない図形（帯・棒グラフ・表の罫線など）は個別の図形のまま | 未 |
-| 46 | `test_resource_limits.py::test_listen_backlog_holds_a_full_burst_while_accept_is_behind` | accept していない間に同時接続の上限（`MAX_CONNECTIONS` = 32）本を張っても、listen の待ち行列で 1 本も拒否されないこと | 負荷で accept が遅れても Edge の静的資産の同時取得が落ちず、画面が白いまま起動しない事態にならない | 未 |
+| 46 | `test_resource_limits.py::test_listen_backlog_holds_a_full_burst_while_accept_is_behind` | accept していない間に同時接続の上限（`_MAX_CONNECTIONS` = 32）本を張っても、listen の待ち行列で 1 本も拒否されないこと | 負荷で accept が遅れても Edge の静的資産の同時取得が落ちず、画面が白いまま起動しない事態にならない | 未 |
 | 47 | `test_resource_limits.py`（クライアントに先に閉じさせる） | 応答後にサーバから閉じずクライアントの FIN を待つ（期限は接続単位で 2 秒、少しずつ送っても延びない）、閉じない相手は期限で閉じて枠を返す、大きな要求の直後に同じ接続元ポートで接続し直しても無視されない（`test_resource_limits.py::test_server_lets_the_client_close_first` ほか 3 本） | アップロード直後の要求が 1 秒で失敗しない | 未 |

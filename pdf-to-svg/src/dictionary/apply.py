@@ -2,7 +2,7 @@
 
 PDF には意味的な「表ヘッダ」が無いため、ヒューリスティックで is_header を推定する
 (太字、または最上段の行バンド)。取りこぼしは UI から手動トグルで救済する。
-適用は「置換案 (Replacement) のリスト」を返し、UndoStack 経由で反映できるようにする。
+適用は「置換案 (_Replacement) のリスト」を返し、UndoStack 経由で反映できるようにする。
 """
 from __future__ import annotations
 

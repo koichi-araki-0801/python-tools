@@ -77,7 +77,7 @@ class ReplaceTextCommand:
         self.new_text = new_text
         self.dict_match = dict_match
         # 折返し畳み込み時に結合テキストを据え直す合成領域と据え方 (`dictionary/apply.py`
-        # の `Replacement.new_bbox` / `align` / `baseline_y`)。None なら変更しない。
+        # の `_Replacement.new_bbox` / `align` / `baseline_y`)。None なら変更しない。
         self.new_bbox = new_bbox
         self.wrap_align = wrap_align
         self.baseline_y = baseline_y
@@ -211,7 +211,7 @@ class UpdateBorderCommand:
     """利用者が置いた枠線 (`RectElement.manual_border`) の位置・大きさ・色・太さを変える。
 
     `RectElement` は外枠 (`bbox`) と描画する矩形 (`rect`) の 2 つを持ち、枠線ではこの 2 つが
-    常に同じ値である (`rpc_addBorder` が同じ `Rect` を両方へ入れる)。片方だけ書き換えると
+    常に同じ値である (`_rpc_addBorder` が同じ `Rect` を両方へ入れる)。片方だけ書き換えると
     書き出しの見た目と、範囲削除の交差判定が食い違うので、必ず対で書き換える。
     """
 

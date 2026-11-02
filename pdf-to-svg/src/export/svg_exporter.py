@@ -493,7 +493,7 @@ def _attr(name: str, value) -> str:
 
 
 def _paint(attr: str, color, color_fn: _ColorFn = sanitize_color) -> str:
-    """塗り/線の色属性。**出口側の関門**で、入口 (``rpc_addBorder``) を迂回して
+    """塗り/線の色属性。**出口側の関門**で、入口 (``_rpc_addBorder``) を迂回して
     モデルへ直接不正な色を入れられても、ここで ``ValueError`` になる。
     ``color_fn`` はグレー化のための差し替え点で、``to_gray_color`` も内部で
     ``sanitize_color`` を通すので関門は緩まない。"""

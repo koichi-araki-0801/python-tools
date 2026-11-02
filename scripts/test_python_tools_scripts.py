@@ -1526,7 +1526,7 @@ def test_run_best_effort_step_runs_step_when_no_exception():
 
 
 def test_repo_configs_workspace_has_all_required_fields():
-    # monorepo 側の複製は ACTIVE_REPO を "workspace" へ切り替えるだけで動く契約。
+    # monorepo 側の複製は _ACTIVE_REPO を "workspace" へ切り替えるだけで動く契約。
     # フィールド欠落は複製先で初回実行時の KeyError になるため、python-tools 側の
     # テストで先に固定する(python-tools キーを必須フィールドの正とみなす)
     required = set(check_comments.REPO_CONFIGS["python-tools"].keys())

@@ -447,7 +447,7 @@ def test_wrap_groups_stops_scanning_once_the_vertical_gap_is_exceeded(monkeypatc
     """縦に離れた要素の走査は 1 要素あたり定数回で打ち切られる (打ち切りが無いと全要素走査)。"""
     from dictionary import apply as dict_apply
 
-    texts = _stacked_texts(500, y_step=100.0)  # gap 100 >> 12 * LINE_GAP_RATIO
+    texts = _stacked_texts(500, y_step=100.0)  # gap 100 >> 12 * _LINE_GAP_RATIO
     checks = _count_follower_checks(monkeypatch)
     groups = dict_apply._wrap_groups(texts)
     assert len(groups) == 500  # どれも連結しない (結果は従来どおり)
@@ -548,7 +548,7 @@ def test_dripping_connection_is_closed_by_the_request_deadline(monkeypatch, sess
     """改行を送らずに少しずつ送り続ける接続も、**要求単位の絶対期限**で閉じられる。
 
     per-recv の `timeout` は recv ごとに再武装されるので、per-recv より短い間隔で 1 バイトずつ
-    送り続ければ `readline` を無限に引き延ばして 1 スレッドを恒久占有できた。`MAX_REQUEST_SECONDS`
+    送り続ければ `readline` を無限に引き延ばして 1 スレッドを恒久占有できた。`_MAX_REQUEST_SECONDS`
     はこれを閉じる。ここでは per-recv を十分長く (5s)、期限を短く (1s) して、閉じているのが
     期限であることを主張する。
     """
@@ -591,7 +591,7 @@ def test_connection_cap_accepts_exactly_the_cap_and_refuses_the_next(monkeypatch
     切断は同じように観測できてしまい、テストは通り抜ける。
     """
     monkeypatch.setattr(server_mod._Handler, "timeout", 5.0)
-    # 拒否は accept スレッド上なので `CLIENT_CLOSE_WAIT` を待ってはならない (待つと拒否 1 本ごとに
+    # 拒否は accept スレッド上なので `_CLIENT_CLOSE_WAIT` を待ってはならない (待つと拒否 1 本ごとに
     # accept ループが止まり、その間の正規の接続が待ち行列から溢れる)。期限を長くして時間で見る。
     monkeypatch.setattr(server_mod, "_CLIENT_CLOSE_WAIT", 5.0)
     cap = 2
@@ -653,7 +653,7 @@ def test_concurrent_requests_within_the_cap_all_succeed(monkeypatch, session):
     上限の数倍を捌かせ、**取得と解放が競合する下でも**拒否が混ざらないことを見る。
 
     多重度は上限の半分にする。枠は接続が閉じ終わるまで (クライアントの FIN をサーバが受け取る
-    まで、`CLIENT_CLOSE_WAIT`) 保持されるので、閉じた直後に張り直すと、直前の接続の枠がまだ
+    まで、`_CLIENT_CLOSE_WAIT`) 保持されるので、閉じた直後に張り直すと、直前の接続の枠がまだ
     返っていない瞬間がある。上限ぴったりの多重度で即座に張り直す形は、その瞬間に上限を超えて
     拒否されうる (実運用の Edge は 1 つのサーバへ最大 6 本で、上限 32 に対して十分な余裕がある)。
     """
@@ -680,7 +680,7 @@ def test_connection_slot_is_released_when_the_handler_thread_cannot_start(monkey
     """
     monkeypatch.setattr(server_mod._Handler, "timeout", 5.0)
     # この経路も accept スレッド上 (`_handle_request_noblock` が例外の後に `shutdown_request` を
-    # 呼ぶ)。`CLIENT_CLOSE_WAIT` を待つと accept ループが止まる。期限を長くして時間で見る。
+    # 呼ぶ)。`_CLIENT_CLOSE_WAIT` を待つと accept ループが止まる。期限を長くして時間で見る。
     monkeypatch.setattr(server_mod, "_CLIENT_CLOSE_WAIT", 5.0)
     cap = 2
     server = _serve(session, "thread-fail-token", max_connections=cap)
@@ -853,7 +853,7 @@ def test_server_lets_the_client_close_first(session):
 
 
 def test_server_closes_after_the_wait_limit_when_the_client_stays(monkeypatch, session):
-    """クライアントが閉じなければ、`CLIENT_CLOSE_WAIT` で閉じて枠を返す。"""
+    """クライアントが閉じなければ、`_CLIENT_CLOSE_WAIT` で閉じて枠を返す。"""
     monkeypatch.setattr(server_mod, "_CLIENT_CLOSE_WAIT", 0.3)
     server = _serve(session, "close-wait-token")
     port = server.server_address[1]

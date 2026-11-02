@@ -419,7 +419,7 @@ def test_get_without_origin_does_not_refresh_last_seen(server, target):
 
     Host は攻撃者ページからの取得でも `127.0.0.1:<port>` になり G1 を通り、Origin が無い以上
     G3/G4 のどちらにも掛からない。ここで `last_seen` が進むと、数十秒間隔で叩き続けるだけで
-    `IDLE_TIMEOUT` が永久に発火しなくなる (= watchdog の無効化)。
+    `_IDLE_TIMEOUT` が永久に発火しなくなる (= watchdog の無効化)。
     """
     port = server.server_address[1]
     server.last_seen = -1.0

@@ -175,7 +175,7 @@ def test_get_without_origin_does_not_refresh_last_seen(server, target):
 
     Host は攻撃者ページからの取得でも `127.0.0.1:<port>` になり G1 を通り、Origin が無い以上
     G3/G4 のどちらにも掛からない。ここで `last_seen` が進むと、数十秒間隔で叩き続けるだけで
-    `IDLE_TIMEOUT` が永久に発火しなくなる (= watchdog の無効化)。
+    `_IDLE_TIMEOUT` が永久に発火しなくなる (= watchdog の無効化)。
     """
     port = server.server_address[1]
     server.last_seen = -1.0
@@ -267,7 +267,7 @@ def test_duplicate_token_query_values_are_rejected(server):
 
 def test_get_does_not_require_a_token(server):
     """静的配信はトークンを要求しない。下位資産の取得にトークンは載らないうえ、GET には
-    副作用も機微データも無いという前提 (`GuardedHandler` のクラス doc) の裏取り。"""
+    副作用も機微データも無いという前提 (`_GuardedHandler` のクラス doc) の裏取り。"""
     port = server.server_address[1]
     assert _request(port, "GET", "/")[0] == 200
     assert _request(port, "GET", "/js/main.js")[0] == 200
@@ -388,7 +388,7 @@ def test_duplicate_content_length_is_rejected(server):
 
 
 def test_unconfigured_server_rejects_everything():
-    """`ThreadingHTTPServer` を素で組んで `configure_guard` を忘れた場合は全拒否 (fail open しない)。"""
+    """`ThreadingHTTPServer` を素で組んで `_configure_guard` を忘れた場合は全拒否 (fail open しない)。"""
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), app._Handler)
     srv.quit_event = threading.Event()
     srv.last_seen = 0.0
@@ -422,7 +422,7 @@ def test_security_headers_are_sent_on_every_response(server):
 
     `frame-ancestors 'none'` / `X-Frame-Options: DENY` が 1 応答でも欠けると、その URL を
     `<iframe>` の足がかりにでき、frame 内のアプリ自身が撃つ `/quit` の入口が開く。
-    とくに拒否応答 (`GuardedHandler._reject`) は成功応答と別経路なので忘れられやすい。
+    とくに拒否応答 (`_GuardedHandler._reject`) は成功応答と別経路なので忘れられやすい。
     """
     port = server.server_address[1]
     responses = [
@@ -461,7 +461,7 @@ def test_csp_opens_only_the_exceptions_the_ui_actually_needs(server):
     assert directives["base-uri"] == ["'none'"]
 
 
-# pdf-to-svg との drift 検出 (`SECURITY_HEADERS` / `TOKEN_*` / 資源上限 / Edge 起動引数の
+# pdf-to-svg との drift 検出 (`_SECURITY_HEADERS` / `TOKEN_*` / 資源上限 / Edge 起動引数の
 # 突き合わせ) は `test_parallel_impl_drift.py` に集約した。ここは graph-editor 単体の外形を見る。
 
 

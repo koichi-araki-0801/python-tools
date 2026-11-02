@@ -1,7 +1,7 @@
 """SVG 出力の属性エスケープと色の許可リストの退行ガード。
 
 ``PathElement.d`` は ``quoteattr``、テキストは ``escape`` を通っているのに**色だけ**が
-素の f-string、という 1 箇所の取りこぼしがあると、``rpc_addBorder`` の ``color`` へ
+素の f-string、という 1 箇所の取りこぼしがあると、``_rpc_addBorder`` の ``color`` へ
 ``#000"/><script>alert(1)</script><rect stroke="#000`` を渡す注入が成立する。
 書き出した SVG は社内回覧される成果物なので、守るべきは表示面ではなく生成点である。
 
