@@ -19,8 +19,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 import dev_venv  # noqa: E402
 
-ROOT = Path(__file__).resolve().parent.parent.parent
-CHECK_COMMENTS = ROOT / "scripts" / "check_comments.py"
+_ROOT = Path(__file__).resolve().parent.parent.parent
+_CHECK_COMMENTS = _ROOT / "scripts" / "check_comments.py"
 
 
 def main() -> int:
@@ -31,13 +31,13 @@ def main() -> int:
             stream.reconfigure(encoding="utf-8", errors="replace")
 
     # .venv が無い・古いまま検査やテストを走らせると、exe と違う PyMuPDF を見たまま通ってしまう。
-    reason = dev_venv.check(ROOT)
+    reason = dev_venv.check(_ROOT)
     if reason is not None:
         print(f"[pre-commit] {reason}", file=sys.stderr)
         print(f"[pre-commit] {dev_venv.SETUP_HINT}", file=sys.stderr)
         return 1
 
-    result = subprocess.run([sys.executable, str(CHECK_COMMENTS), "--staged"], cwd=ROOT)
+    result = subprocess.run([sys.executable, str(_CHECK_COMMENTS), "--staged"], cwd=_ROOT)
     if result.returncode != 0:
         print(
             "[pre-commit] コメント規約検査で失敗しました。上記を修正して再度 commit してください。",

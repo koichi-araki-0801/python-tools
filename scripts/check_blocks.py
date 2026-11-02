@@ -25,9 +25,9 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-TARGET_DIRS = ("graph-editor/resources/web", "pdf-to-svg/resources/web")
-TARGET_SUFFIXES = (".js", ".cjs", ".mjs")
+_ROOT = Path(__file__).resolve().parent.parent
+_TARGET_DIRS = ("graph-editor/resources/web", "pdf-to-svg/resources/web")
+_TARGET_SUFFIXES = (".js", ".cjs", ".mjs")
 
 # 後ろに `(...)` を取ってから本体が来るキーワード。
 _PAREN_KEYWORDS = frozenset({"if", "for", "while"})
@@ -39,7 +39,7 @@ _REGEX_AFTER_WORDS = frozenset(
 
 
 @dataclass(frozen=True)
-class Violation:
+class _Violation:
     line: int
     keyword: str
 
@@ -212,9 +212,9 @@ def _is_statement_keyword(tokens: list[_Token], i: int) -> bool:
     return prev != "." and nxt != ":"
 
 
-def find_violations(src: str) -> list[Violation]:
+def find_violations(src: str) -> list[_Violation]:
     tokens = _tokenize(src)
-    found: list[Violation] = []
+    found: list[_Violation] = []
 
     # `do` の本体の終わり(`}` か `;`)の直後に来る `while` は do-while の尾なので本体を持たない。
     do_tails: set[int] = set()
@@ -244,7 +244,7 @@ def find_violations(src: str) -> list[Violation]:
         if kw == "do":
             do_tails.add(_do_tail_index(tokens, body))
         if head != "{":
-            found.append(Violation(tok.line, kw))
+            found.append(_Violation(tok.line, kw))
     return found
 
 
@@ -273,19 +273,19 @@ def _target_files(root: Path) -> list[Path]:
     """git 管理下の対象ファイル。git が使えない(テストの一時ディレクトリなど)ときは走査する。"""
     try:
         out = subprocess.run(
-            ["git", "ls-files", "-z", "--", *TARGET_DIRS],
+            ["git", "ls-files", "-z", "--", *_TARGET_DIRS],
             cwd=root, capture_output=True, check=True,
         ).stdout.decode("utf-8")
         paths = [root / p for p in out.split("\0") if p]
     except (OSError, subprocess.CalledProcessError):
-        paths = [p for d in TARGET_DIRS if (root / d).is_dir() for p in (root / d).rglob("*")]
+        paths = [p for d in _TARGET_DIRS if (root / d).is_dir() for p in (root / d).rglob("*")]
     return sorted(
         p for p in paths
-        if p.is_file() and p.suffix in TARGET_SUFFIXES and not p.name.endswith(".min.js")
+        if p.is_file() and p.suffix in _TARGET_SUFFIXES and not p.name.endswith(".min.js")
     )
 
 
-def main(argv: list[str] | None = None, *, root: Path = ROOT) -> int:
+def main(argv: list[str] | None = None, *, root: Path = _ROOT) -> int:
     del argv
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):

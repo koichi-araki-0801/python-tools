@@ -36,10 +36,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 import dev_venv  # noqa: E402
 
-ROOT = Path(__file__).resolve().parent.parent.parent
-CHECK_COMMENTS_SCRIPT = ROOT / "scripts" / "check_comments.py"
-CHECK_CANON_SUMMARY_SCRIPT = ROOT / "scripts" / "check_canon_summary.py"
-CHECK_BLOCKS_SCRIPT = ROOT / "scripts" / "check_blocks.py"
+_ROOT = Path(__file__).resolve().parent.parent.parent
+CHECK_COMMENTS_SCRIPT = _ROOT / "scripts" / "check_comments.py"
+CHECK_CANON_SUMMARY_SCRIPT = _ROOT / "scripts" / "check_canon_summary.py"
+CHECK_BLOCKS_SCRIPT = _ROOT / "scripts" / "check_blocks.py"
 
 # 実行順(README の個別検証コマンドと同じ並び)。要素は `python -m pytest` へ渡す追加引数。
 PYTEST_STEPS: tuple[tuple[str, ...], ...] = (
@@ -52,7 +52,7 @@ PYTEST_STEPS: tuple[tuple[str, ...], ...] = (
 )
 
 
-def run_check_comments(*, cwd: Path = ROOT) -> int:
+def run_check_comments(*, cwd: Path = _ROOT) -> int:
     """`scripts/check_comments.py` をフルツリー(`--staged` 無し)で実行する(I-5)。
 
     pre-commit フック(`pre_commit.py`)は `--staged` でステージ済みファイルだけを見るため、
@@ -69,7 +69,7 @@ def run_check_comments(*, cwd: Path = ROOT) -> int:
     return result.returncode
 
 
-def run_check_canon_summary(*, cwd: Path = ROOT) -> int:
+def run_check_canon_summary(*, cwd: Path = _ROOT) -> int:
     """`scripts/check_canon_summary.py` を実行する。
 
     `.claude/rules/design-canon-summary.md` は `paths` を持たない常駐ルールで、設計正典の抜粋。
@@ -86,7 +86,7 @@ def run_check_canon_summary(*, cwd: Path = ROOT) -> int:
     return result.returncode
 
 
-def run_check_blocks(*, cwd: Path = ROOT) -> int:
+def run_check_blocks(*, cwd: Path = _ROOT) -> int:
     """`scripts/check_blocks.py` を実行する。
 
     JS の制御構文の本体を波括弧で囲む規範を守らせる。本リポは Node の lint 基盤を持たないので、
@@ -101,7 +101,7 @@ def run_check_blocks(*, cwd: Path = ROOT) -> int:
     return result.returncode
 
 
-def run_pytest_suite(*, cwd: Path = ROOT) -> int:
+def run_pytest_suite(*, cwd: Path = _ROOT) -> int:
     """`PYTEST_STEPS` を順に実行する。各ステップの所要を出力し、失敗したら即座に返す。"""
     for extra in PYTEST_STEPS:
         cmd = [sys.executable, "-m", "pytest", *extra]
@@ -121,7 +121,7 @@ def main() -> int:
             stream.reconfigure(encoding="utf-8", errors="replace")
 
     # .venv が無い・古いまま検査やテストを走らせると、exe と違う PyMuPDF を見たまま通ってしまう。
-    reason = dev_venv.check(ROOT)
+    reason = dev_venv.check(_ROOT)
     if reason is not None:
         print(f"[pre-push] {reason}", file=sys.stderr)
         print(f"[pre-push] {dev_venv.SETUP_HINT}", file=sys.stderr)

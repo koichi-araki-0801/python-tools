@@ -43,7 +43,7 @@ def venv_python(root: Path) -> Path:
     return build_venv.venv_python_path(root / VENV_DIRNAME)
 
 
-def tracked_files() -> tuple[str, ...]:
+def _tracked_files() -> tuple[str, ...]:
     """stamp が見張るファイル (`setup_dev.REQUIREMENTS + setup_dev.PINS`)。一覧の正は setup_dev。"""
     # setup_dev が dev_venv を import するので、モジュールの先頭で import すると循環する。
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -52,7 +52,7 @@ def tracked_files() -> tuple[str, ...]:
     return setup_dev.REQUIREMENTS + setup_dev.PINS
 
 
-def normalized_lines(text: str) -> list[str]:
+def _normalized_lines(text: str) -> list[str]:
     """pip が無視するもの (空行・コメント行・行内コメント・前後の空白) を除いた行の列。"""
     lines: list[str] = []
     for line in text.splitlines():
@@ -69,12 +69,12 @@ def normalized_lines(text: str) -> list[str]:
 def requirements_digest(root: Path, files: Sequence[str] | None = None) -> dict[str, str]:
     """相対パス → 正規化して並べ替えた行の SHA256。無いファイルは `"missing"`。"""
     digest: dict[str, str] = {}
-    for rel in files if files is not None else tracked_files():
+    for rel in files if files is not None else _tracked_files():
         path = root / rel
         if not path.is_file():
             digest[rel] = "missing"
             continue
-        body = "\n".join(sorted(normalized_lines(path.read_text(encoding="utf-8"))))
+        body = "\n".join(sorted(_normalized_lines(path.read_text(encoding="utf-8"))))
         digest[rel] = hashlib.sha256(body.encode("utf-8")).hexdigest()
     return digest
 

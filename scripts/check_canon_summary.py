@@ -39,19 +39,19 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SUMMARY = ROOT / ".claude" / "rules" / "design-canon-summary.md"
-TAG = "[check_canon_summary]"
-CHECKLIST = "触る前のチェックリスト"
+_TAG = "[check_canon_summary]"
+_CHECKLIST = "触る前のチェックリスト"
 
 # 形式: <!-- canon-sync src="<相対パス>" section="<## 見出し>" sha256="<64hex|空>" -->
-MARKER = re.compile(
+_MARKER = re.compile(
     r'<!--\s*canon-sync\s+src="(?P<src>[^"]+)"\s+section="(?P<section>[^"]+)"'
     r'\s+sha256="(?P<sha>[0-9a-f]*)"\s*-->'
 )
-COMMENT = re.compile(r"<!--.*?-->", re.S)
-REJECTED_HINT = re.compile(r"却下|してはならない")
+_COMMENT = re.compile(r"<!--.*?-->", re.S)
+_REJECTED_HINT = re.compile(r"却下|してはならない")
 # 行の分け方は monorepo の check-canon-summary.mjs (`/\r?\n/`) に揃える。`str.splitlines()` は
 # U+2028 や改ページ (\x0c) でも分けるので、同じ正典から 2 つの実装で違う sha が出る。
-NEWLINE = re.compile(r"\r?\n")
+_NEWLINE = re.compile(r"\r?\n")
 # 空白の集合も JavaScript の `\s` (= `String.prototype.trim` が落とす集合) に揃える。
 # Python の `str.strip()` は U+0085 や U+001C〜U+001F を落とし、U+FEFF (BOM) を落とさない。
 _JS_SPACE = "\t\n\v\f\r    -     　﻿"
@@ -69,7 +69,7 @@ def extract_section(src: str, heading: str) -> tuple[list[str] | None, str | Non
     path = ROOT / src
     if not path.exists():
         return None, f"抜粋元が見つかりません: {src}"
-    lines = NEWLINE.split(path.read_bytes().decode("utf-8"))
+    lines = _NEWLINE.split(path.read_bytes().decode("utf-8"))
     hits = [i for i, line in enumerate(lines) if _trim(line) == f"## {heading}"]
     if not hits:
         return None, f'節が見つかりません: {src} の "## {heading}"'
@@ -90,12 +90,12 @@ def digest(body: list[str]) -> str:
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
-def count_summary_items(text: str, marker_end: int) -> int:
+def _count_summary_items(text: str, marker_end: int) -> int:
     """マーカー直後から、次の見出し・``---``・次のマーカーまでの番号付き列挙を数える。
     コードブロックの中の ``1. `` は列挙ではないので数えない。"""
     count = 0
     in_fence = False
-    for line in NEWLINE.split(text[marker_end:]):
+    for line in _NEWLINE.split(text[marker_end:]):
         if _FENCE.match(line):
             in_fence = not in_fence
             continue
@@ -108,21 +108,21 @@ def count_summary_items(text: str, marker_end: int) -> int:
     return count
 
 
-def malformed_markers(text: str) -> list[str]:
+def _malformed_markers(text: str) -> list[str]:
     """``canon-sync`` を含むのにマーカーの書式に完全一致しない HTML コメントを返す。"""
-    return [c for c in COMMENT.findall(text) if "canon-sync" in c and not MARKER.fullmatch(c)]
+    return [c for c in _COMMENT.findall(text) if "canon-sync" in c and not _MARKER.fullmatch(c)]
 
 
-def missing_coverage(markers: list[re.Match]) -> list[str]:
+def _missing_coverage(markers: list[re.Match]) -> list[str]:
     """正典ごとに「却下」系と「触る前のチェックリスト」のマーカーが揃っているかを見る。"""
     missing = []
     for canon in sorted(ROOT.glob("docs/*/src/設計正典.md")):
         src = canon.relative_to(ROOT).as_posix()
         sections = [m.group("section") for m in markers if m.group("src") == src]
-        if not any(REJECTED_HINT.search(s) for s in sections):
+        if not any(_REJECTED_HINT.search(s) for s in sections):
             missing.append(f"{src} の「却下」系の節")
-        if CHECKLIST not in sections:
-            missing.append(f"{src} の「{CHECKLIST}」")
+        if _CHECKLIST not in sections:
+            missing.append(f"{src} の「{_CHECKLIST}」")
     return missing
 
 
@@ -135,23 +135,23 @@ def main() -> int:
     update = "--update" in sys.argv[1:]
 
     if not SUMMARY.exists():
-        print(f"{TAG} .claude/rules/design-canon-summary.md が無いためスキップします。")
+        print(f"{_TAG} .claude/rules/design-canon-summary.md が無いためスキップします。")
         return 0
 
     # 改行コードは書き戻しで保つので、変換せずに読む。
     text = SUMMARY.read_bytes().decode("utf-8")
-    markers = list(MARKER.finditer(text))
+    markers = list(_MARKER.finditer(text))
     if not markers:
-        print(f"{TAG} NG: canon-sync マーカーが 1 つもありません。要約が抜粋元と紐づいていません。")
+        print(f"{_TAG} NG: canon-sync マーカーが 1 つもありません。要約が抜粋元と紐づいていません。")
         return 1
 
     failed = False
-    for bad in malformed_markers(text):
+    for bad in _malformed_markers(text):
         failed = True
-        print(f"{TAG} NG: マーカーの書式が崩れています(この節は検査されません): {bad}")
-    for gap in missing_coverage(markers):
+        print(f"{_TAG} NG: マーカーの書式が崩れています(この節は検査されません): {bad}")
+    for gap in _missing_coverage(markers):
         failed = True
-        print(f"{TAG} NG: 要約に {gap} のマーカーがありません。")
+        print(f"{_TAG} NG: 要約に {gap} のマーカーがありません。")
 
     updated = text
     for m in markers:
@@ -160,36 +160,36 @@ def main() -> int:
         body, error = extract_section(src, section)
         if error:
             failed = True
-            print(f"{TAG} NG: {error}")
+            print(f"{_TAG} NG: {error}")
             continue
 
         actual = digest(body)
         marker_failed = False
 
-        if REJECTED_HINT.search(section):
+        if _REJECTED_HINT.search(section):
             src_count = sum(1 for line in body if line.startswith("- **"))
-            sum_count = count_summary_items(text, m.end())
+            sum_count = _count_summary_items(text, m.end())
             if src_count != sum_count:
                 failed = marker_failed = True
                 print(
-                    f"{TAG} NG: {label} の項目数が一致しません"
+                    f"{_TAG} NG: {label} の項目数が一致しません"
                     f"(正典 {src_count} 件 / 要約 {sum_count} 件)。増減を要約へ反映してください。"
                 )
 
         if sha == actual:
             # 件数で落ちた節に OK を併記すると紛らわしいので、両方通ったときだけ OK を出す。
             if not marker_failed:
-                print(f"{TAG} OK: {label}")
+                print(f"{_TAG} OK: {label}")
             continue
 
         if update:
             updated = updated.replace(m.group(0), m.group(0).replace(f'sha256="{sha}"', f'sha256="{actual}"'))
-            print(f"{TAG} 更新: {label} → {actual[:12]}…")
+            print(f"{_TAG} 更新: {label} → {actual[:12]}…")
             continue
 
         failed = True
         print(
-            f"{TAG} NG: {label} が変更されています"
+            f"{_TAG} NG: {label} が変更されています"
             f"(記録 {sha[:12] + '…' if sha else '未設定'} / 現在 {actual[:12]}…)。"
             " design-canon-summary.md の該当節を直してから"
             " `.venv/Scripts/python.exe scripts/check_canon_summary.py --update` を実行してください。"
@@ -198,7 +198,7 @@ def main() -> int:
     if update and updated != text:
         SUMMARY.write_bytes(updated.encode("utf-8"))
         print(
-            f"{TAG} 注意: sha を貼り直しました。要約の本文も直したか確認してください"
+            f"{_TAG} 注意: sha を貼り直しました。要約の本文も直したか確認してください"
             "(本文を直さずに --update すると、古い要約のまま検査が素通りします)。"
         )
     # 見出しや抜粋元が見つからない節・書式の崩れ・網羅の欠けは sha を貼り直しても直らない。

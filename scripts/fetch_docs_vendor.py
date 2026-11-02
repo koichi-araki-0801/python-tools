@@ -35,20 +35,20 @@ import urllib.request
 from pathlib import Path
 from typing import Callable
 
-ROOT = Path(__file__).resolve().parent.parent
-VENDOR_DIR = ROOT / "docs" / "_build" / "vendor"
-MANIFEST = VENDOR_DIR / "manifest.txt"
+_ROOT = Path(__file__).resolve().parent.parent
+_VENDOR_DIR = _ROOT / "docs" / "_build" / "vendor"
+_MANIFEST = _VENDOR_DIR / "manifest.txt"
 
-OWNER = "koichi-araki-0801"
-REPO = "python-tools"
-TAG = "docs-vendor-v1"
-ASSET_NAME = "docs-vendor.tar.gz"
+_OWNER = "koichi-araki-0801"
+_REPO = "python-tools"
+_TAG = "docs-vendor-v1"
+_ASSET_NAME = "docs-vendor.tar.gz"
 
-DOWNLOAD_TIMEOUT_SECONDS = 120
+_DOWNLOAD_TIMEOUT_SECONDS = 120
 _CHUNK = 1024 * 1024
 
 
-def asset_url(owner: str = OWNER, repo: str = REPO, tag: str = TAG, asset: str = ASSET_NAME) -> str:
+def asset_url(owner: str = _OWNER, repo: str = _REPO, tag: str = _TAG, asset: str = _ASSET_NAME) -> str:
     return f"https://github.com/{owner}/{repo}/releases/download/{tag}/{asset}"
 
 
@@ -73,7 +73,7 @@ def parse_manifest(text: str) -> dict[str, str]:
     return entries
 
 
-def sha256_file(path: Path) -> str:
+def _sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as fh:
         for chunk in iter(lambda: fh.read(_CHUNK), b""):
@@ -85,13 +85,13 @@ def vendor_is_current(vendor_dir: Path, expected: dict[str, str]) -> bool:
     """配置済みの実体が manifest と全件一致していれば True(取得を省略できる)。"""
     for name, digest in expected.items():
         path = vendor_dir / name
-        if not path.is_file() or sha256_file(path) != digest:
+        if not path.is_file() or _sha256_file(path) != digest:
             return False
     return True
 
 
-def http_download(url: str, dest: Path) -> None:
-    with urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT_SECONDS) as response:
+def _http_download(url: str, dest: Path) -> None:
+    with urllib.request.urlopen(url, timeout=_DOWNLOAD_TIMEOUT_SECONDS) as response:
         with dest.open("wb") as fh:
             shutil.copyfileobj(response, fh)
 
@@ -121,7 +121,7 @@ def _verify_extracted(dest_dir: Path, expected: dict[str, str]) -> None:
         path = dest_dir / name
         if not path.is_file():
             raise RuntimeError(f"展開後に見つかりません: {name}")
-        actual = sha256_file(path)
+        actual = _sha256_file(path)
         if actual != digest:
             raise RuntimeError(f"sha256 が一致しません: {name} (期待 {digest} / 実際 {actual})")
 
@@ -148,11 +148,11 @@ def _place(stage_dir: Path, vendor_dir: Path, expected: dict[str, str]) -> None:
 
 
 def fetch(
-    vendor_dir: Path = VENDOR_DIR,
-    manifest_path: Path = MANIFEST,
+    vendor_dir: Path = _VENDOR_DIR,
+    manifest_path: Path = _MANIFEST,
     *,
     url: str | None = None,
-    downloader: Callable[[str, Path], None] = http_download,
+    downloader: Callable[[str, Path], None] = _http_download,
 ) -> bool:
     """Release から取得して配置する。成功なら True、失敗は理由を表示して False。"""
     try:
@@ -171,7 +171,7 @@ def fetch(
     try:
         with tempfile.TemporaryDirectory() as temp:
             temp_dir = Path(temp)
-            archive = temp_dir / ASSET_NAME
+            archive = temp_dir / _ASSET_NAME
             stage = temp_dir / "stage"
             stage.mkdir()
             downloader(url or asset_url(), archive)

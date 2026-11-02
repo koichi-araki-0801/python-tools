@@ -36,8 +36,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PYTHON_VERSION = "3.13"
-HOOKS_PATH = "scripts/hooks"
+_PYTHON_VERSION = "3.13"
+_HOOKS_PATH = "scripts/hooks"
 
 # 導入対象の requirements (リポジトリルートからの相対パス)。git の管理対象から動的に
 # 列挙せず、ここへ明示する。requirements を新設・移動したらこの一覧も更新する
@@ -88,9 +88,9 @@ def resolve_base_python() -> list[str]:
         errors="replace",
     )
     version = ((probe.stdout or "") + (probe.stderr or "")).strip()
-    if probe.returncode != 0 or not version.startswith(f"Python {PYTHON_VERSION}."):
+    if probe.returncode != 0 or not version.startswith(f"Python {_PYTHON_VERSION}."):
         raise RuntimeError(
-            f"Python {PYTHON_VERSION} が必要です ({' '.join(launcher)} → {version or '起動できません'})。"
+            f"Python {_PYTHON_VERSION} が必要です ({' '.join(launcher)} → {version or '起動できません'})。"
         )
     print(f"[setup] Python: {version}")
     return launcher
@@ -141,7 +141,7 @@ def list_requirements() -> list[Path]:
     return [ROOT / rel for rel in REQUIREMENTS]
 
 
-def list_pins() -> list[Path]:
+def _list_pins() -> list[Path]:
     """導入対象の pin ファイルを `PINS` (明示リスト) から解決する。無いものがあれば止める。"""
     missing = [rel for rel in PINS if not (ROOT / rel).is_file()]
     if missing:
@@ -201,7 +201,7 @@ def main(argv: list[str] | None = None) -> int:
             print(req.relative_to(ROOT).as_posix())
         return 0
     if args.list_pins:
-        for pin in list_pins():
+        for pin in _list_pins():
             print(pin.relative_to(ROOT).as_posix())
         return 0
 
@@ -222,7 +222,7 @@ def main(argv: list[str] | None = None) -> int:
         print("[error] requirements.txt が 1 件も列挙されていません (REQUIREMENTS が空)。", file=sys.stderr)
         return 1
 
-    pins = list_pins()
+    pins = _list_pins()
     check_requirements(requirements)
     for pin in pins:
         assert_pin_file(pin)
@@ -245,7 +245,7 @@ def main(argv: list[str] | None = None) -> int:
     vendor_ok = None if args.ci else fetch_docs_vendor.fetch()
 
     if not args.ci:
-        _run(["git", "config", "core.hooksPath", HOOKS_PATH])
+        _run(["git", "config", "core.hooksPath", _HOOKS_PATH])
 
     print()
     print("=" * 60)
@@ -262,7 +262,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"    - {pin.relative_to(ROOT).as_posix()}")
     if not args.ci:
         print(f"  docs vendor  : {'配置済み' if vendor_ok else '未取得 (mermaid 図は整形コード表示)'}")
-        print(f"  git hooksPath: {HOOKS_PATH} (pre-commit でコメント規約を検査)")
+        print(f"  git hooksPath: {_HOOKS_PATH} (pre-commit でコメント規約を検査)")
     print()
     return 0
 

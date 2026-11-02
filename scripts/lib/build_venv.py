@@ -34,7 +34,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from check_requirements import assert_pin_file, assert_requirements_file  # noqa: E402
 
-PYTHON_VERSION = "3.13"
+_PYTHON_VERSION = "3.13"
 
 
 def resolve_python_launcher() -> list[str] | None:
@@ -43,7 +43,7 @@ def resolve_python_launcher() -> list[str] | None:
     CI (ubuntu) には `py` ランチャが無いので `python` へ落ちる。双方とも起動しなければ
     `None` を返す (呼び出し側で中断させる)。
     """
-    for exe, base_args in (("py", [f"-{PYTHON_VERSION}"]), ("python", [])):
+    for exe, base_args in (("py", [f"-{_PYTHON_VERSION}"]), ("python", [])):
         launcher = shutil.which(exe)
         if launcher is None:
             continue

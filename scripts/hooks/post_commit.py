@@ -34,27 +34,27 @@ from typing import Callable
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 import dev_venv  # noqa: E402
 
-ROOT = Path(__file__).resolve().parent.parent.parent
+_ROOT = Path(__file__).resolve().parent.parent.parent
 
-Runner = Callable[..., subprocess.CompletedProcess]
+_Runner = Callable[..., subprocess.CompletedProcess]
 
 # auto-push 失敗時に stderr へ添える stdout の末尾行数。pre-push 連鎖の pytest 各段の
 # 結果はここに収まる程度の行数で出るため、末尾だけ見せれば落ちた段が分かる。
 STDOUT_TAIL_LINES = 30
 
 
-def default_runner(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
+def _default_runner(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
     # `encoding` を明示しないと Windows既定ロケール (cp932 等) で decode され、`git push`
     # が出す UTF-8 出力 (pre-push フック自身が出す日本語メッセージを含む) で
     # `UnicodeDecodeError` が読み取りスレッド内で発生し、出力が欠落したまま呼び出し元へ
     # 戻ってしまう (実機で auto-push のメッセージが空文字になる形で再現)。
     return subprocess.run(
-        cmd, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", **kwargs
+        cmd, cwd=_ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", **kwargs
     )
 
 
 # ── 1. auto-push ──
-def has_upstream(*, runner: Runner = default_runner) -> bool:
+def has_upstream(*, runner: _Runner = _default_runner) -> bool:
     result = runner(["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
     return result.returncode == 0
 
@@ -64,7 +64,7 @@ def build_push_command(*, upstream_configured: bool) -> list[str]:
     return ["git", "push"] if upstream_configured else ["git", "push", "-u", "origin", "HEAD"]
 
 
-def auto_push(*, runner: Runner = default_runner) -> None:
+def auto_push(*, runner: _Runner = _default_runner) -> None:
     cmd = build_push_command(upstream_configured=has_upstream(runner=runner))
     result = runner(cmd)
     if result.returncode == 0:
@@ -107,7 +107,7 @@ def main() -> int:
             stream.reconfigure(encoding="utf-8", errors="replace")
 
     # .venv が無い・古いまま検査やテストを走らせると、exe と違う PyMuPDF を見たまま通ってしまう。
-    reason = dev_venv.check(ROOT)
+    reason = dev_venv.check(_ROOT)
     if reason is not None:
         print(f"[post-commit] {reason}", file=sys.stderr)
         print(f"[post-commit] {dev_venv.SETUP_HINT} auto-push は行いません。", file=sys.stderr)
