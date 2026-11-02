@@ -134,7 +134,7 @@ def test_connection_cap_accepts_exactly_the_cap_and_refuses_the_next(monkeypatch
         extra.settimeout(10)
         started = time.monotonic()
         assert extra.recv(1) == b""  # 枠が無いので応答せず切断される
-        assert time.monotonic() - started < 1.0, "拒否で CLIENT_CLOSE_WAIT を待っている"
+        assert time.monotonic() - started < 1.0, "拒否で _CLIENT_CLOSE_WAIT を待っている"
         extra.close()
         # 拒否は枠を消費しない (`process_request` が acquire に失敗した側で return する)。
         assert server.available_slots == 0
@@ -220,7 +220,7 @@ def test_connection_slot_is_released_when_the_handler_thread_cannot_start(monkey
         sock.settimeout(10)
         started = time.monotonic()
         assert sock.recv(1) == b""  # 起動できないので応答せず閉じられる
-        assert time.monotonic() - started < 1.0, "スレッド起動失敗で CLIENT_CLOSE_WAIT を待っている"
+        assert time.monotonic() - started < 1.0, "スレッド起動失敗で _CLIENT_CLOSE_WAIT を待っている"
         sock.close()
         _wait_until(lambda: server.available_slots == cap, "例外経路で枠が漏れている")
     finally:
