@@ -389,7 +389,7 @@ def test_duplicate_content_length_is_rejected(server):
 
 def test_unconfigured_server_rejects_everything():
     """`ThreadingHTTPServer` を素で組んで `configure_guard` を忘れた場合は全拒否 (fail open しない)。"""
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), app._Handler)
     srv.quit_event = threading.Event()
     srv.last_seen = 0.0
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -469,10 +469,10 @@ def test_reject_logging_is_capped_per_reason(server, caplog):
     """403 の理由コードごとに先頭 N 件だけログへ出す (ログを膨らませられないこと)。"""
     port = server.server_address[1]
     with caplog.at_level("WARNING", logger="labeleditor"):
-        for _ in range(app.REJECT_LOG_LIMIT + 3):
+        for _ in range(app._REJECT_LOG_LIMIT + 3):
             _request(port, "GET", "/", host="evil.example")
     lines = [r for r in caplog.records if "host-mismatch" in r.getMessage()]
-    assert len(lines) == app.REJECT_LOG_LIMIT
+    assert len(lines) == app._REJECT_LOG_LIMIT
     # 攻撃者の入れた値をそのままログへ出さない (制御文字での行偽装を防ぐ整形が効いている)。
     assert all("\n" not in r.getMessage() for r in lines)
 

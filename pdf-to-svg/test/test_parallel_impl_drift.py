@@ -117,9 +117,9 @@ def test_security_headers_and_token_transport_match():
     `SECURITY_HEADERS` は 1 応答でも欠ければ frame 化の足がかりになる性質のもので、
     片側だけ緩めると「片方のアプリだけ守られていない」状態が黙って成立する。"""
     other = _graph_editor_app()
-    assert origin_guard.SECURITY_HEADERS == other.SECURITY_HEADERS
-    assert origin_guard.TOKEN_HEADER == other.TOKEN_HEADER
-    assert origin_guard.TOKEN_QUERY == other.TOKEN_QUERY
+    assert origin_guard._SECURITY_HEADERS == other._SECURITY_HEADERS
+    assert origin_guard._TOKEN_HEADER == other._TOKEN_HEADER
+    assert origin_guard._TOKEN_QUERY == other._TOKEN_QUERY
 
 
 def test_security_headers_are_attached_at_end_headers_on_both_sides():
@@ -139,7 +139,7 @@ def test_security_headers_are_attached_at_end_headers_on_both_sides():
     # それぞれの基底ハンドラを名指しで取る。
     for mod, handler in (
         (origin_guard, origin_guard.GuardedHTTPRequestHandler),
-        (other, other.GuardedHandler),
+        (other, other._GuardedHandler),
     ):
         # 基底のままではない = override している。
         assert "end_headers" in vars(handler), mod.__name__
@@ -162,7 +162,7 @@ def test_session_token_is_minted_and_compared_the_same_way():
         assert len(mint()) >= 43
     for reason in (
         origin_guard.GuardedHTTPRequestHandler._token_reason,
-        other.GuardedHandler._token_reason,
+        other._GuardedHandler._token_reason,
     ):
         assert "hmac.compare_digest" in inspect.getsource(reason)
 
@@ -170,9 +170,9 @@ def test_session_token_is_minted_and_compared_the_same_way():
 def test_guard_decision_table_matches():
     """判定表 (許可 Content-Type・Origin 不要メソッド) とログ・読み捨ての上限が一致すること。"""
     other = _graph_editor_app()
-    assert origin_guard.ALLOWED_REQUEST_CONTENT_TYPES == other.ALLOWED_REQUEST_CONTENT_TYPES
-    assert origin_guard.SAFE_METHODS == other.SAFE_METHODS
-    assert origin_guard.REJECT_LOG_LIMIT == other.REJECT_LOG_LIMIT
+    assert origin_guard._ALLOWED_REQUEST_CONTENT_TYPES == other._ALLOWED_REQUEST_CONTENT_TYPES
+    assert origin_guard._SAFE_METHODS == other._SAFE_METHODS
+    assert origin_guard._REJECT_LOG_LIMIT == other._REJECT_LOG_LIMIT
     assert origin_guard._DRAIN_LIMIT == other._DRAIN_LIMIT
 
 
@@ -189,31 +189,31 @@ def test_connection_resource_limits_match():
       その退行を捕まえられないので、挙動は `test_resource_limits.py` 側が持つ)。
     """
     other = _graph_editor_app()
-    assert server.REQUEST_TIMEOUT == other.REQUEST_TIMEOUT
-    assert server.MAX_CONNECTIONS == other.MAX_CONNECTIONS
+    assert server._REQUEST_TIMEOUT == other._REQUEST_TIMEOUT
+    assert server._MAX_CONNECTIONS == other._MAX_CONNECTIONS
     assert origin_guard._LINGER_TIMEOUT == other._LINGER_TIMEOUT
     # 要求単位の絶対期限。per-recv タイムアウトを接続 (要求) 単位へ引き上げた本体で、
     # 片側だけ緩めると「ドリップに弱いのは片方だけ」の drift が黙って成立する。
-    assert origin_guard.MAX_REQUEST_SECONDS == other.MAX_REQUEST_SECONDS
+    assert origin_guard._MAX_REQUEST_SECONDS == other._MAX_REQUEST_SECONDS
     # 定数を宣言しただけで配線し忘れる形 (`timeout` 未設定) をここで落とす。
-    assert server.Handler.timeout == other.Handler.timeout == server.REQUEST_TIMEOUT
+    assert server._Handler.timeout == other._Handler.timeout == server._REQUEST_TIMEOUT
     # 枠の残数を読む観測窓 (`available_slots`)。片側だけに足すと、そちらのテストしか
     # 「accept 済みの本数」を待ち合わせられず、もう片方は固定 sleep へ戻るしかなくなる
     # (= 上限が過小へ退行しても片側だけが黙って通る)。実装ごと一致させる。
-    ours = server.BoundedThreadingHTTPServer.available_slots
-    theirs = other.BoundedThreadingHTTPServer.available_slots
+    ours = server._BoundedThreadingHTTPServer.available_slots
+    theirs = other._BoundedThreadingHTTPServer.available_slots
     assert isinstance(ours, property) and isinstance(theirs, property)
     assert inspect.getsource(ours.fget) == inspect.getsource(theirs.fget)
     # 応答後にクライアントの FIN を待つ期限と実装。片側だけ先に閉じる形へ戻ると、その側だけ
     # 大きな要求の直後に SYN が無視される (2026-09-29 実測) 退行が黙って成立する。
-    assert server.CLIENT_CLOSE_WAIT == other.CLIENT_CLOSE_WAIT
-    assert inspect.getsource(server.BoundedThreadingHTTPServer.shutdown_request) == inspect.getsource(
-        other.BoundedThreadingHTTPServer.shutdown_request
+    assert server._CLIENT_CLOSE_WAIT == other._CLIENT_CLOSE_WAIT
+    assert inspect.getsource(server._BoundedThreadingHTTPServer.shutdown_request) == inspect.getsource(
+        other._BoundedThreadingHTTPServer.shutdown_request
     )
     # 上限超過・スレッド起動失敗で閉じる経路は accept スレッド上なので待たない (待つと accept
     # ループが止まる)。片側だけ `self.shutdown_request` へ戻る退行をここで落とす。
-    assert inspect.getsource(server.BoundedThreadingHTTPServer.process_request) == inspect.getsource(
-        other.BoundedThreadingHTTPServer.process_request
+    assert inspect.getsource(server._BoundedThreadingHTTPServer.process_request) == inspect.getsource(
+        other._BoundedThreadingHTTPServer.process_request
     )
 
 
@@ -246,12 +246,12 @@ def test_edge_launch_args_match_and_carry_no_logging_flags_by_default():
     assert opted_in[-3:] == ["--enable-logging", "--log-file=L.log", "--v=1"]
 
     # ログの保持上限・ファイル名・環境変数の読み方も同一 (環境変数**名**だけがプロジェクト固有)。
-    assert ours.EDGE_LOG_MAX_BYTES == other.EDGE_LOG_MAX_BYTES
-    assert ours.EDGE_LOG_NAME == other.EDGE_LOG_NAME
+    assert ours._EDGE_LOG_MAX_BYTES == other._EDGE_LOG_MAX_BYTES
+    assert ours._EDGE_LOG_NAME == other._EDGE_LOG_NAME
     # 有効判定の許可集合 (真値リテラル)。片側だけ広げると、片方の配布物だけ未知の綴りで
     # 診断ログ (= トークン漏えい面) が開いてしまう。
     assert ours._TRUTHY_ENV_VALUES == other._TRUTHY_ENV_VALUES
-    assert ours.EDGE_LOG_ENV != other.EDGE_LOG_ENV
+    assert ours._EDGE_LOG_ENV != other._EDGE_LOG_ENV
 
 
 # ── 可変状態の置き場 ──
@@ -275,11 +275,11 @@ def test_mutable_state_stays_out_of_the_program_directory(monkeypatch, tmp_path)
     exe_dir.mkdir()
     monkeypatch.setenv("LOCALAPPDATA", str(local))
     monkeypatch.delenv("APPDATA", raising=False)
-    monkeypatch.delenv(config.ENV_DATA_DIR, raising=False)
-    monkeypatch.delenv(other.DATA_DIR_ENV, raising=False)
+    monkeypatch.delenv(config._ENV_DATA_DIR, raising=False)
+    monkeypatch.delenv(other._DATA_DIR_ENV, raising=False)
 
     monkeypatch.setattr(config, "is_frozen", lambda: True)
-    monkeypatch.setattr(config, "app_base_dir", lambda: exe_dir)
+    monkeypatch.setattr(config, "_app_base_dir", lambda: exe_dir)
     assert config._resolve_data_dir() == local / "PdfToSvg" / "data"
 
     monkeypatch.setattr(other, "_is_frozen", lambda: True)
@@ -287,6 +287,6 @@ def test_mutable_state_stays_out_of_the_program_directory(monkeypatch, tmp_path)
     assert Path(other._data_dir()) == local / "LabelEditor" / "data"
 
     # 明示指定の環境変数は**名前だけ**がプロジェクト固有 (Edge ログ env と同じ運用)。
-    assert config.ENV_DATA_DIR != other.DATA_DIR_ENV
+    assert config._ENV_DATA_DIR != other._DATA_DIR_ENV
     # どちらも exe 隣には何も作っていない (ユーザー領域が使える限り触らない)。
     assert not (exe_dir / "data").exists()

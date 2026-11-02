@@ -56,7 +56,7 @@ def _get_ok(port: int) -> int:
 
 def test_silent_connection_is_closed_by_the_handler_timeout(monkeypatch):
     """何も送らない接続はスレッドを恒久占有できない (`parse_request` は届かない)。"""
-    monkeypatch.setattr(app.Handler, "timeout", 0.5)
+    monkeypatch.setattr(app._Handler, "timeout", 0.5)
     server = _serve()
     try:
         sock = socket.create_connection(("127.0.0.1", server.server_address[1]), timeout=10)
@@ -77,8 +77,8 @@ def test_dripping_connection_is_closed_by_the_request_deadline(monkeypatch):
     はこれを閉じる。per-recv を十分長く (5s)、期限を短く (1s) して、閉じているのが期限であること
     を主張する (pdf-to-svg 側と同一挙動)。
     """
-    monkeypatch.setattr(app.Handler, "timeout", 5.0)
-    monkeypatch.setattr(app, "MAX_REQUEST_SECONDS", 1.0)
+    monkeypatch.setattr(app._Handler, "timeout", 5.0)
+    monkeypatch.setattr(app, "_MAX_REQUEST_SECONDS", 1.0)
     server = _serve()
     try:
         sock = socket.create_connection(("127.0.0.1", server.server_address[1]), timeout=10)
@@ -115,10 +115,10 @@ def test_connection_cap_accepts_exactly_the_cap_and_refuses_the_next(monkeypatch
     見る形だと、上限が過小へ退行して (例: 2 → 1) 2 本目が即切断されていても、3 本目の
     切断は同じように観測できてしまい、テストは通り抜ける。
     """
-    monkeypatch.setattr(app.Handler, "timeout", 5.0)
+    monkeypatch.setattr(app._Handler, "timeout", 5.0)
     # 拒否は accept スレッド上なので `CLIENT_CLOSE_WAIT` を待ってはならない (待つと拒否 1 本ごとに
     # accept ループが止まり、その間の正規の接続が待ち行列から溢れる)。期限を長くして時間で見る。
-    monkeypatch.setattr(app, "CLIENT_CLOSE_WAIT", 5.0)
+    monkeypatch.setattr(app, "_CLIENT_CLOSE_WAIT", 5.0)
     cap = 2
     server = _serve(max_connections=cap)
     port = server.server_address[1]
@@ -158,7 +158,7 @@ def test_connection_slots_are_released_after_each_request(monkeypatch):
     見るテストは 1 巡しか回さないのでこの形を捕まえられない。上限より多い回数を逐次に
     投げて、最後まで通り切ることと枠が満杯へ戻ることの両方を見る。
     """
-    monkeypatch.setattr(app.Handler, "timeout", 5.0)
+    monkeypatch.setattr(app._Handler, "timeout", 5.0)
     cap = 2
     server = _serve(max_connections=cap)
     port = server.server_address[1]
@@ -182,7 +182,7 @@ def test_concurrent_requests_within_the_cap_all_succeed(monkeypatch):
     返っていない瞬間がある。上限ぴったりの多重度で即座に張り直す形は、その瞬間に上限を超えて
     拒否されうる (実運用の Edge は 1 つのサーバへ最大 6 本で、上限 32 に対して十分な余裕がある)。
     """
-    monkeypatch.setattr(app.Handler, "timeout", 5.0)
+    monkeypatch.setattr(app._Handler, "timeout", 5.0)
     cap = 4
     rounds = 3
     server = _serve(max_connections=cap)
@@ -203,10 +203,10 @@ def test_connection_slot_is_released_when_the_handler_thread_cannot_start(monkey
     取った枠を例外経路で漏らすと、上限が片道で減って最後には全接続を拒否する
     (`process_request` の `except BaseException: release`)。
     """
-    monkeypatch.setattr(app.Handler, "timeout", 5.0)
+    monkeypatch.setattr(app._Handler, "timeout", 5.0)
     # この経路も accept スレッド上 (`_handle_request_noblock` が例外の後に `shutdown_request` を
     # 呼ぶ)。`CLIENT_CLOSE_WAIT` を待つと accept ループが止まる。期限を長くして時間で見る。
-    monkeypatch.setattr(app, "CLIENT_CLOSE_WAIT", 5.0)
+    monkeypatch.setattr(app, "_CLIENT_CLOSE_WAIT", 5.0)
     cap = 2
     server = _serve(max_connections=cap)
     port = server.server_address[1]
@@ -240,7 +240,7 @@ def test_listen_backlog_holds_a_full_burst_while_accept_is_behind():
     port = server.server_address[1]
     socks = []
     try:
-        for _ in range(app.MAX_CONNECTIONS):
+        for _ in range(app._MAX_CONNECTIONS):
             socks.append(socket.create_connection(("127.0.0.1", port), timeout=5))
     finally:
         for s in socks:
@@ -289,7 +289,7 @@ def test_server_lets_the_client_close_first():
         with pytest.raises(TimeoutError):
             sock.recv(1)  # サーバはまだ閉じていない
         sock.close()
-        _wait_until(lambda: server.available_slots == app.MAX_CONNECTIONS,
+        _wait_until(lambda: server.available_slots == app._MAX_CONNECTIONS,
                     "クライアントが閉じた後に枠が返っていない")
     finally:
         server.shutdown()
@@ -298,7 +298,7 @@ def test_server_lets_the_client_close_first():
 
 def test_server_closes_after_the_wait_limit_when_the_client_stays(monkeypatch):
     """クライアントが閉じなければ、`CLIENT_CLOSE_WAIT` で閉じて枠を返す。"""
-    monkeypatch.setattr(app, "CLIENT_CLOSE_WAIT", 0.3)
+    monkeypatch.setattr(app, "_CLIENT_CLOSE_WAIT", 0.3)
     server = _serve()
     port = server.server_address[1]
     try:
@@ -309,7 +309,7 @@ def test_server_closes_after_the_wait_limit_when_the_client_stays(monkeypatch):
         assert sock.recv(1) == b""
         assert time.monotonic() - started < 3
         sock.close()
-        _wait_until(lambda: server.available_slots == app.MAX_CONNECTIONS,
+        _wait_until(lambda: server.available_slots == app._MAX_CONNECTIONS,
                     "期限で閉じた後に枠が返っていない")
     finally:
         server.shutdown()
@@ -318,7 +318,7 @@ def test_server_closes_after_the_wait_limit_when_the_client_stays(monkeypatch):
 
 def test_client_close_wait_is_a_total_deadline_not_per_recv(monkeypatch):
     """待つ期限は接続単位。少しずつ送り続けても延びない (recv ごとに張り直すと握られる)。"""
-    monkeypatch.setattr(app, "CLIENT_CLOSE_WAIT", 0.5)
+    monkeypatch.setattr(app, "_CLIENT_CLOSE_WAIT", 0.5)
     server = _serve()
     port = server.server_address[1]
     try:

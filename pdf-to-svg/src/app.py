@@ -114,7 +114,7 @@ def _setup_logging():
 # 同じ理由 (配布物の隣にも他ユーザーからも見える場所へ置かない)。
 # ⚠ graph-editor (`app.py` の同名節) との並行実装。環境変数名だけがプロジェクト固有で、
 # 構造・既定・後始末は逐語で揃える。片方を変えたら必ず両方を変えること。
-EDGE_LOG_ENV = "PDFTOSVG_EDGE_LOG"
+_EDGE_LOG_ENV = "PDFTOSVG_EDGE_LOG"
 
 # 環境変数を「有効」とみなす値の許可集合 (小文字畳み後の完全一致)。有効側は診断ログを開く
 # 方向 = セッショントークンがディスクへ落ちる面を開く方向なので、未知の綴り・空文字は
@@ -124,9 +124,9 @@ _TRUTHY_ENV_VALUES = frozenset({"1", "true", "yes", "on"})
 
 # opt-in 時の Edge ログの保持上限。Edge 自身はサイズ上限もローテーションも持たないため、
 # 起動時の作り直し (前回分を残さない) と終了時の末尾切り詰めで上限を強制する。
-EDGE_LOG_MAX_BYTES = 4 << 20
+_EDGE_LOG_MAX_BYTES = 4 << 20
 
-EDGE_LOG_NAME = "edge.log"
+_EDGE_LOG_NAME = "edge.log"
 
 # opt-in 時の出力先を作るユーザー専用領域のフォルダ名 (`%LOCALAPPDATA%/PdfToSvg/logs`)。
 # `config.data_dir()` の解決 (可搬・明示指定・exe 隣へのフォールバック) には**乗せない** —
@@ -152,7 +152,7 @@ def _edge_log_path() -> "str | None":
         os.makedirs(d, exist_ok=True)
     except OSError:
         return None
-    return os.path.join(d, EDGE_LOG_NAME)
+    return os.path.join(d, _EDGE_LOG_NAME)
 
 
 def _prepare_edge_log(log) -> "str | None":
@@ -162,7 +162,7 @@ def _prepare_edge_log(log) -> "str | None":
     消さないと起動のたびに無制限に伸びる。用意に失敗しても起動は止めない (ログは診断目的で、
     無くてもアプリは成立する)。
     """
-    if not _env_flag(EDGE_LOG_ENV):
+    if not _env_flag(_EDGE_LOG_ENV):
         return None
     path = _edge_log_path()
     if path is None:
@@ -174,29 +174,29 @@ def _prepare_edge_log(log) -> "str | None":
     except OSError as exc:
         log.warning("edge log rotation failed: %s", exc)
         return None
-    log.info("edge logging enabled (%s=1) -> %s", EDGE_LOG_ENV, path)
+    log.info("edge logging enabled (%s=1) -> %s", _EDGE_LOG_ENV, path)
     return path
 
 
 def _trim_edge_log(path, log) -> None:
-    """終了時の後始末: 上限を超えた分を捨て、末尾 `EDGE_LOG_MAX_BYTES` だけを残す。
+    """終了時の後始末: 上限を超えた分を捨て、末尾 `_EDGE_LOG_MAX_BYTES` だけを残す。
 
     セッション中の書き込みは Edge の中で起きるので上限を掛けられない。掛けられるのは
     「起動時に作り直す」と「終了時に切り詰める」の 2 点だけで、この 2 つで
-    `EDGE_LOG_MAX_BYTES` + 1 セッション分にディスク占有を抑える。末尾を残すのは、
+    `_EDGE_LOG_MAX_BYTES` + 1 セッション分にディスク占有を抑える。末尾を残すのは、
     クラッシュ調査で読みたいのが直前の行だからである。
     """
     if not path:
         return
     try:
-        if os.path.getsize(path) <= EDGE_LOG_MAX_BYTES:
+        if os.path.getsize(path) <= _EDGE_LOG_MAX_BYTES:
             return
         with open(path, "rb") as f:
-            f.seek(-EDGE_LOG_MAX_BYTES, os.SEEK_END)
+            f.seek(-_EDGE_LOG_MAX_BYTES, os.SEEK_END)
             tail = f.read()
         with open(path, "wb") as f:
             f.write(tail)
-        log.info("edge log truncated to the last %d bytes", EDGE_LOG_MAX_BYTES)
+        log.info("edge log truncated to the last %d bytes", _EDGE_LOG_MAX_BYTES)
     except OSError as exc:
         log.warning("edge log cleanup failed: %s", exc)
 

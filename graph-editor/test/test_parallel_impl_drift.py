@@ -136,9 +136,9 @@ def test_security_headers_and_token_transport_match():
     `SECURITY_HEADERS` は 1 応答でも欠ければ frame 化の足がかりになる性質のもので、
     片側だけ緩めると「片方のアプリだけ守られていない」状態が黙って成立する。"""
     guard = _pdf_to_svg("web.origin_guard")
-    assert app.SECURITY_HEADERS == guard.SECURITY_HEADERS
-    assert app.TOKEN_HEADER == guard.TOKEN_HEADER
-    assert app.TOKEN_QUERY == guard.TOKEN_QUERY
+    assert app._SECURITY_HEADERS == guard._SECURITY_HEADERS
+    assert app._TOKEN_HEADER == guard._TOKEN_HEADER
+    assert app._TOKEN_QUERY == guard._TOKEN_QUERY
 
 
 def test_security_headers_are_attached_at_end_headers_on_both_sides():
@@ -157,7 +157,7 @@ def test_security_headers_are_attached_at_end_headers_on_both_sides():
     # pdf-to-svg=`GuardedHTTPRequestHandler`)。揃えるべきは名前ではなく**付与のやり方**なので、
     # それぞれの基底ハンドラを名指しで取る。
     for mod, handler in (
-        (app, app.GuardedHandler),
+        (app, app._GuardedHandler),
         (guard, guard.GuardedHTTPRequestHandler),
     ):
         # 基底のままではない = override している。
@@ -179,16 +179,16 @@ def test_session_token_is_minted_and_compared_the_same_way():
         assert "secrets.token_urlsafe(32)" in inspect.getsource(mint)
         # 32 バイトの URL 安全表現は 43 文字。桁数でも実物を押さえる。
         assert len(mint()) >= 43
-    for reason in (app.GuardedHandler._token_reason, guard.GuardedHTTPRequestHandler._token_reason):
+    for reason in (app._GuardedHandler._token_reason, guard.GuardedHTTPRequestHandler._token_reason):
         assert "hmac.compare_digest" in inspect.getsource(reason)
 
 
 def test_guard_decision_table_matches():
     """判定表 (許可 Content-Type・Origin 不要メソッド) とログ・読み捨ての上限が一致すること。"""
     guard = _pdf_to_svg("web.origin_guard")
-    assert app.ALLOWED_REQUEST_CONTENT_TYPES == guard.ALLOWED_REQUEST_CONTENT_TYPES
-    assert app.SAFE_METHODS == guard.SAFE_METHODS
-    assert app.REJECT_LOG_LIMIT == guard.REJECT_LOG_LIMIT
+    assert app._ALLOWED_REQUEST_CONTENT_TYPES == guard._ALLOWED_REQUEST_CONTENT_TYPES
+    assert app._SAFE_METHODS == guard._SAFE_METHODS
+    assert app._REJECT_LOG_LIMIT == guard._REJECT_LOG_LIMIT
     assert app._DRAIN_LIMIT == guard._DRAIN_LIMIT
 
 
@@ -206,31 +206,31 @@ def test_connection_resource_limits_match():
     """
     server = _pdf_to_svg("web.server")
     guard = _pdf_to_svg("web.origin_guard")
-    assert app.REQUEST_TIMEOUT == server.REQUEST_TIMEOUT
-    assert app.MAX_CONNECTIONS == server.MAX_CONNECTIONS
+    assert app._REQUEST_TIMEOUT == server._REQUEST_TIMEOUT
+    assert app._MAX_CONNECTIONS == server._MAX_CONNECTIONS
     assert app._LINGER_TIMEOUT == guard._LINGER_TIMEOUT
     # 要求単位の絶対期限。per-recv タイムアウトを接続 (要求) 単位へ引き上げた本体で、
     # 片側だけ緩めると「ドリップに弱いのは片方だけ」の drift が黙って成立する。
-    assert app.MAX_REQUEST_SECONDS == guard.MAX_REQUEST_SECONDS
+    assert app._MAX_REQUEST_SECONDS == guard._MAX_REQUEST_SECONDS
     # 定数を宣言しただけで配線し忘れる形 (`timeout` 未設定) をここで落とす。
-    assert app.Handler.timeout == server.Handler.timeout == app.REQUEST_TIMEOUT
+    assert app._Handler.timeout == server._Handler.timeout == app._REQUEST_TIMEOUT
     # 枠の残数を読む観測窓 (`available_slots`)。片側だけに足すと、そちらのテストしか
     # 「accept 済みの本数」を待ち合わせられず、もう片方は固定 sleep へ戻るしかなくなる
     # (= 上限が過小へ退行しても片側だけが黙って通る)。実装ごと一致させる。
-    ours = app.BoundedThreadingHTTPServer.available_slots
-    theirs = server.BoundedThreadingHTTPServer.available_slots
+    ours = app._BoundedThreadingHTTPServer.available_slots
+    theirs = server._BoundedThreadingHTTPServer.available_slots
     assert isinstance(ours, property) and isinstance(theirs, property)
     assert inspect.getsource(ours.fget) == inspect.getsource(theirs.fget)
     # 応答後にクライアントの FIN を待つ期限と実装。片側だけ先に閉じる形へ戻ると、その側だけ
     # 大きな要求の直後に SYN が無視される (2026-09-29 実測) 退行が黙って成立する。
-    assert app.CLIENT_CLOSE_WAIT == server.CLIENT_CLOSE_WAIT
-    assert inspect.getsource(app.BoundedThreadingHTTPServer.shutdown_request) == inspect.getsource(
-        server.BoundedThreadingHTTPServer.shutdown_request
+    assert app._CLIENT_CLOSE_WAIT == server._CLIENT_CLOSE_WAIT
+    assert inspect.getsource(app._BoundedThreadingHTTPServer.shutdown_request) == inspect.getsource(
+        server._BoundedThreadingHTTPServer.shutdown_request
     )
     # 上限超過・スレッド起動失敗で閉じる経路は accept スレッド上なので待たない (待つと accept
     # ループが止まる)。片側だけ `self.shutdown_request` へ戻る退行をここで落とす。
-    assert inspect.getsource(app.BoundedThreadingHTTPServer.process_request) == inspect.getsource(
-        server.BoundedThreadingHTTPServer.process_request
+    assert inspect.getsource(app._BoundedThreadingHTTPServer.process_request) == inspect.getsource(
+        server._BoundedThreadingHTTPServer.process_request
     )
 
 
@@ -261,12 +261,12 @@ def test_edge_launch_args_match_and_carry_no_logging_flags_by_default():
     assert opted_in[-3:] == ["--enable-logging", "--log-file=L.log", "--v=1"]
 
     # ログの保持上限・ファイル名・環境変数の読み方も同一 (環境変数**名**だけがプロジェクト固有)。
-    assert app.EDGE_LOG_MAX_BYTES == other.EDGE_LOG_MAX_BYTES
-    assert app.EDGE_LOG_NAME == other.EDGE_LOG_NAME
+    assert app._EDGE_LOG_MAX_BYTES == other._EDGE_LOG_MAX_BYTES
+    assert app._EDGE_LOG_NAME == other._EDGE_LOG_NAME
     # 有効判定の許可集合 (真値リテラル)。片側だけ広げると、片方の配布物だけ未知の綴りで
     # 診断ログ (= トークン漏えい面) が開いてしまう。
     assert app._TRUTHY_ENV_VALUES == other._TRUTHY_ENV_VALUES
-    assert app.EDGE_LOG_ENV != other.EDGE_LOG_ENV
+    assert app._EDGE_LOG_ENV != other._EDGE_LOG_ENV
 
 
 # ── 可変状態の置き場 ──
@@ -288,18 +288,18 @@ def test_mutable_state_stays_out_of_the_program_directory(monkeypatch, tmp_path)
     exe_dir.mkdir()
     monkeypatch.setenv("LOCALAPPDATA", str(local))
     monkeypatch.delenv("APPDATA", raising=False)
-    monkeypatch.delenv(config.ENV_DATA_DIR, raising=False)
-    monkeypatch.delenv(app.DATA_DIR_ENV, raising=False)
+    monkeypatch.delenv(config._ENV_DATA_DIR, raising=False)
+    monkeypatch.delenv(app._DATA_DIR_ENV, raising=False)
 
     monkeypatch.setattr(app, "_is_frozen", lambda: True)
     monkeypatch.setattr(app, "_app_base_dir", lambda: str(exe_dir))
     assert Path(app._data_dir()) == local / "LabelEditor" / "data"
 
     monkeypatch.setattr(config, "is_frozen", lambda: True)
-    monkeypatch.setattr(config, "app_base_dir", lambda: exe_dir)
+    monkeypatch.setattr(config, "_app_base_dir", lambda: exe_dir)
     assert config._resolve_data_dir() == local / "PdfToSvg" / "data"
 
     # 明示指定の環境変数は**名前だけ**がプロジェクト固有 (Edge ログ env と同じ運用)。
-    assert config.ENV_DATA_DIR != app.DATA_DIR_ENV
+    assert config._ENV_DATA_DIR != app._DATA_DIR_ENV
     # どちらも exe 隣には何も作っていない (ユーザー領域が使える限り触らない)。
     assert not (exe_dir / "data").exists()

@@ -54,19 +54,19 @@ from urllib.parse import parse_qs, urlsplit
 # プリフライトは必ず失敗する。`text/plain;charset=UTF-8` の simple request は
 # Origin 検査とは独立にここで閉じる。値は現行クライアントが実際に送っているものの写しで、
 # 「サーバに合わせてクライアントを直す」のではなく「実態を許可リストとして固定する」向き。
-ALLOWED_REQUEST_CONTENT_TYPES = frozenset({"application/json", "application/octet-stream"})
+_ALLOWED_REQUEST_CONTENT_TYPES = frozenset({"application/json", "application/octet-stream"})
 
 # Origin を要求しないメソッド。Fetch 仕様上、GET/HEAD 以外にはブラウザが必ず Origin を
 # 付けるので、非安全メソッドで Origin が無い = ブラウザ以外とみなして拒否できる。
-SAFE_METHODS = frozenset({"GET", "HEAD"})
+_SAFE_METHODS = frozenset({"GET", "HEAD"})
 
 # セッショントークンの運び方 (2 プロジェクトで同一)。`fetch` はヘッダで送る。
 # `navigator.sendBeacon('/quit')` は**ヘッダを付けられない** API なので、そこだけは
 # クエリ文字列で送る。クエリを常時許すのは「ビーコンだけ別の判定を書く」= 経路ごとの
 # 分岐を作らないため (分岐は必ず片方を書き忘れる)。クエリ値がプロセス一覧やブラウザ履歴へ
 # 残る点は下の `new_session_token` の注記を見よ。
-TOKEN_HEADER = "X-Session-Token"
-TOKEN_QUERY = "token"
+_TOKEN_HEADER = "X-Session-Token"
+_TOKEN_QUERY = "token"
 
 # 全応答 (成功 `_send` と拒否 `_reject` の双方) へ載せる防御ヘッダ。**1 応答でも欠けると、
 # その URL が `<iframe>` や `<script src>` の足がかりになる**ので、送信経路を増やしたら
@@ -82,7 +82,7 @@ TOKEN_QUERY = "token"
 #   埋め込んだ SVG を表示するため。
 # - `nosniff` / `Cross-Origin-Resource-Policy: same-origin`: MIME 誤解釈と、他オリジンからの
 #   no-cors 読み出し (既知パスの 200/404 差によるポート探索オラクル) を断つ。
-SECURITY_HEADERS = (
+_SECURITY_HEADERS = (
     ("X-Frame-Options", "DENY"),
     ("Content-Security-Policy",
      "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
@@ -93,7 +93,7 @@ SECURITY_HEADERS = (
 
 # 403 の理由コードごとにログへ出す上限。全件出すと攻撃者にログを膨らませられる
 # (`startup.log` はローテーションを持たない)。
-REJECT_LOG_LIMIT = 3
+_REJECT_LOG_LIMIT = 3
 
 # 403 を返す前に読み捨てる本文の上限。読み捨てずに閉じると未読データの残った TCP が RST し、
 # クライアントは 403 ではなく接続エラーを見る。上限超はそのまま閉じる (DoS 対策を優先)。
@@ -111,7 +111,7 @@ _LINGER_TIMEOUT = 0.5
 # バイト上限 65537 に達するまで日単位で握れる)。要求の読み取りは `_DeadlineSocketIO` が
 # **要求単位の絶対期限**で縛り、各 recv の手前で残り時間へタイムアウトを張り直す
 # (`_linger_close` と同じ「期限は per-recv でなく単位ごと」の規約)。正常系の往復は数ミリ秒。
-MAX_REQUEST_SECONDS = 30.0
+_MAX_REQUEST_SECONDS = 30.0
 
 
 class _DeadlineSocketIO(socket.SocketIO):
@@ -128,7 +128,7 @@ class _DeadlineSocketIO(socket.SocketIO):
         remaining = self._handler._request_deadline - time.monotonic()
         if remaining <= 0:
             raise socket.timeout("request deadline exceeded")
-        cap = self._handler.timeout or MAX_REQUEST_SECONDS
+        cap = self._handler.timeout or _MAX_REQUEST_SECONDS
         self._sock.settimeout(min(cap, remaining))
         return super().readinto(b)
 
@@ -188,15 +188,15 @@ class GuardedHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
 
     def setup(self) -> None:
         # `rfile` を要求期限つきの下地から作り直す。素の `makefile` 済み `rfile` は per-recv
-        # タイムアウトしか持たないため、ドリップに弱い (`_DeadlineSocketIO` / `MAX_REQUEST_SECONDS`)。
+        # タイムアウトしか持たないため、ドリップに弱い (`_DeadlineSocketIO` / `_MAX_REQUEST_SECONDS`)。
         super().setup()
-        self._request_deadline = time.monotonic() + MAX_REQUEST_SECONDS
+        self._request_deadline = time.monotonic() + _MAX_REQUEST_SECONDS
         size = self.rbufsize if self.rbufsize and self.rbufsize > 0 else io.DEFAULT_BUFFER_SIZE
         self.rfile = io.BufferedReader(_DeadlineSocketIO(self.connection, self), size)
 
     def handle_one_request(self) -> None:
         # keep-alive で接続が再利用される場合、各要求を独立に上限で縛る (要求ごとに期限を引き直す)。
-        self._request_deadline = time.monotonic() + MAX_REQUEST_SECONDS
+        self._request_deadline = time.monotonic() + _MAX_REQUEST_SECONDS
         super().handle_one_request()
 
     def parse_request(self) -> bool:
@@ -259,7 +259,7 @@ class GuardedHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
             # G3: Origin があるなら完全一致。`null` は許可リストに入れていないので落ちる。
             if len(raw_origin) != 1 or raw_origin[0].strip().lower() not in origins:
                 return "origin-mismatch"
-        elif self.command not in SAFE_METHODS:
+        elif self.command not in _SAFE_METHODS:
             # G4: 非安全メソッドで Origin が無い = ブラウザではない。ローカルの非ブラウザ
             # プロセスは任意ヘッダを詐称できて防御力が変わらない以上、閉じる方を採る。
             # 注意: 応答へ `Referrer-Policy: no-referrer` を足すと sendBeacon (no-cors POST)
@@ -272,7 +272,7 @@ class GuardedHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
         # `do_GET` は副作用も機微データも持たないためである。逆に言えば、GET 側へ副作用や
         # 秘密の読み出しを足した瞬間にこの前提が崩れる (`GuardedHTTPRequestHandler` の
         # クラス doc の禁止事項)。
-        if self.command not in SAFE_METHODS:
+        if self.command not in _SAFE_METHODS:
             return self._content_type_reason() or self._token_reason()
         return None
 
@@ -287,9 +287,9 @@ class GuardedHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
         expected = getattr(self.server, "guard_token", None)
         if not expected:
             return "token"
-        supplied = self._single_header(TOKEN_HEADER)
+        supplied = self._single_header(_TOKEN_HEADER)
         if supplied is None:
-            values = parse_qs(urlsplit(self.path).query).get(TOKEN_QUERY) or ()
+            values = parse_qs(urlsplit(self.path).query).get(_TOKEN_QUERY) or ()
             # 2 本以上は「どちらが真か」を決められない (ヘッダ重複と同じ扱いで拒否)。
             supplied = values[0] if len(values) == 1 else None
         if supplied is None:
@@ -309,7 +309,7 @@ class GuardedHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
             return None
         if len(raw) != 1:
             return "content-type"
-        if raw[0].split(";", 1)[0].strip().lower() not in ALLOWED_REQUEST_CONTENT_TYPES:
+        if raw[0].split(";", 1)[0].strip().lower() not in _ALLOWED_REQUEST_CONTENT_TYPES:
             return "content-type"
         return None
 
@@ -321,13 +321,13 @@ class GuardedHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
     # ── 応答ヘッダ ──
 
     def send_security_headers(self) -> None:
-        """`SECURITY_HEADERS` を応答へ載せる。**呼び出し側は意識しなくてよい** —
+        """`_SECURITY_HEADERS` を応答へ載せる。**呼び出し側は意識しなくてよい** —
         `end_headers()` の override がすべての応答へ自動で載せる (下記)。"""
-        for name, value in SECURITY_HEADERS:
+        for name, value in _SECURITY_HEADERS:
             self.send_header(name, value)
 
     def end_headers(self) -> None:
-        """全応答の共通出口。ここで `SECURITY_HEADERS` を載せる。
+        """全応答の共通出口。ここで `_SECURITY_HEADERS` を載せる。
 
         規約 (「全応答経路から呼ぶこと」) ではなく**構造**で強制する。明示呼び出し方式では
         自分で書いた経路 (`_send` / `_reject`) しか覆えず、基底クラスが直接返す応答
@@ -429,7 +429,7 @@ class GuardedHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
             counts = self.server.guard_reject_counts = {}
         seen = counts.get(reason, 0) + 1
         counts[reason] = seen
-        if seen > REJECT_LOG_LIMIT:
+        if seen > _REJECT_LOG_LIMIT:
             return
         _log.warning("rejected request reason=%s host=%s origin=%s",
                      reason,

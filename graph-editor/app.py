@@ -115,7 +115,7 @@ def _load_resources():
 # 通過してしまう (同経路で `/ping` も届き idle watchdog も無効化できる)。さらに `Host` も
 # `Origin` もヘッダでしかなく、同一マシンで動く非ブラウザプロセスは自由に詐称できる。
 # そこで 2 段を足す: ①`frame-ancestors 'none'` + `X-Frame-Options: DENY` で frame 化自体を
-# 拒む (`SECURITY_HEADERS`)、②非安全メソッドに**起動ごとに CSPRNG で発行したセッション
+# 拒む (`_SECURITY_HEADERS`)、②非安全メソッドに**起動ごとに CSPRNG で発行したセッション
 # トークン**の完全一致を要求する (G6)。トークンは `--app=` の URL でこの窓にだけ渡るので、
 # frame に埋められた本アプリも、トークンを知らないローカルプロセスも `/quit` を撃てない。
 #
@@ -139,18 +139,18 @@ def _load_resources():
 # プリフライトは必ず失敗する (`text/plain;charset=UTF-8` の simple request 抜け道を Origin 検査
 # とは独立に閉じる)。graph-editor の現行 UI は本文付き POST を送らないので実質使われないが、
 # **表は削らない**: 2 プロジェクトで判定表を同一に保つことが drift 防止の要。
-ALLOWED_REQUEST_CONTENT_TYPES = frozenset({"application/json", "application/octet-stream"})
+_ALLOWED_REQUEST_CONTENT_TYPES = frozenset({"application/json", "application/octet-stream"})
 
 # Origin を要求しないメソッド。Fetch 仕様上、GET/HEAD 以外にはブラウザが必ず Origin を
 # 付けるので、非安全メソッドで Origin が無い = ブラウザ以外とみなして拒否できる。
-SAFE_METHODS = frozenset({"GET", "HEAD"})
+_SAFE_METHODS = frozenset({"GET", "HEAD"})
 
 # セッショントークンの運び方 (2 プロジェクトで同一)。`fetch` はヘッダで送る。
 # `navigator.sendBeacon('/quit')` は**ヘッダを付けられない** API なので、そこだけは
 # クエリ文字列で送る。クエリを常時許すのは「ビーコンだけ別の判定を書く」= 経路ごとの
 # 分岐を作らないため (分岐は必ず片方を書き忘れる)。
-TOKEN_HEADER = "X-Session-Token"
-TOKEN_QUERY = "token"
+_TOKEN_HEADER = "X-Session-Token"
+_TOKEN_QUERY = "token"
 
 # 全応答 (成功 `_send` と拒否 `_reject` の双方) へ載せる防御ヘッダ。**1 応答でも欠けると、
 # その URL が `<iframe>` や `<script src>` の足がかりになる**ので、送信経路を増やしたら
@@ -163,9 +163,9 @@ TOKEN_QUERY = "token"
 # - `img-src`/`font-src` の `data:`: その `@font-face` と、SVG に埋め込まれた画像のため。
 # - `nosniff` / `Cross-Origin-Resource-Policy: same-origin`: MIME 誤解釈と、他オリジンからの
 #   no-cors 読み出し (既知パスの 200/404 差によるポート探索オラクル) を断つ。
-# ⚠ pdf-to-svg (`src/web/origin_guard.py` の `SECURITY_HEADERS`) との並行実装。ヘッダ名・
+# ⚠ pdf-to-svg (`src/web/origin_guard.py` の `_SECURITY_HEADERS`) との並行実装。ヘッダ名・
 # 値・順序を逐語で揃え、片方を変えたら必ず両方を変えること。
-SECURITY_HEADERS = (
+_SECURITY_HEADERS = (
     ("X-Frame-Options", "DENY"),
     ("Content-Security-Policy",
      "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
@@ -176,7 +176,7 @@ SECURITY_HEADERS = (
 
 # 403 の理由コードごとにログへ出す上限。全件出すと攻撃者にログを膨らませられる
 # (`startup.log` はローテーションを持たない)。
-REJECT_LOG_LIMIT = 3
+_REJECT_LOG_LIMIT = 3
 
 # 403 を返す前に読み捨てる本文の上限。読み捨てずに閉じると未読データの残った TCP が RST し、
 # クライアントは 403 ではなく接続エラーを見る。上限超はそのまま閉じる (DoS 対策を優先)。
@@ -229,7 +229,7 @@ def configure_guard(server, port, token):
     server.guard_reject_counts = {}
 
 
-class GuardedHandler(http.server.BaseHTTPRequestHandler):
+class _GuardedHandler(http.server.BaseHTTPRequestHandler):
     """`parse_request()` で同一オリジン検査を行うハンドラ基底。
 
     サブクラスは `do_GET` / `do_POST` を素直に書けばよく、検査は上に載る。
@@ -243,15 +243,15 @@ class GuardedHandler(http.server.BaseHTTPRequestHandler):
 
     def setup(self):
         # `rfile` を要求期限つきの下地から作り直す。素の `makefile` 済み `rfile` は per-recv
-        # タイムアウトしか持たないため、ドリップに弱い (`_DeadlineSocketIO` / `MAX_REQUEST_SECONDS`)。
+        # タイムアウトしか持たないため、ドリップに弱い (`_DeadlineSocketIO` / `_MAX_REQUEST_SECONDS`)。
         super().setup()
-        self._request_deadline = time.monotonic() + MAX_REQUEST_SECONDS
+        self._request_deadline = time.monotonic() + _MAX_REQUEST_SECONDS
         size = self.rbufsize if self.rbufsize and self.rbufsize > 0 else io.DEFAULT_BUFFER_SIZE
         self.rfile = io.BufferedReader(_DeadlineSocketIO(self.connection, self), size)
 
     def handle_one_request(self):
         # keep-alive で接続が再利用される場合、各要求を独立に上限で縛る (要求ごとに期限を引き直す)。
-        self._request_deadline = time.monotonic() + MAX_REQUEST_SECONDS
+        self._request_deadline = time.monotonic() + _MAX_REQUEST_SECONDS
         super().handle_one_request()
 
     def parse_request(self):
@@ -312,7 +312,7 @@ class GuardedHandler(http.server.BaseHTTPRequestHandler):
             # G3: Origin があるなら完全一致。`null` は許可リストに入れていないので落ちる。
             if len(raw_origin) != 1 or raw_origin[0].strip().lower() not in origins:
                 return "origin-mismatch"
-        elif self.command not in SAFE_METHODS:
+        elif self.command not in _SAFE_METHODS:
             # G4: 非安全メソッドで Origin が無い = ブラウザではない。ローカルの非ブラウザ
             # プロセスは任意ヘッダを詐称できて防御力が変わらない以上、閉じる方を採る。
             # `navigator.sendBeacon('/quit')` は no-cors POST だが Origin は付くので通る。
@@ -324,9 +324,9 @@ class GuardedHandler(http.server.BaseHTTPRequestHandler):
         # G5/G6: 非安全メソッドだけに掛かる検査。安全メソッド (静的配信) はトークンを
         # 要求しない — 下位資産 (`js/main.js` / `styles.css`) の取得にトークンは載らないうえ、
         # `do_GET` は副作用も機微データも持たないためである。逆に言えば、GET 側へ副作用や
-        # 秘密の読み出しを足した瞬間にこの前提が崩れる (`GuardedHandler` のクラス doc の
+        # 秘密の読み出しを足した瞬間にこの前提が崩れる (`_GuardedHandler` のクラス doc の
         # 禁止事項)。
-        if self.command not in SAFE_METHODS:
+        if self.command not in _SAFE_METHODS:
             return self._content_type_reason() or self._token_reason()
         return None
 
@@ -341,9 +341,9 @@ class GuardedHandler(http.server.BaseHTTPRequestHandler):
         expected = getattr(self.server, "guard_token", None)
         if not expected:
             return "token"
-        supplied = self._single_header(TOKEN_HEADER)
+        supplied = self._single_header(_TOKEN_HEADER)
         if supplied is None:
-            values = parse_qs(urlsplit(self.path).query).get(TOKEN_QUERY) or ()
+            values = parse_qs(urlsplit(self.path).query).get(_TOKEN_QUERY) or ()
             # 2 本以上は「どちらが真か」を決められない (ヘッダ重複と同じ扱いで拒否)。
             supplied = values[0] if len(values) == 1 else None
         if supplied is None:
@@ -363,7 +363,7 @@ class GuardedHandler(http.server.BaseHTTPRequestHandler):
             return None
         if len(raw) != 1:
             return "content-type"
-        if raw[0].split(";", 1)[0].strip().lower() not in ALLOWED_REQUEST_CONTENT_TYPES:
+        if raw[0].split(";", 1)[0].strip().lower() not in _ALLOWED_REQUEST_CONTENT_TYPES:
             return "content-type"
         return None
 
@@ -373,13 +373,13 @@ class GuardedHandler(http.server.BaseHTTPRequestHandler):
         return values[0] if values and len(values) == 1 else None
 
     def _send_security_headers(self):
-        """`SECURITY_HEADERS` を応答へ載せる。**呼び出し側は意識しなくてよい** —
+        """`_SECURITY_HEADERS` を応答へ載せる。**呼び出し側は意識しなくてよい** —
         `end_headers()` の override がすべての応答へ自動で載せる (下記)。"""
-        for name, value in SECURITY_HEADERS:
+        for name, value in _SECURITY_HEADERS:
             self.send_header(name, value)
 
     def end_headers(self):
-        """全応答の共通出口。ここで `SECURITY_HEADERS` を載せる。
+        """全応答の共通出口。ここで `_SECURITY_HEADERS` を載せる。
 
         規約 (「全応答経路から呼ぶこと」) ではなく**構造**で強制する。明示呼び出し方式では
         自分で書いた経路 (`_send` / `_reject`) しか覆えず、基底クラスが直接返す応答
@@ -479,7 +479,7 @@ class GuardedHandler(http.server.BaseHTTPRequestHandler):
             counts = self.server.guard_reject_counts = {}
         seen = counts.get(reason, 0) + 1
         counts[reason] = seen
-        if seen > REJECT_LOG_LIMIT:
+        if seen > _REJECT_LOG_LIMIT:
             return
         logging.getLogger("labeleditor").warning(
             "rejected request reason=%s host=%s origin=%s",
@@ -504,15 +504,15 @@ def _log_safe(value):
 # ハンドラスレッドを恒久的に占有できてしまうので、期限を切って閉じる。
 # ローカル UI との往復は数ミリ秒なので、10 秒は正常系に十分な余裕がある。
 # ⚠ pdf-to-svg (`server.py` の同名定数) との並行実装。値ごと揃えること。
-REQUEST_TIMEOUT = 10.0
+_REQUEST_TIMEOUT = 10.0
 
 # 同時に処理する接続数の上限。`ThreadingHTTPServer` は接続ごとに無制限にスレッドを
 # 起こすため、上限が無いとスレッドとスタックメモリを食い潰せる。超過分は**受け付けずに
 # 即切断**する (キューに積むと結局その接続を抱えることになる)。UI は 1 つで、
 # 同時接続は静的資産の並列取得ぶん程度しか要らない。応答後にクライアントの FIN を待つ間
-# (`CLIENT_CLOSE_WAIT`) も枠を持つので、閉じてすぐ張り直すクライアントは一時的に 2 枠を使う。
+# (`_CLIENT_CLOSE_WAIT`) も枠を持つので、閉じてすぐ張り直すクライアントは一時的に 2 枠を使う。
 # ⚠ pdf-to-svg (`server.py` の同名定数) との並行実装。値ごと揃えること。
-MAX_CONNECTIONS = 32
+_MAX_CONNECTIONS = 32
 
 # 応答を送った後、クライアントが接続を閉じるのを待つ上限 (秒、接続単位の絶対期限)。
 # サーバが先に閉じるとサーバ側に TIME_WAIT が残り、Edge が同じ接続元ポートを直後に使い直した
@@ -520,16 +520,16 @@ MAX_CONNECTIONS = 32
 # pdf-to-svg のアップロードで実測)。クライアントに先に閉じさせれば TIME_WAIT はクライアント
 # 側に残り、そのポートは同じ宛先へ使い直されない。
 # ⚠ pdf-to-svg (`server.py` の同名定数) との並行実装。値ごと揃えること。
-CLIENT_CLOSE_WAIT = 2.0
+_CLIENT_CLOSE_WAIT = 2.0
 
-# 1 要求あたりの実時間の絶対上限 (秒)。`Handler.timeout` (= `REQUEST_TIMEOUT`) は **recv ごとに
+# 1 要求あたりの実時間の絶対上限 (秒)。`_Handler.timeout` (= `_REQUEST_TIMEOUT`) は **recv ごとに
 # 再武装される無通信上限**なので、「N 秒ごとに 1 バイト」を送り続ける相手は 1 要求を無限に
 # 引き延ばして 1 スレッドを恒久占有できる (リクエスト行は改行が来るまで終わらず、`readline` の
 # バイト上限 65537 に達するまで日単位で握れる)。要求の読み取りは `_DeadlineSocketIO` が
 # **要求単位の絶対期限**で縛り、各 recv の手前で残り時間へタイムアウトを張り直す
 # (`_linger_close` と同じ「期限は per-recv でなく単位ごと」の規約)。正常系の往復は数ミリ秒。
 # ⚠ pdf-to-svg (`origin_guard.py` の同名定数) との並行実装。値ごと揃えること。
-MAX_REQUEST_SECONDS = 30.0
+_MAX_REQUEST_SECONDS = 30.0
 
 
 class _DeadlineSocketIO(socket.SocketIO):
@@ -547,22 +547,22 @@ class _DeadlineSocketIO(socket.SocketIO):
         remaining = self._handler._request_deadline - time.monotonic()
         if remaining <= 0:
             raise socket.timeout("request deadline exceeded")
-        cap = self._handler.timeout or MAX_REQUEST_SECONDS
+        cap = self._handler.timeout or _MAX_REQUEST_SECONDS
         self._sock.settimeout(min(cap, remaining))
         return super().readinto(b)
 
 
-class Handler(GuardedHandler):
+class _Handler(_GuardedHandler):
     """`ui.html` を配信し、ウィンドウ閉鎖時の `/quit` ビーコンでサーバを止めるだけの最小ハンドラ。
 
-    同一オリジン検査は基底 `GuardedHandler.parse_request()` が一手に引き受けるので、以下の
+    同一オリジン検査は基底 `_GuardedHandler.parse_request()` が一手に引き受けるので、以下の
     `do_*` / `_serve_static` に検査は書かない。ここへ `do_GET` の副作用を足すと、Origin を
     要求しない安全メソッドの経路が CSRF の穴になる点にだけ注意する。"""
 
     # ソケットの無通信上限 (`socketserver.StreamRequestHandler.setup` が `settimeout` する)。
     # 基底の `handle_one_request` は `socket.timeout` を捕まえて接続を閉じるので、
     # ここに値を置くだけで「何も送らない接続」がスレッドを抱え続ける形が閉じる。
-    timeout = REQUEST_TIMEOUT
+    timeout = _REQUEST_TIMEOUT
 
     # ローカル単一ユーザ用途。アクセスログは出さない。
     def log_message(self, *args):
@@ -573,13 +573,13 @@ class Handler(GuardedHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
-        # 防御ヘッダ (`SECURITY_HEADERS`) は `end_headers()` の override が載せるので、
+        # 防御ヘッダ (`_SECURITY_HEADERS`) は `end_headers()` の override が載せるので、
         # 送信経路を足しても付け忘れは起きない。
         self.end_headers()
         if body:
             self.wfile.write(body)
 
-    # `last_seen` の更新は基底 `GuardedHandler._touch_if_same_origin` が Origin 完全一致時
+    # `last_seen` の更新は基底 `_GuardedHandler._touch_if_same_origin` が Origin 完全一致時
     # にだけ行う。ここへ書き戻すと Origin 無し GET で watchdog を無期限に延命できる。
 
     def do_GET(self):
@@ -679,7 +679,7 @@ def _idle_watchdog(server):
 # 可変状態の置き場を明示指定する環境変数。可搬運用と検証で使う。指定した人が置き場の
 # 権限に責任を持つ、という意味でもある (pdf-to-svg の `PDFTOSVG_DATA_DIR` と同趣旨。
 # 環境変数**名**だけがプロジェクト固有)。
-DATA_DIR_ENV = "LABELEDITOR_DATA_DIR"
+_DATA_DIR_ENV = "LABELEDITOR_DATA_DIR"
 
 # ユーザー専用領域に作るフォルダ名 (`%LOCALAPPDATA%/LabelEditor/data`)。
 _USER_DIR_NAME = "LabelEditor"
@@ -736,7 +736,7 @@ def _data_dir():
     graph-editor が失って困る利用者データを持たない (置くのは診断ログのみ) ため。
     置き場が変わっても失われるのは過去の startup.log だけで、移行を壊さない。
     """
-    explicit = os.environ.get(DATA_DIR_ENV)
+    explicit = os.environ.get(_DATA_DIR_ENV)
     if explicit:
         d = os.path.expanduser(explicit)
         os.makedirs(d, exist_ok=True)
@@ -804,7 +804,7 @@ def _setup_logging():
 # ディスク上のログへ落ちる**可能性が残る (実際に写るかは Edge のビルド依存で断定できない)。
 # 既定でログ自体を出さないことで、この経路を検証に頼らず構造的に閉じる。opt-in 時の出力先を
 # ユーザー専用領域に置くのも同じ理由 (配布物の隣にも他ユーザーからも見える場所へ置かない)。
-EDGE_LOG_ENV = "LABELEDITOR_EDGE_LOG"
+_EDGE_LOG_ENV = "LABELEDITOR_EDGE_LOG"
 
 # 環境変数を「有効」とみなす値の許可集合 (小文字畳み後の完全一致)。有効側は診断ログを開く
 # 方向 = セッショントークンがディスクへ落ちる面を開く方向なので、未知の綴り・空文字は
@@ -814,9 +814,9 @@ _TRUTHY_ENV_VALUES = frozenset({"1", "true", "yes", "on"})
 
 # opt-in 時の Edge ログの保持上限。Edge 自身はサイズ上限もローテーションも持たないため、
 # 起動時の作り直し (前回分を残さない) と終了時の末尾切り詰めで上限を強制する。
-EDGE_LOG_MAX_BYTES = 4 << 20
+_EDGE_LOG_MAX_BYTES = 4 << 20
 
-EDGE_LOG_NAME = "edge.log"
+_EDGE_LOG_NAME = "edge.log"
 
 
 def _env_flag(name):
@@ -837,7 +837,7 @@ def _edge_log_path():
         os.makedirs(d, exist_ok=True)
     except OSError:
         return None
-    return os.path.join(d, EDGE_LOG_NAME)
+    return os.path.join(d, _EDGE_LOG_NAME)
 
 
 def _prepare_edge_log(log):
@@ -847,7 +847,7 @@ def _prepare_edge_log(log):
     消さないと起動のたびに無制限に伸びる。用意に失敗しても起動は止めない (ログは診断目的で、
     無くてもアプリは成立する)。
     """
-    if not _env_flag(EDGE_LOG_ENV):
+    if not _env_flag(_EDGE_LOG_ENV):
         return None
     path = _edge_log_path()
     if path is None:
@@ -859,29 +859,29 @@ def _prepare_edge_log(log):
     except OSError as exc:
         log.warning("edge log rotation failed: %s", exc)
         return None
-    log.info("edge logging enabled (%s=1) -> %s", EDGE_LOG_ENV, path)
+    log.info("edge logging enabled (%s=1) -> %s", _EDGE_LOG_ENV, path)
     return path
 
 
 def _trim_edge_log(path, log):
-    """終了時の後始末: 上限を超えた分を捨て、末尾 `EDGE_LOG_MAX_BYTES` だけを残す。
+    """終了時の後始末: 上限を超えた分を捨て、末尾 `_EDGE_LOG_MAX_BYTES` だけを残す。
 
     セッション中の書き込みは Edge の中で起きるので上限を掛けられない。掛けられるのは
     「起動時に作り直す」と「終了時に切り詰める」の 2 点だけで、この 2 つで
-    `EDGE_LOG_MAX_BYTES` + 1 セッション分にディスク占有を抑える。末尾を残すのは、
+    `_EDGE_LOG_MAX_BYTES` + 1 セッション分にディスク占有を抑える。末尾を残すのは、
     クラッシュ調査で読みたいのが直前の行だからである。
     """
     if not path:
         return
     try:
-        if os.path.getsize(path) <= EDGE_LOG_MAX_BYTES:
+        if os.path.getsize(path) <= _EDGE_LOG_MAX_BYTES:
             return
         with open(path, "rb") as f:
-            f.seek(-EDGE_LOG_MAX_BYTES, os.SEEK_END)
+            f.seek(-_EDGE_LOG_MAX_BYTES, os.SEEK_END)
             tail = f.read()
         with open(path, "wb") as f:
             f.write(tail)
-        log.info("edge log truncated to the last %d bytes", EDGE_LOG_MAX_BYTES)
+        log.info("edge log truncated to the last %d bytes", _EDGE_LOG_MAX_BYTES)
     except OSError as exc:
         log.warning("edge log cleanup failed: %s", exc)
 
@@ -915,7 +915,7 @@ def _watch_proc(proc, log):
 # ── エントリポイント ──
 
 
-class BoundedThreadingHTTPServer(http.server.ThreadingHTTPServer):
+class _BoundedThreadingHTTPServer(http.server.ThreadingHTTPServer):
     """同時処理数に上限を持つ `ThreadingHTTPServer`。
 
     標準の `ThreadingMixIn` は接続ごとに無条件でスレッドを起こす。ローカル待受とはいえ
@@ -927,7 +927,7 @@ class BoundedThreadingHTTPServer(http.server.ThreadingHTTPServer):
 
     def __init__(self, *args, max_connections=None, **kwargs):
         # 既定値は呼び出し時に読む (定義時に束縛するとテストから上限を差し替えられない)。
-        limit = max_connections or MAX_CONNECTIONS
+        limit = max_connections or _MAX_CONNECTIONS
         self._slots = threading.BoundedSemaphore(limit)
         # listen の待ち行列を同時接続の上限と同じ深さにする (`listen` は `super().__init__` の
         # 中の `server_activate` が呼ぶので、その前に設定する)。既定の 5 のままだと、Edge が
@@ -960,7 +960,7 @@ class BoundedThreadingHTTPServer(http.server.ThreadingHTTPServer):
             # スレッド生成に失敗した場合。取った枠は必ず返す (漏らすと上限が
             # 片道で減り続け、やがて全接続を拒否する)。接続もここで待たずに閉じる:
             # 呼び出し元 (`_handle_request_noblock`) は accept スレッド上で `shutdown_request` を
-            # 呼ぶので、閉じておかないと `CLIENT_CLOSE_WAIT` の間 accept ループが止まる
+            # 呼ぶので、閉じておかないと `_CLIENT_CLOSE_WAIT` の間 accept ループが止まる
             # (閉じ済みのソケットへの `shutdown_request` は即座に OSError で抜ける)。
             self._slots.release()
             super().shutdown_request(request)
@@ -973,13 +973,13 @@ class BoundedThreadingHTTPServer(http.server.ThreadingHTTPServer):
             self._slots.release()
 
     def shutdown_request(self, request):
-        """接続の後始末。**クライアントが先に閉じるのを待ってから**閉じる (`CLIENT_CLOSE_WAIT`)。
+        """接続の後始末。**クライアントが先に閉じるのを待ってから**閉じる (`_CLIENT_CLOSE_WAIT`)。
 
         期限は接続単位の絶対期限で、recv ごとに張り直さない (少しずつ送り続ける相手に
         延ばされない。`_linger_close` と同じ規約)。待っている間に届いたデータは読み捨てる。
         RST で閉じる (`SO_LINGER` 0) 形は採らない: 送信バッファの応答ごと捨てられる。
         """
-        deadline = time.monotonic() + CLIENT_CLOSE_WAIT
+        deadline = time.monotonic() + _CLIENT_CLOSE_WAIT
         try:
             while True:
                 remaining = deadline - time.monotonic()
@@ -998,15 +998,15 @@ def create_server(port=0, token=None, max_connections=None):
 
     `ThreadingHTTPServer` を手組みせず**必ずこの関数を通す**こと: `configure_guard` を忘れた
     サーバは `unconfigured` の全拒否になり (fail closed なので黙って穴が開くことはないが、
-    構築経路が複数あると設定漏れを作れる)、同時接続の上限 (`BoundedThreadingHTTPServer`) も
+    構築経路が複数あると設定漏れを作れる)、同時接続の上限 (`_BoundedThreadingHTTPServer`) も
     落ちる。許可リストは bind 後の実ポートから作る。
 
     `token` はセッショントークン。既定 (`None`) では起動ごとに新しい値を作る。固定値を
     渡してよいのはテストの使い捨てサーバだけで、本番経路 (`main()`) は既定に任せること。
     発行後の値は `server.guard_token` から読める (`--app=` の URL へ載せる用)。
-    `max_connections` の既定 (`None`) は `MAX_CONNECTIONS`。差し替えるのは上限が効くことを
+    `max_connections` の既定 (`None`) は `_MAX_CONNECTIONS`。差し替えるのは上限が効くことを
     見るテストだけで、本番経路は既定に任せる。"""
-    server = BoundedThreadingHTTPServer(("127.0.0.1", port), Handler,
+    server = _BoundedThreadingHTTPServer(("127.0.0.1", port), _Handler,
                                         max_connections=max_connections)
     server.quit_event = threading.Event()  # `/quit` ビーコン or watchdog で立てる
     server.last_seen = time.monotonic()    # 最終リクエスト時刻 (watchdog 用)

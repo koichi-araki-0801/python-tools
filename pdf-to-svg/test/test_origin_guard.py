@@ -28,7 +28,7 @@ import pytest
 from dictionary.store import DictionaryStore
 from web import origin_guard
 from web.rpc_methods import WebSession
-from web.server import Handler, create_server
+from web.server import _Handler, create_server
 from web.undo_stack import UndoStack
 import socket
 
@@ -456,7 +456,7 @@ def test_unconfigured_server_rejects_everything(tmp_path):
     """`ThreadingHTTPServer` を素で組んで `configure_guard` を忘れた場合は全拒否 (fail open しない)。
     テスト用の使い捨てサーバで生まれやすい形なので、回帰として固定する。"""
     session = WebSession(DictionaryStore(tmp_path / "dict.json"), UndoStack())
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
     srv.web_root = str(config.resource_path("web"))
     srv.session = session
     srv.lock = threading.Lock()
@@ -538,10 +538,10 @@ def test_reject_logging_is_capped_per_reason(server, caplog):
     """403 の理由コードごとに先頭 N 件だけログへ出す (`startup.log` はローテーション無し)。"""
     port = server.server_address[1]
     with caplog.at_level("WARNING", logger="pdftosvg"):
-        for _ in range(origin_guard.REJECT_LOG_LIMIT + 3):
+        for _ in range(origin_guard._REJECT_LOG_LIMIT + 3):
             _request(port, "GET", "/", host="evil.example")
     lines = [r for r in caplog.records if "host-mismatch" in r.getMessage()]
-    assert len(lines) == origin_guard.REJECT_LOG_LIMIT
+    assert len(lines) == origin_guard._REJECT_LOG_LIMIT
     # 攻撃者の入れた値をそのままログへ出さない (制御文字での行偽装を防ぐ整形が効いている)。
     assert all("\n" not in r.getMessage() for r in lines)
 

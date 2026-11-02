@@ -29,7 +29,7 @@ def test_frozen_build_keeps_mutable_state_out_of_the_program_directory(monkeypat
     local = tmp_path / "LocalAppData"
     _freeze(monkeypatch, exe_dir)
     monkeypatch.setenv("LOCALAPPDATA", str(local))
-    monkeypatch.delenv(app.DATA_DIR_ENV, raising=False)
+    monkeypatch.delenv(app._DATA_DIR_ENV, raising=False)
 
     assert Path(app._data_dir()) == local / "LabelEditor" / "data"
     assert not (exe_dir / "data").exists()
@@ -42,7 +42,7 @@ def test_explicit_environment_override_wins(monkeypatch, tmp_path):
     chosen = tmp_path / "usb" / "state"
     _freeze(monkeypatch, exe_dir)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "LocalAppData"))
-    monkeypatch.setenv(app.DATA_DIR_ENV, str(chosen))
+    monkeypatch.setenv(app._DATA_DIR_ENV, str(chosen))
 
     assert Path(app._data_dir()) == chosen
     assert chosen.is_dir()
@@ -60,7 +60,7 @@ def test_falls_back_to_the_program_directory_when_the_user_area_is_unusable(
     _freeze(monkeypatch, exe_dir)
     monkeypatch.delenv("LOCALAPPDATA", raising=False)
     monkeypatch.delenv("APPDATA", raising=False)
-    monkeypatch.delenv(app.DATA_DIR_ENV, raising=False)
+    monkeypatch.delenv(app._DATA_DIR_ENV, raising=False)
 
     assert Path(app._data_dir()) == exe_dir / "data"
 
@@ -71,7 +71,7 @@ def test_unwritable_user_area_falls_back_too(monkeypatch, tmp_path):
     exe_dir.mkdir()
     _freeze(monkeypatch, exe_dir)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "LocalAppData"))
-    monkeypatch.delenv(app.DATA_DIR_ENV, raising=False)
+    monkeypatch.delenv(app._DATA_DIR_ENV, raising=False)
     monkeypatch.setattr(app, "_is_writable_dir", lambda path: False)
 
     assert Path(app._data_dir()) == exe_dir / "data"
@@ -81,7 +81,7 @@ def test_source_checkout_still_uses_the_repository_data_folder(monkeypatch, tmp_
     """ソース実行 (開発時) は従来どおりリポジトリ直下の ``data/``。"""
     monkeypatch.setattr(app, "_is_frozen", lambda: False)
     monkeypatch.setattr(app, "_app_base_dir", lambda: str(tmp_path))
-    monkeypatch.delenv(app.DATA_DIR_ENV, raising=False)
+    monkeypatch.delenv(app._DATA_DIR_ENV, raising=False)
 
     assert Path(app._data_dir()) == tmp_path / "data"
 
@@ -93,7 +93,7 @@ def test_log_dir_is_under_the_resolved_data_dir(monkeypatch, tmp_path):
     local = tmp_path / "LocalAppData"
     _freeze(monkeypatch, exe_dir)
     monkeypatch.setenv("LOCALAPPDATA", str(local))
-    monkeypatch.delenv(app.DATA_DIR_ENV, raising=False)
+    monkeypatch.delenv(app._DATA_DIR_ENV, raising=False)
 
     d = Path(app._log_dir())
     assert d == local / "LabelEditor" / "data" / "logs"

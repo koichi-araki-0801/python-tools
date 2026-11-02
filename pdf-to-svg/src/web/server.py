@@ -24,8 +24,8 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from web import loader, origin_guard, rpc_methods
 from web.rpc_methods import WebSession
 
-# 受け付けるリクエスト本文の上限。同時接続数 (`MAX_CONNECTIONS`) と無通信上限
-# (`REQUEST_TIMEOUT`) を入れてもなお、巨大な Content-Length を申告してゆっくり送れば
+# 受け付けるリクエスト本文の上限。同時接続数 (`_MAX_CONNECTIONS`) と無通信上限
+# (`_REQUEST_TIMEOUT`) を入れてもなお、巨大な Content-Length を申告してゆっくり送れば
 # 1 接続でメモリを積み上げられる (時間ではなく量の上限が要る)。
 # 申告値がこれを超えたら**本文を読まずに** 413 を返す (読んでから捨てるのは DoS を防がない)。
 MAX_UPLOAD_BYTES = 64 * 1024 * 1024
@@ -36,14 +36,14 @@ MAX_RPC_BYTES = 8 * 1024 * 1024
 # (ガードはリクエスト行とヘッダが届いて初めて走る)。何も送らない接続を並べるだけで
 # ハンドラスレッドを恒久的に占有できてしまうので、期限を切って閉じる。
 # ローカル UI との往復は数ミリ秒なので、10 秒は正常系に十分な余裕がある。
-REQUEST_TIMEOUT = 10.0
+_REQUEST_TIMEOUT = 10.0
 
 # 同時に処理する接続数の上限。`ThreadingHTTPServer` は接続ごとに無制限にスレッドを
 # 起こすため、上限が無いとスレッドとスタックメモリを食い潰せる。超過分は**受け付けずに
 # 即切断**する (キューに積むと結局その接続を抱えることになる)。UI は 1 つで、
 # 同時接続は静的資産の並列取得ぶん程度しか要らない。応答後にクライアントの FIN を待つ間
-# (`CLIENT_CLOSE_WAIT`) も枠を持つので、閉じてすぐ張り直すクライアントは一時的に 2 枠を使う。
-MAX_CONNECTIONS = 32
+# (`_CLIENT_CLOSE_WAIT`) も枠を持つので、閉じてすぐ張り直すクライアントは一時的に 2 枠を使う。
+_MAX_CONNECTIONS = 32
 
 # 応答を送った後、クライアントが接続を閉じるのを待つ上限 (秒、接続単位の絶対期限)。
 # サーバが先に閉じるとサーバ側に TIME_WAIT が残り、Edge が同じ接続元ポートを直後に使い直した
@@ -51,7 +51,7 @@ MAX_CONNECTIONS = 32
 # 実測。画面が白いまま・操作が失敗する)。クライアントに先に閉じさせれば TIME_WAIT は
 # クライアント側に残り、そのポートは同じ宛先へ使い直されない。Edge は HTTP/1.0 の応答を
 # 読み終えると即座に閉じるので、正常系で待つのは数ミリ秒。
-CLIENT_CLOSE_WAIT = 2.0
+_CLIENT_CLOSE_WAIT = 2.0
 
 # 静的配信を許す拡張子と MIME。
 _MIME = {
@@ -71,7 +71,7 @@ _MIME = {
 }
 
 
-class Handler(origin_guard.GuardedHTTPRequestHandler):
+class _Handler(origin_guard.GuardedHTTPRequestHandler):
     """静的配信 + RPC + アップロード + ライフサイクルビーコンの最小ハンドラ。
 
     同一オリジン検査とセッショントークン認可は基底の `parse_request()` が一手に引き受ける
@@ -84,7 +84,7 @@ class Handler(origin_guard.GuardedHTTPRequestHandler):
     # ソケットの無通信上限 (`socketserver.StreamRequestHandler.setup` が `settimeout` する)。
     # 基底の `handle_one_request` は `socket.timeout` を捕まえて接続を閉じるので、
     # ここに値を置くだけで「何も送らない接続」がスレッドを抱え続ける形が閉じる。
-    timeout = REQUEST_TIMEOUT
+    timeout = _REQUEST_TIMEOUT
 
     # ローカル単一ユーザ用途。アクセスログは出さない。
     def log_message(self, *args):
@@ -234,7 +234,7 @@ class Handler(origin_guard.GuardedHTTPRequestHandler):
             self._send_json({"ok": True, "data": {"total": len(session.docs)}})
 
 
-class BoundedThreadingHTTPServer(http.server.ThreadingHTTPServer):
+class _BoundedThreadingHTTPServer(http.server.ThreadingHTTPServer):
     """同時処理数に上限を持つ `ThreadingHTTPServer`。
 
     標準の `ThreadingMixIn` は接続ごとに無条件でスレッドを起こす。ローカル待受とはいえ
@@ -245,7 +245,7 @@ class BoundedThreadingHTTPServer(http.server.ThreadingHTTPServer):
 
     def __init__(self, *args, max_connections: "int | None" = None, **kwargs):
         # 既定値は呼び出し時に読む (定義時に束縛するとテストから上限を差し替えられない)。
-        limit = max_connections or MAX_CONNECTIONS
+        limit = max_connections or _MAX_CONNECTIONS
         self._slots = threading.BoundedSemaphore(limit)
         # listen の待ち行列を同時接続の上限と同じ深さにする (`listen` は `super().__init__` の
         # 中の `server_activate` が呼ぶので、その前に設定する)。既定の 5 のままだと、Edge が
@@ -278,7 +278,7 @@ class BoundedThreadingHTTPServer(http.server.ThreadingHTTPServer):
             # スレッド生成に失敗した場合。取った枠は必ず返す (漏らすと上限が
             # 片道で減り続け、やがて全接続を拒否する)。接続もここで待たずに閉じる:
             # 呼び出し元 (`_handle_request_noblock`) は accept スレッド上で `shutdown_request` を
-            # 呼ぶので、閉じておかないと `CLIENT_CLOSE_WAIT` の間 accept ループが止まる
+            # 呼ぶので、閉じておかないと `_CLIENT_CLOSE_WAIT` の間 accept ループが止まる
             # (閉じ済みのソケットへの `shutdown_request` は即座に OSError で抜ける)。
             self._slots.release()
             super().shutdown_request(request)
@@ -291,13 +291,13 @@ class BoundedThreadingHTTPServer(http.server.ThreadingHTTPServer):
             self._slots.release()
 
     def shutdown_request(self, request):
-        """接続の後始末。**クライアントが先に閉じるのを待ってから**閉じる (`CLIENT_CLOSE_WAIT`)。
+        """接続の後始末。**クライアントが先に閉じるのを待ってから**閉じる (`_CLIENT_CLOSE_WAIT`)。
 
         期限は接続単位の絶対期限で、recv ごとに張り直さない (少しずつ送り続ける相手に
         延ばされない。`_linger_close` と同じ規約)。待っている間に届いたデータは読み捨てる。
         RST で閉じる (`SO_LINGER` 0) 形は採らない: 送信バッファの応答ごと捨てられる。
         """
-        deadline = time.monotonic() + CLIENT_CLOSE_WAIT
+        deadline = time.monotonic() + _CLIENT_CLOSE_WAIT
         try:
             while True:
                 remaining = deadline - time.monotonic()
@@ -318,14 +318,14 @@ def create_server(web_root: str, session: WebSession, port: int = 0,
     空きポート。固定ポートが要る E2E も**この関数を通す**こと: `ThreadingHTTPServer` を
     手組みすると `configure_guard` を忘れて `unconfigured` の全拒否になり (かつては
     `test/e2e_server.py` が実際にその形だった)、同時接続の上限
-    (`BoundedThreadingHTTPServer`) も落ちる。許可リストは bind 後の実ポートから作る。
+    (`_BoundedThreadingHTTPServer`) も落ちる。許可リストは bind 後の実ポートから作る。
 
     `token` はセッショントークン。既定 (`None`) では起動ごとに新しい値を作る。固定値を
     渡してよいのはテスト・E2E の使い捨てサーバだけで、本番経路 (`app.py`) は既定に任せる。
     発行後の値は `server.guard_token` から読める (`--app=` の URL へ載せる用)。
-    `max_connections` の既定 (`None`) は `MAX_CONNECTIONS`。差し替えるのは上限が効くことを
+    `max_connections` の既定 (`None`) は `_MAX_CONNECTIONS`。差し替えるのは上限が効くことを
     見るテストだけで、本番経路は既定に任せる。"""
-    server = BoundedThreadingHTTPServer(("127.0.0.1", port), Handler,
+    server = _BoundedThreadingHTTPServer(("127.0.0.1", port), _Handler,
                                         max_connections=max_connections)
     server.web_root = os.path.abspath(web_root)
     server.session = session

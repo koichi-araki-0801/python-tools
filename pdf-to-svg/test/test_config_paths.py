@@ -19,7 +19,7 @@ import config
 def _freeze(monkeypatch, exe_dir: Path) -> None:
     """frozen 配布 (PyInstaller onedir) を模す。"""
     monkeypatch.setattr(config, "is_frozen", lambda: True)
-    monkeypatch.setattr(config, "app_base_dir", lambda: exe_dir)
+    monkeypatch.setattr(config, "_app_base_dir", lambda: exe_dir)
 
 
 def test_frozen_build_keeps_mutable_state_out_of_the_program_directory(monkeypatch, tmp_path):
@@ -29,7 +29,7 @@ def test_frozen_build_keeps_mutable_state_out_of_the_program_directory(monkeypat
     local = tmp_path / "LocalAppData"
     _freeze(monkeypatch, exe_dir)
     monkeypatch.setenv("LOCALAPPDATA", str(local))
-    monkeypatch.delenv(config.ENV_DATA_DIR, raising=False)
+    monkeypatch.delenv(config._ENV_DATA_DIR, raising=False)
 
     resolved = config._resolve_data_dir()
 
@@ -44,7 +44,7 @@ def test_explicit_environment_override_wins(monkeypatch, tmp_path):
     chosen = tmp_path / "usb" / "state"
     _freeze(monkeypatch, exe_dir)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "LocalAppData"))
-    monkeypatch.setenv(config.ENV_DATA_DIR, str(chosen))
+    monkeypatch.setenv(config._ENV_DATA_DIR, str(chosen))
 
     assert config._resolve_data_dir() == chosen
     assert chosen.is_dir()
@@ -57,7 +57,7 @@ def test_existing_portable_installation_is_left_alone(monkeypatch, tmp_path):
     (exe_dir / "data" / "dictionary.json").write_text("[]", encoding="utf-8")
     _freeze(monkeypatch, exe_dir)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "LocalAppData"))
-    monkeypatch.delenv(config.ENV_DATA_DIR, raising=False)
+    monkeypatch.delenv(config._ENV_DATA_DIR, raising=False)
 
     assert config._resolve_data_dir() == exe_dir / "data"
 
@@ -75,7 +75,7 @@ def test_falls_back_to_the_program_directory_when_the_user_area_is_unusable(
     _freeze(monkeypatch, exe_dir)
     monkeypatch.delenv("LOCALAPPDATA", raising=False)
     monkeypatch.delenv("APPDATA", raising=False)
-    monkeypatch.delenv(config.ENV_DATA_DIR, raising=False)
+    monkeypatch.delenv(config._ENV_DATA_DIR, raising=False)
 
     assert config._resolve_data_dir() == exe_dir / "data"
 
@@ -86,7 +86,7 @@ def test_unwritable_user_area_falls_back_too(monkeypatch, tmp_path):
     exe_dir.mkdir()
     _freeze(monkeypatch, exe_dir)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "LocalAppData"))
-    monkeypatch.delenv(config.ENV_DATA_DIR, raising=False)
+    monkeypatch.delenv(config._ENV_DATA_DIR, raising=False)
     monkeypatch.setattr(config, "_is_writable_dir", lambda path: False)
 
     assert config._resolve_data_dir() == exe_dir / "data"
@@ -95,8 +95,8 @@ def test_unwritable_user_area_falls_back_too(monkeypatch, tmp_path):
 def test_source_checkout_still_uses_the_repository_data_folder(monkeypatch, tmp_path):
     """ソース実行 (開発時) は従来どおりリポジトリ直下の ``data/``。"""
     monkeypatch.setattr(config, "is_frozen", lambda: False)
-    monkeypatch.setattr(config, "app_base_dir", lambda: tmp_path)
-    monkeypatch.delenv(config.ENV_DATA_DIR, raising=False)
+    monkeypatch.setattr(config, "_app_base_dir", lambda: tmp_path)
+    monkeypatch.delenv(config._ENV_DATA_DIR, raising=False)
 
     assert config._resolve_data_dir() == tmp_path / "data"
 
@@ -113,7 +113,7 @@ def test_share_glitch_does_not_silently_move_the_data_dir(monkeypatch, tmp_path)
     exe_dir.mkdir()
     _freeze(monkeypatch, exe_dir)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "LocalAppData"))
-    monkeypatch.delenv(config.ENV_DATA_DIR, raising=False)
+    monkeypatch.delenv(config._ENV_DATA_DIR, raising=False)
 
     real_stat = Path.stat
 

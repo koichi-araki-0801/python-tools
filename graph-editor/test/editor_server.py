@@ -29,7 +29,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     }
 
     def end_headers(self):
-        for k, v in _app.SECURITY_HEADERS:
+        for k, v in _app._SECURITY_HEADERS:
             self.send_header(k, v)
         super().end_headers()
 

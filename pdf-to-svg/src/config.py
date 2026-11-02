@@ -19,7 +19,7 @@ def is_frozen() -> bool:
     return getattr(sys, "frozen", False)
 
 
-def app_base_dir() -> Path:
+def _app_base_dir() -> Path:
     """アプリの基準フォルダ (データを置く場所の親)。
 
     - frozen 時: 実行ファイル (`PdfToSvg.exe`) のあるフォルダ
@@ -65,7 +65,7 @@ def font_path(*parts: str) -> Path:
 
 # 可変状態の置き場を明示指定する環境変数。可搬運用 (USB・共有フォルダから持ち歩く)
 # と検証で使う。指定した人が置き場の権限に責任を持つ、という意味でもある。
-ENV_DATA_DIR = "PDFTOSVG_DATA_DIR"
+_ENV_DATA_DIR = "PDFTOSVG_DATA_DIR"
 
 # ユーザー専用領域に作るフォルダ名 (``%LOCALAPPDATA%/PdfToSvg/data``)。
 _USER_DIR_NAME = "PdfToSvg"
@@ -114,7 +114,7 @@ def _portable_dictionary_present(portable: Path) -> bool:
 
 def _resolve_data_dir() -> Path:
     """可変状態フォルダを決める (`data_dir` の実体。判断理由は同関数の doc)。"""
-    explicit = os.environ.get(ENV_DATA_DIR)
+    explicit = os.environ.get(_ENV_DATA_DIR)
     if explicit:
         # 明示指定は最優先。作れなければ黙って別の場所へ逃げない (指定を無視した
         # 場所へ辞書が書かれるほうが事故になる)。
@@ -122,7 +122,7 @@ def _resolve_data_dir() -> Path:
         d.mkdir(parents=True, exist_ok=True)
         return d
 
-    portable = app_base_dir() / "data"
+    portable = _app_base_dir() / "data"
     if not is_frozen():
         # ソース実行はリポジトリ直下の ``data/`` (開発時の従来どおり)。
         portable.mkdir(parents=True, exist_ok=True)

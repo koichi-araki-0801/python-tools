@@ -72,16 +72,16 @@ def test_default_launch_args_have_no_logging_flags():
 @pytest.mark.parametrize("value", [None, "", "0", "false", "FALSE", "no", "off", "  off  "])
 def test_edge_log_is_off_unless_explicitly_enabled(monkeypatch, log, user_area, value):
     if value is None:
-        monkeypatch.delenv(app.EDGE_LOG_ENV, raising=False)
+        monkeypatch.delenv(app._EDGE_LOG_ENV, raising=False)
     else:
-        monkeypatch.setenv(app.EDGE_LOG_ENV, value)
+        monkeypatch.setenv(app._EDGE_LOG_ENV, value)
     assert app._prepare_edge_log(log) is None
     # 出力先を用意すらしないこと (空フォルダが配られるのも避ける)。
     assert not (user_area / "LabelEditor").exists()
 
 
 def test_launch_args_never_include_flags_that_crashed_vdi(monkeypatch, log, user_area):
-    monkeypatch.setenv(app.EDGE_LOG_ENV, "1")
+    monkeypatch.setenv(app._EDGE_LOG_ENV, "1")
     joined = " ".join(app._edge_launch_args("msedge.exe", URL, app._prepare_edge_log(log)))
     assert "--user-data-dir" not in joined
     assert "--disable-gpu" not in joined
@@ -91,7 +91,7 @@ def test_launch_args_never_include_flags_that_crashed_vdi(monkeypatch, log, user
 
 
 def test_opt_in_log_lives_in_the_user_profile_not_next_to_the_exe(monkeypatch, log, user_area):
-    monkeypatch.setenv(app.EDGE_LOG_ENV, "1")
+    monkeypatch.setenv(app._EDGE_LOG_ENV, "1")
     path = app._prepare_edge_log(log)
     assert path is not None
     assert _is_within(path, user_area)
@@ -100,14 +100,14 @@ def test_opt_in_log_lives_in_the_user_profile_not_next_to_the_exe(monkeypatch, l
 
 
 def test_opt_in_adds_exactly_the_three_logging_flags(monkeypatch, log, user_area):
-    monkeypatch.setenv(app.EDGE_LOG_ENV, "1")
+    monkeypatch.setenv(app._EDGE_LOG_ENV, "1")
     path = app._prepare_edge_log(log)
     args = app._edge_launch_args("msedge.exe", URL, path)
     assert args[-3:] == ["--enable-logging", f"--log-file={path}", "--v=1"]
 
 
 def test_previous_run_log_is_discarded_at_startup(monkeypatch, log, user_area):
-    monkeypatch.setenv(app.EDGE_LOG_ENV, "1")
+    monkeypatch.setenv(app._EDGE_LOG_ENV, "1")
     path = app._prepare_edge_log(log)
     with open(path, "wb") as f:
         f.write(b"previous run\n" * 1000)
@@ -121,23 +121,23 @@ def test_previous_run_log_is_discarded_at_startup(monkeypatch, log, user_area):
 
 
 def test_cleanup_truncates_an_oversized_log_to_the_tail(monkeypatch, log, user_area):
-    monkeypatch.setenv(app.EDGE_LOG_ENV, "1")
+    monkeypatch.setenv(app._EDGE_LOG_ENV, "1")
     path = app._prepare_edge_log(log)
-    body = b"x" * (app.EDGE_LOG_MAX_BYTES + 4096) + b"TAIL-MARKER"
+    body = b"x" * (app._EDGE_LOG_MAX_BYTES + 4096) + b"TAIL-MARKER"
     with open(path, "wb") as f:
         f.write(body)
 
     app._trim_edge_log(path, log)
 
-    assert os.path.getsize(path) == app.EDGE_LOG_MAX_BYTES
+    assert os.path.getsize(path) == app._EDGE_LOG_MAX_BYTES
     with open(path, "rb") as f:
         kept = f.read()
     assert kept.endswith(b"TAIL-MARKER")  # 直前の行が調査対象なので末尾を残す
-    assert kept == body[-app.EDGE_LOG_MAX_BYTES:]
+    assert kept == body[-app._EDGE_LOG_MAX_BYTES:]
 
 
 def test_cleanup_leaves_a_small_log_untouched(monkeypatch, log, user_area):
-    monkeypatch.setenv(app.EDGE_LOG_ENV, "1")
+    monkeypatch.setenv(app._EDGE_LOG_ENV, "1")
     path = app._prepare_edge_log(log)
     with open(path, "wb") as f:
         f.write(b"small\n")
