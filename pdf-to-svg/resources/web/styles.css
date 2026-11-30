@@ -372,6 +372,9 @@
 
 /* 辞書テーブル */
 .dict-list { flex: 1; overflow: hidden; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--paper); display:flex; flex-direction:column;}
+/* 行の入れ物だけをスクロールさせる (見出しは固定)。これが無いと枠に入りきらない行が切れて見えず、
+   見えている行を消すまで新しい語が一覧に出てこない。 */
+#dict-rows { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
 .dict-row {
   display: grid;
   grid-template-columns: 1fr 14px 1fr 22px;
