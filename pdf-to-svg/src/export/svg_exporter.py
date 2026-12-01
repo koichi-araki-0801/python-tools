@@ -678,6 +678,8 @@ def _multiline_svg(el: TextElement, lines: List[str], head: str) -> str:
     """
     ys, central = _line_ys(el, len(lines))
     base = ' dominant-baseline="central"' if central else ""
+    # SVG 1.1 のビューアは dominant-baseline を <tspan> へ継承しないので、各行にも付ける。
+    span_base = base
     if el.wrap_align == "left":
         x = el.bbox.x
     elif el.wrap_align == "right":
@@ -693,7 +695,7 @@ def _multiline_svg(el: TextElement, lines: List[str], head: str) -> str:
                 f" {_attr('lengthAdjust', 'spacingAndGlyphs')}"
             )
         spans.append(
-            f"<tspan {_attr('x', _fmt(x))} {_attr('y', _fmt(y))}{stretch}>"
+            f"<tspan {_attr('x', _fmt(x))} {_attr('y', _fmt(y))}{span_base}{stretch}>"
             + escape(sanitize_text(line))
             + "</tspan>"
         )

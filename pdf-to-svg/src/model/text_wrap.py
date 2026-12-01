@@ -12,10 +12,10 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from typing import List
+from typing import List, Optional
 
-from .elements import TextElement
-from .fonts import estimate_text_width, is_width_overflow
+from .elements import Rect, TextElement
+from .fonts import _WIDTH_OVERFLOW_TOL, estimate_text_width, is_width_overflow
 
 # 改行・上書きの行間隔 = `font_size * LINE_PITCH_RATIO`。
 LINE_PITCH_RATIO = 1.2
@@ -25,12 +25,12 @@ _NO_LINE_START = frozenset("、。，．）」』】〕・ー々ぁぃぅぇぉ�
 # 行末に置かない文字 (開き括弧)。
 _NO_LINE_END = frozenset("（「『【〔")
 
-# 1 文字ずつ詰める文字。`dictionary/apply.py` の `_CJK` と同じ範囲に、全角形を足す。
+# 1 文字ずつ詰める文字。`dictionary/apply.py` の `_CJK` と同じ範囲に、半角カナ (`ｦ-ﾟ`) を足す。
 _CJK = re.compile(r"[぀-ヿ㐀-䶿一-鿿豈-﫿ｦ-ﾟ]")
 
 
 def normalize_newlines(text: str) -> str:
-    """改行を `\n` に揃え、前後の空行を落とし、連続する空行を 1 行に詰める。
+    r"""改行を `\n` に揃え、前後の空行を落とし、連続する空行を 1 行に詰める。
 
     空白だけの行は空行として扱う。文字を含む行の末尾空白は残す。
     """
@@ -133,7 +133,7 @@ class _Wrapper:
 
 
 def wrap_lines(text: str, font_size: float, box_w: float, *, auto: bool) -> List[str]:
-    """`\n` で段に分け、`auto` なら各段を `box_w` 以内に折って行のリストを返す。
+    r"""`\n` で段に分け、`auto` なら各段を `box_w` 以内に折って行のリストを返す。
 
     空文字は `[""]`。
     """
@@ -146,22 +146,59 @@ def wrap_lines(text: str, font_size: float, box_w: float, *, auto: bool) -> List
     return out
 
 
-def element_lines(el: TextElement) -> List[str]:
-    """置換済みの要素が描く行のリスト。書き出しと警告の判定が同じ分け方を使うための入口。
+def _target_lines(text: str, font_size: float, box_w: float, *, auto: bool) -> List[str]:
+    """置換語を描く行に分ける。`element_lines` と未適用の候補の判定が共有する唯一の分け方。
 
-    自動折返しは折返し連結の置換 (`wrap_align` あり) と手動の上書きだけに効かせ、1 行の語の
-    置換は改行の指定でだけ分ける (長い語は今どおり 1 行で圧縮する)。幅は `bbox.w`。
-    自動折返しでも、幅超過の警告に掛からない段は折らない。許容倍率の内側で収まっていた語を
-    折ると、今まで 1 行で出ていた置換の出力が変わってしまうため。
+    `auto` のときだけ自動折返しを効かせる。1 行の語の置換 (`auto` なし) は改行の指定でだけ
+    分け、長い語は今どおり 1 行で圧縮する。自動折返しでも、幅超過の警告に掛からない段は
+    折らない。許容倍率の内側で収まっていた語を折ると、今まで 1 行で出ていた置換の出力が
+    変わってしまうため。
     """
-    auto = el.wrap_align is not None or el.manual_cover
-    paras = wrap_lines(el.text, el.font_size, el.bbox.w, auto=False)
+    paras = wrap_lines(text, font_size, box_w, auto=False)
     if not auto:
         return paras
     out: List[str] = []
     for para in paras:
-        if is_width_overflow(para, el.font_size, el.bbox.w):
-            out.extend(wrap_lines(para, el.font_size, el.bbox.w, auto=True))
+        if is_width_overflow(para, font_size, box_w):
+            out.extend(wrap_lines(para, font_size, box_w, auto=True))
         else:
             out.append(para)
     return out
+
+
+def element_lines(el: TextElement) -> List[str]:
+    """置換済みの要素が描く行のリスト。書き出しと警告の判定が同じ分け方を使うための入口。
+
+    自動折返しは折返し連結の置換 (`wrap_align` あり) と手動の上書きだけに効かせる。
+    幅は `bbox.w`。
+    """
+    auto = el.wrap_align is not None or el.manual_cover
+    return _target_lines(el.text, el.font_size, el.bbox.w, auto=auto)
+
+
+def overflow_kind(
+    lines: List[str], font_size: float, box_w: float, box_h: float, pitch: float
+) -> Optional[str]:
+    """行のリストが枠からあふれるか。高さ ("height_overflow") を先に見て、次に行ごとの幅
+    ("width_overflow")。1 行は高さを判定しない。どちらでもなければ None。"""
+    if len(lines) > 1 and len(lines) * pitch > box_h * _WIDTH_OVERFLOW_TOL:
+        return "height_overflow"
+    if any(is_width_overflow(ln, font_size, box_w) for ln in lines):
+        return "width_overflow"
+    return None
+
+
+def target_overflow(
+    text: str, font_size: float, box: Rect, pitch: Optional[float], *, auto: bool
+) -> Optional[str]:
+    """置換語 `text` を `box` へ置いたときの警告種別。`pitch` が None なら
+    `font_size * LINE_PITCH_RATIO`。置換済みの要素と未適用の候補が同じ入口で判定する。"""
+    lines = _target_lines(text, font_size, box.w, auto=auto)
+    p = pitch or font_size * LINE_PITCH_RATIO
+    return overflow_kind(lines, font_size, box.w, box.h, p)
+
+
+def element_overflow(el: TextElement) -> Optional[str]:
+    """置換済みの要素の警告種別 (`element_lines` と同じ行分け)。"""
+    auto = el.wrap_align is not None or el.manual_cover
+    return target_overflow(el.text, el.font_size, el.bbox, el.line_pitch, auto=auto)

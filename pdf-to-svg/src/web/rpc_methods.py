@@ -25,7 +25,7 @@ from export.svg_exporter import ExportReport, page_to_svg
 from model import fonts
 from model.document import Document, Page
 from model.figure_detect import detect_stewardship_figure
-from model.text_wrap import normalize_newlines
+from model.text_wrap import element_overflow, normalize_newlines
 from model.elements import DictMatch, Rect, RectElement, TextElement, sanitize_color, sanitize_text
 
 _log = logging.getLogger("pdftosvg")
@@ -292,8 +292,8 @@ def _rpc_planPage(s: WebSession, args: dict) -> dict:
                     "source": el.dict_match.source,
                     "target": el.dict_match.target,
                     "loc": loc,
-                    # 置換語が収め先の箱幅を超え圧縮表示される恐れ (簡易推定)。
-                    "warning": fonts.is_width_overflow(el.text, el.font_size, el.bbox.w),
+                    # 置換語が収め先の箱を超える恐れ ("width_overflow" / "height_overflow")。
+                    "warning": element_overflow(el),
                     "state": "applied",
                 }
             )
@@ -305,7 +305,7 @@ def _rpc_planPage(s: WebSession, args: dict) -> dict:
                     "source": rep.source,
                     "target": rep.target,
                     "loc": loc,
-                    "warning": rep.warning is not None,
+                    "warning": rep.warning,
                     "state": "pending",
                 }
             )

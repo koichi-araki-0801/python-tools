@@ -8,6 +8,7 @@ import re
 from dictionary import apply as dict_apply
 from dictionary.store import DictionaryStore
 from export.svg_exporter import _fmt, page_to_svg
+from model.text_wrap import LINE_PITCH_RATIO
 from model.document import Page
 from model.elements import DictMatch, Rect, TextElement
 
@@ -383,8 +384,10 @@ def test_single_line_target_with_newline_renders_two_tspans(tmp_path):
     """1 行の語の改行: 1 行目は箱の縦中央、2 行目は font_size * 1.2 下。"""
     line = _text_line(_single_line_svg(tmp_path, "A\nB"), "<tspan")
     assert line.count("<tspan") == 2
-    assert _TSPAN_Y.findall(line) == [_fmt(94), _fmt(94 + 12 * 1.2)]
+    assert _TSPAN_Y.findall(line) == [_fmt(94), _fmt(94 + 12 * LINE_PITCH_RATIO)]
     assert 'dominant-baseline="central"' in line and 'text-anchor="middle"' in line
+    # SVG 1.1 のビューアは tspan へ継承しないので、各 tspan にも付ける。
+    assert line.count('dominant-baseline="central"') == 3
 
 
 def test_single_line_long_target_without_newline_unchanged(tmp_path):
@@ -404,3 +407,28 @@ def test_empty_target_renders_without_tspan():
     el.dict_match = DictMatch(source="Qty", target="")
     svg = page_to_svg(_page([el]))
     assert "<tspan" not in svg
+
+
+def test_wrapped_target_fewer_lines_is_bottom_aligned_with_k_lt_n(tmp_path):
+    """3 行の折返しグループを 2 行で置換: 最後の行を元の最後の行に置く (y = 112, 124)。"""
+    els = [_text("あ", x=50, oy=100), _text("い", x=50, oy=112), _text("う", x=50, oy=124)]
+    pg = _page(els)
+    store = DictionaryStore(tmp_path / "d.json")
+    store.add("あいう", "A\nB", joined=True)
+    assert dict_apply.auto_apply(pg, store) == 1
+    store.close()
+    line = _text_line(page_to_svg(pg), "<tspan")
+    assert _TSPAN_Y.findall(line) == [_fmt(112), _fmt(124)]
+
+
+def test_manual_cover_two_lines_centered_on_bbox(tmp_path):
+    """手動の上書きの 2 行は bbox の縦中央 cy を挟んで cy -/+ p/2 に置く。"""
+    cover = TextElement(
+        bbox=Rect(50, 88, 20, 12), text="A\nB", original_text="", origin_x=50, origin_y=100,
+        font_size=12.0, invisible=True, manual_cover=True,
+        dict_match=DictMatch(source="", target="A\nB"),
+    )
+    line = _text_line(page_to_svg(_page([cover])), "<tspan")
+    cy, p = 88 + 12 / 2, 12.0 * LINE_PITCH_RATIO
+    assert [float(v) for v in _TSPAN_Y.findall(line)] == [cy - p / 2, cy + p / 2]
+    assert line.count('dominant-baseline="central"') == 3

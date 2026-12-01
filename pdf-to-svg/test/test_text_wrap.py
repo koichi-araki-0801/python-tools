@@ -1,6 +1,6 @@
 """行分割の純粋関数 (model.text_wrap) のユニットテスト。Qt 不要。"""
 from model.elements import Rect, TextElement
-from model.text_wrap import element_lines, normalize_newlines, wrap_lines
+from model.text_wrap import element_lines, normalize_newlines, overflow_kind, wrap_lines
 
 
 def test_normalize_crlf_and_blank_lines():
@@ -68,3 +68,20 @@ def test_element_lines_within_overflow_tolerance_is_not_wrapped():
     # 推定幅 30 (全角 3 字) は枠 29 を超えるが 29 * 1.05 = 30.45 以内。
     assert wrap_lines("売上高", 10, 29, auto=True) == ["売上", "高"]
     assert element_lines(_el("売上高", 29, wrap_align="left")) == ["売上高"]
+
+
+def test_overflow_kind_height_wins():
+    # 3 行 * 12 = 36 > 24 * 1.05。2 行目は幅も超えるが、高さを優先する。
+    lines = ["あ", "あいうえおかきくけこ", "い"]
+    assert overflow_kind(lines, 12, 20, 24, 12) == "height_overflow"
+
+
+def test_overflow_kind_width_per_line():
+    # 改行を含む全体を 1 行として測らず、行ごとに測る。1 行目は狭い。
+    assert overflow_kind(["あ", "あいうえおかきくけこ"], 12, 40, 100, 12) == "width_overflow"
+
+
+def test_overflow_kind_none():
+    assert overflow_kind(["あ", "い"], 12, 40, 100, 12) is None
+    # 1 行は高さを判定しない。
+    assert overflow_kind(["あ"], 12, 40, 1, 12) is None

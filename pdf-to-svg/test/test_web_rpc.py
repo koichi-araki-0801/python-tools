@@ -214,7 +214,7 @@ def test_plan_page(session):
     ch = data["changes"][0]
     assert ch["source"] == "Item No." and ch["target"] == "品番" and ch["loc"] == "ヘッダ"
     # "品番" (推定 24pt) は箱幅 40pt に収まるので幅超過なし
-    assert ch["warning"] is False
+    assert ch["warning"] is None
 
 
 def test_plan_page_width_warning(session):
@@ -222,7 +222,7 @@ def test_plan_page_width_warning(session):
     hdr = session.page(0, 0).elements[0]  # bbox.w=40, font_size=12
     hdr.text = "品番品番品番"  # 全角 6 字 ≒ 72pt > 40*1.05
     data = rpc_methods.dispatch(session, "planPage", {"fileIndex": 0, "pageInFile": 0})
-    assert data["changes"][0]["warning"] is True
+    assert data["changes"][0]["warning"] == "width_overflow"
 
 
 def test_apply_delete_and_removed_list(session):
@@ -889,3 +889,18 @@ def test_reapply_records_wrap_line_info_through_apply_plans(tmp_path):
     r = rpc_methods.dispatch(s, "reapplyDictPage", {"fileIndex": 0, "pageInFile": 0})
     assert r["count"] == 1
     assert (top.line_pitch, top.wrap_first_baseline, top.wrap_line_count) == (12, 40, 2)
+
+
+def test_plan_page_warning_kind_for_applied_and_pending(tmp_path):
+    """3 行に折れる置換語は、未適用でも置換済みでも高さ超過の警告になる。"""
+    s, _top, _bottom = _wrapped_pair_session(tmp_path)
+    rpc_methods.dispatch(
+        s, "dictAdd", {"source": "商品名称", "target": "A\nB\nC", "joined": True}
+    )
+    args = {"fileIndex": 0, "pageInFile": 0}
+    pending = rpc_methods.dispatch(s, "planPage", args)["changes"]
+    assert [(c["state"], c["warning"]) for c in pending] == [("pending", "height_overflow")]
+
+    rpc_methods.dispatch(s, "reapplyDictPage", args)
+    applied = rpc_methods.dispatch(s, "planPage", args)["changes"]
+    assert [(c["state"], c["warning"]) for c in applied] == [("applied", "height_overflow")]

@@ -10,9 +10,9 @@ import re
 from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 
-from model import fonts
 from model.document import Page
 from model.elements import DictMatch, DictRevertInfo, Rect, TextElement
+from model.text_wrap import target_overflow
 from dictionary.store import DictionaryStore
 
 _TOP_BAND_RATIO = 0.25  # ページ上端からこの割合内の最初の行をヘッダ候補とする
@@ -59,7 +59,7 @@ class _Replacement:
     line_pitch: Optional[float] = None
     first_baseline: Optional[float] = None
     line_count: Optional[int] = None
-    # 置換語の推定幅が収め先の箱幅を超える恐れ ("width_overflow")。レビュー UI / ログ用。
+    # 置換語が収め先の箱を超える恐れ ("width_overflow" / "height_overflow")。レビュー UI / ログ用。
     warning: Optional[str] = None
 
 
@@ -87,11 +87,6 @@ def _detect_wrap_align(group: List[TextElement]) -> str:
         ("right", max(rights) - min(rights)),
     ]
     return min(spreads, key=lambda kv: kv[1])[0]
-
-
-def _overflow_warning(target: str, font_size: float, box_w: float) -> Optional[str]:
-    """置換語が箱幅を超える恐れなら警告種別を返す (簡易幅推定)。"""
-    return "width_overflow" if fonts.is_width_overflow(target, font_size, box_w) else None
 
 
 def _text_elements(page: Page) -> List[TextElement]:
@@ -279,12 +274,13 @@ def _iter_replacements(page: Page, store: DictionaryStore):
             # 折返しは結合テキストをグループ全体の合成領域へ据え直す。縦は下揃え
             # (最終行のベースライン) 固定、横は元の折返し行の揃えを検出して踏襲する。
             box = _merged_bbox(group)
+            pitch = (group[-1].origin_y - top.origin_y) / (len(group) - 1)
             yield _Replacement(
                 top, source, target, extras=group[1:], new_bbox=box,
                 align=_detect_wrap_align(group), baseline_y=group[-1].origin_y,
-                line_pitch=(group[-1].origin_y - top.origin_y) / (len(group) - 1),
+                line_pitch=pitch,
                 first_baseline=top.origin_y, line_count=len(group),
-                warning=_overflow_warning(target, top.font_size, box.w),
+                warning=target_overflow(target, top.font_size, box, pitch, auto=True),
             )
         for t in group:
             consumed.add(id(t))
@@ -296,7 +292,7 @@ def _iter_replacements(page: Page, store: DictionaryStore):
         if target is not None and target != el.text:
             yield _Replacement(
                 el, el.text, target,
-                warning=_overflow_warning(target, el.font_size, el.bbox.w),
+                warning=target_overflow(target, el.font_size, el.bbox, None, auto=False),
             )
 
 

@@ -338,7 +338,12 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
     var pending = data.changes.length - applied;
     var rows = data.changes.map(function (ch, i) {
       var isApplied = ch.state === "applied";
-      var warn = ch.warning ? '<span class="warn" title="置換語が元の幅より長く、圧縮表示される可能性があります">幅超過</span>' : "";
+      var warn = "";
+      if (ch.warning === "height_overflow") {
+        warn = '<span class="warn" title="置換語の行数が元の高さに収まりません">枠の高さを超えています</span>';
+      } else if (ch.warning) {
+        warn = '<span class="warn" title="置換語が元の幅より長く、圧縮表示される可能性があります">枠の幅を超えています</span>';
+      }
       var badge = isApplied ? "" : '<span class="state">未置換</span>';
       // 置換済み行は「戻す」、未置換行 (戻した箇所・まだ当てていない箇所) は「置換」。
       var act = isApplied
