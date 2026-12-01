@@ -59,10 +59,7 @@ title: PdfToSvg 仕様一覧（画面項目 / 入出力 / RPC・HTTP / テスト
 | No | 区分 | 項目 | 型/形式 | 説明 |
 |:--:|:--:|---|---|---|
 | 1 | 入力 | PDFファイル | `バイト列` | POST /upload?name= で受領 |
-| 2 | 入力 | 辞書JSON | `[{source, target, enabled, joined}]` | data/dictionary.json。NFKC正規化。joined=連結由来（旧形式キー無しは false）。`target` は改行 `
-` を含みうる（登録・読み込みの入口で `
-` / `` を `
-` に揃え、前後と連続の空行を詰める） |
+| 2 | 入力 | 辞書JSON | `[{source, target, enabled, joined}]` | data/dictionary.json。NFKC正規化。joined=連結由来（旧形式キー無しは false）。`target` は改行 `\n` を含みうる（登録・読み込みの入口で `\r\n` / `\r` を `\n` に揃え、前後と連続の空行を詰める） |
 | 3 | 入力 | フォント | `同梱フォント自動解決` | BIZ UDPゴシック / Noto Serif JP |
 | 4 | 入力 | suggest_join | `bool（既定 false）` | クリック取り込みで折返し 2 行を連結するか |
 | 5 | 入力 | 枠線色/幅 | `hex / 0.5〜20pt` | 枠線追加 |
@@ -160,8 +157,7 @@ title: PdfToSvg 仕様一覧（画面項目 / 入出力 / RPC・HTTP / テスト
 | 45 | `test_export_rect_merge.py` | 書き出し（`annotate=False`）で、z 順に途切れず続く各辺 5pt 以下・線なし・不透明な同色の塗り矩形が 16 個以上あれば 1 本の `<path>` になること。15 個以下（書き出し範囲外のセルは数えず、範囲外の要素が間に挟まっても途切れない）・幅または高さが 5pt 超・負の幅/高さ・線あり・半透明（`#rgba` / `#rrggbbaa`、前後の空白付きを含む）・色違い・大きな矩形や文字（不可視 OCR 文字を含む）が挟まる場合はまとめないこと、色が切り替わると並びごとに `<path>` を z 順に出すこと、`annotate=True` はセルごとの `<rect data-el>` のまま、グレー化・切り出し・削除済みセルとの組み合わせ、1 セルずつ描いた QR 風 PDF（`qr_cells_pdf`）の抽出から書き出しまで | 1 セル 1 四角・各辺 5pt 以下の QR のセル間に白い格子線が出ず、条件を満たさない図形（帯・棒グラフ・表の罫線など）は個別の図形のまま | 未 |
 | 46 | `test_resource_limits.py::test_listen_backlog_holds_a_full_burst_while_accept_is_behind` | accept していない間に同時接続の上限（`_MAX_CONNECTIONS` = 32）本を張っても、listen の待ち行列で 1 本も拒否されないこと | 負荷で accept が遅れても Edge の静的資産の同時取得が落ちず、画面が白いまま起動しない事態にならない | 未 |
 | 47 | `test_resource_limits.py`（クライアントに先に閉じさせる） | 応答後にサーバから閉じずクライアントの FIN を待つ（期限は接続単位で 2 秒、少しずつ送っても延びない）、閉じない相手は期限で閉じて枠を返す、大きな要求の直後に同じ接続元ポートで接続し直しても無視されない（`test_resource_limits.py::test_server_lets_the_client_close_first` ほか 3 本） | アップロード直後の要求が 1 秒で失敗しない | 未 |
-| 48 | `test_text_wrap.py` | 改行の正規化（`
-`・前後と連続の空行）、和文の 1 文字単位の折返しと行頭・行末の禁則、欧文の空白での折返しと長い語の文字単位の折返し、許容倍率（1.05 倍）の内側の語を折らないこと、警告の種類（高さ優先・行数が元と同じなら高さ超過にしない・1 行の語の改行は高さ超過） | 書き出しと警告が同じ行分けで判定される | 未 |
+| 48 | `test_text_wrap.py` | 改行の正規化（`\r\n`・前後と連続の空行）、和文の 1 文字単位の折返しと行頭・行末の禁則、欧文の空白での折返しと長い語の文字単位の折返し、許容倍率（1.05 倍）の内側の語を折らないこと、警告の種類（高さ優先・行数が元と同じなら高さ超過にしない・1 行の語の改行は高さ超過） | 書き出しと警告が同じ行分けで判定される | 未 |
 | 49 | `test_wrap_header.py::test_wrapped_target_with_newline_renders_tspans_bottom_aligned` ほか | 折返し連結の置換で行情報（行間・1 行目のベースライン・行数）を記録すること、改行を含む置換語を `<tspan>` で描くこと（k ≤ n は下揃え、k > n は上揃え）、幅を超える連結の自動折返し、1 行の語の改行、改行を含まない長い 1 行の語の出力が変わらないこと、上書きの 2 行が枠の縦中央に並ぶこと | 行数に応じた据え方で描かれ、改行の無い置換は従来出力のまま | 未 |
 | 50 | `test_web_rpc.py::test_plan_page_warning_kind_for_applied_and_pending` ほか | `planPage` の `warning` が置換済み・未適用の両方で種類の文字列になること、行数が元と同じなら高さ超過にしないこと、1 行の語の改行は高さ超過、`_apply_plans` 経由で行情報が記録されること、辞書登録・上書き・JSON 読み込みで改行が正規化されること（`test_store_matcher.py::test_import_json_normalizes_target_newlines` を含む） | 枠超過の種類が正しく返り、改行が 1 種に揃う | 未 |
 | 51 | `test_web_rpc.py::test_cover_font_size_halves_for_two_lines` ほか、`test_cover.py::test_cover_rect_grows_to_cover_all_lines` | 上書きの字の大きさ（1 行は従来どおり高さ × 0.7、2 行で半分、下限 4pt、改行の段数が行数の下限）、語だけを変えても字の大きさを計算し直すこと、背景矩形が描く行の範囲まで広がること | 上書きの語が枠の中に収まり、元の字が透けない | 未 |

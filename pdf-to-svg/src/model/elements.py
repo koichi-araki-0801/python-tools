@@ -157,7 +157,8 @@ class TextElement(Element):
     dict_match: Optional[DictMatch] = None
     # 折返し畳み込み置換の水平揃え ("left"/"center"/"right")。None = 非連結の通常要素。
     # 設定時は SVG 出力が bbox (折返しグループの合成領域) の左/中央/右へ anchor し、
-    # 縦は origin_y (最終行のベースラインへ据え直し済み) の下揃えで描く。
+    # 縦は、描く行数が元の行数 (wrap_line_count) 以下なら origin_y (最終行のベースラインへ
+    # 据え直し済み) の下揃え、超えたら wrap_first_baseline からの上揃えで描く。
     wrap_align: Optional[str] = None
     # 折返し畳み込み置換が残す元の行情報。複数行で描き直すための材料 (単独行は None)。
     # line_pitch = 折返し各行のベースライン間隔の平均、wrap_first_baseline = 元の 1 行目の
