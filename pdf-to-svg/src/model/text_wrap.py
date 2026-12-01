@@ -1,0 +1,145 @@
+"""置換語を行に分ける純粋関数 (改行の正規化と自動折返し)。
+
+純 Python (Qt / PyMuPDF 非依存)。幅は `fonts.estimate_text_width` の概算で測る。
+
+折返しの流儀:
+- 和文 (全角・CJK) は 1 文字ずつ詰める。次の 1 文字が行頭禁則なら現在行へ追い込み
+  (連続は追わない)、行末が行末禁則ならその文字を次行へ送る。
+- 欧文は空白で区切って語単位で詰め、1 語が枠幅を超えるときだけ文字単位に落とす。
+- 1 行には最低 1 文字置く (`box_w <= 0` でも必ず進む)。
+"""
+from __future__ import annotations
+
+import re
+import unicodedata
+from typing import List
+
+from .fonts import estimate_text_width
+
+# 改行・上書きの行間隔 = `font_size * LINE_PITCH_RATIO`。
+LINE_PITCH_RATIO = 1.2
+
+# 行頭に置かない文字 (閉じ括弧・句読点・小書きかな・長音など)。
+_NO_LINE_START = frozenset("、。，．）」』】〕・ー々ぁぃぅぇぉっゃゅょァィゥェォッャュョ！？")
+# 行末に置かない文字 (開き括弧)。
+_NO_LINE_END = frozenset("（「『【〔")
+
+# 1 文字ずつ詰める文字。`dictionary/apply.py` の `_CJK` と同じ範囲に、全角形を足す。
+_CJK = re.compile(r"[぀-ヿ㐀-䶿一-鿿豈-﫿ｦ-ﾟ]")
+
+
+def normalize_newlines(text: str) -> str:
+    """改行を `\n` に揃え、前後の空行を落とし、連続する空行を 1 行に詰める。
+
+    空白だけの行は空行として扱う。文字を含む行の末尾空白は残す。
+    """
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    out: List[str] = []
+    for line in lines:
+        if line.strip():
+            out.append(line)
+        elif out and out[-1] != "":
+            out.append("")
+    while out and out[-1] == "":
+        out.pop()
+    return "\n".join(out)
+
+
+def _is_char_unit(ch: str) -> bool:
+    """1 文字ずつ詰める文字か (CJK または東アジア全角・広幅)。"""
+    return bool(_CJK.match(ch)) or unicodedata.east_asian_width(ch) in ("W", "F")
+
+
+def _tokenize(para: str) -> List[str]:
+    """段を「和文 1 文字」「欧文の語」「空白 1 文字」のトークンに分ける。"""
+    tokens: List[str] = []
+    word = ""
+    for ch in para:
+        if _is_char_unit(ch) or ch.isspace():
+            if word:
+                tokens.append(word)
+                word = ""
+            tokens.append(ch)
+        else:
+            word += ch
+    if word:
+        tokens.append(word)
+    return tokens
+
+
+class _Wrapper:
+    """1 段を `box_w` 以内の行へ詰める状態機械。"""
+
+    def __init__(self, font_size: float, box_w: float) -> None:
+        self._fs = font_size
+        self._box_w = box_w
+        self.lines: List[str] = []
+        self._cur = ""
+        # 現在行が行頭禁則の追い込みを既に 1 回使ったか (連続は追わない)。
+        self._pulled = False
+
+    def _fits(self, s: str) -> bool:
+        return estimate_text_width(s, self._fs) <= self._box_w
+
+    def _flush(self) -> None:
+        """現在行を確定して次行を始める。行末禁則の文字は次行の先頭へ送る。"""
+        cur = self._cur.rstrip()
+        carry = ""
+        if len(cur) > 1 and cur[-1] in _NO_LINE_END:
+            carry = cur[-1]
+            cur = cur[:-1]
+        self.lines.append(cur)
+        self._cur = carry
+        self._pulled = False
+
+    def _put_char(self, ch: str) -> None:
+        if not self._cur or self._fits(self._cur + ch):
+            self._cur += ch
+        elif ch in _NO_LINE_START and not self._pulled:
+            self._cur += ch
+            self._pulled = True
+        else:
+            self._flush()
+            self._cur += ch
+
+    def _put_word(self, word: str) -> None:
+        if self._fits(self._cur + word):
+            self._cur += word
+            return
+        if self._cur:
+            self._flush()
+        if self._fits(self._cur + word):
+            self._cur += word
+            return
+        for ch in word:
+            self._put_char(ch)
+
+    def _put_space(self, ch: str) -> None:
+        # 行頭の空白と、枠からあふれる空白は捨てる (折返し位置になる)。
+        if self._cur and self._fits(self._cur + ch):
+            self._cur += ch
+
+    def run(self, para: str) -> List[str]:
+        for tok in _tokenize(para):
+            if tok.isspace():
+                self._put_space(tok)
+            elif len(tok) == 1 and _is_char_unit(tok):
+                self._put_char(tok)
+            else:
+                self._put_word(tok)
+        self.lines.append(self._cur.rstrip())
+        return self.lines
+
+
+def wrap_lines(text: str, font_size: float, box_w: float, *, auto: bool) -> List[str]:
+    """`\n` で段に分け、`auto` なら各段を `box_w` 以内に折って行のリストを返す。
+
+    空文字は `[""]`。
+    """
+    paras = text.split("\n")
+    if not auto:
+        return paras
+    out: List[str] = []
+    for para in paras:
+        out.extend(_Wrapper(font_size, box_w).run(para))
+    return out
