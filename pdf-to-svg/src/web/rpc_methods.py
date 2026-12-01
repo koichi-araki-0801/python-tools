@@ -414,6 +414,9 @@ def _apply_plans(s: WebSession, plans) -> dict:
                 wrap_align=rep.align,
                 baseline_y=rep.baseline_y,
                 extras=rep.extras,
+                line_pitch=rep.line_pitch,
+                first_baseline=rep.first_baseline,
+                line_count=rep.line_count,
             )
         )
         if rep.extras:  # 折返しヘッダの 2 行目以降を描画から除外

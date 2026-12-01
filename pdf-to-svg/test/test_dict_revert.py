@@ -114,3 +114,34 @@ def test_chained_replace_keeps_the_first_revert_info():
     assert top.text == "商品" and top.dict_match is None and top.dict_revert is None
     assert top.bbox == Rect(50, 28, 20, 12) and top.origin_y == 40
     assert bottom.deleted is False
+
+
+def _wrap_cmd(top, bottom):
+    return ReplaceTextCommand(
+        top, "Product", DictMatch(source="商品名称", target="Product"),
+        new_bbox=Rect(50, 28, 20, 24), wrap_align="left", baseline_y=52.0, extras=[bottom],
+        line_pitch=12.0, first_baseline=40.0, line_count=2,
+    )
+
+
+def test_replace_command_records_and_undoes_line_info():
+    top = _text("商品", 50, 40)
+    bottom = _text("名称", 50, 52)
+    stack = UndoStack()
+    stack.push(_wrap_cmd(top, bottom))
+    assert (top.line_pitch, top.wrap_first_baseline, top.wrap_line_count) == (12.0, 40.0, 2)
+    stack.undo()
+    assert (top.line_pitch, top.wrap_first_baseline, top.wrap_line_count) == (None, None, None)
+    stack.redo()
+    assert top.wrap_line_count == 2
+
+
+def test_revert_clears_line_info():
+    top = _text("商品", 50, 40)
+    bottom = _text("名称", 50, 52)
+    stack = UndoStack()
+    stack.push(_wrap_cmd(top, bottom))
+    stack.push(RevertDictMatchCommand(top, [bottom]))
+    assert (top.line_pitch, top.wrap_first_baseline, top.wrap_line_count) == (None, None, None)
+    stack.undo()
+    assert (top.line_pitch, top.wrap_first_baseline, top.wrap_line_count) == (12.0, 40.0, 2)

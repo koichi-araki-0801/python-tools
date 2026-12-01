@@ -307,3 +307,23 @@ def test_manual_cover_adjacent_to_text_is_not_folded_into_wrap_group(tmp_path):
     assert cover.deleted is False and cover.text == "上書き"
     assert top.text == "商品" and top.deleted is False
     store.close()
+
+
+def test_wrap_replacement_records_line_info(tmp_path):
+    """折返し置換は元の 1 行目のベースライン・行間・行数を記録し、単独行は None。"""
+    top = _text("商品", x=50, oy=100)
+    bottom = _text("名称", x=50, oy=112)
+    single = _text("Qty", x=150, oy=100)
+    pg = _page([top, bottom, single])
+    store = DictionaryStore(tmp_path / "d.json")
+    store.add("商品名称", "Product", joined=True)
+    store.add("Qty", "数量")
+
+    plans = dict_apply.plan_replacements(_detect(pg), store)
+
+    by_el = {id(p.element): p for p in plans}
+    wrap = by_el[id(top)]
+    assert (wrap.line_pitch, wrap.first_baseline, wrap.line_count) == (12, 100, 2)
+    one = by_el[id(single)]
+    assert (one.line_pitch, one.first_baseline, one.line_count) == (None, None, None)
+    store.close()

@@ -124,6 +124,10 @@ class DictRevertInfo:
     wrap_align: Optional[str]
     origin_y: float
     extra_ids: List[int] = field(default_factory=list)
+    # 折返し畳み込み前の行情報 (`TextElement` の同名項目の置換前の値)。
+    line_pitch: Optional[float] = None
+    wrap_first_baseline: Optional[float] = None
+    wrap_line_count: Optional[int] = None
 
 
 @dataclass
@@ -155,6 +159,12 @@ class TextElement(Element):
     # 設定時は SVG 出力が bbox (折返しグループの合成領域) の左/中央/右へ anchor し、
     # 縦は origin_y (最終行のベースラインへ据え直し済み) の下揃えで描く。
     wrap_align: Optional[str] = None
+    # 折返し畳み込み置換が残す元の行情報。複数行で描き直すための材料 (単独行は None)。
+    # line_pitch = 折返し各行のベースライン間隔の平均、wrap_first_baseline = 元の 1 行目の
+    # ベースライン、wrap_line_count = 元の行数。
+    line_pitch: Optional[float] = None
+    wrap_first_baseline: Optional[float] = None
+    wrap_line_count: Optional[int] = None
     # 置換が当たっている間だけ持つ復元情報 (箇所単位の「戻す」用)。None = 未置換。
     dict_revert: Optional[DictRevertInfo] = None
     # PDF の文字描画モードが「描かない」(3) / 「クリップのみ」(7) の文字。スキャン画像の上に

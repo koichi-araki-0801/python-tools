@@ -55,6 +55,10 @@ class _Replacement:
     align: Optional[str] = None
     # 折返し畳み込み時のベースライン (= 最終行のベースライン)。縦は常に下揃え。
     baseline_y: Optional[float] = None
+    # 折返し畳み込み時の元の行情報 (行間の平均・1 行目のベースライン・行数)。単独行は None。
+    line_pitch: Optional[float] = None
+    first_baseline: Optional[float] = None
+    line_count: Optional[int] = None
     # 置換語の推定幅が収め先の箱幅を超える恐れ ("width_overflow")。レビュー UI / ログ用。
     warning: Optional[str] = None
 
@@ -278,6 +282,8 @@ def _iter_replacements(page: Page, store: DictionaryStore):
             yield _Replacement(
                 top, source, target, extras=group[1:], new_bbox=box,
                 align=_detect_wrap_align(group), baseline_y=group[-1].origin_y,
+                line_pitch=(group[-1].origin_y - top.origin_y) / (len(group) - 1),
+                first_baseline=top.origin_y, line_count=len(group),
                 warning=_overflow_warning(target, top.font_size, box.w),
             )
         for t in group:
@@ -317,6 +323,9 @@ def _apply_replacement(rep: _Replacement) -> None:
     rep.element.dict_revert = DictRevertInfo(
         text=rep.element.text, bbox=rep.element.bbox, wrap_align=rep.element.wrap_align,
         origin_y=rep.element.origin_y, extra_ids=[e.id for e in rep.extras],
+        line_pitch=rep.element.line_pitch,
+        wrap_first_baseline=rep.element.wrap_first_baseline,
+        wrap_line_count=rep.element.wrap_line_count,
     )
     rep.element.text = rep.target
     rep.element.dict_match = DictMatch(source=rep.source, target=rep.target)
@@ -326,6 +335,10 @@ def _apply_replacement(rep: _Replacement) -> None:
         rep.element.origin_y = rep.baseline_y
     if rep.align is not None:  # 横は元の行揃えを踏襲 (SVG 出力の据え方が変わる)
         rep.element.wrap_align = rep.align
+    if rep.line_count is not None:  # 折返しの元の行情報 (複数行描画用)
+        rep.element.line_pitch = rep.line_pitch
+        rep.element.wrap_first_baseline = rep.first_baseline
+        rep.element.wrap_line_count = rep.line_count
     for ex in rep.extras:  # 折返し 2 行目以降は描画から除外
         ex.deleted = True
 

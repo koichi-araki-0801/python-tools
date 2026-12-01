@@ -72,6 +72,9 @@ class ReplaceTextCommand:
         wrap_align: Optional[str] = None,
         baseline_y: Optional[float] = None,
         extras: Optional[List[TextElement]] = None,
+        line_pitch: Optional[float] = None,
+        first_baseline: Optional[float] = None,
+        line_count: Optional[int] = None,
     ):
         self.el = el
         self.new_text = new_text
@@ -81,6 +84,10 @@ class ReplaceTextCommand:
         self.new_bbox = new_bbox
         self.wrap_align = wrap_align
         self.baseline_y = baseline_y
+        self.line_pitch = line_pitch
+        self.first_baseline = first_baseline
+        self.line_count = line_count
+        self.old_line_info = (el.line_pitch, el.wrap_first_baseline, el.wrap_line_count)
         self.old_text = el.text
         self.old_match = el.dict_match
         self.old_bbox = el.bbox
@@ -91,6 +98,8 @@ class ReplaceTextCommand:
         self.revert_info = DictRevertInfo(
             text=el.text, bbox=el.bbox, wrap_align=el.wrap_align, origin_y=el.origin_y,
             extra_ids=[e.id for e in (extras or [])],
+            line_pitch=el.line_pitch, wrap_first_baseline=el.wrap_first_baseline,
+            wrap_line_count=el.wrap_line_count,
         )
 
     def redo(self) -> None:
@@ -103,6 +112,10 @@ class ReplaceTextCommand:
             self.el.wrap_align = self.wrap_align
         if self.baseline_y is not None:  # 折返し畳み込みは下揃え (最終行のベースライン)
             self.el.origin_y = self.baseline_y
+        if self.line_count is not None:  # 折返しの元の行情報
+            self.el.line_pitch = self.line_pitch
+            self.el.wrap_first_baseline = self.first_baseline
+            self.el.wrap_line_count = self.line_count
         # 既に復元情報があるなら上書きしない。A→B→C と辞書が連鎖したとき、上書きすると
         # 戻し先が中間の置換結果 B になり、原文 A にも畳み込んだ後続行にも戻れなくなる。
         # 「戻す」は常に最初の原文まで一段で戻す。
@@ -115,6 +128,9 @@ class ReplaceTextCommand:
         self.el.bbox = self.old_bbox
         self.el.wrap_align = self.old_wrap_align
         self.el.origin_y = self.old_origin_y
+        self.el.line_pitch, self.el.wrap_first_baseline, self.el.wrap_line_count = (
+            self.old_line_info
+        )
         self.el.dict_revert = self.old_revert
 
 
@@ -138,6 +154,7 @@ class RevertDictMatchCommand:
         self.cur_bbox = el.bbox
         self.cur_wrap_align = el.wrap_align
         self.cur_origin_y = el.origin_y
+        self.cur_line_info = (el.line_pitch, el.wrap_first_baseline, el.wrap_line_count)
         # extras は「折返し畳み込みで削除された後続行」が典型だが、それを redo が
         # 前提してよいとは限らない (extras の由来は呼び出し元の `dict_revert.extra_ids`
         # で、この要素自身が置換の一部として削除したとは限らない)。実測値を控え、
@@ -149,6 +166,9 @@ class RevertDictMatchCommand:
         self.el.bbox = self.info.bbox
         self.el.wrap_align = self.info.wrap_align
         self.el.origin_y = self.info.origin_y
+        self.el.line_pitch = self.info.line_pitch
+        self.el.wrap_first_baseline = self.info.wrap_first_baseline
+        self.el.wrap_line_count = self.info.wrap_line_count
         self.el.dict_match = None
         self.el.dict_revert = None
         for ex in self.extras:
@@ -159,6 +179,9 @@ class RevertDictMatchCommand:
         self.el.bbox = self.cur_bbox
         self.el.wrap_align = self.cur_wrap_align
         self.el.origin_y = self.cur_origin_y
+        self.el.line_pitch, self.el.wrap_first_baseline, self.el.wrap_line_count = (
+            self.cur_line_info
+        )
         self.el.dict_match = self.cur_match
         self.el.dict_revert = self.info
         for ex, was_deleted in zip(self.extras, self.extra_was_deleted):
