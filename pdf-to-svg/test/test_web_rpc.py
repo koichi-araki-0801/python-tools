@@ -938,3 +938,34 @@ def test_plan_page_single_line_word_with_newline_warns_height(tmp_path):
     rpc_methods.dispatch(s, "reapplyDictPage", args)
     changes = rpc_methods.dispatch(s, "planPage", args)["changes"]
     assert [(c["state"], c["warning"]) for c in changes] == [("applied", "height_overflow")]
+
+
+def test_cover_font_size_fits_single_line_unchanged():
+    size = rpc_methods._cover_font_size(Rect(10, 100, 80, 20), "置換語")
+    assert size == pytest.approx(14.0)
+
+
+def test_cover_font_size_halves_for_two_lines():
+    size = rpc_methods._cover_font_size(Rect(10, 100, 80, 20), "あいうえおかき")
+    assert size == pytest.approx(7.0)
+
+
+def test_cover_font_size_floor_4pt():
+    assert rpc_methods._cover_font_size(Rect(10, 100, 80, 20), "あ" * 200) == 4.0
+
+
+def test_cover_font_size_explicit_newlines_set_min_lines():
+    size = rpc_methods._cover_font_size(Rect(10, 100, 80, 20), "上\n下")
+    assert size == pytest.approx(7.0)
+
+
+def test_update_cover_text_only_recomputes_font_size(session):
+    el_id = rpc_methods.dispatch(
+        session, "addCover", _cover_args(rect={"x": 10, "y": 100, "w": 80, "h": 20}, text="A")
+    )["elId"]
+    el = next(e for e in session.docs[0].pages[0].elements if e.id == el_id)
+    assert el.font_size == pytest.approx(14.0)
+    rpc_methods.dispatch(session, "updateCover", _cover_args(elId=el_id, text="あいうえおかき"))
+    assert el.font_size == pytest.approx(7.0)
+    rpc_methods.dispatch(session, "undo", {})
+    assert el.text == "A" and el.font_size == pytest.approx(14.0)

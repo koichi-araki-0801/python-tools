@@ -176,6 +176,12 @@ def element_lines(el: TextElement) -> List[str]:
     return _target_lines(el.text, el.font_size, el.bbox.w, auto=auto)
 
 
+def cover_line_count(text: str, font_size: float, box_w: float) -> int:
+    """上書きの語を `font_size` で `box_w` に置いたときの行数。書き出し (`element_lines`) と
+    同じ分け方なので、字の大きさの決定と実際の描画で行数が食い違わない。"""
+    return len(_target_lines(text, font_size, box_w, auto=True))
+
+
 def overflow_kind(
     lines: List[str], font_size: float, box_w: float, box_h: float, pitch: float,
     max_lines: Optional[int] = None,

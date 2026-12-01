@@ -214,8 +214,8 @@ class UpdateCoverCommand:
             self.el.bbox = self.new_bbox
             self.el.origin_x = self.new_bbox.x
             self.el.origin_y = self.new_bbox.y1
-            if self.new_font_size is not None:
-                self.el.font_size = self.new_font_size
+        if self.new_font_size is not None:
+            self.el.font_size = self.new_font_size
         if self.new_text is not None:
             self.el.text = self.new_text
             self.el.original_text = self.new_text
