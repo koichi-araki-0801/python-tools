@@ -32,6 +32,7 @@ _log = logging.getLogger("pdftosvg")
 from web.commands import (
     AddElementCommand,
     DeleteCommand,
+    MoveCommand,
     ReplaceTextCommand,
     RestoreCommand,
     RevertDictMatchCommand,
@@ -135,6 +136,20 @@ def _file_size_str(doc: Document) -> str:
     return _human_size(n)
 
 
+def _has_ocr_layer(pg: Page) -> bool:
+    """不可視の OCR 文字層を持つか。手動の上書き (`manual_cover`) も `invisible` だが
+    利用者が置いたものなので数えない。"""
+    return any(
+        isinstance(e, TextElement) and e.invisible and not e.manual_cover
+        for e in pg.elements
+    )
+
+
+def _move_blocked(pg: Page) -> bool:
+    """文字や線を動かせないページか (画像の背景が文字の位置を決めているため)。"""
+    return pg.background is not None or pg.is_scanned or _has_ocr_layer(pg)
+
+
 def _rpc_state(s: WebSession, _args: dict) -> dict:
     """ファイル・ページ一覧と、各ページの置換・編集の件数を返す。"""
     files = []
@@ -142,6 +157,7 @@ def _rpc_state(s: WebSession, _args: dict) -> dict:
     matches2: List[List[int]] = []
     edits3: List[List[int]] = []
     scanned: List[bool] = []
+    move_blocked: List[bool] = []
     for fi, d in enumerate(s.docs):
         files.append(
             {
@@ -161,6 +177,7 @@ def _rpc_state(s: WebSession, _args: dict) -> dict:
             # 当たらないので、クライアントはレールから外し全ページ該当なら手順 2 ごと省略する。
             # 不可視 OCR 文字のページは `is_scanned` ではない (辞書が当たりうる) ので含めない。
             scanned.append(bool(pg.is_scanned))
+            move_blocked.append(_move_blocked(pg))
     total = len(pages)
     # suggestJoin は state には含めない (クライアントの読者は
     # files/pages/total/matches2/edits3/scanned のみ。辞書設定は dictList 側ペイロードが正)。
@@ -170,6 +187,8 @@ def _rpc_state(s: WebSession, _args: dict) -> dict:
         "matches2": matches2,
         "edits3": edits3,
         "scanned": scanned,
+        # 手順 3 の移動ツールを使えないページ (スキャン画像・OCR 層つき)。`pages` と同じ順。
+        "moveBlocked": move_blocked,
         # `scanned` の True の数。現状のクライアントは `scanned[]` から自前で数える。
         # 互換のため残す。
         "scannedPages": sum(1 for x in scanned if x),
@@ -191,10 +210,7 @@ def _rpc_state(s: WebSession, _args: dict) -> dict:
             1
             for d in s.docs
             for pg in d.pages
-            if any(
-                isinstance(e, TextElement) and e.invisible and not e.manual_cover
-                for e in pg.elements
-            )
+            if _has_ocr_layer(pg)
         ),
     }
 
@@ -515,6 +531,72 @@ def _rpc_deleteRegion(s: WebSession, args: dict) -> dict:
     if els:
         s.undo.push(DeleteCommand(els))
     return {}
+
+
+def _bbox_inside(bbox: Rect, rect: Rect) -> bool:
+    """要素 bbox が矩形 rect に完全に収まるか (かすめるだけの要素は含めない)。"""
+    return (
+        rect.x <= bbox.x and rect.y <= bbox.y
+        and bbox.x + bbox.w <= rect.x1 and bbox.y + bbox.h <= rect.y1
+    )
+
+
+def _union_bbox(els) -> Optional[Rect]:
+    if not els:
+        return None
+    x0 = min(e.bbox.x for e in els)
+    y0 = min(e.bbox.y for e in els)
+    x1 = max(e.bbox.x + e.bbox.w for e in els)
+    y1 = max(e.bbox.y + e.bbox.h for e in els)
+    return Rect(x0, y0, x1 - x0, y1 - y0)
+
+
+def _rpc_selectRegion(s: WebSession, args: dict) -> dict:
+    """ドラッグした矩形に完全に入る live 要素の id と、その外接矩形を返す (読み取りのみ)。"""
+    pg = s.page(_int_arg(args["fileIndex"]), _int_arg(args["pageInFile"]))
+    rect = _parse_rect_arg(args, "rect", pg, inside_page=False)
+    if rect is None:
+        raise ValueError("範囲を指定してください。")
+    els = [e for e in pg.live_elements() if _bbox_inside(e.bbox, rect)]
+    u = _union_bbox(els)
+    return {
+        "elIds": [e.id for e in els],
+        "bbox": None if u is None else {"x": u.x, "y": u.y, "w": u.w, "h": u.h},
+    }
+
+
+def _num_arg(value) -> float:
+    """移動量を有限の数値にする。bool と非数は日本語の ``ValueError``。"""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError(f"移動量の指定が正しくありません: {value!r}")
+    return float(value)
+
+
+def _clamp_move(u: Rect, pg: Page, dx: float, dy: float) -> Tuple[float, float]:
+    """外接矩形 u がページ内に収まる範囲へ dx / dy を丸める。もとからはみ出している向きへ
+    無理に押し戻しはしない (上下限に 0 を含める)。"""
+    dx = max(min(-u.x, 0.0), min(max(pg.width_pt - u.x - u.w, 0.0), dx))
+    dy = max(min(-u.y, 0.0), min(max(pg.height_pt - u.y - u.h, 0.0), dy))
+    return dx, dy
+
+
+def _rpc_moveElements(s: WebSession, args: dict) -> dict:
+    """選んだ要素を平行移動する (Undo 可)。ページ外へ出る分は丸め、実際の量を返す。"""
+    pg = s.page(_int_arg(args["fileIndex"]), _int_arg(args["pageInFile"]))
+    if _move_blocked(pg):
+        raise ValueError("スキャンした画像のページでは、文字や線を動かせません。")
+    dx = _num_arg(args.get("dx"))
+    dy = _num_arg(args.get("dy"))
+    ids = set(_int_arg(i) for i in args.get("elIds", []))
+    live = {e.id: e for e in pg.live_elements()}
+    if not ids or any(i not in live for i in ids):
+        raise ValueError("対象の要素が見つかりません。")
+    els = [live[i] for i in ids]
+    dx, dy = _clamp_move(_union_bbox(els), pg, dx, dy)
+    if dx == 0 and dy == 0:
+        return {"dx": 0, "dy": 0}
+    s.undo.push(MoveCommand(pg, els, dx, dy))
+    return {"dx": dx, "dy": dy}
 
 
 def _rpc_removeFile(s: WebSession, args: dict) -> dict:
@@ -851,6 +933,8 @@ _HANDLERS: Dict[str, Callable[[WebSession, dict], dict]] = {
     "applyDelete": _rpc_applyDelete,
     "restoreElements": _rpc_restoreElements,
     "deleteRegion": _rpc_deleteRegion,
+    "selectRegion": _rpc_selectRegion,
+    "moveElements": _rpc_moveElements,
     "removeFile": _rpc_removeFile,
     "addBorder": _rpc_addBorder,
     "borderList": _rpc_borderList,

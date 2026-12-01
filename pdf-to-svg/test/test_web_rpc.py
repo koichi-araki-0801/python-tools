@@ -969,3 +969,103 @@ def test_update_cover_text_only_recomputes_font_size(session):
     assert el.font_size == pytest.approx(7.0)
     rpc_methods.dispatch(session, "undo", {})
     assert el.text == "A" and el.font_size == pytest.approx(14.0)
+
+
+# ---- 範囲選択と移動 ----
+
+def _args(**extra):
+    return {"fileIndex": 0, "pageInFile": 0, **extra}
+
+
+def test_select_region_only_fully_inside(session):
+    """範囲に完全に入る文字だけを返し、範囲をかすめる長い罫線は含めない。"""
+    body = session.page(0, 0).elements[1]  # bbox(10,40,60,12)
+    r = rpc_methods.dispatch(
+        session, "selectRegion", _args(rect={"x": 0, "y": 25, "w": 100, "h": 40})
+    )
+    assert r["elIds"] == [body.id]
+    assert r["bbox"] == {"x": 10, "y": 40, "w": 60, "h": 12}
+    empty = rpc_methods.dispatch(
+        session, "selectRegion", _args(rect={"x": 150, "y": 150, "w": 5, "h": 5})
+    )
+    assert empty == {"elIds": [], "bbox": None}
+
+
+def test_move_elements_clamps_to_page(session):
+    body = session.page(0, 0).elements[1]
+    r = rpc_methods.dispatch(
+        session, "moveElements", _args(elIds=[body.id], dx=10000, dy=0)
+    )
+    assert r["dx"] == 200 - 70
+    assert body.bbox.x + body.bbox.w == 200
+    # 動かせる量が 0 なら何も積まない
+    r2 = rpc_methods.dispatch(session, "moveElements", _args(elIds=[body.id], dx=5, dy=0))
+    assert r2 == {"dx": 0, "dy": 0}
+    rpc_methods.dispatch(session, "undo", {})
+    assert body.bbox.x == 10
+
+
+def _add_page(session, el):
+    pg = Page(index=1, width_pt=200.0, height_pt=300.0)
+    pg.elements = [el]
+    session.docs[0].pages.append(pg)
+
+
+def test_move_elements_blocked_on_ocr_page(session):
+    ocr = TextElement(bbox=Rect(10, 10, 40, 12), text="OCR", invisible=True)
+    _add_page(session, ocr)
+    with pytest.raises(ValueError, match="スキャンした画像"):
+        rpc_methods.dispatch(
+            session, "moveElements",
+            {"fileIndex": 0, "pageInFile": 1, "elIds": [ocr.id], "dx": 1, "dy": 1},
+        )
+
+
+def test_move_elements_rejects_other_page_ids(session):
+    other = TextElement(bbox=Rect(10, 10, 40, 12), text="他")
+    _add_page(session, other)
+    with pytest.raises(ValueError, match="対象の要素が見つかりません"):
+        rpc_methods.dispatch(session, "moveElements", _args(elIds=[other.id], dx=1, dy=1))
+
+
+def test_move_elements_rejects_non_numbers(session):
+    body = session.page(0, 0).elements[1]
+    for bad in ("x", None, float("nan"), True):
+        with pytest.raises(ValueError, match="移動量"):
+            rpc_methods.dispatch(
+                session, "moveElements", _args(elIds=[body.id], dx=bad, dy=0)
+            )
+
+
+def test_state_reports_move_blocked(session):
+    _add_page(session, TextElement(bbox=Rect(10, 10, 40, 12), text="OCR", invisible=True))
+    assert rpc_methods.dispatch(session, "state", {})["moveBlocked"] == [False, True]
+
+
+def test_move_elements_is_undoable(session):
+    body = session.page(0, 0).elements[1]
+    rpc_methods.dispatch(session, "moveElements", _args(elIds=[body.id], dx=20, dy=30))
+    assert (body.bbox.x, body.bbox.y, body.origin_x, body.origin_y) == (30, 70, 30, 80)
+    rpc_methods.dispatch(session, "undo", {})
+    assert (body.bbox.x, body.bbox.y, body.origin_x, body.origin_y) == (10, 40, 10, 50)
+
+
+def test_move_after_wrap_replace_then_undo_restores_all(tmp_path):
+    """折返し置換 -> 移動 -> undo で、要素・dict_revert・畳んだ後続行の座標が元に戻る。"""
+    s, top, bottom = _wrapped_pair_session(tmp_path)
+    rpc_methods.dispatch(
+        s, "dictAdd", {"source": "商品名称", "target": "Product", "joined": True}
+    )
+    rpc_methods.dispatch(s, "reapplyDictPage", {"fileIndex": 0, "pageInFile": 0})
+    assert bottom.deleted and top.dict_revert is not None
+    info = top.dict_revert
+
+    def snap():
+        return (top.bbox, top.origin_y, info.bbox, info.origin_y, bottom.bbox, bottom.origin_y)
+
+    before = snap()
+    r = rpc_methods.dispatch(s, "moveElements", _args(elIds=[top.id], dx=7, dy=11))
+    assert r == {"dx": 7, "dy": 11}
+    assert info.origin_y == before[3] + 11 and bottom.origin_y == before[5] + 11
+    rpc_methods.dispatch(s, "undo", {})
+    assert snap() == before
