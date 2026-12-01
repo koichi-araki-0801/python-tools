@@ -371,7 +371,9 @@
 .arrow-mini { color: var(--accent-ink); flex: none; }
 
 /* 辞書テーブル */
-.dict-list { flex: 1; overflow: hidden; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--paper); display:flex; flex-direction:column;}
+.dict-list { flex: 1; min-height: 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--paper); display:flex; flex-direction:column;}
+/* 7〜8 件を超えた行が隠れないよう、行の一覧だけを枠内でスクロールさせる */
+#dict-rows { flex: 1; min-height: 0; overflow-y: auto; }
 .dict-row {
   display: grid;
   grid-template-columns: 1fr 14px 1fr 22px;

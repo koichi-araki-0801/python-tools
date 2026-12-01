@@ -1310,3 +1310,34 @@ def test_page_jump_file_select_resets_number_and_arrows_cross_files(e2e_page, ve
     assert page.evaluate("() => window.__state.page") == 2
     expect(page.locator("#pgnav-2 .pj-num")).to_have_value("2")
     expect(page.locator('#pgnav-2 [data-pj="next"]')).to_be_disabled()
+
+
+def test_dict_list_scrolls_to_entries_beyond_the_visible_rows(e2e_page):
+    page = e2e_page
+    page.goto(f"/?token={TOKEN}")
+    reset_session(page)
+    with page.expect_file_chooser() as fc_info:
+        page.click("#btn-pick")
+    fc_info.value.set_files(FIXTURE)
+    expect(page.locator("#filelist-count")).to_contain_text("1 ファイル", timeout=30_000)
+    page.click("#btn-next")
+    page.click('[data-tab="dict"]')
+    for i in range(30):
+        page.fill("#dict-src", f"word{i:02d}")
+        page.fill("#dict-tgt", f"語{i:02d}")
+        page.click("#dict-add")
+        expect(page.locator("#dict-count")).to_have_text(f"登録済みの用語（{i + 1}）")
+
+    # scrollIntoView は overflow:hidden の枠でもスクロールしてしまうため、ホイールで確かめる
+    box = page.locator("#dict-rows").bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.wheel(0, 5000)
+    page.wait_for_function("""() => {
+        const rows = document.getElementById("dict-rows");
+        const last = rows.querySelector(".dict-row:last-child").getBoundingClientRect();
+        // #dict-rows は内容に合わせて伸びうるので、切り取る枠 (.dict-list) の矩形でも見る
+        return [rows, rows.closest(".dict-list")].every((el) => {
+            const box = el.getBoundingClientRect();
+            return last.top >= box.top - 1 && last.bottom <= box.bottom + 1;
+        });
+    }""", timeout=3000)
