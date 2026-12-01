@@ -10,6 +10,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import zipfile
 from pathlib import Path
 
@@ -39,6 +40,9 @@ def e2e_server():
             port = wait_for_port_file(port_file, proc)
             base = f"http://127.0.0.1:{port}"
             wait_until_serving(proc, base)
+            # stderr は起動失敗の診断にだけ読む。起動後も読まずに置くと、サーバのログ
+            # (壊れた PDF の原因の traceback など) でパイプが詰まり、書き込みでサーバ全体が止まる
+            threading.Thread(target=proc.stderr.read, daemon=True).start()
             yield base
         finally:
             proc.kill()
