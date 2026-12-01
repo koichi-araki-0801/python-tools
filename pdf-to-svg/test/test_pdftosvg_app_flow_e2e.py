@@ -1399,3 +1399,49 @@ def test_dict_target_textarea_enter_newline_ctrl_enter_adds(e2e_page):
     page.keyboard.press("Control+Enter")
     expect(page.locator("#dict-count")).to_have_text("登録済みの用語（1）")
     expect(page.locator("#dict-rows .tgt")).to_have_text("売上↵総利益")
+
+
+def test_dict_target_textarea_height_is_two_to_four_lines(e2e_page):
+    page = e2e_page
+    page.goto(f"/?token={TOKEN}")
+    reset_session(page)
+    with page.expect_file_chooser() as fc_info:
+        page.click("#btn-pick")
+    fc_info.value.set_files(FIXTURE)
+    expect(page.locator("#filelist-count")).to_contain_text("1 ファイル", timeout=30_000)
+    page.click("#btn-next")
+    page.click('[data-tab="dict"]')
+    measure = """() => { const t = document.getElementById("dict-tgt");
+        const cs = getComputedStyle(t); const line = parseFloat(cs.lineHeight);
+        const pad = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+        return {lines: (t.clientHeight - pad) / line, h: t.clientHeight, sh: t.scrollHeight}; }"""
+    empty = page.evaluate(measure)
+    assert abs(empty["lines"] - 2) < 0.1
+    page.fill("#dict-tgt", "\n".join("行%d" % i for i in range(4)))
+    four = page.evaluate(measure)
+    assert four["sh"] <= four["h"] + 1
+    page.fill("#dict-tgt", "\n".join("行%d" % i for i in range(6)))
+    six = page.evaluate(measure)
+    assert abs(six["h"] - four["h"]) <= 1
+    assert six["sh"] > six["h"]
+
+
+def test_confirm_list_shows_newline_mark_for_multiline_target(e2e_page, ocr_layer_pdf):
+    page = e2e_page
+    page.goto(f"/?token={TOKEN}")
+    reset_session(page)
+    with page.expect_file_chooser() as fc_info:
+        page.click("#btn-pick")
+    fc_info.value.set_files(str(ocr_layer_pdf))
+    expect(page.locator("#filelist-count")).to_contain_text("1 ファイル", timeout=30_000)
+    page.click("#btn-next")
+    page.click('[data-tab="dict"]')
+    page.fill("#dict-src", "Header Text")
+    page.click("#dict-tgt")
+    page.keyboard.type("見出し")
+    page.keyboard.press("Enter")
+    page.keyboard.type("二行目")
+    page.keyboard.press("Control+Enter")
+    page.click("#btn-reapply")
+    page.click('[data-tab="confirm"]')
+    expect(page.locator("#confirm-dyn .change-row .to")).to_have_text("見出し↵二行目")

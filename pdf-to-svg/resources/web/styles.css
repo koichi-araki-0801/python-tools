@@ -364,7 +364,9 @@
   box-sizing: border-box;
 }
 textarea.multiline {
-  height: auto; min-height: 38px; max-height: 6.8em; padding: 8px 12px;
+  height: auto; padding: 5px 12px; overflow-y: auto;
+  /* 2〜4 行 (行高 1.5em) + 上下 padding 10px + 枠 2px (border-box なので枠も足す) */
+  min-height: calc(2 * 1.5em + 12px); max-height: calc(4 * 1.5em + 12px);
   line-height: 1.5; resize: none; field-sizing: content;
 }
 .nl-mark { color: var(--faint); }

@@ -7,8 +7,6 @@
 """
 import json
 
-import json
-
 import pytest
 
 import dictionary.store as store_module
