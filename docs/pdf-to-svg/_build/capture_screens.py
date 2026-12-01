@@ -13,7 +13,7 @@
 - 辞書は一時ファイルに作り「Header A → 見出し A」を投入（本番 data/dictionary.json は汚さない）
 - ファイル選択は File System Access API を無効化し、隠し <input type=file> 経由で set_files
 - 出力 PNG: 色モード = step1_select / step2_replace / step2b_dict / step2c_dict_share /
-  step3_edit / step3c_region / step3b_border / step4_export。
+  step3_edit / step3d_move / step3c_region / step3b_border / step4_export。
   グレーモード = step1b_gray_check（グレーの書き出し方を選んだ状態 + 手順 2・3 省略の注記）/
   step4b_gray_figure（3 ペインの図の選択画面）/ step4c_gray_panel（右ペインの拡大）。
 """
@@ -245,6 +245,21 @@ def main():
                 page.wait_for_selector("#trim-stage svg", timeout=15000)
                 time.sleep(1.0)
                 _shot(page, "step3_edit.png")
+
+                # ---- ステップ3: 移動 (範囲で囲んで文字と線を選んだ直後の選択枠) ----
+                # 見出し 2 行と横線がすっぽり入り、下の塗り矩形は入らない範囲を囲む。範囲削除・枠線より
+                # 先に撮る (取り消した枠線が「このページの編集」に削除として写り込むため)。
+                stage = page.locator("#trim-stage svg").bounding_box()
+                page.click('[data-tool="move"]')
+                page.mouse.move(stage["x"] + stage["width"] * 0.1, stage["y"] + stage["height"] * 0.1)
+                page.mouse.down()
+                page.mouse.move(stage["x"] + stage["width"] * 0.9, stage["y"] + stage["height"] * 0.56, steps=8)
+                page.mouse.up()
+                page.wait_for_selector(".move-box", timeout=5000)
+                time.sleep(0.5)
+                _shot(page, "step3d_move.png")
+                page.keyboard.press("Escape")  # 選択を解く
+                page.click('[data-tool="move"]')  # 押下中のタブを再度押して無選択へ戻る
 
                 # ---- ステップ3: 範囲削除 (ドラッグ中のラバーバンド) ----
                 # 先に範囲削除を撮る (枠線を先に撮って Ctrl+Z すると、取り消した枠線が
