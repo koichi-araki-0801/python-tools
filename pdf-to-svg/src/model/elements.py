@@ -69,8 +69,8 @@ def sanitize_color(value):
     if _HEX_COLOR.match(v) or v.lower() in _NAMED_COLORS or v in ("none", "currentColor"):
         return v
     raise ValueError(
-        f"unsupported color: {value!r} "
-        "(allowed: #rgb / #rgba / #rrggbb / #rrggbbaa / CSS named colors / none / currentColor)"
+        f"色の指定が正しくありません: {value!r} "
+        "（使える形式: #rgb / #rgba / #rrggbb / #rrggbbaa / CSS の色名 / none / currentColor）"
     )
 
 
