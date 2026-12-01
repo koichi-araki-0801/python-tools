@@ -100,17 +100,38 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
     return out;
   }
 
-  // 画面下部の一時通知 (graph-editor と同型)。フッター文字 (`setHint`) は視線が届きにくい
+  // 画面下部の通知 (graph-editor と同型)。フッター文字 (`setHint`) は視線が届きにくい
   // ため、完了などの重要イベントはこちらでも知らせる。`aria-live` は index.html 側に付与。
+  // 知らせ ("info") は文字数に比例した時間で消える。失敗 ("error") は読み終える前に消えると
+  // 理由が分からなくなるので、× を押すまで残し (`sticky`)、選択やコピーもできるようにする。
+  var TOAST_MIN_MS = 3200;
+  var TOAST_PER_CHAR_MS = 80;
+  var TOAST_MAX_MS = 10000;
   var _toastTimer = null;
-  function toast(msg) {
+  function toast(msg, kind) {
     var t = document.getElementById("toast");
     if (!t) { return; }
-    t.textContent = msg;
+    var body = t.querySelector(".toast-body");
+    if (body) { body.textContent = msg; } else { t.textContent = msg; }
     t.classList.add("on");
     clearTimeout(_toastTimer);
-    _toastTimer = setTimeout(function () { t.classList.remove("on"); }, 3200);
+    if (kind === "error") {
+      t.classList.add("sticky");
+      return;
+    }
+    t.classList.remove("sticky");
+    var ms = Math.min(TOAST_MAX_MS, TOAST_MIN_MS + TOAST_PER_CHAR_MS * String(msg).length);
+    _toastTimer = setTimeout(function () { t.classList.remove("on"); }, ms);
   }
+  (function bindToastClose() {
+    var btn = document.querySelector("#toast .toast-close");
+    if (!btn) { return; }
+    btn.addEventListener("click", function () {
+      var t = document.getElementById("toast");
+      clearTimeout(_toastTimer);
+      t.classList.remove("on", "sticky");
+    });
+  })();
 
   // ── 4. 読み込み ──
   // 資源上限による劣化の直前値 (要素の切り捨て / 背景の欠落)。同じ状態で何度も通知しない。
@@ -152,7 +173,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
         failures.push("「" + files[i].name + "」を読み込めませんでした: " + String((e && e.message) || e));
       }
     }
-    if (failures.length) { toast(failures.join(" / ")); }
+    if (failures.length) { toast(failures.join(" / "), "error"); }
     await reloadState();
     renderFileCards();
     render();
@@ -590,7 +611,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
           await rpc("deleteRegion", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, rect: rect });
         }
       } catch (err) {
-        toast(String((err && err.message) || "操作に失敗しました"));
+        toast(String((err && err.message) || "操作に失敗しました"), "error");
         return;
       }
       await afterEdit();
@@ -613,7 +634,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
     try {
       await reloadState();
     } catch (e) {
-      toast("状態を取り直せませんでした: " + String((e && e.message) || e));
+      toast("状態を取り直せませんでした: " + String((e && e.message) || e), "error");
     } finally {
       render();
     }
@@ -646,7 +667,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
     // 壊れた要素は黙って消さない: 起動時に捨てた件数・読めなかった事実を利用者へ返す。
     if (!dictLoadNoticeShown) {
       dictLoadNoticeShown = true;
-      if (dictState.loadFailed) { toast("辞書ファイルを読み込めませんでした。空の辞書で開始します"); }
+      if (dictState.loadFailed) { toast("辞書ファイルを読み込めませんでした。空の辞書で開始します", "error"); }
       else if (dictState.loadSkipped) { toast("辞書ファイルの " + dictState.loadSkipped + " 件を読み飛ばしました（形式が不正）"); }
     }
     renderDict();
@@ -760,7 +781,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
     try {
       await fetchFigCand(g);
     } catch (e) {
-      toast("図の検出に失敗しました: " + String((e && e.message) || e));
+      toast("図の検出に失敗しました: " + String((e && e.message) || e), "error");
       return;
     }
     if (S.phase === 4 && S.gray) { render(); }
@@ -786,7 +807,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
         } catch (e) {
           if (!toastedFailure) {
             toastedFailure = true;
-            toast("図の検出に失敗しました: " + String((e && e.message) || e));
+            toast("図の検出に失敗しました: " + String((e && e.message) || e), "error");
           }
         }
       }
@@ -1132,7 +1153,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
         dictState = await rpc("dictAdd", { source: src.value, target: tgt.value, joined: pendingJoined });
       } catch (e) {
         // 件数上限に達した等。握り潰すと「押しても増えない」になるので理由を出す。
-        toast(String((e && e.message) || "用語を追加できませんでした"));
+        toast(String((e && e.message) || "用語を追加できませんでした"), "error");
         return;
       }
       pendingJoined = false;
@@ -1184,7 +1205,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
       } catch (e) {
         // 件数上限超過・読み込み失敗はサーバが理由付きで拒否する。握り潰すと
         // 「押しても何も起きない」になるので、必ず理由を出す。
-        toast(String((e && e.message) || "辞書を読み込めませんでした"));
+        toast(String((e && e.message) || "辞書を読み込めませんでした"), "error");
         return;
       }
       dictState = r; renderDict();
@@ -1310,7 +1331,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
       await exportEntries(list, btn, prog);
     } catch (e) {
       // 失敗を握り潰すと「押しても何も起きない」になる。理由を出して再試行できる状態へ戻す。
-      toast(String((e && e.message) || "書き出しに失敗しました"));
+      toast(String((e && e.message) || "書き出しに失敗しました"), "error");
       setHint("書き出しに失敗しました。内容を確認して、もう一度お試しください。");
     } finally {
       if (btn) { btn.disabled = false; }
@@ -1395,6 +1416,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
   // ── 17. 起動 ──
   window.__rpcReady.then(function () {
     window.__state = S; // E2E/デバッグ用の読み取り窓
+    window.__toast = toast; // E2E: 通知の表示時間と置き換えを直接確かめる
     initRail({ render: render });
     initPageJump({ render: render });
     initFigure({ render: render });

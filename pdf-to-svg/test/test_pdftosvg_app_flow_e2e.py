@@ -1341,3 +1341,41 @@ def test_dict_list_scrolls_to_entries_beyond_the_visible_rows(e2e_page):
             return last.top >= box.top - 1 && last.bottom <= box.bottom + 1;
         });
     }""", timeout=3000)
+
+
+def test_error_toast_stays_until_closed(e2e_page):
+    page = e2e_page
+    page.goto(f"/?token={TOKEN}")
+    reset_session(page)
+    with page.expect_file_chooser() as fc_info:
+        page.click("#btn-pick")
+    fc_info.value.set_files(
+        [{"name": "broken.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-1.4 broken"}])
+    toast = page.locator("#toast")
+    expect(toast).to_have_class(re.compile(r"\bon\b"), timeout=30_000)
+    # 固定 3.2 秒の自動消去なら 5 秒後には消えている
+    page.wait_for_timeout(5000)
+    expect(toast).to_have_class(re.compile(r"\bon\b"))
+    page.click("#toast .toast-close")
+    expect(toast).not_to_have_class(re.compile(r"\bon\b"))
+
+
+def test_info_toast_hides_after_its_duration(e2e_page):
+    page = e2e_page
+    page.goto(f"/?token={TOKEN}")
+    toast = page.locator("#toast")
+    page.evaluate("() => window.__toast('短い知らせ')")
+    expect(toast).to_have_class(re.compile(r"\bon\b"))
+    expect(toast).not_to_have_class(re.compile(r"\bon\b"), timeout=6000)
+
+
+def test_info_toast_replaces_sticky_error(e2e_page):
+    page = e2e_page
+    page.goto(f"/?token={TOKEN}")
+    toast = page.locator("#toast")
+    page.evaluate("() => window.__toast('失敗', 'error')")
+    expect(toast).to_have_class(re.compile(r"\bsticky\b"))
+    page.evaluate("() => window.__toast('知らせ')")
+    expect(toast).to_contain_text("知らせ")
+    expect(toast).not_to_have_class(re.compile(r"\bsticky\b"))
+    expect(toast).not_to_have_class(re.compile(r"\bon\b"), timeout=10_000)
