@@ -20,6 +20,7 @@ import { initPageJump, buildPageJump } from "./page-jump.js";
 import { initFigure, buildFigRail, buildFigSelist, drawFigOverlay, installFigDrag } from "./figure.js";
 import { initCover, drawCoverOverlay, installCoverDrag, commitCoverText, clearCoverSel } from "./cover.js";
 import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, clearBorderSel } from "./border.js";
+import { initMove, drawMoveOverlay, installMoveDrag, selectInRegion, clearMoveSel, handleMoveKey } from "./move.js";
 
 (function () {
   "use strict";
@@ -471,7 +472,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
 
   // ── 10. 編集ペイン (手順3): このページの編集 (削除・枠線・上書き) と使い方 ──
   var HOWTO = {
-    normal: ["要素をクリックして「削除」。", "「範囲削除」はドラッグ範囲をまとめて削除。", "「枠線」「上書き」はドラッグで置きます。", "置いた後も動かせます。"],
+    normal: ["要素をクリックして「削除」。", "「範囲削除」はドラッグ範囲をまとめて削除。", "「枠線」「上書き」はドラッグで置きます。", "置いた後も動かせます。", "「移動」は範囲で囲んだ要素をドラッグか矢印キーで動かします。"],
     scanned: ["画像の文字は辞書で置き換えられません。", "「上書き」を選び、置く所をドラッグします。", "上のボックスに置換語を入れます。", "画像の上に矩形と語が乗ります。", "置いた上書きは後から動かせます。"],
   };
   function howtoHTML() {
@@ -536,6 +537,20 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
     if (del) { del.disabled = !Object.keys(curElSel()).length && S.coverSel === null && S.borderSel === null; }
   }
 
+  var MOVE_BLOCKED_TITLE = "スキャンした画像のページでは、文字や線を動かせません";
+  /** 「移動」ボタンの押下可否を表示中のページから決める。スキャン・OCR 文字層のページ
+   *  (`S.moveBlocked`) は文字の層だけがずれて見た目が動かないので押せなくし、理由をツールチップで
+   *  出す。移動ツールのままそのページへ移ったら、ツールを無選択へ戻す (押せないボタンが押下表示の
+   *  まま残らないように)。ツールの押下表示を付け直す前に呼ぶ。 */
+  function syncMoveButton() {
+    var blocked = !!S.moveBlocked[S.page];
+    if (blocked && S.tool === "move") { S.tool = null; clearMoveSel(); }
+    var btn = app.querySelector('.float-tools [data-tool="move"]');
+    if (!btn) { return; }
+    btn.disabled = blocked;
+    if (blocked) { btn.title = MOVE_BLOCKED_TITLE; } else { btn.removeAttribute("title"); }
+  }
+
   function drawSelBoxes(host) {
     host.querySelectorAll(".sel-box").forEach(function (b) { b.remove(); });
     var svgEl = host.querySelector("svg"); if (!svgEl) { return; }
@@ -568,19 +583,21 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
     });
   }
 
-  // crop/border ツール: ドラッグした矩形で範囲削除 (crop) または枠線追加 (border)。
+  // crop/border/cover/move ツール: ドラッグした矩形で範囲削除 (crop)・枠線追加 (border)・
+  // 上書き追加 (cover)・移動する要素の選択 (move)。
   // リスナーは起動時に一度だけ設置し、イベント時に S.phase/S.tool を判定する。
   function installCropDrag() {
     var host = document.getElementById("trim-stage");
     host.addEventListener("mousedown", function (e) {
-      if (S.phase !== 3 || (S.tool !== "crop" && S.tool !== "border" && S.tool !== "cover")) { return; }
-      if (e.target.closest(".cover-box") || e.target.closest(".border-box")) { return; } // オーバーレイ上の移動・伸縮・選択は cover.js / border.js が扱う
+      if (S.phase !== 3 || (S.tool !== "crop" && S.tool !== "border" && S.tool !== "cover" && S.tool !== "move")) { return; }
+      if (e.target.closest(".cover-box") || e.target.closest(".border-box") || e.target.closest(".move-box")) { return; } // オーバーレイ上の移動・伸縮・選択は cover.js / border.js / move.js が扱う
       if (!host.querySelector("svg")) { return; }
       if (S.tool === "cover") { clearCoverSel(); } // 上書きの空白クリックは選択解除 (新規追加のラバーバンドへ進む)
       if (S.tool === "border") { clearBorderSel(); } // 枠線も同様
+      if (S.tool === "move") { clearMoveSel(); } // 移動も選択枠の外の空白クリックで選択を解く
       blurTextEntry(); // 選択を解いたあとで外す (順序を入れ替えると確定 RPC が飛ぶ)
       var rubber = document.createElement("div");
-      rubber.className = S.tool === "border" ? "border-rubber" : S.tool === "cover" ? "cover-rubber" : "crop-rubber";
+      rubber.className = S.tool === "border" ? "border-rubber" : S.tool === "cover" ? "cover-rubber" : S.tool === "move" ? "move-rubber" : "crop-rubber";
       host.appendChild(rubber);
       S.cropDrag = { origin: { x: e.clientX, y: e.clientY }, rubber: rubber, mode: S.tool };
       e.preventDefault();
@@ -602,6 +619,8 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
       var b = clientToPage(svgEl, e.clientX, e.clientY);
       var rect = rectFromDrag(a, b, pageSizeOf(svgEl));
       if (!rect) { return; }
+      // 移動は範囲で要素を選ぶだけ (編集ではないので afterEdit も通さない)
+      if (d.mode === "move") { await selectInRegion(rect); return; }
       var pg = S.PAGES[S.page];
       // `rectFromDrag` は 3 ツールとも同じ「ページ内へクランプした矩形」を渡す。crop
       // (範囲削除) はページ外の矩形でも要素との交差判定にしか使わないので無害、border は
@@ -929,6 +948,8 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
       ed3.classList.toggle("tool-crop", S.tool === "crop");
       ed3.classList.toggle("tool-border", S.tool === "border");
       ed3.classList.toggle("tool-cover", S.tool === "cover");
+      syncMoveButton();
+      ed3.classList.toggle("tool-move", S.tool === "move");
       // 押下表示は `S.tool` から毎回付け直す (手順の移動で `resetPhaseUi` がツールを戻す経路もあるため)
       app.querySelectorAll(".float-tools [data-tool]").forEach(function (x) { x.setAttribute("aria-pressed", x.dataset.tool === S.tool ? "true" : "false"); });
       var bo = document.getElementById("border-opts");
@@ -940,6 +961,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
         wireTrimStage();
         drawCoverOverlay(document.getElementById("trim-stage"));
         drawBorderOverlay(document.getElementById("trim-stage"));
+        drawMoveOverlay();
       });
       renderTrim();
       updateZoomLabel();
@@ -994,6 +1016,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
     installCropDrag();
     installCoverDrag(document.getElementById("trim-stage"));
     installBorderDrag(document.getElementById("trim-stage"));
+    installMoveDrag();
     installFigDrag(document.getElementById("fig-stage"));
     wireLoadUi();
     wireZoom();
@@ -1062,8 +1085,9 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
   function wireNav() {
     document.getElementById("btn-back").addEventListener("click", back);
     document.getElementById("btn-next").addEventListener("click", tryNext);
-    document.getElementById("btn-undo").addEventListener("click", async function () { await rpc("undo"); await afterEdit(); });
-    document.getElementById("btn-redo").addEventListener("click", async function () { await rpc("redo"); await afterEdit(); });
+    // Undo/Redo は移動の選択を解く。要素が元の位置へ戻っても選択枠は動いた先に残ってしまう
+    document.getElementById("btn-undo").addEventListener("click", async function () { clearMoveSel(); await rpc("undo"); await afterEdit(); });
+    document.getElementById("btn-redo").addEventListener("click", async function () { clearMoveSel(); await rpc("redo"); await afterEdit(); });
     app.querySelectorAll("#stepbar .step").forEach(function (st) {
       st.addEventListener("click", function () {
         var n = +st.dataset.step; if (n > S.phase || !S.TOTAL || !stepAllowed(n)) { return; }
@@ -1091,6 +1115,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
         S.elSel = {};
         clearCoverSel();
         clearBorderSel();
+        clearMoveSel();
         render();
       });
     });
@@ -1149,6 +1174,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
       // 値のまま残る (`syncDeleteButton()` の呼び出しも一緒に素通りする)。
       clearCoverSel();
       clearBorderSel();
+      clearMoveSel(); // 移動で選んでいた要素を消すことがある (残すと次の移動が消えた id を送る)
       await rpc("applyDelete", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elIds: ids });
       await afterEdit();
     });
@@ -1269,7 +1295,15 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
       if (isTextEntry(e.target)) { return; }
       if (!S.TOTAL || !S.PAGES[S.page]) { return; }
       e.preventDefault();
+      clearMoveSel();
       rpc(key === "z" ? "undo" : "redo").then(afterEdit);
+    });
+    // 移動ツールの矢印キー (1pt / Shift で 10pt) と Esc (選択解除)。Ctrl+Z と同じく入力欄では
+    // 奪わない。選択肢 (`select`) も矢印キーで値を変えるので譲る。
+    window.addEventListener("keydown", function (e) {
+      if (isTextEntry(e.target) || (e.target && e.target.tagName === "SELECT")) { return; }
+      if (!S.TOTAL || !S.PAGES[S.page]) { return; }
+      if (handleMoveKey(e)) { e.preventDefault(); }
     });
     // 進捗
     window.onProgress(function (msg) { setHint(esc(msg)); });
@@ -1436,6 +1470,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
     initFigure({ render: render });
     initCover({ rpc: rpc, afterEdit: afterEdit, pageOf: function () { return S.PAGES[S.page]; }, syncDeleteButton: syncDeleteButton });
     initBorder({ rpc: rpc, afterEdit: afterEdit, pageOf: function () { return S.PAGES[S.page]; }, syncDeleteButton: syncDeleteButton });
+    initMove({ rpc: rpc, afterEdit: afterEdit, toast: toast, host: document.getElementById("trim-stage") });
     wireStatic();
     render();
     startLifecycle();

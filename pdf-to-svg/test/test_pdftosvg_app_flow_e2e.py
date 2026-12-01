@@ -1445,3 +1445,143 @@ def test_confirm_list_shows_newline_mark_for_multiline_target(e2e_page, ocr_laye
     page.click("#btn-reapply")
     page.click('[data-tab="confirm"]')
     expect(page.locator("#confirm-dyn .change-row .to")).to_have_text("見出し↵二行目")
+
+
+# ── 手順 3 の「移動」ツール ──
+# `vector_pdf` は 300 x 200pt。"Header A" (基線 y=50・14pt) だけを囲む範囲をページ座標で持つ。
+_MOVE_PICK_RECT = (40, 30, 140, 60)
+
+
+def _page_to_client(page, x, y):
+    """ページ座標 (pt) → 画面座標 (px)。手順 3 のページ SVG の実寸から換算する。"""
+    box = page.locator("#trim-stage svg").bounding_box()
+    return box["x"] + x * box["width"] / 300, box["y"] + y * box["height"] / 200
+
+
+def _select_header_with_move_tool(page):
+    """移動ツールで "Header A" を囲み、選択枠が出るまで待って選んだ要素 id を返す。"""
+    page.click('[data-tool="move"]')
+    x0, y0, x1, y1 = _MOVE_PICK_RECT
+    page.mouse.move(*_page_to_client(page, x0, y0))
+    page.mouse.down()
+    page.mouse.move(*_page_to_client(page, x1, y1), steps=5)
+    page.mouse.up()
+    expect(page.locator("#trim-stage .move-box")).to_have_count(1)
+    ids = page.evaluate("() => window.__state.moveSel.elIds")
+    assert len(ids) == 1
+    return ids[0]
+
+
+def _el_x(page, el_id):
+    return page.evaluate(
+        "(id) => +document.querySelector('#trim-stage svg [data-el=\"' + id + '\"]').getAttribute('x')",
+        el_id,
+    )
+
+
+def _wait_el_x(page, el_id, old_x, *, changed):
+    """`[data-el=id]` の x 属性が old_x から変わる (changed=True) / old_x へ戻る (changed=False)
+    まで待ち、その値を返す。プレビューの `transform` が付いたノードは見ない (サーバの再描画後の
+    ページ SVG で確かめる)。CSP が `eval` を禁じるので条件は式で渡さず引数で分ける。"""
+    handle = page.wait_for_function(
+        """([id, old, changed]) => {
+            var t = document.querySelector('#trim-stage svg [data-el="' + id + '"]');
+            if (!t || t.getAttribute('transform')) return false;
+            var x = +t.getAttribute('x');
+            var same = Math.abs(x - old) < 1e-6;
+            return (changed ? !same : same) ? x : false;
+        }""",
+        arg=[el_id, old_x, changed],
+        timeout=10_000,
+    )
+    return handle.json_value()
+
+
+def _wait_movesel_x(page, old_x):
+    """選択枠の外接矩形 (`S.moveSel.bbox.x`) が old_x から変わるまで待つ。"""
+    page.wait_for_function(
+        "(old) => { var s = window.__state.moveSel; return !!s && Math.abs(s.bbox.x - old) > 1e-6; }",
+        arg=old_x,
+        timeout=10_000,
+    )
+
+
+def _select_region_bbox_x(page):
+    """`selectRegion` を広い範囲で呼び直し、"Header A" の外接矩形の x を返す。"""
+    return page.evaluate(
+        """async () => (await window.rpc("selectRegion", {
+            fileIndex: 0, pageInFile: 0, rect: { x: 0, y: 0, w: 300, h: 62 } })).bbox.x"""
+    )
+
+
+def test_move_tool_drag_moves_and_undo_restores(e2e_page, vector_pdf):
+    """移動ツールで囲んだ文字を選択枠ごとドラッグすると、離した時点でサーバが動かし、
+    Ctrl+Z で元の位置へ戻る。"""
+    page = e2e_page
+    _goto_step3(page, vector_pdf)
+    el_id = _select_header_with_move_tool(page)
+    x0 = _el_x(page, el_id)
+
+    ob = page.locator("#trim-stage .move-box").bounding_box()
+    cx, cy = ob["x"] + ob["width"] / 2, ob["y"] + ob["height"] / 2
+    page.mouse.move(cx, cy)
+    page.mouse.down()
+    page.mouse.move(cx + 50, cy, steps=5)
+    page.mouse.up()
+    moved_x = _wait_el_x(page, el_id, x0, changed=True)
+    assert moved_x > x0
+    # 選択は保たれ、枠も残る
+    expect(page.locator("#trim-stage .move-box")).to_have_count(1)
+
+    page.keyboard.press("Control+z")
+    _wait_el_x(page, el_id, x0, changed=False)
+
+
+def test_move_tool_arrow_keys_move_by_1_and_10(e2e_page, vector_pdf):
+    """選択中の矢印キーは 1pt、Shift+矢印は 10pt 動かす (押すたびに 1 回の移動)。"""
+    page = e2e_page
+    _goto_step3(page, vector_pdf)
+    _select_header_with_move_tool(page)
+    x0 = _select_region_bbox_x(page)
+
+    page.keyboard.press("ArrowRight")
+    _wait_movesel_x(page, x0)
+    assert _select_region_bbox_x(page) == pytest.approx(x0 + 1)
+
+    page.keyboard.press("Shift+ArrowRight")
+    _wait_movesel_x(page, x0 + 1)
+    assert _select_region_bbox_x(page) == pytest.approx(x0 + 11)
+
+
+def test_move_tool_disabled_on_ocr_page(e2e_page, ocr_layer_pdf):
+    """透明な OCR 文字を持つページでは移動ボタンを押せず、理由をツールチップで出す。"""
+    page = e2e_page
+    _goto_step3(page, ocr_layer_pdf)
+    btn = page.locator('[data-tool="move"]')
+    expect(btn).to_be_disabled()
+    expect(btn).to_have_attribute("title", "スキャンした画像のページでは、文字や線を動かせません")
+
+
+def test_move_tool_empty_region_toasts_and_escape_clears(e2e_page, vector_pdf):
+    """何も完全に入らない範囲は案内を出して終わり、選択中の Esc とツールの押し直しは選択を解く。"""
+    page = e2e_page
+    _goto_step3(page, vector_pdf)
+    _select_header_with_move_tool(page)
+    page.keyboard.press("Escape")
+    expect(page.locator("#trim-stage .move-box")).to_have_count(0)
+    assert page.evaluate("() => window.__state.moveSel") is None
+
+    # 何も無い右上の余白を囲む
+    page.mouse.move(*_page_to_client(page, 200, 10))
+    page.mouse.down()
+    page.mouse.move(*_page_to_client(page, 280, 40), steps=5)
+    page.mouse.up()
+    expect(page.locator("#toast")).to_contain_text("範囲に完全に入る要素がありません")
+    expect(page.locator("#trim-stage .move-box")).to_have_count(0)
+
+    # 選び直してからツールを押し直すと、ツールも選択も外れる
+    page.click('[data-tool="move"]')  # いったん外す (_select_header_with_move_tool が押し直す)
+    _select_header_with_move_tool(page)
+    page.click('[data-tool="move"]')
+    expect(page.locator('.float-tools [data-tool][aria-pressed="true"]')).to_have_count(0)
+    expect(page.locator("#trim-stage .move-box")).to_have_count(0)

@@ -657,6 +657,10 @@ textarea.multiline {
 
 /* 枠線ドラッグ中のラバー（点線で「追加」を示す） */
 .border-rubber { position: absolute; border: 1.5px dashed var(--accent); background: oklch(0.58 0.105 240 / 0.06); pointer-events: none; border-radius: 2px; }
+/* 移動ツール: 範囲を囲む間のラバーと、選んだ要素の外接矩形に出す選択枠（枠線の選択表示に合わせる） */
+.move-rubber { position: absolute; border: 1.5px dashed var(--accent); background: oklch(0.58 0.105 240 / 0.06); pointer-events: none; border-radius: 2px; }
+.move-box { position: absolute; border: 2px solid var(--accent); background: transparent; cursor: move; border-radius: 3px; box-sizing: border-box; box-shadow: 0 0 0 3px oklch(0.58 0.105 240 / 0.25); }
+.float-tools .segment button:disabled { opacity: .45; cursor: not-allowed; }
 
 /* ============================================================
    大量ページ対応：ページ一覧（チェック選択・フィルタ・一括）

@@ -1,0 +1,202 @@
+// =============================================================================
+// move.js — 手順 3「移動」ツール (範囲で選んだ要素をドラッグ・矢印キーで動かす)
+// =============================================================================
+// 何もない所からのドラッグ (ラバーバンドは `app.js` の範囲削除と共有) で `selectRegion` を引き、
+// 範囲に完全に入った要素の外接矩形に選択枠を出す。選択枠の中をドラッグする間は、選んだ要素の
+// SVG ノード (`data-el`) に `transform` を付けて見た目だけ動かし、サーバは呼ばない。指を離した
+// 1 回だけ `moveElements` を送り、`afterEdit` の再描画でサーバの結果に置き換える。モデルを正と
+// する流儀は `rect-overlay.js` と同じだが、選ぶ対象が「置いた矩形 1 つ」ではなく「要素の集まり」で
+// 一覧 RPC も角ハンドルも持たないので、`createRectOverlay` には載せず別に持つ。
+//
+// 選択 (`S.moveSel`) はどのページで選んだかを `selKey` で覚え、表示ページが変わったら捨てる。
+// ページ送りの経路 (レール・ページ移動・前後ボタン) は `S.page` を書き換えて `render()` を呼ぶ
+// だけなので、各経路で解除を足すより、選択を読む所 (`currentSel`) で突き合わせる方が漏れない。
+import { clientToPage, pageSizeOf, placeRect } from "./geometry.js";
+import { JITTER_EPS_PT } from "./rect-overlay.js";
+import { S, pkey } from "./state.js";
+
+var MOVE_STEP_PT = 1;        // 矢印キー 1 回の移動量 (pt)
+var MOVE_STEP_SHIFT_PT = 10; // Shift+矢印キー 1 回の移動量 (pt)
+var NO_ELEMENTS_MSG = "範囲に完全に入る要素がありません";
+
+// 矢印キー → 向き (x, y の符号)
+var ARROW_DIRS = Object.freeze({
+  ArrowLeft: [-1, 0],
+  ArrowRight: [1, 0],
+  ArrowUp: [0, -1],
+  ArrowDown: [0, 1],
+});
+
+let ui = null;     // { rpc, afterEdit, toast, host } を app.js が注入する
+let selKey = null; // `S.moveSel` を選んだページのキー (`pkey()`)
+let drag = null;   // 選択枠のドラッグ中の状態 { origin, nodes, box, delta }
+// 矢印キーの移動を 1 本ずつ順に送るための待ち行列。押しっぱなしで RPC が重なると、前の移動の
+// 結果 (ずらした選択枠) を待たずに次を送り、選択枠と実際の位置が食い違う。
+let keyQueue = Promise.resolve();
+
+/** 外接矩形 `bbox` がページ (`pageW` x `pageH`) の中に収まる量へ dx / dy を丸める。
+ *  サーバの `_clamp_move` と同じ式で、もとからはみ出している向きへ押し戻しはしない
+ *  (上下限に 0 を含める)。ドラッグ中のプレビューを確定後の位置とそろえるために使う。 */
+function clampDelta(bbox, dx, dy, pageW, pageH) {
+  return {
+    dx: Math.max(Math.min(-bbox.x, 0), Math.min(Math.max(pageW - bbox.x - bbox.w, 0), dx)),
+    dy: Math.max(Math.min(-bbox.y, 0), Math.min(Math.max(pageH - bbox.y - bbox.h, 0), dy)),
+  };
+}
+
+/** 矢印キー 1 回の移動量。矢印以外のキーは `null` */
+function arrowDelta(key, shift) {
+  if (!Object.prototype.hasOwnProperty.call(ARROW_DIRS, key)) { return null; }
+  var dir = ARROW_DIRS[key];
+  var step = shift ? MOVE_STEP_SHIFT_PT : MOVE_STEP_PT;
+  return { dx: dir[0] * step, dy: dir[1] * step };
+}
+
+function initMove(deps) { ui = deps; }
+
+/** 今のページの選択。別のページで選んだものなら捨てて `null` を返す */
+function currentSel() {
+  if (S.moveSel && selKey !== pkey()) { S.moveSel = null; }
+  return S.moveSel;
+}
+
+/** 選択を解き、選択枠を消す (ツール切替・空白クリック・Esc・Undo など) */
+function clearMoveSel() {
+  S.moveSel = null;
+  selKey = null;
+  drag = null;
+  if (ui) { ui.host.querySelectorAll(".move-box").forEach(function (b) { b.remove(); }); }
+}
+
+function isMoveActive() { return S.phase === 3 && S.tool === "move"; }
+
+/** 移動ツールの間だけ、選択中の外接矩形に選択枠を重ねる。呼ぶたびに描き直す */
+function drawMoveOverlay() {
+  var host = ui.host;
+  host.querySelectorAll(".move-box").forEach(function (b) { b.remove(); });
+  if (!isMoveActive()) { S.moveSel = null; return; }
+  var sel = currentSel();
+  var svgEl = host.querySelector("svg");
+  if (!sel || !svgEl) { return; }
+  var box = document.createElement("div");
+  box.className = "move-box";
+  placeRect(box, sel.bbox, svgEl, host);
+  box.addEventListener("mousedown", function (e) {
+    e.stopPropagation(); e.preventDefault();
+    startDrag(e, box, svgEl);
+  });
+  box.addEventListener("click", function (e) { e.stopPropagation(); });
+  host.appendChild(box);
+}
+
+/** ラバーバンドで引いた範囲 (ページ座標) に完全に入る要素を選ぶ */
+async function selectInRegion(rect) {
+  var pg = S.PAGES[S.page];
+  var key = pkey();
+  var res;
+  try {
+    res = await ui.rpc("selectRegion", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, rect: rect });
+  } catch (err) {
+    ui.toast(String((err && err.message) || "範囲を選べませんでした"), "error");
+    return;
+  }
+  if (key !== pkey() || !isMoveActive()) { return; } // 取得中にページかツールが変わった
+  if (!res.elIds.length) { ui.toast(NO_ELEMENTS_MSG); return; }
+  S.moveSel = { elIds: res.elIds, bbox: res.bbox };
+  selKey = key;
+  drawMoveOverlay();
+}
+
+// 選択枠の mousedown。選んだ要素の SVG ノードと、それが元から持つ `transform` を覚えておく
+// (プレビューの平行移動は元の変換の外側に足し、離したら元へ戻す)。
+function startDrag(e, box, svgEl) {
+  var sel = currentSel(); if (!sel) { return; }
+  var nodes = [];
+  sel.elIds.forEach(function (id) {
+    var el = svgEl.querySelector('[data-el="' + id + '"]');
+    if (el) { nodes.push({ el: el, orig: el.getAttribute("transform") }); }
+  });
+  drag = { origin: { x: e.clientX, y: e.clientY }, nodes: nodes, box: box, svgEl: svgEl, delta: { dx: 0, dy: 0 } };
+}
+
+function previewDelta(d, delta) {
+  d.nodes.forEach(function (n) {
+    var t = "translate(" + delta.dx + "," + delta.dy + ")";
+    n.el.setAttribute("transform", n.orig ? t + " " + n.orig : t);
+  });
+}
+
+function resetPreview(d) {
+  d.nodes.forEach(function (n) {
+    if (n.orig === null) { n.el.removeAttribute("transform"); } else { n.el.setAttribute("transform", n.orig); }
+  });
+}
+
+/** `moveElements` を送り、実際に動いた量だけ選択枠をずらして再描画する。
+ *  動いたら true。失敗・量が 0 のときは false (呼び出し側がプレビューを戻す)。 */
+async function commitMove(dx, dy) {
+  var sel = currentSel(); if (!sel) { return false; }
+  var pg = S.PAGES[S.page];
+  var res;
+  try {
+    res = await ui.rpc("moveElements", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elIds: sel.elIds, dx: dx, dy: dy });
+  } catch (err) {
+    ui.toast(String((err && err.message) || "移動できませんでした"), "error");
+    return false;
+  }
+  if (!res.dx && !res.dy) { return false; }
+  // 待つ間に選択が解かれていなければ、選択を保ったまま枠を動いた先へ
+  if (S.moveSel === sel) {
+    sel.bbox = { x: sel.bbox.x + res.dx, y: sel.bbox.y + res.dy, w: sel.bbox.w, h: sel.bbox.h };
+  }
+  await ui.afterEdit();
+  return true;
+}
+
+/** 選択枠のドラッグ。起動時に一度だけ張る (多重登録防止) */
+function installMoveDrag() {
+  window.addEventListener("mousemove", function (e) {
+    if (!drag || !S.moveSel) { return; }
+    var a = clientToPage(drag.svgEl, drag.origin.x, drag.origin.y);
+    var b = clientToPage(drag.svgEl, e.clientX, e.clientY);
+    var sz = pageSizeOf(drag.svgEl);
+    var bb = S.moveSel.bbox;
+    drag.delta = clampDelta(bb, b.x - a.x, b.y - a.y, sz.w, sz.h);
+    S.dragMoved = true;
+    previewDelta(drag, drag.delta);
+    placeRect(drag.box, { x: bb.x + drag.delta.dx, y: bb.y + drag.delta.dy, w: bb.w, h: bb.h }, drag.svgEl, ui.host);
+  });
+  window.addEventListener("mouseup", async function () {
+    var d = drag; if (!d) { return; }
+    drag = null;
+    // 手ブレ程度の動きはクリック扱い。送ると変化の小さい 1 段が Undo に積まれ、次の Ctrl+Z が
+    // 何も起きないように見える (`rect-overlay.js` と同じしきい値)。
+    if (Math.abs(d.delta.dx) < JITTER_EPS_PT && Math.abs(d.delta.dy) < JITTER_EPS_PT) {
+      resetPreview(d);
+      drawMoveOverlay();
+      return;
+    }
+    if (!(await commitMove(d.delta.dx, d.delta.dy))) {
+      resetPreview(d);
+      drawMoveOverlay();
+    }
+  });
+}
+
+/** 移動ツールのキー操作 (矢印キー・Esc)。扱ったら true (呼び出し側が既定動作を止める)。
+ *  入力欄にフォーカスがあるかの判定は呼び出し側 (`app.js`) が先に済ませる。 */
+function handleMoveKey(e) {
+  if (!isMoveActive() || !currentSel()) { return false; }
+  if (e.ctrlKey || e.altKey || e.metaKey) { return false; } // Alt+← (戻る) などブラウザの操作を奪わない
+  if (e.key === "Escape") { clearMoveSel(); return true; }
+  var d = arrowDelta(e.key, e.shiftKey);
+  if (!d) { return false; }
+  // 前の 1 回が失敗しても後続を止めない (catch で鎖をつなぎ直してから足す)
+  keyQueue = keyQueue.catch(function () {}).then(function () { return commitMove(d.dx, d.dy); });
+  return true;
+}
+
+export {
+  MOVE_STEP_PT, MOVE_STEP_SHIFT_PT, clampDelta, arrowDelta,
+  initMove, drawMoveOverlay, installMoveDrag, selectInRegion, clearMoveSel, handleMoveKey,
+};

@@ -21,7 +21,7 @@ var S = {
   page: 0,              // 現在ページ (通し index)
   filterFor: { 2: "matched", 3: "all" },   // レールの絞り込み (手順 2: matched|all / 手順 3: all|edited)
   collapsed: {},        // "step:fi" -> true (レールのファイル折り畳み)
-  tool: null,           // 手順3 ツール (null=無選択 / crop / border / cover)。無選択でもクリックでの要素選択は効く
+  tool: null,           // 手順3 ツール (null=無選択 / crop / border / cover / move)。無選択でもクリックでの要素選択は効く
   cropDrag: null,       // 範囲ドラッグ中の状態 {origin,rubber,mode}
   dragMoved: false,     // 直前の mouseup がドラッグ由来か (続けて飛ぶ click を握り潰す)
   coverText: "",        // 上書きツールの置換語 (空なら矩形だけ)
@@ -34,6 +34,8 @@ var S = {
   borderWidth: 1,       // 枠線ツールの太さ (pt。未選択のとき = 次に置く枠線の太さ)
   borderSel: null,      // 枠線ツールで選んでいる要素 id (null = 未選択。入力欄は次に置く値)
   borderDrag: null,     // 枠線の移動・伸縮中の状態 (`border.js` が使う)
+  moveSel: null,        // 移動ツールで選んだ要素 {elIds, bbox:{x,y,w,h}} (null = 未選択。`move.js` が使う)
+  moveBlocked: [],      // ページごとの「移動できない」判定 (`state` の `moveBlocked[]`。スキャン・OCR 文字層のページ)
   expMode: "all",       // 書き出しモード: page/all/spec
   expFile: 0,           // spec モードの対象ファイル
   lastChanges: [],       // 直近の `planPage` 結果 (`renderConfirm` と SVG 差替え後の再描画で共有)
@@ -106,6 +108,7 @@ function applyState(st) {
   var samePages = samePageList(S.PAGES, st.pages);
   S.FILES = st.files; S.PAGES = st.pages; S.TOTAL = st.total;
   S.scanned = S.PAGES.map(function (_pg, g) { return !!(st.scanned && st.scanned[g]); });
+  S.moveBlocked = S.PAGES.map(function (_pg, g) { return !!(st.moveBlocked && st.moveBlocked[g]); });
   S.matches2 = S.PAGES.map(function (_pg, g) {
     var m = st.matches2 && st.matches2[g];
     return { applied: m ? (m[0] | 0) : 0, pending: m ? (m[1] | 0) : 0 };
@@ -204,7 +207,7 @@ function stepAllowed(n) {
 
 /** 手順を移るときに、手順 3 の編集で使う一時状態を既定へ戻す。再描画は呼び出し側。
  *
- * 対象は要素の選択 (青枠)・上書きの選択 (緑枠)・枠線の選択・ツール・`dragMoved` の 5 つ。手順を
+ * 対象は要素の選択 (青枠)・上書きの選択 (緑枠)・枠線の選択・移動の選択・ツール・`dragMoved` の 6 つ。手順を
  * またいで選択・ツールを残すと、戻った直後のクリックが残っていた選択を外して「削除」が効かなく
  * なり、ツールも「上書き」や「範囲削除」のまま始まってしまう。`dragMoved` も一時状態の一つで、
  * ページ外の余白で mouseup したドラッグの直後は `wireEditTools` を経由せずここでツールが
@@ -217,6 +220,7 @@ function resetPhaseUi() {
   S.elSel = {};
   S.coverSel = null;
   S.borderSel = null;
+  S.moveSel = null;
   S.tool = null;
   S.dragMoved = false;
 }
