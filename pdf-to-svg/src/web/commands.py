@@ -10,7 +10,11 @@ from __future__ import annotations
 from typing import List, Optional
 
 from model.document import Page
-from model.elements import DictMatch, DictRevertInfo, Element, Rect, RectElement, TextElement
+from model.elements import (
+    DictMatch, DictRevertInfo, Element, ImageElement, LineElement, PathElement, Rect,
+    RectElement, TextElement,
+)
+from model.geometry_ops import translate_path_d
 
 
 class DeleteCommand:
@@ -263,3 +267,80 @@ class UpdateBorderCommand:
         self.el.rect = self.old_rect
         self.el.stroke = self.old_color
         self.el.stroke_width = self.old_width
+
+
+def _shift_rect(r: Rect, dx: float, dy: float) -> Rect:
+    return Rect(r.x + dx, r.y + dy, r.w, r.h)
+
+
+class MoveCommand:
+    """選んだ要素を (dx, dy) だけ平行移動し、最前面へ上げる。
+
+    座標そのものを書き換えるので、範囲削除・選択・辞書照合・書き出しは何も変えずに
+    動いた先の位置を読む。折返し置換の「戻す」が原文の行を元の位置へ出さないよう、
+    `dict_revert` の座標と、削除済みの後続行 (`extra_ids`) も同じ量だけ動かす。
+    Path / Image の座標列は構築時に全部変換し、1 つでも動かせなければ ValueError を
+    投げる (何も書き換えず、スタックにも積まれない)。
+    """
+
+    def __init__(self, page: Page, elements: List[Element], dx: float, dy: float):
+        self.label = "移動"
+        # (対象, 属性名, 元の値, 新しい値)。redo / undo はこの表を適用するだけ。
+        self._changes: List[tuple] = []
+        picked = sorted(elements, key=lambda e: e.z)
+        by_id = {e.id: e for e in page.elements}
+        done: set = set()
+        for el in picked:
+            self._plan_element(el, dx, dy, done)
+            info = el.dict_revert if isinstance(el, TextElement) else None
+            if info is None:
+                continue
+            self._plan_revert(info, dx, dy)
+            for ex_id in info.extra_ids:
+                ex = by_id.get(ex_id)
+                if ex is not None:
+                    self._plan_element(ex, dx, dy, done)
+        top = max((e.z for e in page.elements), default=0)
+        for i, el in enumerate(picked, start=1):
+            self._add(el, "z", top + i)
+
+    def _add(self, obj, attr: str, new) -> None:
+        self._changes.append((obj, attr, getattr(obj, attr), new))
+
+    def _plan_revert(self, info: DictRevertInfo, dx: float, dy: float) -> None:
+        self._add(info, "bbox", _shift_rect(info.bbox, dx, dy))
+        self._add(info, "origin_y", info.origin_y + dy)
+        if info.wrap_first_baseline is not None:
+            self._add(info, "wrap_first_baseline", info.wrap_first_baseline + dy)
+
+    def _plan_element(self, el: Element, dx: float, dy: float, done: set) -> None:
+        if el.id in done:
+            return
+        done.add(el.id)
+        self._add(el, "bbox", _shift_rect(el.bbox, dx, dy))
+        if isinstance(el, TextElement):
+            self._add(el, "origin_x", el.origin_x + dx)
+            self._add(el, "origin_y", el.origin_y + dy)
+            if el.wrap_first_baseline is not None:
+                self._add(el, "wrap_first_baseline", el.wrap_first_baseline + dy)
+        elif isinstance(el, LineElement):
+            self._add(el, "x0", el.x0 + dx)
+            self._add(el, "y0", el.y0 + dy)
+            self._add(el, "x1", el.x1 + dx)
+            self._add(el, "y1", el.y1 + dy)
+        elif isinstance(el, RectElement):
+            self._add(el, "rect", _shift_rect(el.rect, dx, dy))
+        elif isinstance(el, PathElement):
+            self._add(el, "d", translate_path_d(el.d, dx, dy))
+        elif isinstance(el, ImageElement):
+            self._add(el, "rect", _shift_rect(el.rect, dx, dy))
+            if el.clip_d:
+                self._add(el, "clip_d", translate_path_d(el.clip_d, dx, dy))
+
+    def redo(self) -> None:
+        for obj, attr, _old, new in self._changes:
+            setattr(obj, attr, new)
+
+    def undo(self) -> None:
+        for obj, attr, old, _new in reversed(self._changes):
+            setattr(obj, attr, old)
