@@ -185,15 +185,15 @@ class _Handler(origin_guard.GuardedHTTPRequestHandler):
             buf.extend(chunk)
         return bytes(buf)
 
-    def _too_large(self, limit: int) -> None:
+    def _too_large(self, limit: int, what: str) -> None:
         self.close_connection = True
-        self._send_json({"ok": False, "error": f"ファイルが大きすぎます（上限 {limit // (1024 * 1024)} MB）。"},
+        self._send_json({"ok": False, "error": f"{what}が大きすぎます（上限 {limit // (1024 * 1024)} MB）。"},
                         413)
 
     def _handle_rpc(self):
         body = self._read_body(MAX_RPC_BYTES)
         if body is None:
-            self._too_large(MAX_RPC_BYTES)
+            self._too_large(MAX_RPC_BYTES, "送信するデータ")
             return
         try:
             req = json.loads(body or b"{}")
@@ -207,8 +207,11 @@ class _Handler(origin_guard.GuardedHTTPRequestHandler):
                 data = rpc_methods.dispatch(self.server.session, method, args)
         except KeyError:
             self._send_json({"ok": False, "error": f"不明な操作です: {method}"})
-        except Exception as exc:  # noqa: BLE001
+        except ValueError as exc:
             self._send_json({"ok": False, "error": str(exc)})
+        except Exception:  # noqa: BLE001
+            _log.exception("RPC で想定外のエラー: %s", method)
+            self._send_json({"ok": False, "error": "操作を完了できませんでした（想定外のエラー）。"})
         else:
             self._send_json({"ok": True, "data": data})
 
@@ -217,7 +220,7 @@ class _Handler(origin_guard.GuardedHTTPRequestHandler):
         name = unquote((qs.get("name") or ["document.pdf"])[0])
         data = self._read_body(MAX_UPLOAD_BYTES)
         if data is None:
-            self._too_large(MAX_UPLOAD_BYTES)
+            self._too_large(MAX_UPLOAD_BYTES, "ファイル")
             return
         try:
             session = self.server.session

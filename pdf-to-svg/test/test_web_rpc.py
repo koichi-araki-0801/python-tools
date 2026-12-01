@@ -851,3 +851,16 @@ def test_rect_arg_errors_are_japanese():
         rpc_methods._parse_rect_arg({"rect": "x"}, "rect", pg)
     assert not re.search("must", str(ei.value))
     assert "範囲" in str(ei.value)
+
+
+@pytest.mark.parametrize("raw", ["abc", [1], {}])
+def test_border_width_non_numeric_is_japanese(raw):
+    with pytest.raises(ValueError) as ei:
+        rpc_methods._border_width({"width": raw})
+    assert "枠線の太さ" in str(ei.value)
+
+
+def test_int_arg_error_is_japanese():
+    with pytest.raises(ValueError) as ei:
+        rpc_methods._int_arg("abc")
+    assert "invalid literal" not in str(ei.value) and "数値" in str(ei.value)

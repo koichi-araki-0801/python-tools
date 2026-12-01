@@ -198,6 +198,14 @@ def _rpc_state(s: WebSession, _args: dict) -> dict:
     }
 
 
+def _int_arg(value) -> int:
+    """クライアントが送る整数引数を int にする。変換できなければ日本語の ``ValueError``。"""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"数値の指定が正しくありません: {value!r}") from None
+
+
 def _parse_rect_arg(
     args: dict, key: str, pg: Page, *, inside_page: bool = True
 ) -> Optional[Rect]:
@@ -239,7 +247,7 @@ def _rpc_figureCandidates(s: WebSession, args: dict) -> dict:
 
     検出の想定外例外はページ単位で握って候補なしにする (1 ページで全体を止めない)。
     """
-    pg = s.page(int(args["fileIndex"]), int(args["pageInFile"]))
+    pg = s.page(_int_arg(args["fileIndex"]), _int_arg(args["pageInFile"]))
     try:
         r = detect_stewardship_figure(pg)
     except Exception:  # noqa: BLE001
@@ -362,7 +370,7 @@ def _rpc_dictAdd(s: WebSession, args: dict) -> dict:
 
 
 def _rpc_dictDelete(s: WebSession, args: dict) -> dict:
-    s.store.delete(int(args["id"]))
+    s.store.delete(_int_arg(args["id"]))
     return _dict_payload(s)
 
 
@@ -375,8 +383,8 @@ def _rpc_dictSuggest(s: WebSession, args: dict) -> dict:
     OFF・単独行は当該行の文字列。
     対象が無ければ空文字 (クライアントはクリック行の textContent にフォールバック)。
     """
-    pg = s.page(int(args["fileIndex"]), int(args["pageInFile"]))
-    el = _find_text_element(pg, int(args["elId"]))
+    pg = s.page(_int_arg(args["fileIndex"]), _int_arg(args["pageInFile"]))
+    el = _find_text_element(pg, _int_arg(args["elId"]))
     if el is None:
         return {"source": "", "joined": False}
     source, joined = dict_apply.joined_candidate(pg, el, join_wrapped=s.suggest_join)
@@ -427,7 +435,7 @@ def _rpc_reapplyDict(s: WebSession, _args: dict) -> dict:
 
 def _rpc_reapplyDictPage(s: WebSession, args: dict) -> dict:
     """指定ページにのみ辞書を再適用 (Undo 可・1 マクロ)。置換件数を返す。"""
-    pg = s.page(int(args["fileIndex"]), int(args["pageInFile"]))
+    pg = s.page(_int_arg(args["fileIndex"]), _int_arg(args["pageInFile"]))
     dict_apply.detect_headers(pg)  # 確認一覧の「ヘッダ/本文」表示 (loc) 用
     plans = dict_apply.plan_replacements(pg, s.store)
     return _apply_plans(s, plans)
@@ -443,8 +451,8 @@ def _find_text_element(pg: Page, el_id: int) -> Optional[TextElement]:
 def _rpc_revertDictMatch(s: WebSession, args: dict) -> dict:
     """辞書置換を 1 箇所だけ置換前へ戻す (Undo 可)。復元情報が無ければ no-op。
     戻しはその場限りで、次の再適用ではまた置換される (恒久除外のフラグは持たない)。"""
-    pg = s.page(int(args["fileIndex"]), int(args["pageInFile"]))
-    el = _find_text_element(pg, int(args["elId"]))
+    pg = s.page(_int_arg(args["fileIndex"]), _int_arg(args["pageInFile"]))
+    el = _find_text_element(pg, _int_arg(args["elId"]))
     if el is None or el.dict_revert is None:
         return {"reverted": False}
     ids = set(el.dict_revert.extra_ids)
@@ -455,8 +463,8 @@ def _rpc_revertDictMatch(s: WebSession, args: dict) -> dict:
 
 def _rpc_applyDictMatch(s: WebSession, args: dict) -> dict:
     """指定要素 1 件だけ辞書を当てる (Undo 可・1 マクロ)。候補でなければ no-op。"""
-    pg = s.page(int(args["fileIndex"]), int(args["pageInFile"]))
-    el_id = int(args["elId"])
+    pg = s.page(_int_arg(args["fileIndex"]), _int_arg(args["pageInFile"]))
+    el_id = _int_arg(args["elId"])
     plans = [rep for rep in dict_apply.plan_replacements(pg, s.store) if rep.element.id == el_id]
     return _apply_plans(s, plans)
 
@@ -465,7 +473,7 @@ def _rpc_applyDictMatch(s: WebSession, args: dict) -> dict:
 
 def _rpc_applyDelete(s: WebSession, args: dict) -> dict:
     pg = s.page(args["fileIndex"], args["pageInFile"])
-    ids = set(int(i) for i in args.get("elIds", []))
+    ids = set(_int_arg(i) for i in args.get("elIds", []))
     els = [e for e in pg.elements if e.id in ids and not e.deleted]
     if els:
         s.undo.push(DeleteCommand(els))
@@ -479,7 +487,7 @@ def _rpc_restoreElements(s: WebSession, args: dict) -> dict:
     削除した後に押すと無関係な操作を取り消す。要素 id で対象を固定する。
     """
     pg = s.page(args["fileIndex"], args["pageInFile"])
-    ids = set(int(i) for i in args.get("elIds", []))
+    ids = set(_int_arg(i) for i in args.get("elIds", []))
     els = [e for e in pg.elements if e.id in ids and e.deleted]
     if els:
         s.undo.push(RestoreCommand(els))
@@ -508,7 +516,7 @@ def _rpc_deleteRegion(s: WebSession, args: dict) -> dict:
 def _rpc_removeFile(s: WebSession, args: dict) -> dict:
     """追加済み PDF を 1 つ一覧から取り除く。Undo 履歴は旧 doc の要素を参照する
     ため無効化する (アップロードと同方針)。クライアントは直後に state を取り直す。"""
-    fi = int(args["fileIndex"])
+    fi = _int_arg(args["fileIndex"])
     if 0 <= fi < len(s.docs):
         s.undo.clear()
         s.docs.pop(fi)
@@ -522,10 +530,13 @@ def _border_width(args: dict) -> float:
     化けて範囲検査をすり抜ける)。``addBorder`` と ``updateBorder`` が同じ検査を共有する
     (片方だけ緩むのを防ぐ)。"""
     raw = args.get("width")
-    width = float(raw) if raw is not None else 1.0
+    try:
+        width = float(raw) if raw is not None else 1.0
+    except (TypeError, ValueError):
+        width = math.nan
     if not math.isfinite(width) or not (_BORDER_WIDTH_MIN <= width <= _BORDER_WIDTH_MAX):
         raise ValueError(
-            f"枠線の太さは {_BORDER_WIDTH_MIN}〜{_BORDER_WIDTH_MAX} の数値で指定してください: {width!r}"
+            f"枠線の太さは {_BORDER_WIDTH_MIN}〜{_BORDER_WIDTH_MAX} の数値で指定してください: {raw!r}"
         )
     return width
 
@@ -708,8 +719,8 @@ def _rpc_exportSvg(s: WebSession, args: dict) -> dict:
     ``clip`` があれば ``_fig<k>``、``grayscale`` なら ``_gray`` をファイル名に足す。
     Downloads でカラー版の ``_p<N>.svg`` と衝突させないため。
     """
-    fi = int(args["fileIndex"])
-    pi = int(args["pageInFile"])
+    fi = _int_arg(args["fileIndex"])
+    pi = _int_arg(args["pageInFile"])
     d = s.doc(fi)
     pg = d.pages[pi]
     grayscale = bool(args.get("grayscale"))
@@ -717,7 +728,7 @@ def _rpc_exportSvg(s: WebSession, args: dict) -> dict:
     stem = Path(d.source_path).stem
     name = f"{stem}_p{pi + 1}"
     if clip is not None:
-        name += f"_fig{int(args.get('figIndex', 1))}"
+        name += f"_fig{_int_arg(args.get('figIndex', 1))}"
     if grayscale:
         name += "_gray"
     report = ExportReport()

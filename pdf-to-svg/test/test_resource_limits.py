@@ -969,3 +969,24 @@ def test_broken_pdf_message_is_japanese():
     assert str(ei.value) == (
         "PDF を開けませんでした。ファイルが壊れているか、PDF ではない可能性があります。"
     )
+
+
+def test_oversized_rpc_message_is_not_about_a_file(running_server):
+    with pytest.raises(urllib.error.HTTPError) as ei:
+        _post(running_server, "/rpc", b"", MAX_RPC_BYTES + 1)
+    assert json.loads(ei.value.read())["error"] == "送信するデータが大きすぎます（上限 8 MB）。"
+
+
+def test_rpc_unexpected_error_is_japanese_and_logged(running_server, monkeypatch, caplog):
+    from web import rpc_methods
+
+    def boom(session, args):
+        raise RuntimeError("boom")
+
+    monkeypatch.setitem(rpc_methods._HANDLERS, "state", boom)
+    body = json.dumps({"method": "state", "args": {}}).encode("utf-8")
+    with caplog.at_level("ERROR", logger="pdftosvg"):
+        with _post(running_server, "/rpc", body) as res:
+            payload = json.loads(res.read())
+    assert payload == {"ok": False, "error": "操作を完了できませんでした（想定外のエラー）。"}
+    assert "boom" in caplog.text
