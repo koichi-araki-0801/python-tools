@@ -1585,3 +1585,51 @@ def test_move_tool_empty_region_toasts_and_escape_clears(e2e_page, vector_pdf):
     page.click('[data-tool="move"]')
     expect(page.locator('.float-tools [data-tool][aria-pressed="true"]')).to_have_count(0)
     expect(page.locator("#trim-stage .move-box")).to_have_count(0)
+
+
+def test_move_tool_escape_during_drag_cancels_preview(e2e_page, vector_pdf):
+    """選択枠をドラッグ中に Esc を押すと、プレビューの transform が外れ、離しても移動しない。"""
+    page = e2e_page
+    _goto_step3(page, vector_pdf)
+    el_id = _select_header_with_move_tool(page)
+    x0 = _el_x(page, el_id)
+    bbox_x0 = _select_region_bbox_x(page)
+    node = page.locator(f'#trim-stage svg [data-el="{el_id}"]')
+    orig_transform = node.get_attribute("transform")
+
+    ob = page.locator("#trim-stage .move-box").bounding_box()
+    cx, cy = ob["x"] + ob["width"] / 2, ob["y"] + ob["height"] / 2
+    page.mouse.move(cx, cy)
+    page.mouse.down()
+    page.mouse.move(cx + 50, cy, steps=5)
+    assert (node.get_attribute("transform") or "").startswith("translate(")  # プレビュー中
+    page.keyboard.press("Escape")
+    page.mouse.up()
+
+    expect(page.locator("#trim-stage .move-box")).to_have_count(0)
+    assert node.get_attribute("transform") == orig_transform
+    assert _el_x(page, el_id) == pytest.approx(x0)
+    assert _select_region_bbox_x(page) == pytest.approx(bbox_x0)
+
+
+def test_move_tool_arrow_down_moves_down_by_1(e2e_page, vector_pdf):
+    """ArrowDown は下へ 1pt (dy の符号がサーバの y 軸の向きと合っている)。"""
+    page = e2e_page
+    _goto_step3(page, vector_pdf)
+    _select_header_with_move_tool(page)
+    y0 = page.evaluate(
+        """async () => (await window.rpc("selectRegion", {
+            fileIndex: 0, pageInFile: 0, rect: { x: 0, y: 0, w: 300, h: 62 } })).bbox.y"""
+    )
+
+    page.keyboard.press("ArrowDown")
+    page.wait_for_function(
+        "(old) => { var s = window.__state.moveSel; return !!s && Math.abs(s.bbox.y - old) > 1e-6; }",
+        arg=y0,
+        timeout=10_000,
+    )
+    y1 = page.evaluate(
+        """async () => (await window.rpc("selectRegion", {
+            fileIndex: 0, pageInFile: 0, rect: { x: 0, y: 0, w: 300, h: 64 } })).bbox.y"""
+    )
+    assert y1 == pytest.approx(y0 + 1)

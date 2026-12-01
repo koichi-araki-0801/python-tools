@@ -29,6 +29,9 @@ export function placeRect(box, r, svgEl, host) {
 }
 
 export var MIN_SIZE_PT = 4; // これ未満の矩形は誤クリックとみなして作らない
+// ジッター判定のしきい値 (ページ座標 pt)。通常の表示倍率ではおおむね画面 1px 相当で、
+// 意図した伸縮・移動 (数 pt 以上動く) までは無視しない。矩形オーバーレイと移動ツールが共有する。
+export var JITTER_EPS_PT = 1;
 
 export function copyRect(r) { return { x: r.x, y: r.y, w: r.w, h: r.h }; }
 

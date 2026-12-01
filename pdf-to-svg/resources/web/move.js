@@ -11,8 +11,7 @@
 // 選択 (`S.moveSel`) はどのページで選んだかを `selKey` で覚え、表示ページが変わったら捨てる。
 // ページ送りの経路 (レール・ページ移動・前後ボタン) は `S.page` を書き換えて `render()` を呼ぶ
 // だけなので、各経路で解除を足すより、選択を読む所 (`currentSel`) で突き合わせる方が漏れない。
-import { clientToPage, pageSizeOf, placeRect } from "./geometry.js";
-import { JITTER_EPS_PT } from "./rect-overlay.js";
+import { clientToPage, pageSizeOf, placeRect, JITTER_EPS_PT } from "./geometry.js";
 import { S, pkey } from "./state.js";
 
 var MOVE_STEP_PT = 1;        // 矢印キー 1 回の移動量 (pt)
@@ -62,6 +61,9 @@ function currentSel() {
 
 /** 選択を解き、選択枠を消す (ツール切替・空白クリック・Esc・Undo など) */
 function clearMoveSel() {
+  // ドラッグ中 (Esc など) に解くときは、付けたプレビューの transform を先に戻す。戻さないと
+  // 続く mouseup は `drag` が無いので何もせず、要素は次の再描画までずれて見えたままになる
+  if (drag) { resetPreview(drag); }
   S.moveSel = null;
   selKey = null;
   drag = null;
@@ -142,6 +144,8 @@ async function commitMove(dx, dy) {
     res = await ui.rpc("moveElements", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elIds: sel.elIds, dx: dx, dy: dy });
   } catch (err) {
     ui.toast(String((err && err.message) || "移動できませんでした"), "error");
+    // 選んでいた要素が消えた等で送れない選択を持ち続けると、次の移動も同じ理由で失敗する
+    clearMoveSel();
     return false;
   }
   if (!res.dx && !res.dy) { return false; }
@@ -191,6 +195,9 @@ function handleMoveKey(e) {
   if (e.key === "Escape") { clearMoveSel(); return true; }
   var d = arrowDelta(e.key, e.shiftKey);
   if (!d) { return false; }
+  // ドラッグ中の矢印キーは握り潰す。送ると再描画が入り、続く mouseup が古いノードと古い
+  // 外接矩形を前提にもう 1 回移動を送ってしまう
+  if (drag) { return true; }
   // 前の 1 回が失敗しても後続を止めない (catch で鎖をつなぎ直してから足す)
   keyQueue = keyQueue.catch(function () {}).then(function () { return commitMove(d.dx, d.dy); });
   return true;

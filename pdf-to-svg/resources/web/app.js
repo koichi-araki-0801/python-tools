@@ -521,6 +521,7 @@ import { initMove, drawMoveOverlay, installMoveDrag, selectInRegion, clearMoveSe
         // が消えた id を選択中と見なし、入力欄も消えた要素の値のまま残る (`#btn-deletesel` と同じ)。
         clearCoverSel();
         clearBorderSel();
+        clearMoveSel();
         await rpc("applyDelete", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elIds: [+b.dataset.del] });
         await afterEdit();
       });

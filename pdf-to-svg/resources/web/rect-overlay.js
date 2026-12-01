@@ -10,11 +10,8 @@
 // 単体テストが共有ページの `S` を書き換えずに済み、部品として本当に `opts` だけで動く。
 // 矩形操作のヘルパ (`copyRect` / `pageSizeOf` / `clampToPage` / `placeRect` / `MIN_SIZE_PT` /
 // `resizeFromPointer` / `CORNER_HANDLES_HTML`) は手順 4 の採用矩形と共通なので `geometry.js` から読む。
-import { clientToPage, copyRect, pageSizeOf, clampToPage, placeRect, MIN_SIZE_PT, resizeFromPointer, CORNER_HANDLES_HTML } from "./geometry.js";
-
-// ジッター判定のしきい値 (ページ座標 pt)。通常の表示倍率ではおおむね画面 1px 相当で、
-// 意図した伸縮・移動 (数 pt 以上動く) までは無視しない。移動ツール (`move.js`) も同じ値を使う。
-var JITTER_EPS_PT = 1;
+// ジッターのしきい値 `JITTER_EPS_PT` も移動ツール (`move.js`) と共通なので同じく `geometry.js` に置く。
+import { clientToPage, copyRect, pageSizeOf, clampToPage, placeRect, MIN_SIZE_PT, JITTER_EPS_PT, resizeFromPointer, CORNER_HANDLES_HTML } from "./geometry.js";
 
 /** 2 矩形が `JITTER_EPS_PT` 未満の差しか無いか (クリックの手ブレとみなせるか) */
 function rectsNearlyEqual(a, b) {
@@ -146,4 +143,4 @@ function createRectOverlay(opts) {
   return { draw: draw, installDrag: installDrag, clearSel: clearOverlaySel };
 }
 
-export { createRectOverlay, JITTER_EPS_PT };
+export { createRectOverlay };
