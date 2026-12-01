@@ -904,3 +904,37 @@ def test_plan_page_warning_kind_for_applied_and_pending(tmp_path):
     rpc_methods.dispatch(s, "reapplyDictPage", args)
     applied = rpc_methods.dispatch(s, "planPage", args)["changes"]
     assert [(c["state"], c["warning"]) for c in applied] == [("applied", "height_overflow")]
+
+
+def test_plan_page_same_line_count_has_no_height_warning(tmp_path):
+    """2 行の折返しを 2 行で置換: 行間 14.4・合成枠 26.4 でも、未適用・置換済みとも警告なし。"""
+    page = Page(index=0, width_pt=200.0, height_pt=300.0)
+    top = TextElement(bbox=Rect(50, 28, 20, 12), text="商品",
+                      font_size=12, origin_x=50, origin_y=40)
+    bottom = TextElement(bbox=Rect(50, 42.4, 20, 12), text="名称",
+                         font_size=12, origin_x=50, origin_y=54.4)
+    page.elements = [top, bottom]
+    s = WebSession(DictionaryStore(tmp_path / "d.json"), FakeUndo())
+    s.docs = [Document(source_path="表.pdf", pages=[page])]
+    rpc_methods.dispatch(
+        s, "dictAdd", {"source": "商品名称", "target": "AAA\nBBB", "joined": True}
+    )
+    args = {"fileIndex": 0, "pageInFile": 0}
+    assert rpc_methods.dispatch(s, "planPage", args)["changes"][0]["warning"] is None
+    rpc_methods.dispatch(s, "reapplyDictPage", args)
+    changes = rpc_methods.dispatch(s, "planPage", args)["changes"]
+    assert [(c["state"], c["warning"]) for c in changes] == [("applied", None)]
+
+
+def test_plan_page_single_line_word_with_newline_warns_height(tmp_path):
+    page = Page(index=0, width_pt=200.0, height_pt=300.0)
+    page.elements = [TextElement(bbox=Rect(50, 28, 60, 12), text="Qty",
+                                 font_size=12, origin_x=50, origin_y=40)]
+    s = WebSession(DictionaryStore(tmp_path / "d.json"), FakeUndo())
+    s.docs = [Document(source_path="表.pdf", pages=[page])]
+    rpc_methods.dispatch(s, "dictAdd", {"source": "Qty", "target": "A\nB"})
+    args = {"fileIndex": 0, "pageInFile": 0}
+    assert rpc_methods.dispatch(s, "planPage", args)["changes"][0]["warning"] == "height_overflow"
+    rpc_methods.dispatch(s, "reapplyDictPage", args)
+    changes = rpc_methods.dispatch(s, "planPage", args)["changes"]
+    assert [(c["state"], c["warning"]) for c in changes] == [("applied", "height_overflow")]

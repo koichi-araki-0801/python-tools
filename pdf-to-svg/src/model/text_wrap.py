@@ -177,11 +177,22 @@ def element_lines(el: TextElement) -> List[str]:
 
 
 def overflow_kind(
-    lines: List[str], font_size: float, box_w: float, box_h: float, pitch: float
+    lines: List[str], font_size: float, box_w: float, box_h: float, pitch: float,
+    max_lines: Optional[int] = None,
 ) -> Optional[str]:
     """行のリストが枠からあふれるか。高さ ("height_overflow") を先に見て、次に行ごとの幅
-    ("width_overflow")。1 行は高さを判定しない。どちらでもなければ None。"""
-    if len(lines) > 1 and len(lines) * pitch > box_h * _WIDTH_OVERFLOW_TOL:
+    ("width_overflow")。どちらでもなければ None。
+
+    `max_lines` (元の行数) があれば、行数がそれを超えたときだけ高さ超過にする。元の行へ
+    下揃えで収める置き方なので、行数が同じなら高さは測らない。`max_lines` が無い (上書き
+    など元の行数を持たない) ときは、行数 * 行間が `box_h` を許容倍率超えたら高さ超過にする。
+    1 行は後者では判定しない。
+    """
+    if max_lines is not None:
+        too_tall = len(lines) > max_lines
+    else:
+        too_tall = len(lines) > 1 and len(lines) * pitch > box_h * _WIDTH_OVERFLOW_TOL
+    if too_tall:
         return "height_overflow"
     if any(is_width_overflow(ln, font_size, box_w) for ln in lines):
         return "width_overflow"
@@ -189,16 +200,26 @@ def overflow_kind(
 
 
 def target_overflow(
-    text: str, font_size: float, box: Rect, pitch: Optional[float], *, auto: bool
+    text: str, font_size: float, box: Rect, pitch: Optional[float],
+    *, auto: bool, max_lines: Optional[int],
 ) -> Optional[str]:
     """置換語 `text` を `box` へ置いたときの警告種別。`pitch` が None なら
-    `font_size * LINE_PITCH_RATIO`。置換済みの要素と未適用の候補が同じ入口で判定する。"""
+    `font_size * LINE_PITCH_RATIO`。置換済みの要素と未適用の候補が同じ入口で判定する。
+    `max_lines` は元の行数 (単独行の語は 1、上書きは None)。"""
     lines = _target_lines(text, font_size, box.w, auto=auto)
     p = pitch or font_size * LINE_PITCH_RATIO
-    return overflow_kind(lines, font_size, box.w, box.h, p)
+    return overflow_kind(lines, font_size, box.w, box.h, p, max_lines)
 
 
 def element_overflow(el: TextElement) -> Optional[str]:
     """置換済みの要素の警告種別 (`element_lines` と同じ行分け)。"""
     auto = el.wrap_align is not None or el.manual_cover
-    return target_overflow(el.text, el.font_size, el.bbox, el.line_pitch, auto=auto)
+    if el.manual_cover:
+        max_lines = None
+    elif el.wrap_align is not None:
+        max_lines = el.wrap_line_count
+    else:
+        max_lines = 1
+    return target_overflow(
+        el.text, el.font_size, el.bbox, el.line_pitch, auto=auto, max_lines=max_lines
+    )

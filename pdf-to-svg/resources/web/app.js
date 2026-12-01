@@ -1188,7 +1188,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
       var r = await rpc("reapplyDict");
       await reloadState();
       var msg = "辞書を再適用しました（" + r.count + " 件置換";
-      if (r.warnings) { msg += ", うち " + r.warnings + " 件 幅超過"; }
+      if (r.warnings) { msg += ", うち " + r.warnings + " 件 枠を超過"; }
       setHint(msg + "）");
       render();
     });
@@ -1199,7 +1199,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
       invalidate(pg.fileIndex, pg.pageInFile);  // 置換で SVG が変わるため当該ページを再生成
       await reloadState();
       var msg = "このページに再適用しました（" + r.count + " 件置換";
-      if (r.warnings) { msg += ", うち " + r.warnings + " 件 幅超過"; }
+      if (r.warnings) { msg += ", うち " + r.warnings + " 件 枠を超過"; }
       setHint(msg + "）");
       render();
     });

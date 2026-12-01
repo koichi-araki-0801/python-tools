@@ -280,7 +280,9 @@ def _iter_replacements(page: Page, store: DictionaryStore):
                 align=_detect_wrap_align(group), baseline_y=group[-1].origin_y,
                 line_pitch=pitch,
                 first_baseline=top.origin_y, line_count=len(group),
-                warning=target_overflow(target, top.font_size, box, pitch, auto=True),
+                warning=target_overflow(
+                    target, top.font_size, box, pitch, auto=True, max_lines=len(group)
+                ),
             )
         for t in group:
             consumed.add(id(t))
@@ -292,7 +294,9 @@ def _iter_replacements(page: Page, store: DictionaryStore):
         if target is not None and target != el.text:
             yield _Replacement(
                 el, el.text, target,
-                warning=target_overflow(target, el.font_size, el.bbox, None, auto=False),
+                warning=target_overflow(
+                    target, el.font_size, el.bbox, None, auto=False, max_lines=1
+                ),
             )
 
 

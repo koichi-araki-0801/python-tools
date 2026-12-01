@@ -1,6 +1,6 @@
 """行分割の純粋関数 (model.text_wrap) のユニットテスト。Qt 不要。"""
 from model.elements import Rect, TextElement
-from model.text_wrap import element_lines, normalize_newlines, overflow_kind, wrap_lines
+from model.text_wrap import element_lines, normalize_newlines, overflow_kind, target_overflow, wrap_lines
 
 
 def test_normalize_crlf_and_blank_lines():
@@ -85,3 +85,18 @@ def test_overflow_kind_none():
     assert overflow_kind(["あ", "い"], 12, 40, 100, 12) is None
     # 1 行は高さを判定しない。
     assert overflow_kind(["あ"], 12, 40, 1, 12) is None
+
+
+def test_overflow_kind_same_line_count_is_not_height_overflow():
+    # 2 行の折返し (行間 14.4・合成枠の高さ 26.4)。同じ 2 行なら下揃えで収まる。
+    assert overflow_kind(["あ", "い"], 12, 40, 26.4, 14.4, max_lines=2) is None
+
+
+def test_overflow_kind_more_lines_than_original():
+    assert overflow_kind(["あ", "い", "う"], 12, 40, 26.4, 14.4, max_lines=2) == "height_overflow"
+
+
+def test_single_line_word_with_newline_is_height_overflow():
+    box = Rect(0, 0, 40, 12)
+    assert target_overflow("A"+"\n"+"B", 12, box, None, auto=False, max_lines=1) == "height_overflow"
+    assert target_overflow("AB", 12, box, None, auto=False, max_lines=1) is None

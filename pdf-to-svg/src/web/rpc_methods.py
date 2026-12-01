@@ -421,9 +421,9 @@ def _apply_plans(s: WebSession, plans) -> dict:
         )
         if rep.extras:  # 折返しヘッダの 2 行目以降を描画から除外
             s.undo.push(DeleteCommand(rep.extras))
-        if rep.warning:  # 置換語が元幅を超え圧縮表示される恐れ
+        if rep.warning:  # 置換語が元の枠 (幅・高さ) を超える恐れ
             warnings += 1
-            _log.warning("辞書置換 幅超過: %r → %r (%s)", rep.source, rep.target, rep.warning)
+            _log.warning("辞書置換 枠超過 (%s): %r → %r", rep.warning, rep.source, rep.target)
     s.undo.endMacro()
     return {"count": len(plans), "warnings": warnings}
 
