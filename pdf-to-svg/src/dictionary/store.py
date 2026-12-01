@@ -19,6 +19,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from model.text_wrap import normalize_newlines
+
 from .normalize import normalize
 
 # 辞書エントリ数の上限。取り込みは 1 ファイルで数十万件を投げ込めるうえ、エントリ数は
@@ -196,7 +198,7 @@ class DictionaryStore:
             return None
         if not isinstance(target, str):
             return None
-        return src, target, bool(item.get("enabled", True)), bool(item.get("joined", False))
+        return src, normalize_newlines(target), bool(item.get("enabled", True)), bool(item.get("joined", False))
 
     def _rebuild_index(self) -> None:
         """lookup 用 (enabled のみ・後勝ち) と同一性判定用 (全件・先勝ち) の索引を作り直す。

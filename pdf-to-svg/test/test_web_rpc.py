@@ -864,3 +864,19 @@ def test_int_arg_error_is_japanese():
     with pytest.raises(ValueError) as ei:
         rpc_methods._int_arg("abc")
     assert "invalid literal" not in str(ei.value) and "数値" in str(ei.value)
+
+
+def test_dict_add_normalizes_target_newlines(session):
+    res = rpc_methods.dispatch(
+        session, "dictAdd", {"source": "X", "target": "\r\n売上\r\n\r\n\r\n総利益\n"}
+    )
+    assert [e["target"] for e in res["entries"]] == ["売上\n\n総利益"]
+
+
+def test_cover_text_normalizes_newlines(session):
+    res = rpc_methods.dispatch(
+        session, "addCover", _cover_args(rect={"x": 10, "y": 100, "w": 80, "h": 20}, text="A\r\nB")
+    )
+    pg = session.docs[0].pages[0]
+    el = next(e for e in pg.elements if e.id == res["elId"])
+    assert el.text == "A\nB"

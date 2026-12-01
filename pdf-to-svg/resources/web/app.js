@@ -347,7 +347,7 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
       return '<div class="change-row' + (isApplied ? "" : " pending") + '" data-el="' + ch.elId + '">' +
         '<span class="num">' + (i + 1) + '</span><span class="loc">' + esc(ch.loc) +
         '</span><span class="pair"><span class="from">' + esc(ch.source) + "</span>" +
-        svg('<path d="M4 12h15M13 6l6 6-6 6"/>', 15) + '<span class="to">' + esc(ch.target) + "</span></span>" +
+        svg('<path d="M4 12h15M13 6l6 6-6 6"/>', 15) + '<span class="to">' + escMultiline(ch.target) + "</span></span>" +
         warn + badge + act + "</div>";
     }).join("");
     var total = data.changes.length;
@@ -672,12 +672,16 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
     }
     renderDict();
   }
+  /** 置換語を HTML へ。先にエスケープしてから、改行だけを `↵` の印に替える。 */
+  function escMultiline(text) {
+    return esc(text).replace(/\n/g,'<span class="nl-mark">↵</span>');
+  }
   function renderDict() {
     document.getElementById("dict-count").textContent = "登録済みの用語（" + dictState.entries.length + "）";
     document.getElementById("dict-rows").innerHTML = dictState.entries.map(function (m) {
       var joinBadge = m.joined ? '<span class="join-badge" title="折返し連結の取り込み由来。再適用時に 2 行を連結して照合します">連結</span>' : "";
       return '<div class="dict-row" data-id="' + m.id + '"><span class="src">' + esc(m.source) + joinBadge + '</span><span class="arr">' +
-        svg('<path d="M4 12h15"/><path d="m13 6 6 6-6 6"/>', 14) + '</span><span class="tgt">' + esc(m.target) + "</span>" +
+        svg('<path d="M4 12h15"/><path d="m13 6 6 6-6 6"/>', 14) + '</span><span class="tgt">' + escMultiline(m.target) + "</span>" +
         '<button class="iconbtn" data-del="' + m.id + '" title="削除" style="width:26px;height:26px">' + svg(xIcon, 15) + "</button></div>";
     }).join("");
     document.getElementById("dict-rows").querySelectorAll("[data-del]").forEach(function (b) {
@@ -1120,7 +1124,8 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
     var coverInput = document.getElementById("cover-text");
     coverInput.addEventListener("input", function () { if (S.coverSel === null) { S.coverText = this.value;  }});
     coverInput.addEventListener("change", function () { commitCoverText(this.value); });
-    coverInput.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); this.blur(); } });
+    // Enter は改行 (複数行の置換語)。確定は Ctrl+Enter (blur → change)。
+    coverInput.addEventListener("keydown", function (e) { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); this.blur(); } });
     document.getElementById("btn-deletesel").addEventListener("click", async function () {
       var pg = S.PAGES[S.page]; if (!pg) { return; }
       var ids = Object.keys(curElSel());
@@ -1161,6 +1166,10 @@ import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, cl
       // 登録した語に当たるページは一致件数 (`S.matches2`) が変わるため、他の辞書操作
       // (再適用・戻す) と同じく state を取り直す。
       await reloadState(); render();
+    });
+    // 置換後は複数行。Enter は改行、Ctrl+Enter で追加する。
+    document.getElementById("dict-tgt").addEventListener("keydown", function (e) {
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); document.getElementById("dict-add").click(); }
     });
     // 元の語を手編集したら連結由来を外す (取り込んだ連結文字列ではなくなるため)
     document.getElementById("dict-src").addEventListener("input", function () {

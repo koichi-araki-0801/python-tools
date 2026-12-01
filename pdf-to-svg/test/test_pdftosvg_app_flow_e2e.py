@@ -735,7 +735,7 @@ def test_manual_cover_resize_and_retext(e2e_page, ocr_layer_pdf):
     page.locator("#trim-stage .cover-box").click()
     expect(page.locator("#cover-text")).to_have_value("初期")
     page.fill("#cover-text", "変更後")
-    page.press("#cover-text", "Enter")
+    page.press("#cover-text", "Control+Enter")
     expect(page.locator('#trim-stage svg g[data-el] text', has_text="変更後")).to_have_count(1)
     text = page.evaluate("""async () => (await window.rpc("coverList", { fileIndex: 0, pageInFile: 0 })).covers[0].text""")
     assert text == "変更後"
@@ -764,7 +764,7 @@ def test_manual_cover_selected_edit_does_not_leak_into_next_word(e2e_page, ocr_l
     page.locator("#trim-stage .cover-box").click()
     expect(page.locator("#cover-text")).to_have_value("次語")
     page.fill("#cover-text", "選択中に編集した語")
-    page.press("#cover-text", "Enter")
+    page.press("#cover-text", "Control+Enter")
     expect(page.locator('#trim-stage svg g[data-el] text', has_text="選択中に編集した語")).to_have_count(1)
 
     # 空白をクリックして選択解除 → 入力欄は「次に置く語」(選択中の編集に汚されていない) へ戻る
@@ -1379,3 +1379,23 @@ def test_info_toast_replaces_sticky_error(e2e_page):
     expect(toast).to_contain_text("知らせ")
     expect(toast).not_to_have_class(re.compile(r"\bsticky\b"))
     expect(toast).not_to_have_class(re.compile(r"\bon\b"), timeout=10_000)
+
+
+def test_dict_target_textarea_enter_newline_ctrl_enter_adds(e2e_page):
+    page = e2e_page
+    page.goto(f"/?token={TOKEN}")
+    reset_session(page)
+    with page.expect_file_chooser() as fc_info:
+        page.click("#btn-pick")
+    fc_info.value.set_files(FIXTURE)
+    expect(page.locator("#filelist-count")).to_contain_text("1 ファイル", timeout=30_000)
+    page.click("#btn-next")
+    page.click('[data-tab="dict"]')
+    page.fill("#dict-src", "X")
+    page.click("#dict-tgt")
+    page.keyboard.type("売上")
+    page.keyboard.press("Enter")
+    page.keyboard.type("総利益")
+    page.keyboard.press("Control+Enter")
+    expect(page.locator("#dict-count")).to_have_text("登録済みの用語（1）")
+    expect(page.locator("#dict-rows .tgt")).to_have_text("売上↵総利益")

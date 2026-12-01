@@ -25,6 +25,7 @@ from export.svg_exporter import ExportReport, page_to_svg
 from model import fonts
 from model.document import Document, Page
 from model.figure_detect import detect_stewardship_figure
+from model.text_wrap import normalize_newlines
 from model.elements import DictMatch, Rect, RectElement, TextElement, sanitize_color, sanitize_text
 
 _log = logging.getLogger("pdftosvg")
@@ -361,7 +362,7 @@ def _rpc_dictList(s: WebSession, _args: dict) -> dict:
 
 def _rpc_dictAdd(s: WebSession, args: dict) -> dict:
     src = (args.get("source") or "").strip()
-    tgt = (args.get("target") or "").strip()
+    tgt = normalize_newlines(args.get("target") or "")
     if src:
         # joined はクリック取り込みが連結候補を返したときにフロントが立てる
         # (連結照合の対象にするかの記録。手入力は常に False)。
@@ -634,7 +635,7 @@ def _cover_text(args: dict) -> str:
         text = ""
     elif not isinstance(text, str):
         raise ValueError("上書きの語が文字列ではありません。")
-    return sanitize_text(text).strip()[:MAX_COVER_TEXT_CHARS]
+    return normalize_newlines(sanitize_text(text))[:MAX_COVER_TEXT_CHARS]
 
 
 def _manual_cover(pg: Page, el_id) -> TextElement:

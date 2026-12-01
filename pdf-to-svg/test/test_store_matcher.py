@@ -5,6 +5,10 @@
 **読めなかった/他者更新された辞書を上書きで消さないこと** (ネットワークドライブ共有
 運用のゲート) を確認する。
 """
+import json
+
+import json
+
 import pytest
 
 import dictionary.store as store_module
@@ -228,4 +232,15 @@ def test_upsert_updates_joined(tmp_path):
     s.upsert("商品名称", "Product", joined=True)
     assert s.lookup_wrap("商品名称") == "Product"
     assert len(s.all()) == 1
+    s.close()
+
+
+def test_import_json_normalizes_target_newlines(tmp_path):
+    src = tmp_path / "shared.json"
+    src.write_text(json.dumps([{"source": "X", "target": "A\r\nB"}]), encoding="utf-8")
+    s = DictionaryStore(tmp_path / "d.json")
+
+    s.import_json(src)
+
+    assert s.lookup("X") == "A\nB"
     s.close()

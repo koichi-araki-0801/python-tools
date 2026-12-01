@@ -158,7 +158,7 @@
               <div class="row">
                 <input class="input" id="dict-src" placeholder="元の語">
                 <span class="arrow-mini"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px"><path d="M4 12h15"></path><path d="m13 6 6 6-6 6"></path></svg></span>
-                <input class="input" id="dict-tgt" placeholder="置換後">
+                <textarea class="input multiline" id="dict-tgt" rows="2" placeholder="置換後" title="Enter で改行、Ctrl+Enter で追加"></textarea>
               </div>
               <button class="btn primary" id="dict-add" style="width:100%;justify-content:center;margin-top:10px;height:36px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"></path></svg>辞書に追加</button>
             </div>
@@ -196,7 +196,7 @@
             <label class="bo-w"><input type="number" id="border-width" value="1" min="0.5" max="20" step="0.5" title="線の太さ（pt）">pt</label>
           </div>
           <div class="cover-opts" id="cover-opts" hidden="">
-            <input type="text" id="cover-text" maxlength="200" placeholder="置換語（空なら矩形だけ）" title="矩形の上に描く語。選んだ上書きがあればその語を変える">
+            <textarea id="cover-text" class="input multiline" rows="2" maxlength="200" placeholder="置換語（空なら矩形だけ）" title="矩形の上に描く語。選んだ上書きがあればその語を変える。Enter で改行、Ctrl+Enter で確定"></textarea>
           </div>
           <button class="btn ghost" id="btn-deletesel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"></path><path d="M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7"></path><path d="M6 7v12.5A1.5 1.5 0 0 0 7.5 21h9a1.5 1.5 0 0 0 1.5-1.5V7"></path><path d="M10 11v6M14 11v6"></path></svg>削除</button>
         </div>

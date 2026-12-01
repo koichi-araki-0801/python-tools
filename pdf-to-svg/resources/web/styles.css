@@ -363,6 +363,11 @@
   color: var(--ink);
   box-sizing: border-box;
 }
+textarea.multiline {
+  height: auto; min-height: 38px; max-height: 6.8em; padding: 8px 12px;
+  line-height: 1.5; resize: none; field-sizing: content;
+}
+.nl-mark { color: var(--faint); }
 .input::placeholder { color: var(--faint); }
 .input:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
 
