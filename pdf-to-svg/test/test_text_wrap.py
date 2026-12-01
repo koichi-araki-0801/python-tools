@@ -1,5 +1,5 @@
 """行分割の純粋関数 (model.text_wrap) のユニットテスト。Qt 不要。"""
-from model.text_wrap import normalize_newlines, wrap_lines
+from model.text_wrap import LINE_PITCH_RATIO, normalize_newlines, wrap_lines
 
 
 def test_normalize_crlf_and_blank_lines():
@@ -44,3 +44,7 @@ def test_wrap_fits_returns_single_line():
 
 def test_wrap_empty_text_is_single_empty_line():
     assert wrap_lines("", 10, 30, auto=True) == [""]
+
+
+def test_line_pitch_ratio_is_one_point_two():
+    assert LINE_PITCH_RATIO == 1.2
