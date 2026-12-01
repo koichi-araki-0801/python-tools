@@ -15,7 +15,7 @@ import unicodedata
 from typing import List, Optional
 
 from .elements import Rect, TextElement
-from .fonts import _WIDTH_OVERFLOW_TOL, estimate_text_width, is_width_overflow
+from .fonts import WIDTH_OVERFLOW_TOL, estimate_text_width, is_width_overflow
 
 # 改行・上書きの行間隔 = `font_size * LINE_PITCH_RATIO`。
 LINE_PITCH_RATIO = 1.2
@@ -166,13 +166,18 @@ def _target_lines(text: str, font_size: float, box_w: float, *, auto: bool) -> L
     return out
 
 
+def _is_auto_wrap(el: TextElement) -> bool:
+    """自動折返しを効かせる要素か (折返し連結の置換か手動の上書き)。"""
+    return el.wrap_align is not None or el.manual_cover
+
+
 def element_lines(el: TextElement) -> List[str]:
     """置換済みの要素が描く行のリスト。書き出しと警告の判定が同じ分け方を使うための入口。
 
     自動折返しは折返し連結の置換 (`wrap_align` あり) と手動の上書きだけに効かせる。
     幅は `bbox.w`。
     """
-    auto = el.wrap_align is not None or el.manual_cover
+    auto = _is_auto_wrap(el)
     return _target_lines(el.text, el.font_size, el.bbox.w, auto=auto)
 
 
@@ -197,7 +202,7 @@ def overflow_kind(
     if max_lines is not None:
         too_tall = len(lines) > max_lines
     else:
-        too_tall = len(lines) > 1 and len(lines) * pitch > box_h * _WIDTH_OVERFLOW_TOL
+        too_tall = len(lines) > 1 and len(lines) * pitch > box_h * WIDTH_OVERFLOW_TOL
     if too_tall:
         return "height_overflow"
     if any(is_width_overflow(ln, font_size, box_w) for ln in lines):
@@ -219,7 +224,7 @@ def target_overflow(
 
 def element_overflow(el: TextElement) -> Optional[str]:
     """置換済みの要素の警告種別 (`element_lines` と同じ行分け)。"""
-    auto = el.wrap_align is not None or el.manual_cover
+    auto = _is_auto_wrap(el)
     if el.manual_cover:
         max_lines = None
     elif el.wrap_align is not None:

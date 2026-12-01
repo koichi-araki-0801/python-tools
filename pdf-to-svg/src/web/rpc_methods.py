@@ -223,6 +223,14 @@ def _int_arg(value) -> int:
         raise ValueError(f"数値の指定が正しくありません: {value!r}") from None
 
 
+def _id_set_arg(args: dict) -> set:
+    """``args["elIds"]`` を要素 id の集合にする。配列以外 (文字列など) は ``ValueError``。"""
+    raw = args.get("elIds", [])
+    if not isinstance(raw, (list, tuple)):
+        raise ValueError("要素の指定が正しくありません（elIds は配列で指定してください）。")
+    return {_int_arg(i) for i in raw}
+
+
 def _parse_rect_arg(
     args: dict, key: str, pg: Page, *, inside_page: bool = True
 ) -> Optional[Rect]:
@@ -378,7 +386,8 @@ def _rpc_dictList(s: WebSession, _args: dict) -> dict:
 
 def _rpc_dictAdd(s: WebSession, args: dict) -> dict:
     src = (args.get("source") or "").strip()
-    tgt = normalize_newlines(args.get("target") or "")
+    # IME の全角空白などの前後の空白は語の一部にしない (幅の推定と書き出しがずれる)。
+    tgt = normalize_newlines(args.get("target") or "").strip()
     if src:
         # joined はクリック取り込みが連結候補を返したときにフロントが立てる
         # (連結照合の対象にするかの記録。手入力は常に False)。
@@ -493,7 +502,7 @@ def _rpc_applyDictMatch(s: WebSession, args: dict) -> dict:
 
 def _rpc_applyDelete(s: WebSession, args: dict) -> dict:
     pg = s.page(args["fileIndex"], args["pageInFile"])
-    ids = set(_int_arg(i) for i in args.get("elIds", []))
+    ids = _id_set_arg(args)
     els = [e for e in pg.elements if e.id in ids and not e.deleted]
     if els:
         s.undo.push(DeleteCommand(els))
@@ -507,7 +516,7 @@ def _rpc_restoreElements(s: WebSession, args: dict) -> dict:
     削除した後に押すと無関係な操作を取り消す。要素 id で対象を固定する。
     """
     pg = s.page(args["fileIndex"], args["pageInFile"])
-    ids = set(_int_arg(i) for i in args.get("elIds", []))
+    ids = _id_set_arg(args)
     els = [e for e in pg.elements if e.id in ids and e.deleted]
     if els:
         s.undo.push(RestoreCommand(els))
@@ -587,7 +596,7 @@ def _rpc_moveElements(s: WebSession, args: dict) -> dict:
         raise ValueError("スキャンした画像のページでは、文字や線を動かせません。")
     dx = _num_arg(args.get("dx"))
     dy = _num_arg(args.get("dy"))
-    ids = set(_int_arg(i) for i in args.get("elIds", []))
+    ids = _id_set_arg(args)
     live = {e.id: e for e in pg.live_elements()}
     if not ids or any(i not in live for i in ids):
         raise ValueError("対象の要素が見つかりません。")
@@ -729,7 +738,8 @@ def _cover_text(args: dict) -> str:
         text = ""
     elif not isinstance(text, str):
         raise ValueError("上書きの語が文字列ではありません。")
-    return normalize_newlines(sanitize_text(text))[:MAX_COVER_TEXT_CHARS]
+    # 切り詰めた末尾が改行や空白で終わると空の末尾行が残るので、切った後にも strip する。
+    return normalize_newlines(sanitize_text(text)).strip()[:MAX_COVER_TEXT_CHARS].strip()
 
 
 def _manual_cover(pg: Page, el_id) -> TextElement:

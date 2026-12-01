@@ -990,3 +990,14 @@ def test_rpc_unexpected_error_is_japanese_and_logged(running_server, monkeypatch
             payload = json.loads(res.read())
     assert payload == {"ok": False, "error": "操作を完了できませんでした（想定外のエラー）。"}
     assert "boom" in caplog.text
+
+
+def test_broken_pdf_upload_logs_original_cause(running_server, caplog):
+    with caplog.at_level("WARNING", logger="pdftosvg"):
+        with _post(running_server, "/upload?name=broken.pdf", b"not a pdf at all",
+                   content_type="application/octet-stream") as res:
+            payload = json.loads(res.read())
+    assert payload["ok"] is False
+    rec = next(r for r in caplog.records if "PDF を開けませんでした" in r.getMessage())
+    assert "broken.pdf" in rec.getMessage()
+    assert rec.exc_info is not None and rec.exc_info[1].__cause__ is not None

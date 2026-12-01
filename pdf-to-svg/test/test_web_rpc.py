@@ -1069,3 +1069,35 @@ def test_move_after_wrap_replace_then_undo_restores_all(tmp_path):
     assert info.origin_y == before[3] + 11 and bottom.origin_y == before[5] + 11
     rpc_methods.dispatch(s, "undo", {})
     assert snap() == before
+
+
+def test_dict_add_strips_surrounding_whitespace(session):
+    for i, tgt in enumerate(("売上　", "売上 \n", " 　売上")):
+        rpc_methods.dispatch(session, "dictAdd", {"source": f"S{i}", "target": tgt})
+    res = rpc_methods.dispatch(session, "dictAdd", {"source": "S9", "target": "x"})
+    assert [e["target"] for e in res["entries"] if e["source"] != "S9"] == ["売上"] * 3
+
+
+def test_cover_text_cut_leaves_no_trailing_newline(session):
+    res = rpc_methods.dispatch(
+        session, "addCover",
+        _cover_args(rect={"x": 10, "y": 100, "w": 80, "h": 20}, text="A\n" + "x" * 199),
+    )
+    pg = session.docs[0].pages[0]
+    el = next(e for e in pg.elements if e.id == res["elId"])
+    assert el.text == "A\n" + "x" * 198
+    assert not el.text.endswith("\n")
+    long_text = "A" * 199 + "\n" + "x" * 5
+    res = rpc_methods.dispatch(
+        session, "addCover",
+        _cover_args(rect={"x": 10, "y": 130, "w": 80, "h": 20}, text=long_text),
+    )
+    el = next(e for e in pg.elements if e.id == res["elId"])
+    assert el.text == "A" * 199
+
+
+def test_el_ids_string_is_rejected(session):
+    body = session.page(0, 0).elements[1]
+    for method, extra in (("moveElements", {"dx": 1, "dy": 1}), ("applyDelete", {})):
+        with pytest.raises(ValueError, match="elIds"):
+            rpc_methods.dispatch(session, method, _args(elIds=str(body.id), **extra))

@@ -339,7 +339,7 @@ def fallback_css(family: str, text: str) -> str:
 # 辞書置換語が元グリフ箱の幅を超えると `textLength` で圧縮表示され見栄えが崩れる。
 # 実グリフの advance を測らず、東アジア全角(W/F)を 1em・他を 0.5em とみなす簡易推定で
 # 「超過の恐れ」を検出して警告するための係数 (プロポーショナル欧文は誤差あり=注意喚起用途)。
-_WIDTH_OVERFLOW_TOL = 1.05  # 箱幅をこの倍率超えたら警告
+WIDTH_OVERFLOW_TOL = 1.05  # 箱幅をこの倍率超えたら警告
 
 
 def estimate_text_width(text: str, font_size: float) -> float:
@@ -356,4 +356,4 @@ def estimate_text_width(text: str, font_size: float) -> float:
 
 def is_width_overflow(text: str, font_size: float, box_w: float) -> bool:
     """`text` の推定幅が収め先の箱幅 `box_w` を許容倍率超えるか (置換の幅超過警告)。"""
-    return box_w > 0 and estimate_text_width(text, font_size) > box_w * _WIDTH_OVERFLOW_TOL
+    return box_w > 0 and estimate_text_width(text, font_size) > box_w * WIDTH_OVERFLOW_TOL

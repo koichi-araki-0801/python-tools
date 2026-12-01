@@ -199,7 +199,7 @@ class _Handler(origin_guard.GuardedHTTPRequestHandler):
             req = json.loads(body or b"{}")
             method = req.get("method")
             args = req.get("args") or {}
-        except (json.JSONDecodeError, AttributeError) as exc:
+        except (json.JSONDecodeError, AttributeError):
             self._send_json({"ok": False, "error": "要求の形式が正しくありません。"}, 400)
             return
         try:
@@ -236,6 +236,9 @@ class _Handler(origin_guard.GuardedHTTPRequestHandler):
                     session.undo.clear()
                     session.docs.append(doc)
         except (PdfOpenError, ValueError) as exc:
+            if isinstance(exc, PdfOpenError):
+                # 画面へ返すのは要約だけ。PyMuPDF の元の例外 (__cause__) はここでしか残らない。
+                _log.warning("PDF を開けませんでした: %s", name, exc_info=exc)
             self._send_json({"ok": False, "error": str(exc)})
         except Exception:  # noqa: BLE001
             _log.exception("PDF の読み込みで想定外のエラー")
