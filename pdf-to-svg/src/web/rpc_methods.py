@@ -212,20 +212,20 @@ def _parse_rect_arg(
     if c is None:
         return None
     if not isinstance(c, dict):
-        raise ValueError(f"{key} must be an object {{x, y, w, h}}")
+        raise ValueError(f"範囲の指定が正しくありません（{key}）。x・y・w・h を持つ値が必要です。")
     try:
         x, y, w, h = (float(c[k]) for k in ("x", "y", "w", "h"))
     except (KeyError, TypeError, ValueError) as exc:
-        raise ValueError(f"{key} must have numeric x, y, w, h") from exc
+        raise ValueError(f"範囲の指定が正しくありません（{key}）。x・y・w・h は数値で指定してください。") from exc
     if any(not math.isfinite(v) for v in (x, y, w, h)):
-        raise ValueError(f"{key} must be finite")
+        raise ValueError(f"範囲の指定が正しくありません（{key}）。有限の数値で指定してください。")
     if w <= 0 or h <= 0:
-        raise ValueError(f"{key} must have positive size")
+        raise ValueError(f"範囲の指定が正しくありません（{key}）。幅と高さは正の値にしてください。")
     if inside_page:
         if x < 0 or y < 0:
-            raise ValueError(f"{key} must be inside the page with positive size")
+            raise ValueError(f"範囲の指定が正しくありません（{key}）。ページの内側で指定してください。")
         if x + w > pg.width_pt + 0.5 or y + h > pg.height_pt + 0.5:
-            raise ValueError(f"{key} must be inside the page")
+            raise ValueError(f"範囲の指定が正しくありません（{key}）。ページの内側で指定してください。")
     return Rect(x, y, w, h)
 
 
@@ -498,7 +498,7 @@ def _rpc_deleteRegion(s: WebSession, args: dict) -> dict:
     pg = s.page(args["fileIndex"], args["pageInFile"])
     rect = _parse_rect_arg(args, "rect", pg, inside_page=False)
     if rect is None:
-        raise ValueError("rect is required")
+        raise ValueError("範囲を指定してください。")
     els = [e for e in pg.live_elements() if _bbox_hits(e.bbox, rect)]
     if els:
         s.undo.push(DeleteCommand(els))
@@ -525,7 +525,7 @@ def _border_width(args: dict) -> float:
     width = float(raw) if raw is not None else 1.0
     if not math.isfinite(width) or not (_BORDER_WIDTH_MIN <= width <= _BORDER_WIDTH_MAX):
         raise ValueError(
-            f"width must be a finite number in [{_BORDER_WIDTH_MIN}, {_BORDER_WIDTH_MAX}]: {width!r}"
+            f"枠線の太さは {_BORDER_WIDTH_MIN}〜{_BORDER_WIDTH_MAX} の数値で指定してください: {width!r}"
         )
     return width
 
@@ -535,7 +535,7 @@ def _rpc_addBorder(s: WebSession, args: dict) -> dict:
     pg = s.page(args["fileIndex"], args["pageInFile"])
     rect = _parse_rect_arg(args, "rect", pg)
     if rect is None:
-        raise ValueError("rect is required")
+        raise ValueError("範囲を指定してください。")
     # 外部由来の色は必ず ``sanitize_color`` を通す (入口)。出口の ``_paint`` にも同じ検証が
     # あるのは、入口だけだと別の入口が生えたときに漏れるため。
     color = sanitize_color(args.get("color") or "#000000")
@@ -554,11 +554,11 @@ def _manual_border(pg: Page, el_id) -> RectElement:
     try:
         eid = int(el_id)
     except (TypeError, ValueError):
-        raise ValueError(f"elId must be an integer: {el_id!r}") from None
+        raise ValueError(f"対象の要素が見つかりません（{el_id!r}）。") from None
     for e in pg.elements:
         if e.id == eid and isinstance(e, RectElement) and e.manual_border and not e.deleted:
             return e
-    raise ValueError(f"elId {el_id!r} is not a manual border on this page")
+    raise ValueError(f"対象の要素が見つかりません（{el_id!r}）。")
 
 
 def _rpc_borderList(s: WebSession, args: dict) -> dict:
@@ -590,7 +590,7 @@ def _rpc_updateBorder(s: WebSession, args: dict) -> dict:
     color = sanitize_color(args["color"]) if "color" in args else None
     width = _border_width(args) if "width" in args else None
     if rect is None and color is None and width is None:
-        raise ValueError("rect, color or width is required")
+        raise ValueError("範囲・色・太さのいずれかを指定してください。")
     s.undo.push(UpdateBorderCommand(el, rect, color, width))
     return {}
 
@@ -622,7 +622,7 @@ def _cover_text(args: dict) -> str:
     if text is None:
         text = ""
     elif not isinstance(text, str):
-        raise ValueError(f"text must be a string: {text!r}")
+        raise ValueError("上書きの語が文字列ではありません。")
     return sanitize_text(text).strip()[:MAX_COVER_TEXT_CHARS]
 
 
@@ -630,11 +630,11 @@ def _manual_cover(pg: Page, el_id) -> TextElement:
     try:
         eid = int(el_id)
     except (TypeError, ValueError):
-        raise ValueError(f"elId must be an integer: {el_id!r}") from None
+        raise ValueError(f"対象の要素が見つかりません（{el_id!r}）。") from None
     for e in pg.elements:
         if e.id == eid and isinstance(e, TextElement) and e.manual_cover and not e.deleted:
             return e
-    raise ValueError(f"elId {el_id!r} is not a manual cover on this page")
+    raise ValueError(f"対象の要素が見つかりません（{el_id!r}）。")
 
 
 def _rpc_addCover(s: WebSession, args: dict) -> dict:
@@ -646,7 +646,7 @@ def _rpc_addCover(s: WebSession, args: dict) -> dict:
     pg = s.page(args["fileIndex"], args["pageInFile"])
     rect = _parse_rect_arg(args, "rect", pg)
     if rect is None:
-        raise ValueError("rect is required")
+        raise ValueError("範囲を指定してください。")
     text = _cover_text(args)
     mapped = fonts.map_font("sans-serif", text)  # フォント名は無いので文字種の既定へ倒す
     z = max((e.z for e in pg.elements), default=0) + 1
@@ -682,7 +682,7 @@ def _rpc_updateCover(s: WebSession, args: dict) -> dict:
     rect = _parse_rect_arg(args, "rect", pg)
     text = _cover_text(args) if "text" in args else None
     if rect is None and text is None:
-        raise ValueError("rect or text is required")
+        raise ValueError("範囲か上書きの語のどちらかを指定してください。")
     font_size = _cover_font_size(rect.h) if rect is not None else None
     s.undo.push(UpdateCoverCommand(el, rect, text, font_size))
     return {}

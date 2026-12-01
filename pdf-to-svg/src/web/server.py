@@ -16,13 +16,17 @@ from __future__ import annotations
 
 import http.server
 import json
+import logging
 import os
 import threading
 import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from engine.pdf_engine import PdfOpenError
 from web import loader, origin_guard, rpc_methods
 from web.rpc_methods import WebSession
+
+_log = logging.getLogger("pdftosvg")
 
 # 受け付けるリクエスト本文の上限。同時接続数 (`_MAX_CONNECTIONS`) と無通信上限
 # (`_REQUEST_TIMEOUT`) を入れてもなお、巨大な Content-Length を申告してゆっくり送れば
@@ -183,7 +187,7 @@ class _Handler(origin_guard.GuardedHTTPRequestHandler):
 
     def _too_large(self, limit: int) -> None:
         self.close_connection = True
-        self._send_json({"ok": False, "error": f"request body too large (limit {limit} bytes)"},
+        self._send_json({"ok": False, "error": f"ファイルが大きすぎます（上限 {limit // (1024 * 1024)} MB）。"},
                         413)
 
     def _handle_rpc(self):
@@ -196,13 +200,13 @@ class _Handler(origin_guard.GuardedHTTPRequestHandler):
             method = req.get("method")
             args = req.get("args") or {}
         except (json.JSONDecodeError, AttributeError) as exc:
-            self._send_json({"ok": False, "error": f"bad request: {exc}"}, 400)
+            self._send_json({"ok": False, "error": "要求の形式が正しくありません。"}, 400)
             return
         try:
             with self.server.lock:
                 data = rpc_methods.dispatch(self.server.session, method, args)
         except KeyError:
-            self._send_json({"ok": False, "error": f"unknown method: {method}"})
+            self._send_json({"ok": False, "error": f"不明な操作です: {method}"})
         except Exception as exc:  # noqa: BLE001
             self._send_json({"ok": False, "error": str(exc)})
         else:
@@ -228,8 +232,11 @@ class _Handler(origin_guard.GuardedHTTPRequestHandler):
                     # 状態になる。
                     session.undo.clear()
                     session.docs.append(doc)
-        except Exception as exc:  # noqa: BLE001
+        except (PdfOpenError, ValueError) as exc:
             self._send_json({"ok": False, "error": str(exc)})
+        except Exception:  # noqa: BLE001
+            _log.exception("PDF の読み込みで想定外のエラー")
+            self._send_json({"ok": False, "error": "PDF を読み込めませんでした（想定外のエラー）。"})
         else:
             self._send_json({"ok": True, "data": {"total": len(session.docs)}})
 

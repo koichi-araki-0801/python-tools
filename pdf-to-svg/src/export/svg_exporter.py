@@ -163,7 +163,7 @@ def page_to_svg(
 
     if clip is not None:
         if clip.w <= 0 or clip.h <= 0:
-            raise ValueError(f"clip must have positive size: {clip!r}")
+            raise ValueError(f"図の範囲の大きさが正しくありません: {clip!r}")
         # 交差する要素のはみ出しは標準の clipPath で切る (Office / Illustrator でも効く)。
         # 属性は _attr 経由で組む (f-string で直接組むと test_export_escaping が止める)。
         # id は clip 矩形ごとに決定的にする (複数ページを 1 文書へ inline しても衝突しない)。

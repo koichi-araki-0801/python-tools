@@ -64,7 +64,7 @@ def sanitize_color(value):
     if value is None:
         return None
     if not isinstance(value, str):
-        raise ValueError(f"color must be a string: {value!r}")
+        raise ValueError(f"色の指定が正しくありません: {value!r}")
     v = value.strip()
     if _HEX_COLOR.match(v) or v.lower() in _NAMED_COLORS or v in ("none", "currentColor"):
         return v

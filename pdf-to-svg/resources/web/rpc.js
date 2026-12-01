@@ -44,6 +44,6 @@
     });
     var j = await res.json();
     if (j.ok) { return j.data; }
-    throw new Error(j.error || "RPC error");
+    throw new Error(j.error || "サーバとの通信に失敗しました");
   };
 })();

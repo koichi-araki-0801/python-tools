@@ -150,12 +150,26 @@ class _PageElements:
         return True
 
 
+class PdfOpenError(ValueError):
+    """PDF を開けなかった。PyMuPDF の例外は `__cause__` に残し、文言は利用者向けの日本語。"""
+
+
+def _open_pdf(path: str) -> "pymupdf.Document":
+    """`pymupdf.open` の失敗を `PdfOpenError` へ包む (PyMuPDF の例外を外へ出さない)。"""
+    try:
+        return pymupdf.open(path)
+    except (RuntimeError, ValueError, OSError) as exc:
+        raise PdfOpenError(
+            "PDF を開けませんでした。ファイルが壊れているか、PDF ではない可能性があります。"
+        ) from exc
+
+
 def load_document(path: str) -> Document:
     """PDF を開き Document を構築する。"""
     doc = Document(source_path=path)
     budget = RasterBudget()
     elements = ElementBudget()
-    with pymupdf.open(path) as pdf:
+    with _open_pdf(path) as pdf:
         # 開封パスワード付き (user password) は復号手段を持たないので明示拒否する。
         # 検査せずに進めると PyMuPDF の `document closed or encrypted` がそのまま UI へ
         # 出て、利用者に「パスワード保護」と伝わらない。権限制限のみ (owner password
@@ -167,7 +181,9 @@ def load_document(path: str) -> Document:
             )
         if pdf.page_count > _MAX_PAGES:
             raise ValueError(
-                f"PDF has {pdf.page_count} pages (limit {_MAX_PAGES}); refusing to load."
+                f"PDF のページ数（{pdf.page_count:,} ページ）が、読み込める上限"
+                f"（{_MAX_PAGES:,} ページ）を超えています。"
+                "必要なページだけを別の PDF に保存してから読み込んでください。"
             )
         for i, page in enumerate(pdf):
             doc.pages.append(_extract_page(page, i, budget, elements))

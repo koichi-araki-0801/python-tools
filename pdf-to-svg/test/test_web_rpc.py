@@ -843,3 +843,11 @@ def test_dict_reapply_does_not_rewrite_a_matching_manual_cover(session):
     rpc_methods.dispatch(session, "reapplyDictPage", _cover_args())
     el = next(e for e in session.docs[0].pages[0].elements if e.id == el_id)
     assert el.text == "A" and el.dict_match == DictMatch(source="", target="A")
+
+
+def test_rect_arg_errors_are_japanese():
+    pg = Page(index=0, width_pt=100, height_pt=100)
+    with pytest.raises(ValueError) as ei:
+        rpc_methods._parse_rect_arg({"rect": "x"}, "rect", pg)
+    assert not re.search("must", str(ei.value))
+    assert "範囲" in str(ei.value)

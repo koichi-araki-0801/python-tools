@@ -172,6 +172,13 @@ def test_malformed_content_length_is_refused(running_server):
     assert ei.value.code == 413
 
 
+def test_upload_too_large_message_is_japanese(running_server):
+    with pytest.raises(urllib.error.HTTPError) as ei:
+        _post(running_server, "/upload?name=x.pdf", b"", MAX_UPLOAD_BYTES + 1,
+              content_type="application/octet-stream")
+    assert json.loads(ei.value.read())["error"] == "ファイルが大きすぎます（上限 64 MB）。"
+
+
 def test_normal_rpc_still_works(running_server):
     """上限が正常系を壊していないこと (拒否だけを固定すると気付けない)。"""
     body = json.dumps({"method": "state", "args": {}}).encode("utf-8")
@@ -940,3 +947,25 @@ def test_reconnect_from_the_same_port_after_a_large_request_is_not_ignored(sessi
     finally:
         server.shutdown()
         server.server_close()
+
+
+# ── 画面に出るメッセージは日本語 ─────────────────────────────────────
+
+def test_page_limit_message_is_japanese(monkeypatch, ocr_layer_two_page_pdf):
+    monkeypatch.setattr(pdf_engine, "_MAX_PAGES", 1)
+    with pytest.raises(ValueError) as ei:
+        pdf_engine.load_document(str(ocr_layer_two_page_pdf))
+    assert str(ei.value) == (
+        "PDF のページ数（2 ページ）が、読み込める上限（1 ページ）を超えています。"
+        "必要なページだけを別の PDF に保存してから読み込んでください。"
+    )
+
+
+def test_broken_pdf_message_is_japanese():
+    from web.loader import load_document_bytes
+
+    with pytest.raises(pdf_engine.PdfOpenError) as ei:
+        load_document_bytes("x.pdf", b"%PDF-1.4 broken")
+    assert str(ei.value) == (
+        "PDF を開けませんでした。ファイルが壊れているか、PDF ではない可能性があります。"
+    )
