@@ -3,6 +3,8 @@
 連結照合は連結由来 (`joined=True`) エントリのみに一致する: 連結取り込みで登録した
 語だけが 2 行畳み込みの対象で、単独行で登録した語は偶然連結形と一致しても畳まない。
 """
+import re
+
 from dictionary import apply as dict_apply
 from dictionary.store import DictionaryStore
 from export.svg_exporter import _fmt, page_to_svg
@@ -327,3 +329,78 @@ def test_wrap_replacement_records_line_info(tmp_path):
     one = by_el[id(single)]
     assert (one.line_pitch, one.first_baseline, one.line_count) == (None, None, None)
     store.close()
+
+
+_TSPAN_Y = re.compile(r'<tspan x="[^"]*" y="([^"]*)"')
+
+
+def _text_line(svg, needle):
+    return next(ln for ln in svg.splitlines() if "<text" in ln and needle in ln)
+
+
+def _wrap_group_svg(tmp_path, target, w=60.0):
+    """2 行の折返しグループ (baseline 100/112、行間 12) を `target` で置換した SVG 行。"""
+    top = _text("商品", x=50, oy=100, w=w)
+    bottom = _text("名称", x=50, oy=112, w=w)
+    pg = _page([top, bottom])
+    store = DictionaryStore(tmp_path / "d.json")
+    store.add("商品名称", target, joined=True)
+    assert dict_apply.auto_apply(pg, store) == 1
+    store.close()
+    return page_to_svg(pg)
+
+
+def test_wrapped_target_with_newline_renders_tspans_bottom_aligned(tmp_path):
+    """行数が元の行数以下なら、最後の行を元の最後の行に置いて上へ並べる (下揃え)。"""
+    line = _text_line(_wrap_group_svg(tmp_path, "売上\n総利益"), "<tspan")
+    assert line.count("<tspan") == 2
+    assert _TSPAN_Y.findall(line) == [_fmt(100), _fmt(112)]
+
+
+def test_wrapped_target_overflow_switches_to_top_aligned(tmp_path):
+    """行数が元の行数を超えたら、1 行目を元の 1 行目に置いて下へ並べる (上揃え)。"""
+    line = _text_line(_wrap_group_svg(tmp_path, "A\nB\nC"), "<tspan")
+    assert _TSPAN_Y.findall(line) == [_fmt(100), _fmt(112), _fmt(124)]
+
+
+def test_wrapped_long_target_auto_wraps(tmp_path):
+    """合成領域の幅に収まらない語は、改行がなくても複数行に折る。"""
+    line = _text_line(_wrap_group_svg(tmp_path, "営業外収益合計", w=20.0), "<tspan")
+    assert line.count("<tspan") >= 2
+
+
+def _single_line_svg(tmp_path, target):
+    el = _text("Qty", x=150, oy=100)
+    pg = _page([el])
+    store = DictionaryStore(tmp_path / "d.json")
+    store.add("Qty", target)
+    assert dict_apply.auto_apply(pg, store) == 1
+    store.close()
+    return page_to_svg(pg)
+
+
+def test_single_line_target_with_newline_renders_two_tspans(tmp_path):
+    """1 行の語の改行: 1 行目は箱の縦中央、2 行目は font_size * 1.2 下。"""
+    line = _text_line(_single_line_svg(tmp_path, "A\nB"), "<tspan")
+    assert line.count("<tspan") == 2
+    assert _TSPAN_Y.findall(line) == [_fmt(94), _fmt(94 + 12 * 1.2)]
+    assert 'dominant-baseline="central"' in line and 'text-anchor="middle"' in line
+
+
+def test_single_line_long_target_without_newline_unchanged(tmp_path):
+    """1 行の語の長い置換 (改行なし) は自動で折らず、出力は従来と 1 文字も変わらない。"""
+    line = _text_line(_single_line_svg(tmp_path, "Quantity Ordered"), "Quantity")
+    assert line == (
+        '<text x="150" y="94" dominant-baseline="central" font-family="sans-serif, sans-serif"'
+        ' font-size="12" fill="#000000" textLength="20" lengthAdjust="spacingAndGlyphs">'
+        "Quantity Ordered</text>"
+    )
+
+
+def test_empty_target_renders_without_tspan():
+    """置換語が空でも落ちず、<tspan> を使わない。"""
+    el = _text("Qty", x=150, oy=100)
+    el.text = ""
+    el.dict_match = DictMatch(source="Qty", target="")
+    svg = page_to_svg(_page([el]))
+    assert "<tspan" not in svg

@@ -28,6 +28,7 @@ from model.elements import (
     sanitize_color,
     sanitize_text,
 )
+from model.text_wrap import LINE_PITCH_RATIO, element_lines
 
 
 # 切り出し (clip) の四辺へ均等に置く余白 (pt)。実 PDF では図の外枠の罫線が図の最下端と
@@ -310,16 +311,23 @@ def _cover_svg(el: TextElement, colors: cover.CoverColors) -> str:
     色は `_cover_sampler` が**書き出しに乗る画像**から採った値なので、ここで
     `color_fn` を通さない (通すと灰色をもう一度灰色化することになり、周囲とずれる)。
     `<g>` で包むのは `_with_data_el` が 1 要素 1 開きタグを前提にするためである。
+    複数行で描くときは、矩形を描く行の範囲と元の bbox の和へ広げる (行が bbox の外へ
+    出ると、そこにある元の字面が透けるため)。
     """
+    box = el.bbox
+    lines = element_lines(el) if el.text else []
+    if len(lines) > 1:
+        top, bottom = _lines_ink_span(el, len(lines))
+        box = Rect.from_xyxy(box.x, min(box.y, top), box.x1, max(box.y1, bottom))
     rect = (
         "<rect "
-        + _attr("x", _fmt(el.bbox.x))
+        + _attr("x", _fmt(box.x))
         + " "
-        + _attr("y", _fmt(el.bbox.y))
+        + _attr("y", _fmt(box.y))
         + " "
-        + _attr("width", _fmt(el.bbox.w))
+        + _attr("width", _fmt(box.w))
         + " "
-        + _attr("height", _fmt(el.bbox.h))
+        + _attr("height", _fmt(box.h))
         + " "
         + _attr("fill", sanitize_color(colors.background))
         + "/>"
@@ -544,7 +552,21 @@ def _text_to_svg(
             f" {_attr('textLength', _fmt(el.bbox.w))}"
             f" {_attr('lengthAdjust', 'spacingAndGlyphs')}"
         )
-    if not (edited if edited is not None else el.text != el.original_text):
+    opacity = " " + _attr("fill-opacity", 0) if transparent else ""
+    is_edited = edited if edited is not None else el.text != el.original_text
+    lines = element_lines(el) if is_edited else []
+    if len(lines) > 1:
+        # 複数行は別の組み方。1 行 (k = 1) は下の各枝で従来の出力をそのまま出す。
+        head = (
+            _attr("font-family", family)
+            + " "
+            + _attr("font-size", _fmt(el.font_size))
+            + " "
+            + _attr("fill", color_fn(fill if fill is not None else el.color))
+            + f"{opacity}{weight}{style}"
+        )
+        return _multiline_svg(el, lines, head)
+    if not is_edited:
         # 未編集: 元 PDF のベースライン原点に置く (従来出力と完全一致)。
         x, y, base = el.origin_x, el.origin_y, ""
         punct = _fullwidth_punct_anchor(el.text) if el.bbox.w > 0 else None
@@ -585,7 +607,6 @@ def _text_to_svg(
             stretch = ""
             x = el.bbox.x + el.bbox.w / 2
             base = ' dominant-baseline="central" text-anchor="middle"'
-    opacity = " " + _attr("fill-opacity", 0) if transparent else ""
     return (
         "<text "
         + _attr("x", _fmt(x))
@@ -599,6 +620,86 @@ def _text_to_svg(
         + _attr("fill", color_fn(fill if fill is not None else el.color))
         + f"{opacity}{weight}{style}{stretch}>"
         + escape(sanitize_text(el.text))
+        + "</text>"
+    )
+
+
+# 行の字面の縦の広がり (font_size に対する比)。上端 = ベースライン - 1.0 倍、下端 =
+# ベースライン + 0.25 倍とみなす。背景矩形を描く行の範囲まで広げるときの概算。
+_INK_ASCENT = 1.0
+_INK_DESCENT = 0.25
+
+
+def _line_ys(el: TextElement, k: int) -> Tuple[List[float], bool]:
+    """k 行 (k >= 2) の各行の y と、y が縦中央 (`dominant-baseline="central"`) か。
+
+    折返し連結はベースラインで並べる。元の行数 n 以下なら下揃え、超えたら上揃え:
+
+        k <= n (n = 3, k = 2)        k > n (n = 2, k = 3)
+        ----------------------       ----------------------
+        y0 = origin_y - p            y0 = wrap_first_baseline
+        y1 = origin_y                y1 = y0 + p
+                                     y2 = y0 + 2p
+
+    p は記録した `line_pitch`。行情報の無い要素 (記録より前に置換したもの) は下揃えにし、
+    行間は `font_size * LINE_PITCH_RATIO` にする。1 行の語は 1 行目を今の位置 (bbox の縦
+    中央) に置いて下へ、上書きは行の固まり (高さ k 行分) を bbox の縦中央に置く。
+    """
+    pitch = el.font_size * LINE_PITCH_RATIO
+    if el.wrap_align is not None:
+        pitch = el.line_pitch or pitch
+        n, first = el.wrap_line_count, el.wrap_first_baseline
+        if n is not None and first is not None and k > n:
+            return [first + i * pitch for i in range(k)], False
+        return [el.origin_y - (k - 1 - i) * pitch for i in range(k)], False
+    cy = el.bbox.y + el.bbox.h / 2
+    if el.manual_cover:
+        cy -= (k - 1) * pitch / 2
+    return [cy + i * pitch for i in range(k)], True
+
+
+def _lines_ink_span(el: TextElement, k: int) -> Tuple[float, float]:
+    """k 行を描いたときの字面の上端と下端 (y)。"""
+    ys, central = _line_ys(el, k)
+    fs = el.font_size
+    if central:
+        # 縦中央は字面の上端と下端の真ん中とみなす。
+        half = fs * (_INK_ASCENT + _INK_DESCENT) / 2
+        return ys[0] - half, ys[-1] + half
+    return ys[0] - fs * _INK_ASCENT, ys[-1] + fs * _INK_DESCENT
+
+
+def _multiline_svg(el: TextElement, lines: List[str], head: str) -> str:
+    """複数行の置換語を 1 つの `<text>` の中の行ごとの `<tspan>` で描く。
+
+    y は行ごとの絶対値で書く (`dy` の積み上げはビューアで誤差が出やすい)。横は折返し連結
+    なら元の行揃え、それ以外は中央。幅を超える恐れのある行だけ `textLength` で圧縮する。
+    `head` は `<text>` の書体・大きさ・色の属性列。
+    """
+    ys, central = _line_ys(el, len(lines))
+    base = ' dominant-baseline="central"' if central else ""
+    if el.wrap_align == "left":
+        x = el.bbox.x
+    elif el.wrap_align == "right":
+        x, base = el.bbox.x1, base + ' text-anchor="end"'
+    else:
+        x, base = el.bbox.x + el.bbox.w / 2, base + ' text-anchor="middle"'
+    spans = []
+    for line, y in zip(lines, ys):
+        stretch = ""
+        if fonts.is_width_overflow(line, el.font_size, el.bbox.w):
+            stretch = (
+                f" {_attr('textLength', _fmt(el.bbox.w))}"
+                f" {_attr('lengthAdjust', 'spacingAndGlyphs')}"
+            )
+        spans.append(
+            f"<tspan {_attr('x', _fmt(x))} {_attr('y', _fmt(y))}{stretch}>"
+            + escape(sanitize_text(line))
+            + "</tspan>"
+        )
+    return (
+        f"<text {_attr('x', _fmt(x))} {_attr('y', _fmt(ys[0]))}{base} {head}>"
+        + "".join(spans)
         + "</text>"
     )
 

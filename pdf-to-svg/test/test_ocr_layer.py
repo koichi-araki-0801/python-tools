@@ -187,7 +187,8 @@ def test_scanned_background_is_used_for_sampling(tmp_path):
         elements=[el],
     )
     svg = page_to_svg(pg)
-    line = _line_with(svg, "見出し")
+    # 枠 (幅 10) より長い上書きは複数行の <tspan> に折れるので、語でなく矩形で行を探す。
+    line = _line_with(svg, "<g><rect")
     assert 'fill="#0a141e"' in line.split("<text")[0]
     assert 'fill="#ffffff"' in line.split("<text")[1]
 

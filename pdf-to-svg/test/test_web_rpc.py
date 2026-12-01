@@ -880,3 +880,12 @@ def test_cover_text_normalizes_newlines(session):
     pg = session.docs[0].pages[0]
     el = next(e for e in pg.elements if e.id == res["elId"])
     assert el.text == "A\nB"
+
+
+def test_reapply_records_wrap_line_info_through_apply_plans(tmp_path):
+    """画面からの一括適用 (`_apply_plans`) でも折返しの行情報 3 つが要素に届く。"""
+    s, top, _bottom = _wrapped_pair_session(tmp_path)
+    rpc_methods.dispatch(s, "dictAdd", {"source": "商品名称", "target": "Product", "joined": True})
+    r = rpc_methods.dispatch(s, "reapplyDictPage", {"fileIndex": 0, "pageInFile": 0})
+    assert r["count"] == 1
+    assert (top.line_pitch, top.wrap_first_baseline, top.wrap_line_count) == (12, 40, 2)

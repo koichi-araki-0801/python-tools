@@ -145,3 +145,17 @@ def test_revert_clears_line_info():
     assert (top.line_pitch, top.wrap_first_baseline, top.wrap_line_count) == (None, None, None)
     stack.undo()
     assert (top.line_pitch, top.wrap_first_baseline, top.wrap_line_count) == (12.0, 40.0, 2)
+
+
+def test_chained_single_replace_keeps_line_info_and_revert_clears():
+    """折返し置換の後に同じ要素へ 1 行の置換が連鎖しても行情報は残り、戻すと消える。"""
+    top = _text("商品", 50, 40)
+    bottom = _text("名称", 50, 52)
+    stack = UndoStack()
+    stack.push(_wrap_cmd(top, bottom))
+    bottom.deleted = True
+    stack.push(ReplaceTextCommand(top, "製品", DictMatch(source="Product", target="製品")))
+    assert (top.line_pitch, top.wrap_first_baseline, top.wrap_line_count) == (12.0, 40.0, 2)
+
+    stack.push(RevertDictMatchCommand(top, [bottom]))
+    assert (top.line_pitch, top.wrap_first_baseline, top.wrap_line_count) == (None, None, None)

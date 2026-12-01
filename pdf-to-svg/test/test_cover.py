@@ -207,3 +207,29 @@ def test_palette_transparency_composites_to_white():
     decoded = cover.decode_image(_png(im), "png")
     assert decoded is not None
     assert decoded.getpixel((0, 0)) == (255, 255, 255)
+
+
+def test_cover_rect_grows_to_cover_all_lines():
+    """OCR 層の置換で行が増えたら、背景矩形を最後の行の下端まで広げる (元の字を透かさない)。"""
+    import re
+
+    from export.svg_exporter import page_to_svg
+    from model.document import Page
+    from model.elements import DictMatch, TextElement
+
+    el = TextElement(
+        bbox=Rect(50, 88, 20, 12), text="A\nB\nC", original_text="Qty", font_size=12.0,
+        origin_x=50, origin_y=100, invisible=True,
+        dict_match=DictMatch(source="Qty", target="A\nB\nC"),
+    )
+    pg = Page(index=0, width_pt=300.0, height_pt=200.0)
+    pg.elements.append(el)
+    svg = page_to_svg(pg)
+
+    rect = re.search(r'<rect x="([^"]*)" y="([^"]*)" width="([^"]*)" height="([^"]*)"', svg)
+    assert rect is not None
+    y, h = float(rect.group(2)), float(rect.group(4))
+    ys = [float(v) for v in re.findall(r'<tspan x="[^"]*" y="([^"]*)"', svg)]
+    assert len(ys) == 3
+    assert h > el.bbox.h
+    assert y <= el.bbox.y and y + h >= ys[-1] + 0.25 * el.font_size

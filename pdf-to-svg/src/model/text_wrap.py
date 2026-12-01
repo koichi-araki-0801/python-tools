@@ -14,7 +14,8 @@ import re
 import unicodedata
 from typing import List
 
-from .fonts import estimate_text_width
+from .elements import TextElement
+from .fonts import estimate_text_width, is_width_overflow
 
 # 改行・上書きの行間隔 = `font_size * LINE_PITCH_RATIO`。
 LINE_PITCH_RATIO = 1.2
@@ -142,4 +143,25 @@ def wrap_lines(text: str, font_size: float, box_w: float, *, auto: bool) -> List
     out: List[str] = []
     for para in paras:
         out.extend(_Wrapper(font_size, box_w).run(para))
+    return out
+
+
+def element_lines(el: TextElement) -> List[str]:
+    """置換済みの要素が描く行のリスト。書き出しと警告の判定が同じ分け方を使うための入口。
+
+    自動折返しは折返し連結の置換 (`wrap_align` あり) と手動の上書きだけに効かせ、1 行の語の
+    置換は改行の指定でだけ分ける (長い語は今どおり 1 行で圧縮する)。幅は `bbox.w`。
+    自動折返しでも、幅超過の警告に掛からない段は折らない。許容倍率の内側で収まっていた語を
+    折ると、今まで 1 行で出ていた置換の出力が変わってしまうため。
+    """
+    auto = el.wrap_align is not None or el.manual_cover
+    paras = wrap_lines(el.text, el.font_size, el.bbox.w, auto=False)
+    if not auto:
+        return paras
+    out: List[str] = []
+    for para in paras:
+        if is_width_overflow(para, el.font_size, el.bbox.w):
+            out.extend(wrap_lines(para, el.font_size, el.bbox.w, auto=True))
+        else:
+            out.append(para)
     return out
