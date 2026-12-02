@@ -44,6 +44,11 @@ _FORBIDDEN_BUNDLE_RE = re.compile(r"^(onnxruntime|numpy|pymupdf4llm|pymupdf_layo
 # ので spec の excludes で外す。excludes が消えたときに気づけるよう、ビルドの後に PYZ で確かめる。
 _FORBIDDEN_PYZ_MODULES = ("pymupdf4llm", "pymupdf.layout")
 
+# `_internal` に入れない PyMuPDF のデータ (レイアウト解析の onnx モデルと C のヘッダ)。
+# pyinstaller-hooks-contrib 2026.10 のフックが pymupdf の中のデータを全部入れるようになったため、
+# spec で外す。外し忘れたときに気づけるよう、ビルドの後に確かめる。
+_FORBIDDEN_DATA_DIRS = ("pymupdf/layout", "pymupdf/mupdf-devel")
+
 
 def find_forbidden_pyz_modules(toc_path: Path) -> list[str]:
     """PYZ の一覧 `toc_path` から `_FORBIDDEN_PYZ_MODULES` とその下位モジュールを、名前の昇順で返す。
@@ -78,7 +83,12 @@ def find_forbidden_bundled(internal_dir: Path) -> list[str]:
     return sorted(hits)
 
 
-def _pause(message: str = "続行するには Enter キーを押してください . . . ") -> None:
+def find_forbidden_data(internal_dir: Path) -> list[str]:
+    """`internal_dir` にある `_FORBIDDEN_DATA_DIRS` を、相対パスの昇順で返す。"""
+    return sorted(rel for rel in _FORBIDDEN_DATA_DIRS if (internal_dir / rel).exists())
+
+
+def _pause(message: str ="続行するには Enter キーを押してください . . . ") -> None:
     # 旧 `build.bat` の `cmd /c pause` に相当。ダブルクリック起動でウィンドウが
     # 即閉じしないよう待つ。
     try:
@@ -130,6 +140,12 @@ def main(argv: list[str] | None = None) -> int:
             raise RuntimeError(
                 f"exe に入れない依存が同梱されています: {', '.join(forbidden)} "
                 "(PyMuPDF は pymupdf-pin.txt から --no-deps で入れる前提。build.bat clean で作り直してください)"
+            )
+        forbidden_data = find_forbidden_data(internal)
+        if forbidden_data:
+            raise RuntimeError(
+                f"exe に入れない PyMuPDF のデータが同梱されています: {', '.join(forbidden_data)} "
+                "(packaging/pdftosvg.spec で pymupdf/ のデータを外しているか確かめてください)"
             )
         toc = PROJECT_DIR / "build" / "pdftosvg" / "PYZ-00.toc"
         if not toc.is_file():

@@ -60,6 +60,11 @@ a = Analysis(
     noarchive=False,
 )
 
+# pyinstaller-hooks-contrib 2026.10 のフック (hook-pymupdf) は pymupdf 2.0 以降で中のデータを
+# 全部入れる (レイアウト解析の onnx モデル約 49 MB・C のヘッダ・py.typed)。PdfToSvg はどれも
+# 使わないので外す。ネイティブ DLL は a.binaries 側なので影響しない。scripts/build.py が検査する。
+a.datas = [d for d in a.datas if not d[0].replace("\\", "/").startswith("pymupdf/")]
+
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 
 exe = EXE(

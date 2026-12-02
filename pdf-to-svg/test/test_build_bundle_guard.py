@@ -55,6 +55,39 @@ def test_find_forbidden_bundled_checks_one_level_down(tmp_path):
     assert build.find_forbidden_bundled(root) == ["lib/onnxruntime.dll"]
 
 
+def test_find_forbidden_data_reports_pymupdf_data(tmp_path):
+    # pyinstaller-hooks-contrib 2026.10 のフックが pymupdf の中のデータを全部入れる。
+    root = _tree(
+        tmp_path,
+        "pymupdf/_mupdf.pyd",
+        "pymupdf/layout/layout_imf1.onnx",
+        "pymupdf/mupdf-devel/include/mupdf/memento.h",
+    )
+    assert build.find_forbidden_data(root) == ["pymupdf/layout", "pymupdf/mupdf-devel"]
+
+
+def test_find_forbidden_data_allows_pymupdf_core(tmp_path):
+    root = _tree(tmp_path, "pymupdf/_mupdf.pyd", "pymupdf/mupdfcpp64.dll", "pymupdf/_extra.pyd")
+    assert build.find_forbidden_data(root) == []
+
+
+def test_spec_drops_pymupdf_datas():
+    spec = (PROJECT_DIR / "packaging" / "pdftosvg.spec").read_text(encoding="utf-8")
+    assert '"pymupdf/"' in spec
+
+
+def test_main_fails_build_when_pymupdf_data_bundled(monkeypatch, tmp_path, capsys):
+    import subprocess
+
+    monkeypatch.setattr(build, "PROJECT_DIR", tmp_path)
+    monkeypatch.setattr(build, "build_venv", lambda *a, **k: Path("py.exe"))
+    monkeypatch.setattr(build.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0))
+    _tree(tmp_path, "dist/PdfToSvg/_internal/pymupdf/_mupdf.pyd", "dist/PdfToSvg/_internal/pymupdf/layout/a.onnx")
+    _toc(tmp_path, "pymupdf")
+    assert build.main(["--no-pause"]) == 1
+    assert "pymupdf/layout" in capsys.readouterr().out
+
+
 def _toc(root, *names):
     """`build/pdftosvg/PYZ-00.toc` を PyInstaller と同じ形 (`(pyz, [(名前, パス, 種別), ...])`) で置く。"""
     toc = root / "build" / "pdftosvg" / "PYZ-00.toc"
