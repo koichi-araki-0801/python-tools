@@ -260,7 +260,9 @@ def _extract_page(
     # 2 回呼ぶと 1 ページ数百件の走査が二重になるため、ここで 1 本にまとめる。
     drawings = page.get_drawings(extended=True)
     clip_index = _clip_index(drawings)
-    text_dict = page.get_text("dict")
+    # 文字ごとの位置が要るので rawdict で取る (span の前後の空白を外して箱を縮めるため。
+    # `_span_text_box` 参照)。
+    text_dict = page.get_text("rawdict")
     for block in text_dict.get("blocks", []):
         if sink.full:
             break
@@ -456,11 +458,10 @@ def _text_element(span: dict, z: int, invisible: bool = False) -> Optional[TextE
 
     ``invisible`` は文字を描かない描画モード (3 / 7) で出力された span か。
     """
-    text = sanitize_text(span.get("text", ""))
+    raw, bbox, origin = _span_text_box(span)
+    text = sanitize_text(raw)
     if text == "" or text.isspace():
         return None
-    bbox = span["bbox"]
-    origin = span.get("origin", (bbox[0], bbox[3]))
     flags = span.get("flags", 0)
     raw_font = _clean_font(span.get("font", "sans-serif"))
     mapped = fonts.map_font(raw_font, text)
@@ -482,6 +483,40 @@ def _text_element(span: dict, z: int, invisible: bool = False) -> Optional[TextE
         origin_y=origin[1],
         invisible=invisible,
     )
+
+
+def _span_text_box(span: dict) -> Tuple[str, tuple, tuple]:
+    """rawdict の span から (前後の空白を外した文字列, その bbox, その基準位置) を返す。
+
+    財務諸表などでは金額を空白で右寄せにした span がある:
+
+        span bbox:   [ _ _ _ _ _ _ 3 6 0 , 1 6 5 _ ]
+        kept chars:                [3 6 0 , 1 6 5]  <- bbox / origin
+
+    span の bbox は空白の分まで広いが、SVG は描画時に前後の空白を落とす。広い bbox の幅で
+    `textLength` を掛けると、残った数字が横に数倍へ引き伸ばされる。そこで残す文字の箱の
+    和集合と、先頭に残る文字の基準位置へ縮める。前後に空白が無い span は span の値を
+    そのまま返す (従来の出力と一致させる)。
+    """
+    bbox = tuple(span["bbox"])
+    origin = tuple(span.get("origin", (bbox[0], bbox[3])))
+    chars = span.get("chars")
+    if chars is None:
+        return span.get("text", ""), bbox, origin
+    text = "".join(c["c"] for c in chars)
+    if text == text.strip():
+        return text, bbox, origin
+    kept = [i for i, c in enumerate(chars) if not c["c"].isspace()]
+    if not kept:
+        return text, bbox, origin
+    body = chars[kept[0]:kept[-1] + 1]
+    box = (
+        min(c["bbox"][0] for c in body),
+        min(c["bbox"][1] for c in body),
+        max(c["bbox"][2] for c in body),
+        max(c["bbox"][3] for c in body),
+    )
+    return "".join(c["c"] for c in body), box, tuple(body[0]["origin"])
 
 
 def _clean_font(font: str) -> str:
