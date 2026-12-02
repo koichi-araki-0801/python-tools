@@ -79,6 +79,15 @@ def test_cached_state_equals_fresh_after_each_edit(session):
     assert cached == _fresh_matches(s)
 
 
+def test_fingerprint_changes_with_origin_x(session):
+    """照合は行の中の並びを `origin_x` で決めるので、`origin_x` だけが変わっても数え直す。"""
+    page = session.docs[0].pages[0]
+    before = rpc_methods._page_fingerprint(page)
+    el = next(e for e in page.elements if getattr(e, "text", None) == "Alpha")
+    el.origin_x += 5
+    assert rpc_methods._page_fingerprint(page) != before
+
+
 def _count_plans(monkeypatch) -> list:
     calls = []
     real = dict_apply.plan_replacements

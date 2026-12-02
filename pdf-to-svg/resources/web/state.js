@@ -231,10 +231,13 @@ function syncParsed(st) {
 }
 
 /** `parsePages` の応答で、解析したページの位置だけ件数を書き換える。`applyState` と違い
- *  `svgCache` などは消さない (解析は表示中のページの見た目を変えないため)。 */
+ *  `svgCache` などは消さない (解析は表示中のページの見た目を変えないため)。
+ *  ファイルは `fileIndex` でなく `fileId` で探す。ファイルの削除と応答が行き違うと、応答の
+ *  `fileIndex` (サーバの今の並び) と画面の並びがずれるため。見つからなければ何もしない。 */
 function applyParsed(res) {
-  var base = S.FILE_START[res.fileIndex];
-  if (base === undefined) { return; }
+  var fi = S.FILES.findIndex(function (f) { return f.fileId === res.fileId; });
+  if (fi < 0) { return; }
+  var base = S.FILE_START[fi];
   res.pages.forEach(function (p) {
     var g = base + p.pageInFile;
     S.parsed[g] = true;

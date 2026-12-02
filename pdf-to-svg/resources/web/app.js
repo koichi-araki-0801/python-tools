@@ -272,23 +272,33 @@ import { initMove, drawMoveOverlay, installMoveDrag, selectInRegion, clearMoveSe
       parseLoopRunning = false;
       renderParseProgress();
       wakeParseWaiters();
-      renderFileCards();
-      render();
+      if (S.phase === 2 || S.phase === 3) {
+        // 編集中のページを作り直さない (解析中の描き直しと同じ理由)。件数の部分だけ描き直す。
+        refreshCounts();
+      } else {
+        renderFileCards();
+        render();
+      }
     }
   }
 
+  var activeWaits = 0;  // 表示中の解析待ちの数。待ち画面は 1 つを共有し、0 になったら消す。
+
   /** `cond()` が真になるまで解析を待つ。待つ間は進み具合と「やめる」を出す。
-   *  真になれば true、「やめる」なら false。「やめる」は待つ操作を取り消すだけで、解析は続ける。 */
+   *  真になれば true、「やめる」なら false。「やめる」は待つ操作を取り消すだけで、解析は続ける。
+   *  重ねて呼ぶと待ち画面を共有する。先に済んだ待ちでは消さず、「やめる」は残りの待ちをすべて取り消す。 */
   function waitParsed(cond) {
     if (cond()) { return Promise.resolve(true); }
     var box = document.getElementById("parse-wait");
     var cancel = document.getElementById("parse-wait-cancel");
     renderParseProgress();
+    activeWaits++;
     box.hidden = false;
     runParseLoop();
     return new Promise(function (resolve) {
       function finish(ok) {
-        box.hidden = true;
+        activeWaits--;
+        if (activeWaits === 0) { box.hidden = true; }
         cancel.removeEventListener("click", onCancel);
         resolve(ok);
       }
@@ -1602,6 +1612,7 @@ import { initMove, drawMoveOverlay, installMoveDrag, selectInRegion, clearMoveSe
   window.__rpcReady.then(function () {
     window.__state = S; // E2E/デバッグ用の読み取り窓
     window.__toast = toast; // E2E: 通知の表示時間と置き換えを直接確かめる
+    window.__waitParsed = waitParsed; // E2E: 解析待ちを重ねたときの待ち画面を直接確かめる
     initRail({ render: render });
     initPageJump({ render: render });
     initFigure({ render: render });

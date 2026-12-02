@@ -145,3 +145,45 @@ def test_parsing_does_not_remount_page_being_edited(e2e_page, big_pdf):
     connected = page.evaluate("() => window.__stageSvg.isConnected")
     assert progress.is_visible(), "待つ間に解析が終わり、解析中の描き直しを確かめられていない"
     assert connected is True
+
+
+def test_parse_end_does_not_remount_page_being_edited(e2e_page, big_pdf):
+    """解析が終わったときの描き直しでも、編集中のページ (手順 3 の SVG) を作り直さない。"""
+    page = e2e_page
+    _fresh(page)
+    page.evaluate(_SLOW_PARSE_JS, _PARSE_DELAY_MS)
+    _open(page, big_pdf)
+    progress = page.locator("#parse-progress")
+    expect(progress).to_be_visible(timeout=3_000)
+    page.click("#btn-next")
+    expect(page.locator('[data-screen="2"]')).to_have_class(re.compile("on"))
+    page.click("#btn-next")
+    expect(page.locator('[data-screen="3"]')).to_have_class(re.compile("on"))
+    expect(page.locator("#trim-stage svg")).to_have_count(1, timeout=15_000)
+    page.evaluate("() => { window.__stageSvg = document.querySelector('#trim-stage svg'); }")
+    assert progress.is_visible(), "SVG を覚える前に解析が終わっている"
+    expect(progress).to_be_hidden(timeout=120_000)
+    page.wait_for_timeout(500)
+    assert page.evaluate("() => window.__stageSvg.isConnected") is True
+
+
+def test_overlapping_waits_keep_wait_screen_until_last(e2e_page, big_pdf):
+    """解析待ちを 2 つ重ねると、先に済んだ方で待ち画面を消さない。「やめる」は残りの待ちを取り消す。"""
+    page = e2e_page
+    _fresh(page)
+    page.evaluate(_SLOW_PARSE_JS, _PARSE_DELAY_MS)
+    _open(page, big_pdf)
+    expect(page.locator("#parse-progress")).to_be_visible(timeout=3_000)
+    page.evaluate("""() => {
+      const S = window.__state;
+      window.__w1 = window.__waitParsed(() => S.parsed.filter(Boolean).length >= 100);
+      window.__w2 = window.__waitParsed(() => S.parsed.every(Boolean));
+    }""")
+    wait_box = page.locator("#parse-wait")
+    expect(wait_box).to_be_visible()
+    assert page.evaluate("() => window.__w1") is True  # 100 ページ解析された時点で先の待ちが済む
+    expect(page.locator("#parse-progress")).to_be_visible()
+    expect(wait_box).to_be_visible()
+    page.click("#parse-wait-cancel")
+    assert page.evaluate("() => window.__w2") is False
+    expect(wait_box).to_be_hidden()

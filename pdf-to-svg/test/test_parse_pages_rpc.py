@@ -89,12 +89,37 @@ def test_state_does_not_parse(session):
 def test_remove_file_closes_and_gives_back_budget(session):
     before = session.element_budget.remaining
     doc = _open(session, _pdf_bytes(3))
-    rpc_methods.dispatch(session, "reapplyDict", {})
+    lazy = doc.lazy
+    rpc_methods.dispatch(session, "pageSvg", {"fileIndex": 0, "pageInFile": 0})
     assert session.element_budget.remaining < before
     rpc_methods.dispatch(session, "removeFile", {"fileIndex": 0})
     assert session.element_budget.remaining == before
     assert session.docs == []
-    assert doc.lazy._pdf.is_closed
+    assert lazy._pdf.is_closed
+
+
+def test_pdf_closed_after_all_pages_parsed(session):
+    """全ページを解析し終えたら、開いたままの PDF は要らないので閉じて手放す。"""
+    doc = _open(session, _pdf_bytes(3))
+    lazy = doc.lazy
+    rpc_methods.dispatch(session, "pageSvg", {"fileIndex": 0, "pageInFile": 1})
+    assert not lazy._pdf.is_closed
+    rpc_methods.dispatch(session, "parsePages", {"fileId": doc.file_id})
+    assert lazy._pdf.is_closed
+    assert doc.lazy is None
+    # 閉じた後も、解析済みのページは使える。ファイルも外せる。
+    assert "Line 2" in rpc_methods.dispatch(session, "pageSvg", {"fileIndex": 0, "pageInFile": 1})["svg"]
+    rpc_methods.dispatch(session, "removeFile", {"fileIndex": 0})
+    assert session.docs == []
+
+
+def test_session_close_closes_open_pdfs(session):
+    a = _open(session, _pdf_bytes(2), "a.pdf")
+    b = _open(session, _pdf_bytes(2), "b.pdf")
+    lazies = [a.lazy, b.lazy]
+    session.close()
+    assert all(lz._pdf.is_closed for lz in lazies)
+    assert a.lazy is None and b.lazy is None
 
 
 @pytest.mark.parametrize("data", [b"not a pdf"])
@@ -127,6 +152,8 @@ def test_parse_pages_parses_in_order_and_reports_counts(session):
         assert p["edits3"] == [0, 0, 0]
         assert p["scanned"] is False
         assert p["moveBlocked"] is False
+        # 劣化の通知は解析の完了時に `state` から出すので、`parsePages` は返さない。
+        assert set(p) == {"pageInFile", "matches2", "edits3", "scanned", "moveBlocked"}
 
 
 def test_parse_pages_respects_page_limit(session):
@@ -197,6 +224,6 @@ def test_page_parse_error_degrades_page_instead_of_blocking(session, monkeypatch
     doc = _open(session, _pdf_bytes(3))
     res = rpc_methods.dispatch(session, "parsePages", {"fileId": doc.file_id})
     assert res["parsed"] == 3
-    assert [p["truncated"] for p in res["pages"]] == [False, True, False]
+    assert [pg.truncated for pg in doc.pages] == [False, True, False]
     assert doc.pages[1].elements == []
     assert doc.pages[1].parsed

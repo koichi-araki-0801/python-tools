@@ -63,6 +63,8 @@ class WebSession:
         self._taken: Dict[int, List[int]] = {}
         # id(page) -> (辞書の版番号, ページの指紋, [置換済み, 未置換])。`match_counts` 参照。
         self._match_cache: Dict[int, Tuple[int, int, Tuple[int, int]]] = {}
+        # file_id -> まだ解析していないページの数。0 になったら開いたままの PDF を閉じる。
+        self._unparsed: Dict[int, int] = {}
 
     # ---- 参照ヘルパ ----
     def add_document(self, doc: Document) -> None:
@@ -80,6 +82,7 @@ class WebSession:
         pg = doc.pages[page_in_file]
         if pg.parsed:
             return pg
+        self._unparsed.setdefault(doc.file_id, sum(1 for p in doc.pages if not p.parsed))
         before = (self.element_budget.remaining, self.raster_budget.remaining)
         try:
             pg = doc.lazy.parse(page_in_file, self.raster_budget, self.element_budget)
@@ -93,7 +96,24 @@ class WebSession:
         taken[0] += before[0] - self.element_budget.remaining
         taken[1] += before[1] - self.raster_budget.remaining
         doc.pages[page_in_file] = pg
+        self._release_if_done(doc)
         return pg
+
+    def _release_if_done(self, doc: Document) -> None:
+        """ファイルの全ページを解析し終えたら、開いたままの PDF (元のバイト列ごと) を閉じて手放す。"""
+        left = self._unparsed[doc.file_id] - 1
+        self._unparsed[doc.file_id] = left
+        if left > 0 or doc.lazy is None:
+            return
+        doc.lazy.close()
+        doc.lazy = None
+
+    def close(self) -> None:
+        """終了時に、開いたままの PDF をすべて閉じる。"""
+        for d in self.docs:
+            if d.lazy is not None:
+                d.lazy.close()
+                d.lazy = None
 
     def match_counts(self, page: Page) -> Tuple[int, int]:
         """`_page_match_counts` を、辞書とページが前回と同じなら覚えた値で返す。
@@ -128,6 +148,7 @@ class WebSession:
         d = self.docs.pop(file_index)
         for pg in d.pages:
             self._match_cache.pop(id(pg), None)
+        self._unparsed.pop(d.file_id, None)
         elements, pixels = self._taken.pop(d.file_id, (0, 0))
         self.element_budget.give_back(elements)
         self.raster_budget.give_back(pixels)
@@ -164,13 +185,13 @@ def _page_fingerprint(page: Page) -> int:
 
     `dictionary/apply.py` の照合が見る値だけを入れる: 対象の絞り込み (`_text_elements` の
     deleted / manual_cover)、折返しの判定 (`_is_wrap_follower` の bbox / origin_y /
-    font_size)、照合する文字 (text)、置換済みか (dict_match)。照合が新しい値を見るように
-    なったら、ここにも足すこと (足し忘れると覚えた古い件数が返る)。
+    font_size)、行の中の並び (origin_x)、照合する文字 (text)、置換済みか (dict_match)。
+    照合が新しい値を見るようになったら、ここにも足すこと (足し忘れると覚えた古い件数が返る)。
     """
     return hash(tuple(
         (
             e.id, e.text, e.deleted, e.manual_cover, e.dict_match is None,
-            e.bbox.x, e.bbox.y, e.bbox.w, e.bbox.h, e.origin_y, e.font_size,
+            e.bbox.x, e.bbox.y, e.bbox.w, e.bbox.h, e.origin_x, e.origin_y, e.font_size,
         )
         for e in page.elements
         if isinstance(e, TextElement)
@@ -1022,7 +1043,6 @@ def _rpc_dictImportJson(s: WebSession, args: dict) -> dict:
     return payload
 
 
-# メソッド名 → 関数。load (アップロード) は server.py が、ファイル保存はブラウザが扱う。
 # `parsePages` 1 回で解析する量の上限。画面は応答を受けるたびに次を頼むので、1 回を短く
 # 保つほどクリックや表示の RPC が待たされない (RPC は `server.lock` の中で 1 本ずつ走る)。
 # 会社 PC の実測で 1 ページ平均 8 ms・最大 35 ms (PyMuPDF の処理のみ)。
@@ -1045,9 +1065,6 @@ def _parsed_page_info(s: WebSession, pi: int, pg: Page) -> dict:
         "edits3": list(_page_edit_counts(pg)),
         "scanned": bool(pg.is_scanned),
         "moveBlocked": _move_blocked(pg),
-        "truncated": pg.truncated,
-        "noBackground": bool(pg.is_scanned and pg.background is None),
-        "ocr": _has_ocr_layer(pg),
     }
 
 
@@ -1081,6 +1098,7 @@ def _rpc_parsePages(s: WebSession, args: dict) -> dict:
     }
 
 
+# メソッド名 → 関数。load (アップロード) は server.py が、ファイル保存はブラウザが扱う。
 _HANDLERS: Dict[str, Callable[[WebSession, dict], dict]] = {
     "parsePages": _rpc_parsePages,
     "state": _rpc_state,

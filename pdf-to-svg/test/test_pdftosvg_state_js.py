@@ -493,6 +493,38 @@ def test_apply_parsed_updates_only_given_pages(st):
     assert js(st, "window.__st.parseProgress()") == {"done": 2, "total": 3}
 
 
+TWO_FILES = """
+(() => {
+  window.__st.applyState({
+    files: [{ name: "a.pdf", pages: 1, fileId: 7, parsed: 0 }, { name: "b.pdf", pages: 2, fileId: 9, parsed: 0 }],
+    pages: [{ fileIndex: 0, pageInFile: 0 }, { fileIndex: 1, pageInFile: 0 }, { fileIndex: 1, pageInFile: 1 }],
+    total: 3,
+    matches2: [[0, 0], [0, 0], [0, 0]],
+    edits3: [[0, 0, 0], [0, 0, 0], [0, 0, 0]],
+    scanned: [false, false, false],
+    parsed: [false, false, false],
+  });
+})()
+"""
+
+
+def test_apply_parsed_places_pages_by_file_id(st):
+    """サーバで先頭のファイルが外れた直後 (画面はまだ取り直していない) の応答でも、`fileIndex`
+    ではなく `fileId` でファイルを探すので、別のファイルの位置へ書き込まない。"""
+    js(st, TWO_FILES)
+    js(st, """window.__st.applyParsed({fileId: 9, fileIndex: 0, parsed: 1, total: 2, pages: [
+      {pageInFile: 1, matches2: [4, 0], edits3: [0, 0, 0], scanned: false, moveBlocked: false}]})""")
+    assert js(st, "window.__st.S.parsed") == [False, False, True]
+    assert js(st, "window.__st.S.matches2[2]") == {"applied": 4, "pending": 0}
+
+
+def test_apply_parsed_ignores_unknown_file_id(st):
+    js(st, TWO_FILES)
+    js(st, """window.__st.applyParsed({fileId: 5, fileIndex: 0, parsed: 1, total: 1, pages: [
+      {pageInFile: 0, matches2: [1, 0], edits3: [0, 0, 0], scanned: false, moveBlocked: false}]})""")
+    assert js(st, "window.__st.S.parsed") == [False, False, False]
+
+
 def test_phase_after_load_goes_to_2_when_a_parsed_page_is_text(st):
     js(st, UNPARSED)
     js(st, "window.__st.S.gray = false")

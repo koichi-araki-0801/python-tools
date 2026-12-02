@@ -303,6 +303,7 @@ def main() -> int:
             shutil.rmtree(run_tmp, ignore_errors=True)
         # opt-in 時のみ存在する Edge ログの後始末 (上限超過分の切り詰め)。
         _trim_edge_log(edge_log, log)
+        session.close()
         store.close()
     return 0
 
