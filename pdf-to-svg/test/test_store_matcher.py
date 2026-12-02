@@ -242,3 +242,24 @@ def test_import_json_normalizes_target_newlines(tmp_path):
 
     assert s.lookup("X") == "A\nB"
     s.close()
+
+
+def test_store_version_changes_on_add_delete_import(tmp_path):
+    """辞書の中身が変わる操作のたびに版番号が進む (state の件数の覚え置きが照合に使う)。"""
+    import json
+
+    from dictionary.store import DictionaryStore
+
+    store = DictionaryStore(tmp_path / "d.json")
+    v0 = store.version
+    mid = store.add("alpha", "アルファ")
+    v1 = store.version
+    assert v1 > v0
+    store.delete(mid)
+    v2 = store.version
+    assert v2 > v1
+    src = tmp_path / "in.json"
+    src.write_text(json.dumps([{"source": "beta", "target": "ベータ"}]), encoding="utf-8")
+    store.import_json(src)
+    assert store.version > v2
+    store.close()

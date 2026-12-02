@@ -5,7 +5,7 @@ QtWebEngine / QWebChannel を廃し、graph-editor と同じ「小さなロー�
 
 - `GET /` ほか: `resources/web/` の静的配信 (拡張子ホワイトリスト + パストラバーサル防止)
 - `POST /rpc`: `{method, args}` を受け `rpc_methods.py` の `dispatch` へ流し `{ok, data}` を返す
-- `POST /upload?name=...`: PDF バイト列を受け `loader.py` の `load_document_bytes` で読み込む
+- `POST /upload?name=...`: PDF バイト列を受け `loader.py` の `open_document_bytes` で開く（ページの解析はしない）
 - `POST /quit` / `POST /ping`: ウィンドウ閉鎖ビーコン / 生存ハートビート (`app.py` のライフサイクル管理用)
 
 ファイル入出力 (PDF を開く / SVG を保存) はブラウザ側の File System Access API が担い、
@@ -224,17 +224,19 @@ class _Handler(origin_guard.GuardedHTTPRequestHandler):
             return
         try:
             session = self.server.session
-            # 解析は**ロックの外**で行う。構築中の Document はまだ誰からも見えない純ローカル
-            # 値なので共有状態を触らず、その間 `/rpc` が応答できる (ロック内で解析すると
-            # その間アプリ全体が無反応になる)。アップロード同士は `upload_lock` で直列化する。
+            # PDF を開く処理も `server.lock` の中で行う。裏の解析 (`parsePages`) がこのロックの
+            # 中で PyMuPDF を呼び続けるので、外で開くと PyMuPDF が 2 つのスレッドから同時に
+            # 呼ばれうる (PyMuPDF は別々の文書でも同時の使用を保証しない)。開くのはページ数を
+            # 数えるだけで短い (実測 82 ms)。本文の受信はロックの外で済んでいる。ページの解析は
+            # ここではせず、画面が `parsePages` で少しずつ頼む。
             with self.server.upload_lock:
-                doc = loader.load_document_bytes(name, data)
                 with self.server.lock:
+                    doc = loader.open_document_bytes(name, data)
                     # 履歴のリセットは解析が成功してから。解析の**前**にクリアすると、
                     # 読み込みに失敗したとき「読めなかったのに Undo 履歴だけ消えている」
                     # 状態になる。
                     session.undo.clear()
-                    session.docs.append(doc)
+                    session.add_document(doc)
         except (PdfOpenError, ValueError) as exc:
             if isinstance(exc, PdfOpenError):
                 # 画面へ返すのは要約だけ。PyMuPDF の元の例外 (__cause__) はここでしか残らない。

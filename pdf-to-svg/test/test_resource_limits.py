@@ -962,10 +962,10 @@ def test_page_limit_message_is_japanese(monkeypatch, ocr_layer_two_page_pdf):
 
 
 def test_broken_pdf_message_is_japanese():
-    from web.loader import load_document_bytes
+    from web.loader import open_document_bytes
 
     with pytest.raises(pdf_engine.PdfOpenError) as ei:
-        load_document_bytes("x.pdf", b"%PDF-1.4 broken")
+        open_document_bytes("x.pdf", b"%PDF-1.4 broken")
     assert str(ei.value) == (
         "PDF を開けませんでした。ファイルが壊れているか、PDF ではない可能性があります。"
     )

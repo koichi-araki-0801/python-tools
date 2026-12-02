@@ -1,38 +1,32 @@
-"""アップロードされた PDF バイト列を `Document` へ変換する。
+"""アップロードされた PDF バイト列を、未解析のページを並べた `Document` へ変換する。
 
-ブラウザ (File System Access API) で選んだ PDF は `/upload` でバイト列として
-届く。一方コアの `pdf_engine.py` の `load_document` は実ファイルパスを前提
-(`pymupdf.open(path)`) とする。コアを一切変更しないため、受信バイトを一時ファイルへ
-書き出してから `load_document` を呼び、表示名 (=書き出し時の stem) だけを
-`source_path` に上書きする。`load_document` は `with` で PDF を閉じるので
-直後の `unlink` は Windows でも成功する。
+ブラウザで選んだ PDF は `/upload` でバイト列として届く。大きな PDF (最大 2,500 ページ) を
+開くときに待たせないよう、ここでは開けるかとページ数の上限だけを確かめ、ページは解析
+しない。各ページは `index` だけを持つ空の `Page` (`parsed=False`) として並べ、使うときに
+`rpc_methods.WebSession.ensure_parsed` が解析した `Page` へ差し替える。開いた PDF は
+`Document.lazy` に持たせ、ファイルを一覧から外すときに閉じる。
 """
 from __future__ import annotations
 
-import os
-import tempfile
-
-from engine.pdf_engine import load_document
-from model.document import Document
+from engine.pdf_engine import open_lazy
+from model.document import Document, Page
 
 
-def load_document_bytes(name: str, data: bytes) -> Document:
-    """受信バイト `data` を temp 経由で `load_document` に渡し `Document` を返す。
+def open_document_bytes(name: str, data: bytes) -> Document:
+    """受信バイト `data` を開き、未解析のページを並べた `Document` を返す。
 
-    表示名 `name` を `source_path` へ、バイト長を `byte_size` へ載せ替える。
+    表示名 `name` を `source_path` へ、バイト長を `byte_size` へ載せる。
     """
-    fd, tmp = tempfile.mkstemp(suffix=".pdf", prefix="pdftosvg-")
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-        doc = load_document(tmp)
-    finally:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-    # source_path は実パスではなく「元の表示名」。書き出しファイル名の stem に使う。
-    doc.source_path = name
+    lazy = open_lazy(data)
+    doc = Document(
+        # source_path は実パスではなく「元の表示名」。書き出しファイル名の stem に使う。
+        source_path=name,
+        pages=[
+            Page(index=i, width_pt=0.0, height_pt=0.0, parsed=False)
+            for i in range(lazy.page_count)
+        ],
+        lazy=lazy,
+    )
     # ファイルカードのサイズ表示用にバイト長を保持 (実パスが無く getsize できないため)。
     doc.byte_size = len(data)  # type: ignore[attr-defined]
     return doc

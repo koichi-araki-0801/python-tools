@@ -144,6 +144,8 @@ def test_upload_does_not_auto_apply(tmp_path, vector_pdf):
         pdf = Path(vector_pdf).read_bytes()
         _, body = _post(base + "/upload?name=sample.pdf", pdf, "application/octet-stream")
         assert json.loads(body)["ok"] is True
+        # アップロードはページを解析しない。画面と同じく解析を頼んでから件数を見る。
+        rpc_methods.dispatch(s, "parsePages", {"fileId": s.docs[0].file_id})
         # 自動適用はされない (SVG には原文が残る) が、未適用の候補として件数に上がる
         # (箇所単位で戻した後もページが一覧から消えないのと同じ理由)。
         st = rpc_methods.dispatch(s, "state", {})
@@ -159,3 +161,32 @@ def test_upload_does_not_auto_apply(tmp_path, vector_pdf):
         server.shutdown()
         server.server_close()
         s.store.close()
+
+
+def test_upload_opens_pdf_under_session_lock(tmp_path, vector_pdf, monkeypatch):
+    """`/upload` は PDF を `server.lock` の中で開く。
+
+    裏の解析 (`parsePages`) が `server.lock` の中で PyMuPDF を呼び続けるので、ロックの外で
+    PDF を開くと PyMuPDF が 2 つのスレッドから同時に呼ばれうる。
+    """
+    from web import loader as web_loader
+
+    s = _session(tmp_path)
+    server = create_server(str(config.resource_path("web")), s, token=_TOKEN)
+    held = []
+    real = web_loader.open_document_bytes
+
+    def spy(name, data):
+        held.append(server.lock.locked())
+        return real(name, data)
+
+    monkeypatch.setattr(web_loader, "open_document_bytes", spy)
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        _, body = _post(f"http://127.0.0.1:{port}/upload?name=sample.pdf",
+                        Path(vector_pdf).read_bytes(), "application/octet-stream")
+        assert json.loads(body)["ok"] is True
+        assert held == [True]
+    finally:
+        server.shutdown()

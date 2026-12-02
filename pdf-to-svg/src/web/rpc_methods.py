@@ -15,6 +15,7 @@ import logging
 import math
 import os
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
@@ -23,6 +24,7 @@ from dictionary import apply as dict_apply
 from dictionary.store import DictionaryStore
 from export.svg_exporter import ExportReport, page_to_svg
 from model import fonts
+from engine.pdf_engine import ElementBudget, RasterBudget
 from model.document import Document, Page
 from model.figure_detect import detect_stewardship_figure
 from model.text_wrap import cover_line_count, element_overflow, normalize_newlines
@@ -51,19 +53,86 @@ class WebSession:
         # クリック取り込み (dictSuggest) で折返し 2 行を連結するか。既定 OFF で、
         # チェックボックス ON のときだけ連結候補を返す (連結由来はエントリへ記録)。
         self.suggest_join: bool = False
+        # 解析済みページの合計の予算。開いている全 PDF で共有し、ファイルを外したら戻す
+        # (`engine/pdf_engine.py` の `_MAX_TOTAL_ELEMENTS` / `_MAX_TOTAL_RASTER_PIXELS`)。
+        self.raster_budget = RasterBudget()
+        self.element_budget = ElementBudget()
+        self._next_file_id = 1
+        # file_id -> [使った要素数, 使った画素数]。ファイルを外すときに予算へ戻す量。
+        # ページの要素数から逆算しない (利用者が足した枠線・上書きは予算を使っていない)。
+        self._taken: Dict[int, List[int]] = {}
+        # id(page) -> (辞書の版番号, ページの指紋, [置換済み, 未置換])。`match_counts` 参照。
+        self._match_cache: Dict[int, Tuple[int, int, Tuple[int, int]]] = {}
 
     # ---- 参照ヘルパ ----
+    def add_document(self, doc: Document) -> None:
+        """開いた PDF を一覧の末尾へ足す。ファイルごとの固定の番号を振る。"""
+        doc.file_id = self._next_file_id
+        self._next_file_id += 1
+        self.docs.append(doc)
+
+    def ensure_parsed(self, doc: Document, page_in_file: int) -> Page:
+        """未解析のページを解析して差し替え、解析済みの `Page` を返す。
+
+        ページを引数に取る RPC はすべて `page()` / `all_pages()` を通るので、画面が
+        `parsePages` で解析し終える前のページに触っても、ここで先に解析される (安全網)。
+        """
+        pg = doc.pages[page_in_file]
+        if pg.parsed:
+            return pg
+        before = (self.element_budget.remaining, self.raster_budget.remaining)
+        try:
+            pg = doc.lazy.parse(page_in_file, self.raster_budget, self.element_budget)
+        except Exception:  # noqa: BLE001
+            # 1 ページが解析できなくても、ファイル全体を止めない。中身なしの劣化ページ
+            # (`truncated`) に差し替えて先へ進む。例外のままにすると `parsePages` が毎回
+            # 同じページで失敗し、後ろのページがいつまでも解析されない。
+            _log.exception("ページを解析できませんでした: %s p%d", doc.source_path, page_in_file + 1)
+            pg = Page(index=page_in_file, width_pt=0.0, height_pt=0.0, truncated=True)
+        taken = self._taken.setdefault(doc.file_id, [0, 0])
+        taken[0] += before[0] - self.element_budget.remaining
+        taken[1] += before[1] - self.raster_budget.remaining
+        doc.pages[page_in_file] = pg
+        return pg
+
+    def match_counts(self, page: Page) -> Tuple[int, int]:
+        """`_page_match_counts` を、辞書とページが前回と同じなら覚えた値で返す。
+
+        画面はほぼすべての編集の後で `state` を取り直し、`state` は全ページについて辞書の
+        照合を回す。2,000 ページ級では 1 回数秒かかるため、辞書の版番号とページの指紋
+        (`_page_fingerprint`) が前回と同じページは数え直さない。編集のたびに覚えた値を
+        消す仕組みを各コマンドへ入れずに済むよう、指紋で照合する形にしている。
+        """
+        key = (self.store.version, _page_fingerprint(page))
+        hit = self._match_cache.get(id(page))
+        if hit is not None and hit[:2] == key:
+            return hit[2]
+        counts = _page_match_counts(page, self.store)
+        self._match_cache[id(page)] = (key[0], key[1], counts)
+        return counts
+
     def doc(self, file_index: int) -> Document:
         return self.docs[file_index]
 
     def page(self, file_index: int, page_in_file: int) -> Page:
-        return self.docs[file_index].pages[page_in_file]
+        return self.ensure_parsed(self.docs[file_index], page_in_file)
 
     def all_pages(self):
-        """(fileIndex, pageInFile, Page) を順に列挙。"""
+        """(fileIndex, pageInFile, Page) を順に列挙。未解析のページは解析してから返す。"""
         for fi, d in enumerate(self.docs):
-            for pi, pg in enumerate(d.pages):
-                yield fi, pi, pg
+            for pi in range(len(d.pages)):
+                yield fi, pi, self.ensure_parsed(d, pi)
+
+    def remove_document(self, file_index: int) -> None:
+        """PDF を一覧から外し、開いたままの文書を閉じて、解析済みの分の予算を戻す。"""
+        d = self.docs.pop(file_index)
+        for pg in d.pages:
+            self._match_cache.pop(id(pg), None)
+        elements, pixels = self._taken.pop(d.file_id, (0, 0))
+        self.element_budget.give_back(elements)
+        self.raster_budget.give_back(pixels)
+        if d.lazy is not None:
+            d.lazy.close()
 
 
 # ---- 状態のスナップショット ----
@@ -88,6 +157,24 @@ def _page_match_counts(page: Page, store: DictionaryStore) -> Tuple[int, int]:
         if rep.element.dict_match is None and not rep.element.deleted and not rep.element.manual_cover
     )
     return applied, pending
+
+
+def _page_fingerprint(page: Page) -> int:
+    """辞書の一致数 (`_page_match_counts`) を左右する、ページの文字要素の値の指紋。
+
+    `dictionary/apply.py` の照合が見る値だけを入れる: 対象の絞り込み (`_text_elements` の
+    deleted / manual_cover)、折返しの判定 (`_is_wrap_follower` の bbox / origin_y /
+    font_size)、照合する文字 (text)、置換済みか (dict_match)。照合が新しい値を見るように
+    なったら、ここにも足すこと (足し忘れると覚えた古い件数が返る)。
+    """
+    return hash(tuple(
+        (
+            e.id, e.text, e.deleted, e.manual_cover, e.dict_match is None,
+            e.bbox.x, e.bbox.y, e.bbox.w, e.bbox.h, e.origin_y, e.font_size,
+        )
+        for e in page.elements
+        if isinstance(e, TextElement)
+    ))
 
 
 def _folded_ids(page: Page) -> set:
@@ -158,10 +245,14 @@ def _rpc_state(s: WebSession, _args: dict) -> dict:
     edits3: List[List[int]] = []
     scanned: List[bool] = []
     move_blocked: List[bool] = []
+    parsed: List[bool] = []
     for fi, d in enumerate(s.docs):
         files.append(
             {
                 "id": fi,
+                # 解析を少しずつ頼む `parsePages` が使う固定の番号と、解析済みのページ数。
+                "fileId": d.file_id,
+                "parsed": sum(1 for pg in d.pages if pg.parsed),
                 "name": Path(d.source_path).name,
                 "pages": len(d.pages),
                 "size": _file_size_str(d),
@@ -169,9 +260,18 @@ def _rpc_state(s: WebSession, _args: dict) -> dict:
         )
         for pi, pg in enumerate(d.pages):
             pages.append({"fileIndex": fi, "pageInFile": pi})
+            parsed.append(pg.parsed)
+            if not pg.parsed:
+                # 未解析のページは件数 0 として返す (ここで解析すると大きな PDF で待たせる)。
+                # 画面は `parsePages` の応答でこの位置を書き換える。
+                matches2.append([0, 0])
+                edits3.append([0, 0, 0])
+                scanned.append(False)
+                move_blocked.append(False)
+                continue
             # 手順 2: ページごとの置換済み・未置換の件数。手順 3: 削除・枠線・上書きの件数。
             # クライアントはページの確認状態を持たず、レール・右パネル・まとめをこの数から描く。
-            matches2.append(list(_page_match_counts(pg, s.store)))
+            matches2.append(list(s.match_counts(pg)))
             edits3.append(list(_page_edit_counts(pg)))
             # 手順2 の「置換対象外」: 文字要素を持たない純スキャンページ。辞書は構造的に
             # 当たらないので、クライアントはレールから外し全ページ該当なら手順 2 ごと省略する。
@@ -189,6 +289,8 @@ def _rpc_state(s: WebSession, _args: dict) -> dict:
         "scanned": scanned,
         # 手順 3 の移動ツールを使えないページ (スキャン画像・OCR 層つき)。`pages` と同じ順。
         "moveBlocked": move_blocked,
+        # ページごとの解析済みの印 (`pages` と同じ順)。
+        "parsed": parsed,
         # `scanned` の True の数。現状のクライアントは `scanned[]` から自前で数える。
         # 互換のため残す。
         "scannedPages": sum(1 for x in scanned if x),
@@ -614,7 +716,7 @@ def _rpc_removeFile(s: WebSession, args: dict) -> dict:
     fi = _int_arg(args["fileIndex"])
     if 0 <= fi < len(s.docs):
         s.undo.clear()
-        s.docs.pop(fi)
+        s.remove_document(fi)
     return {}
 
 
@@ -827,7 +929,7 @@ def _rpc_exportSvg(s: WebSession, args: dict) -> dict:
     fi = _int_arg(args["fileIndex"])
     pi = _int_arg(args["pageInFile"])
     d = s.doc(fi)
-    pg = d.pages[pi]
+    pg = s.page(fi, pi)
     grayscale = bool(args.get("grayscale"))
     clip = _parse_clip(args, pg)
     stem = Path(d.source_path).stem
@@ -921,7 +1023,66 @@ def _rpc_dictImportJson(s: WebSession, args: dict) -> dict:
 
 
 # メソッド名 → 関数。load (アップロード) は server.py が、ファイル保存はブラウザが扱う。
+# `parsePages` 1 回で解析する量の上限。画面は応答を受けるたびに次を頼むので、1 回を短く
+# 保つほどクリックや表示の RPC が待たされない (RPC は `server.lock` の中で 1 本ずつ走る)。
+# 会社 PC の実測で 1 ページ平均 8 ms・最大 35 ms (PyMuPDF の処理のみ)。
+_PARSE_BUDGET_SEC = 0.15
+_PARSE_MAX_PAGES = 50
+
+
+def _find_doc_by_id(s: WebSession, file_id: int) -> Tuple[int, Optional[Document]]:
+    for fi, d in enumerate(s.docs):
+        if d.file_id == file_id:
+            return fi, d
+    return -1, None
+
+
+def _parsed_page_info(s: WebSession, pi: int, pg: Page) -> dict:
+    """`parsePages` の応答の 1 ページ分。`state` の各列の同じ位置と同じ値を返す。"""
+    return {
+        "pageInFile": pi,
+        "matches2": list(s.match_counts(pg)),
+        "edits3": list(_page_edit_counts(pg)),
+        "scanned": bool(pg.is_scanned),
+        "moveBlocked": _move_blocked(pg),
+        "truncated": pg.truncated,
+        "noBackground": bool(pg.is_scanned and pg.background is None),
+        "ocr": _has_ocr_layer(pg),
+    }
+
+
+def _rpc_parsePages(s: WebSession, args: dict) -> dict:
+    """未解析のページを先頭から順に、時間の予算か件数の上限まで解析し、その件数を返す。
+
+    画面は応答を受けるたびに次を頼み、全ページの解析を少しずつ進める。少なくとも 1 ページは
+    解析する (予算が小さくても進むように)。ファイルは一覧の番号でなく固定の `fileId` で
+    指す (解析の途中で別のファイルを外すと番号がずれるため)。見つからなければ `missing`。
+    """
+    file_id = _int_arg(args["fileId"])
+    fi, d = _find_doc_by_id(s, file_id)
+    if d is None:
+        return {"fileId": file_id, "missing": True}
+    start = time.perf_counter()
+    infos = []
+    for pi, pg in enumerate(d.pages):
+        if pg.parsed:
+            continue
+        if infos and (
+            len(infos) >= _PARSE_MAX_PAGES or time.perf_counter() - start >= _PARSE_BUDGET_SEC
+        ):
+            break
+        infos.append(_parsed_page_info(s, pi, s.ensure_parsed(d, pi)))
+    return {
+        "fileId": file_id,
+        "fileIndex": fi,
+        "parsed": sum(1 for pg in d.pages if pg.parsed),
+        "total": len(d.pages),
+        "pages": infos,
+    }
+
+
 _HANDLERS: Dict[str, Callable[[WebSession, dict], dict]] = {
+    "parsePages": _rpc_parsePages,
     "state": _rpc_state,
     "figureCandidates": _rpc_figureCandidates,
     "pageSvg": _rpc_pageSvg,

@@ -113,6 +113,8 @@ class DictionaryStore:
         # 共有フォルダの辞書を複数人で使うときの lost-update 検出に使う (`_save` 参照)。
         # None は「不明」= 検査しない (ファイル不在の新規や、状態取得に失敗した直後)。
         self._disk_state: "Tuple[int, int] | None" = None
+        # 辞書の版番号 (`_rebuild_index` が進める)。
+        self.version = 0
         self._load()
 
     def close(self) -> None:
@@ -208,6 +210,9 @@ class DictionaryStore:
         """
         self._index = {}
         self._norm_index = {}
+        # 中身が変わる操作 (読み込み・追加・更新・削除・取り込み) はすべてここを通るので、
+        # ここで版番号を進める。`web/rpc_methods` がページごとの一致数の覚え置きの照合に使う。
+        self.version += 1
         for m in self._mappings:
             key = normalize(m.source_raw)
             if m.enabled:

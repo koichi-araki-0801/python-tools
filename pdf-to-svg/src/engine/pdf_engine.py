@@ -37,8 +37,9 @@ _SCAN_RENDER_SCALE = 2.0  # スキャンページのラスタ化倍率
 # 可視な劣化のほうがまし)。縮小しても収まらないページは背景を諦めて None を返す。
 MAX_RASTER_PIXELS = 16_000_000  # 1 ページの出力ピクセル数 (A4 @2.0 = 2.2M px の約 7 倍)
 MIN_RENDER_SCALE = 0.25  # これ以下には縮めない (縮めても読めないため諦めへ倒す)
-_MAX_DOC_RASTER_PIXELS = 128_000_000  # 文書全体のラスタ予算 (ページ上限だけでは足りない)
-_MAX_PAGES = 2_000  # 解析するページ数の上限
+# 開いている全 PDF の解析済みページの合計のラスタ予算 (ページ上限だけでは足りない)
+_MAX_TOTAL_RASTER_PIXELS = 128_000_000
+_MAX_PAGES = 2_500  # 受け付けるページ数の上限
 
 # 要素数の資源上限。ラスタ予算がページ寸法を押さえるのと同じ理由で、**ベクターページの
 # 要素数**も PDF 作成者が自由に決められる値である。要素数は seqno 照合・折返しグループ化
@@ -46,7 +47,9 @@ _MAX_PAGES = 2_000  # 解析するページ数の上限
 # 上限に当たったページは要素を切り捨てて `Page.truncated` を立てる (無言で固まるより、
 # 可視な劣化のほうがまし = ラスタ背景の degrade と同じ判断)。
 MAX_PAGE_ELEMENTS = 12_000     # 1 ページに積む要素数 (実運用の密なページで 1〜2 千)
-_MAX_DOC_ELEMENTS = 60_000      # 文書全体 (上限内のページを大量に並べる形を止める)
+# 開いている全 PDF の解析済みページの合計 (上限内のページを大量に並べる形を止める)。
+# 2,500 ページ x 平均 192 要素 (実 PDF の実測) = 48 万に余裕を見た値。
+_MAX_TOTAL_ELEMENTS = 600_000
 
 # クリップ 1 個あたりの item 数上限。PDF 作成者 (= 攻撃者) が決められる値なので、
 # 巨大なパスで `d` 文字列を膨らませる形を止める。超過したクリップは
@@ -95,10 +98,12 @@ def _pt(p) -> str:
 
 
 class RasterBudget:
-    """文書全体のラスタ化ピクセル予算。1 ページの上限だけでは「上限内のページを大量に
-    並べる」形を止められないので、`LcsBudget` と同じく文書単位の予算を持ち回る。"""
+    """解析済みページの合計のラスタ化ピクセル予算。1 ページの上限だけでは「上限内のページを
+    大量に並べる」形を止められないので、開いている全 PDF で 1 つの予算を持ち回る
+    (`web/rpc_methods.WebSession` が持つ)。ファイルを閉じたら `give_back` で戻す。"""
 
-    def __init__(self, total: int = _MAX_DOC_RASTER_PIXELS) -> None:
+    def __init__(self, total: int = _MAX_TOTAL_RASTER_PIXELS) -> None:
+        self.total = total
         self.remaining = total
 
     def take(self, pixels: int) -> bool:
@@ -107,14 +112,18 @@ class RasterBudget:
         self.remaining -= pixels
         return True
 
+    def give_back(self, pixels: int) -> None:
+        self.remaining = min(self.total, self.remaining + pixels)
+
 
 class ElementBudget:
-    """文書全体の要素数予算 (`RasterBudget` と同じ持ち回り方)。
+    """解析済みページの合計の要素数予算 (`RasterBudget` と同じ持ち回り方)。
 
     1 ページの上限だけでは「上限内のページを大量に並べる」形を止められない。
     """
 
-    def __init__(self, total: int = _MAX_DOC_ELEMENTS) -> None:
+    def __init__(self, total: int = _MAX_TOTAL_ELEMENTS) -> None:
+        self.total = total
         self.remaining = total
 
     def take(self, count: int = 1) -> bool:
@@ -122,6 +131,9 @@ class ElementBudget:
             return False
         self.remaining -= count
         return True
+
+    def give_back(self, count: int) -> None:
+        self.remaining = min(self.total, self.remaining + count)
 
 
 class _PageElements:
@@ -154,39 +166,87 @@ class PdfOpenError(ValueError):
     """PDF を開けなかった。PyMuPDF の例外は `__cause__` に残し、文言は利用者向けの日本語。"""
 
 
-def _open_pdf(path: str) -> "pymupdf.Document":
-    """`pymupdf.open` の失敗を `PdfOpenError` へ包む (PyMuPDF の例外を外へ出さない)。"""
+def _open_stream(data: bytes) -> "pymupdf.Document":
+    """`pymupdf.open` の失敗を `PdfOpenError` へ包む (PyMuPDF の例外を外へ出さない)。
+
+    一時ファイルを経由せずメモリ上のバイト列から開く。開いたまま持つ (`LazyPdf`) ので、
+    Windows で「開いているファイルは消せない」問題を避けるため。
+    """
     try:
-        return pymupdf.open(path)
+        return pymupdf.open(stream=data, filetype="pdf")
     except (RuntimeError, ValueError, OSError) as exc:
         raise PdfOpenError(
             "PDF を開けませんでした。ファイルが壊れているか、PDF ではない可能性があります。"
         ) from exc
 
 
+def _check_openable(pdf: "pymupdf.Document") -> None:
+    """読み込めない PDF を利用者向けの文言の `ValueError` で拒否する。"""
+    # 開封パスワード付き (user password) は復号手段を持たないので明示拒否する。
+    # 検査せずに進めると PyMuPDF の `document closed or encrypted` がそのまま UI へ
+    # 出て、利用者に「パスワード保護」と伝わらない。権限制限のみ (owner password
+    # だけ・`needs_pass` が偽) の PDF は抽出 API が権限を強制しないので通常どおり読む。
+    if pdf.needs_pass:
+        raise ValueError(
+            "パスワード保護された PDF は読み込めません (開封パスワードを解除して"
+            "ください)。"
+        )
+    if pdf.page_count > _MAX_PAGES:
+        raise ValueError(
+            f"PDF のページ数（{pdf.page_count:,} ページ）が、読み込める上限"
+            f"（{_MAX_PAGES:,} ページ）を超えています。"
+            "必要なページだけを別の PDF に保存してから読み込んでください。"
+        )
+
+
+class LazyPdf:
+    """開いたままの PDF。ページは `parse` で 1 ページずつ解析する。
+
+    大きな PDF を開くときに全ページを解析すると待たせるので、開く時点ではページ数だけを
+    数え、ページは使うときに解析する (呼び出し側は `web/rpc_methods.WebSession`)。
+    PyMuPDF の文書はスレッド安全ではないため、呼び出し側は RPC のロックの中から 1 本ずつ
+    呼ぶ。予算は開いている全 PDF で共有するものを呼び出し側が渡す。
+    """
+
+    def __init__(self, pdf: "pymupdf.Document") -> None:
+        self._pdf = pdf
+
+    @property
+    def page_count(self) -> int:
+        return self._pdf.page_count
+
+    def parse(self, index: int, raster: RasterBudget, elements: ElementBudget) -> Page:
+        """`index` 番目のページを解析する。全ページ一括 (`load_document`) と同じ結果を返す。"""
+        return _extract_page(self._pdf[index], index, raster, elements)
+
+    def close(self) -> None:
+        if not self._pdf.is_closed:
+            self._pdf.close()
+
+
+def open_lazy(data: bytes) -> LazyPdf:
+    """PDF を開き、読み込めるかとページ数の上限だけを確かめて `LazyPdf` を返す。"""
+    pdf = _open_stream(data)
+    try:
+        _check_openable(pdf)
+    except ValueError:
+        pdf.close()
+        raise
+    return LazyPdf(pdf)
+
+
 def load_document(path: str) -> Document:
-    """PDF を開き Document を構築する。"""
+    """PDF を開き、全ページを解析した Document を構築する。"""
+    with open(path, "rb") as f:
+        lazy = open_lazy(f.read())
     doc = Document(source_path=path)
     budget = RasterBudget()
     elements = ElementBudget()
-    with _open_pdf(path) as pdf:
-        # 開封パスワード付き (user password) は復号手段を持たないので明示拒否する。
-        # 検査せずに進めると PyMuPDF の `document closed or encrypted` がそのまま UI へ
-        # 出て、利用者に「パスワード保護」と伝わらない。権限制限のみ (owner password
-        # だけ・`needs_pass` が偽) の PDF は抽出 API が権限を強制しないので通常どおり読む。
-        if pdf.needs_pass:
-            raise ValueError(
-                "パスワード保護された PDF は読み込めません (開封パスワードを解除して"
-                "ください)。"
-            )
-        if pdf.page_count > _MAX_PAGES:
-            raise ValueError(
-                f"PDF のページ数（{pdf.page_count:,} ページ）が、読み込める上限"
-                f"（{_MAX_PAGES:,} ページ）を超えています。"
-                "必要なページだけを別の PDF に保存してから読み込んでください。"
-            )
-        for i, page in enumerate(pdf):
-            doc.pages.append(_extract_page(page, i, budget, elements))
+    try:
+        for i in range(lazy.page_count):
+            doc.pages.append(lazy.parse(i, budget, elements))
+    finally:
+        lazy.close()
     return doc
 
 

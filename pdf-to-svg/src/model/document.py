@@ -24,9 +24,13 @@ class Page:
     background: Optional[RasterBackground] = None
     elements: List[Element] = field(default_factory=list)
     # 要素数の資源上限に当たって抽出を打ち切ったか (`engine/pdf_engine.py` の
-    # `MAX_PAGE_ELEMENTS` / `_MAX_DOC_ELEMENTS`)。UI が「一部を読み飛ばした」と伝える
+    # `MAX_PAGE_ELEMENTS` / `_MAX_TOTAL_ELEMENTS`)。UI が「一部を読み飛ばした」と伝える
     # ための印で、無言で欠落させないために持つ。
     truncated: bool = False
+    # 解析済みか。大きな PDF は開くときに解析せず、未解析のページを index だけ持つ空の
+    # `Page` として並べておき、使うときに解析した `Page` へ差し替える
+    # (`web/rpc_methods.WebSession.ensure_parsed`)。
+    parsed: bool = True
 
     def live_elements(self) -> List[Element]:
         """削除されていない要素 (z 昇順)。"""
@@ -42,3 +46,9 @@ class Page:
 class Document:
     source_path: str
     pages: List[Page] = field(default_factory=list)
+    # 開いたままの PDF (`engine.pdf_engine.LazyPdf`)。未解析のページを解析するのに使う。
+    # model は engine に依存しないので型は object で持つ。全ページ解析済みなら None でよい。
+    lazy: Optional[object] = None
+    # ファイルごとの固定の番号。一覧の並び (fileIndex) は途中のファイルを外すとずれるので、
+    # 解析を少しずつ頼む RPC (`parsePages`) はこちらでファイルを指す。
+    file_id: int = 0
