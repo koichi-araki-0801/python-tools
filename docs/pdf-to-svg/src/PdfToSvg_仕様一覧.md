@@ -170,3 +170,9 @@ title: PdfToSvg 仕様一覧（画面項目 / 入出力 / RPC・HTTP / テスト
 | 58 | `test_pdftosvg_app_flow_e2e.py::test_dict_target_textarea_enter_newline_ctrl_enter_adds` ほか | 置換後の欄で Enter が改行・Ctrl+Enter が追加になること、欄の高さが 2〜4 行に収まること、確認一覧に `↵` の印が出ること、辞書を 30 件登録しても一覧をホイールで最後の行まで見られること（E2E） | 改行の入力と辞書一覧のスクロールが画面で成立する | 未 |
 | 59 | `test_pdftosvg_app_flow_e2e.py::test_error_toast_stays_until_closed` ほか | 失敗の通知が × を押すまで残ること、知らせの通知が時間で消えること、知らせが残っていた失敗の通知を置き換えること（E2E） | 失敗の理由を読み切れる | 未 |
 | 60 | `test_resource_limits.py::test_page_limit_message_is_japanese` ほか | ページ数の上限・大きすぎるアップロード・壊れた PDF・大きすぎる RPC・RPC の想定外の例外で、日本語の文言が返ること（想定外の例外は原文がログに残ること）。`test_web_rpc.py::test_rect_arg_errors_are_japanese` ほかが引数検査の文言を見る | 画面に英語のメッセージが出ない | 未 |
+| 61 | `test_lazy_pdf.py` | 開くときにページを解析せずページ数だけを数えること、1 ページずつの解析が全ページまとめた解析と同じ結果になること、ページ数の上限 2,500 と壊れた PDF の拒否、予算の戻し、閉じる処理を 2 回呼んでも安全なこと | 大きな PDF をすぐ開ける | 未 |
+| 62 | `test_parse_pages_rpc.py` | アップロードと `state` が解析しないこと、表示・書き出し・再適用が未解析のページを先に解析すること、`parsePages` の順序・件数・応答の項目・件数と時間の上限・`fileId` での指し方、1 ページの解析失敗で止まらないこと、ファイルを外す・全ページを解析し終える・終了時に PDF を閉じること | 裏の解析が取りこぼしなく進み、開いた PDF を手放す | 未 |
+| 63 | `test_state_match_cache.py` | 辞書の一致数の覚え置きが編集のたびに数え直しと一致すること、2 回目の `state` で数え直さないこと、辞書を変えると数え直すこと、指紋が文字の横位置の変化を拾うこと | 大きな PDF でも件数が正しく、画面の応答が遅くならない | 未 |
+| 64 | `test_pdftosvg_lazy_load_e2e.py` | 300 ページの PDF がすぐ開いて裏で解析されること、全ページの書き出しが解析を待つこと、解析中のファイルの削除、表示のついでに解析されたページで進み具合が止まらないこと、解析中と解析の終わりに編集中のページを作り直さないこと、解析待ちを重ねたときの待ち画面（E2E） | 解析中も画面の操作が切れない | 未 |
+| 65 | `test_pdftosvg_state_js.py::test_apply_parsed_places_pages_by_file_id` ほか | `parsePages` の応答を `fileId` で探したファイルの位置へ書き込むこと、知らないファイルの応答は無視すること、表示のついでに解析されたページを `state` から写すこと（実ブラウザ単体） | ファイルの削除と解析が行き違っても件数の位置がずれない | 未 |
+| 66 | `test_build_bundle_guard.py` | exe の `_internal` に onnxruntime・numpy・pymupdf4llm・pymupdf_layout、PyMuPDF のデータ（`layout`・`mupdf-devel`）があるとき、PYZ に pymupdf4llm・pymupdf.layout があるとき、PYZ の一覧が無い・読めないときにビルドを失敗にすること | 配布物に使わない依存とデータが入らない | 未 |
