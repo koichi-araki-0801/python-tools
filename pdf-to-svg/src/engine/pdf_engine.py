@@ -169,7 +169,7 @@ class PdfOpenError(ValueError):
 def _open_stream(data: bytes) -> "pymupdf.Document":
     """`pymupdf.open` の失敗を `PdfOpenError` へ包む (PyMuPDF の例外を外へ出さない)。
 
-    一時ファイルを経由せずメモリ上のバイト列から開く。開いたまま持つ (`LazyPdf`) ので、
+    一時ファイルを経由せずメモリ上のバイト列から開く。開いたまま持つ (`_LazyPdf`) ので、
     Windows で「開いているファイルは消せない」問題を避けるため。
     """
     try:
@@ -199,7 +199,7 @@ def _check_openable(pdf: "pymupdf.Document") -> None:
         )
 
 
-class LazyPdf:
+class _LazyPdf:
     """開いたままの PDF。ページは `parse` で 1 ページずつ解析する。
 
     大きな PDF を開くときに全ページを解析すると待たせるので、開く時点ではページ数だけを
@@ -224,15 +224,15 @@ class LazyPdf:
             self._pdf.close()
 
 
-def open_lazy(data: bytes) -> LazyPdf:
-    """PDF を開き、読み込めるかとページ数の上限だけを確かめて `LazyPdf` を返す。"""
+def open_lazy(data: bytes) -> _LazyPdf:
+    """PDF を開き、読み込めるかとページ数の上限だけを確かめて `_LazyPdf` を返す。"""
     pdf = _open_stream(data)
     try:
         _check_openable(pdf)
     except ValueError:
         pdf.close()
         raise
-    return LazyPdf(pdf)
+    return _LazyPdf(pdf)
 
 
 def load_document(path: str) -> Document:

@@ -46,7 +46,7 @@ class Page:
 class Document:
     source_path: str
     pages: List[Page] = field(default_factory=list)
-    # 開いたままの PDF (`engine.pdf_engine.LazyPdf`)。未解析のページを解析するのに使う。
+    # 開いたままの PDF (`engine.pdf_engine._LazyPdf`)。未解析のページを解析するのに使う。
     # model は engine に依存しないので型は object で持つ。全ページ解析済みなら None でよい。
     lazy: Optional[object] = None
     # ファイルごとの固定の番号。一覧の並び (fileIndex) は途中のファイルを外すとずれるので、
