@@ -46,6 +46,8 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:14px;height:14px"><path d="M6 3.5A1.5 1.5 0 0 1 7.5 2h6L19 7.5v13A1.5 1.5 0 0 1 17.5 22h-10A1.5 1.5 0 0 1 6 20.5V3.5Z"></path><path d="M13 2v6h6"></path></svg>
       <b id="ctx-text">ファイル未選択</b>
     </div>
+    <!-- 開いた PDF のページを裏で解析している間の進み具合 (`app.js` の `renderParseProgress`) -->
+    <div class="parse-progress" id="parse-progress" role="status" aria-live="polite" hidden></div>
     <div class="spacer"></div>
     <button class="iconbtn labeled" id="btn-undo" title="元に戻す (Ctrl+Z)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7 4 12l5 5"></path><path d="M4 12h11a5 5 0 0 1 0 10h-1"></path></svg><span class="lbl">元に戻す</span></button>
     <button class="iconbtn labeled" id="btn-redo" title="やり直し (Ctrl+Y)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m15 7 5 5-5 5"></path><path d="M20 12H9a5 5 0 0 0 0 10h1"></path></svg><span class="lbl">やり直し</span></button>
@@ -294,6 +296,10 @@
 </div>
 
 <!-- role/aria-live: 書き出し完了などの通知をスクリーンリーダーにも読み上げさせる。 -->
+<!-- 全ページ操作の前に解析の完了を待つ表示 (`app.js` の `waitParsed`) -->
+<div class="parse-wait" id="parse-wait" hidden>
+  <div class="parse-wait-box"><span id="parse-wait-text"></span><button type="button" class="btn" id="parse-wait-cancel">やめる</button></div>
+</div>
 <div class="toast" id="toast" role="status" aria-live="polite"><span class="toast-body"></span><button type="button" class="toast-close" aria-label="閉じる">×</button></div>
 
 <script src="rpc.js"></script>

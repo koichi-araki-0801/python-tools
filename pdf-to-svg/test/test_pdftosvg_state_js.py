@@ -453,3 +453,91 @@ def test_export_modes_are_page_all_spec_only(st):
     assert js(st, "window.__st.exportPageList('', () => [])") == []   # 未知のモードは空
     assert js(st, "typeof window.__st.counts") == "undefined"
     assert js(st, "typeof window.__st.nextPending") == "undefined"
+
+
+# ── 遅延読み込み (未解析ページと parsePages の差分) ──
+
+UNPARSED = """
+(() => {
+  const m = window.__st;
+  m.applyState({
+    files: [{ name: "a.pdf", pages: 3, fileId: 7, parsed: 0 }],
+    pages: [{ fileIndex: 0, pageInFile: 0 }, { fileIndex: 0, pageInFile: 1 }, { fileIndex: 0, pageInFile: 2 }],
+    total: 3,
+    matches2: [[0, 0], [0, 0], [0, 0]],
+    edits3: [[0, 0, 0], [0, 0, 0], [0, 0, 0]],
+    scanned: [false, false, false],
+    parsed: [false, false, false],
+  });
+})()
+"""
+
+
+def test_apply_state_reads_parsed(st):
+    js(st, UNPARSED)
+    assert js(st, "window.__st.S.parsed") == [False, False, False]
+    assert js(st, "window.__st.parseProgress()") == {"done": 0, "total": 3}
+
+
+def test_apply_parsed_updates_only_given_pages(st):
+    js(st, UNPARSED)
+    js(st, "window.__st.S.svgCache['0:2'] = {svg: 'x'}")
+    js(st, """window.__st.applyParsed({fileId: 7, fileIndex: 0, parsed: 2, total: 3, pages: [
+      {pageInFile: 0, matches2: [1, 2], edits3: [0, 0, 0], scanned: false, moveBlocked: false},
+      {pageInFile: 1, matches2: [0, 0], edits3: [0, 0, 0], scanned: true, moveBlocked: true}]})""")
+    assert js(st, "window.__st.S.parsed") == [True, True, False]
+    assert js(st, "window.__st.S.matches2[0]") == {"applied": 1, "pending": 2}
+    assert js(st, "window.__st.S.scanned") == [False, True, False]
+    assert js(st, "window.__st.S.moveBlocked") == [False, True, False]
+    assert js(st, "window.__st.S.svgCache['0:2'].svg") == "x"
+    assert js(st, "window.__st.parseProgress()") == {"done": 2, "total": 3}
+
+
+def test_phase_after_load_goes_to_2_when_a_parsed_page_is_text(st):
+    js(st, UNPARSED)
+    js(st, "window.__st.S.gray = false")
+    js(st, """window.__st.applyParsed({fileId: 7, fileIndex: 0, parsed: 1, total: 3, pages: [
+      {pageInFile: 0, matches2: [0, 0], edits3: [0, 0, 0], scanned: false, moveBlocked: false}]})""")
+    assert js(st, "window.__st.phaseAfterLoad()") == 2
+
+
+def test_phase_after_load_waits_when_parsed_pages_are_all_scanned(st):
+    js(st, UNPARSED)
+    js(st, "window.__st.S.gray = false")
+    js(st, """window.__st.applyParsed({fileId: 7, fileIndex: 0, parsed: 1, total: 3, pages: [
+      {pageInFile: 0, matches2: [0, 0], edits3: [0, 0, 0], scanned: true, moveBlocked: true}]})""")
+    assert js(st, "window.__st.phaseAfterLoad()") == "wait"
+
+
+def test_phase_after_load_skips_2_when_all_parsed_and_scanned(st):
+    js(st, UNPARSED)
+    js(st, "window.__st.S.gray = false")
+    js(st, """window.__st.applyParsed({fileId: 7, fileIndex: 0, parsed: 3, total: 3, pages: [
+      {pageInFile: 0, matches2: [0, 0], edits3: [0, 0, 0], scanned: true, moveBlocked: true},
+      {pageInFile: 1, matches2: [0, 0], edits3: [0, 0, 0], scanned: true, moveBlocked: true},
+      {pageInFile: 2, matches2: [0, 0], edits3: [0, 0, 0], scanned: true, moveBlocked: true}]})""")
+    assert js(st, "window.__st.phaseAfterLoad()") == 3
+
+
+def test_apply_state_without_parsed_means_all_parsed(st):
+    assert js(st, "window.__st.S.parsed") == [True, True, True, True, True]
+
+
+def test_sync_parsed_copies_pages_parsed_elsewhere(st):
+    """表示のついでにサーバが解析したページを、`state` から件数ごと写す (svgCache は消さない)。"""
+    js(st, UNPARSED)
+    js(st, "window.__st.S.svgCache['0:0'] = {svg: 'x'}")
+    js(st, """window.__st.syncParsed({
+      files: [{ name: "a.pdf", pages: 3, fileId: 7, parsed: 1 }],
+      pages: [{ fileIndex: 0, pageInFile: 0 }, { fileIndex: 0, pageInFile: 1 }, { fileIndex: 0, pageInFile: 2 }],
+      total: 3,
+      matches2: [[0, 0], [0, 0], [3, 1]],
+      edits3: [[0, 0, 0], [0, 0, 0], [1, 0, 0]],
+      scanned: [false, false, false], moveBlocked: [false, false, true],
+      parsed: [false, false, true],
+    })""")
+    assert js(st, "window.__st.S.parsed") == [False, False, True]
+    assert js(st, "window.__st.S.matches2[2]") == {"applied": 3, "pending": 1}
+    assert js(st, "window.__st.S.edits3[2]") == {"removed": 1, "borders": 0, "covers": 0}
+    assert js(st, "window.__st.S.moveBlocked[2]") is True
+    assert js(st, "window.__st.S.svgCache['0:0'].svg") == "x"

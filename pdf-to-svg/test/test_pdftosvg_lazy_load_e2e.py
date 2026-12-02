@@ -1,0 +1,147 @@
+# =============================================================================
+# test_pdftosvg_lazy_load_e2e.py — 大きな PDF の遅延読み込みの通し E2E
+# =============================================================================
+# 開くときはページ数だけ数えて応答し、画面が `parsePages` を繰り返し呼んで裏で解析する。
+# 解析中は上部に「ページを解析中 n / N」を出し、全ページ操作は解析が終わるまで待つ。
+# サーバとブラウザは `test_pdftosvg_app_flow_e2e.py` のフィクスチャを共有する。
+import re
+import zipfile
+
+import pymupdf
+import pytest
+from playwright.sync_api import expect
+
+# e2e_page / e2e_server はフィクスチャとして名前で引かれる (ここで import して共有する)。
+from .test_pdftosvg_app_flow_e2e import TOKEN, e2e_page, e2e_server, reset_session
+
+pytestmark = [pytest.mark.browser, pytest.mark.e2e]
+
+_PAGES = 300
+
+
+def _make_pdf(path, pages, word="Alpha"):
+    doc = pymupdf.open()
+    for i in range(pages):
+        page = doc.new_page(width=300, height=200)
+        page.insert_text((40, 60), word, fontsize=12)
+        for k in range(8):
+            page.insert_text((40, 80 + k * 12), f"Row {k} of page {i + 1}", fontsize=8)
+    doc.save(str(path))
+    doc.close()
+    return str(path)
+
+
+@pytest.fixture(scope="module")
+def big_pdf(tmp_path_factory):
+    return _make_pdf(tmp_path_factory.mktemp("lazy") / "big.pdf", _PAGES)
+
+
+@pytest.fixture(scope="module")
+def small_pdf(tmp_path_factory):
+    return _make_pdf(tmp_path_factory.mktemp("lazy") / "small.pdf", 40, word="Beta")
+
+
+def _open(page, paths):
+    with page.expect_file_chooser() as fc_info:
+        page.click("#btn-pick")
+    fc_info.value.set_files(paths)
+
+
+def _fresh(page):
+    page.goto(f"/?token={TOKEN}")
+    reset_session(page)
+    page.goto(f"/?token={TOKEN}")
+
+
+def test_large_pdf_opens_immediately_and_parses_in_background(e2e_page, big_pdf):
+    page = e2e_page
+    _fresh(page)
+    _open(page, big_pdf)
+    expect(page.locator("#file-cards")).to_contain_text(f"{_PAGES} ページ", timeout=3_000)
+    progress = page.locator("#parse-progress")
+    expect(progress).to_be_visible(timeout=3_000)
+    expect(progress).to_contain_text("ページを解析中")
+    expect(progress).to_be_hidden(timeout=120_000)
+    parsed = page.evaluate("async () => (await window.rpc('state')).parsed")
+    assert len(parsed) == _PAGES and all(parsed)
+
+
+def test_export_all_waits_for_parsing(e2e_page, big_pdf):
+    page = e2e_page
+    _fresh(page)
+    _open(page, big_pdf)
+    expect(page.locator("#file-cards")).to_contain_text(f"{_PAGES} ページ", timeout=3_000)
+    page.click("#btn-next")
+    expect(page.locator('[data-screen="2"]')).to_have_class(re.compile("on"))
+    page.click("#btn-next")
+    page.click("#btn-next")
+    expect(page.locator("#btn-export")).to_be_visible()
+    with page.expect_download(timeout=300_000) as dl_info:
+        page.click("#btn-export")
+        expect(page.locator("#parse-wait")).to_be_visible(timeout=5_000)
+    with zipfile.ZipFile(dl_info.value.path()) as z:
+        assert len([n for n in z.namelist() if n.endswith(".svg")]) == _PAGES
+
+
+def test_remove_file_during_parsing(e2e_page, big_pdf, small_pdf):
+    page = e2e_page
+    _fresh(page)
+    errors = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    _open(page, [big_pdf, small_pdf])
+    expect(page.locator("#filelist-count")).to_contain_text("2 ファイル", timeout=10_000)
+    page.click('[data-removefile="0"]')
+    expect(page.locator("#filelist-count")).to_contain_text("1 ファイル", timeout=10_000)
+    expect(page.locator("#parse-progress")).to_be_hidden(timeout=120_000)
+    parsed = page.evaluate("async () => (await window.rpc('state')).parsed")
+    assert len(parsed) == 40 and all(parsed)
+    assert errors == []
+
+
+def test_page_parsed_by_display_does_not_stall_progress(e2e_page, big_pdf):
+    """表示のついでに解析されたページがあっても、解析の進み具合は最後まで進んで消える。"""
+    page = e2e_page
+    _fresh(page)
+    _open(page, big_pdf)
+    expect(page.locator("#parse-progress")).to_be_visible(timeout=3_000)
+    page.evaluate(f"async () => {{ await window.rpc('pageSvg', {{fileIndex: 0, pageInFile: {_PAGES - 1}}}); }}")
+    expect(page.locator("#parse-progress")).to_be_hidden(timeout=120_000)
+
+
+# 解析の応答を遅らせる時間。画面の描き直しの間隔 (app.js の PARSE_RENDER_INTERVAL_MS = 1000)
+# より長くし、1 回の応答ごとに解析中の描き直しが起きるようにする。
+_PARSE_DELAY_MS = 1_500
+
+# `window.rpc` を包み、`parsePages` の応答だけを遅らせる (app.js は呼ぶたびに `window.rpc` を引く)。
+_SLOW_PARSE_JS = """(delay) => {
+  const orig = window.rpc;
+  window.rpc = async (method, args) => {
+    const res = await orig(method, args);
+    if (method === "parsePages") { await new Promise((r) => setTimeout(r, delay)); }
+    return res;
+  };
+}"""
+
+
+def test_parsing_does_not_remount_page_being_edited(e2e_page, big_pdf):
+    """解析中の定期的な描き直しで、編集中のページ (手順 3 の SVG) を作り直さない。
+
+    解析が終わったときの 1 回の描き直しは作り直してよいので、解析中のうちに確かめる。
+    速い端末では待つ間に解析が終わってしまうため、解析の応答を遅らせて解析中を保つ。
+    """
+    page = e2e_page
+    _fresh(page)
+    page.evaluate(_SLOW_PARSE_JS, _PARSE_DELAY_MS)
+    _open(page, big_pdf)
+    progress = page.locator("#parse-progress")
+    expect(progress).to_be_visible(timeout=3_000)
+    page.click("#btn-next")
+    expect(page.locator('[data-screen="2"]')).to_have_class(re.compile("on"))
+    page.click("#btn-next")
+    expect(page.locator('[data-screen="3"]')).to_have_class(re.compile("on"))
+    expect(page.locator("#trim-stage svg")).to_have_count(1, timeout=15_000)
+    page.evaluate("() => { window.__stageSvg = document.querySelector('#trim-stage svg'); }")
+    page.wait_for_timeout(2_500)
+    connected = page.evaluate("() => window.__stageSvg.isConnected")
+    assert progress.is_visible(), "待つ間に解析が終わり、解析中の描き直しを確かめられていない"
+    assert connected is True

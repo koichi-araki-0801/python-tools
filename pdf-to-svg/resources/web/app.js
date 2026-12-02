@@ -8,7 +8,7 @@ import { esc, svg } from "./dom.js";
 import { clientToPage, parseSpec, rectFromDrag, pageSizeOf } from "./geometry.js";
 import {
   S, curElSel,
-  applyState, resetPhaseUi, advancePhase,
+  applyState, applyParsed, syncParsed, parseProgress, resetPhaseUi, advancePhase,
   exportPageList, expCount, zipName, chunkBySize,
   figKey, svgKey, svgKeys, figSelOf, figSelPeek, figCount, seedFigSel, exportFigureList, adoptedFigures,
   phaseAfterLoad, phaseBeforeExport, phaseBeforeTrim, stepAllowed, skipsPhase2, firstEditablePage2, landOnPhase2,
@@ -140,6 +140,11 @@ import { initMove, drawMoveOverlay, installMoveDrag, selectInRegion, clearMoveSe
   async function reloadState() {
     var st = await rpc("state");
     applyState(st);
+    noticeDegraded(st);
+  }
+
+  /** 上限で劣化したページの数が増えていたら伝える (`state` の件数で判定する)。 */
+  function noticeDegraded(st) {
     // 上限で劣化したページは要素が欠ける・背景が白紙になる。黙って欠落させず必ず伝える。
     // toast は 1 つしか出せないので、同時に起きた分は連結する (片方を捨てない)。
     var msgs = [];
@@ -178,6 +183,128 @@ import { initMove, drawMoveOverlay, installMoveDrag, selectInRegion, clearMoveSe
     await reloadState();
     renderFileCards();
     render();
+    runParseLoop();
+  }
+
+  // ── 4b. 裏でのページの解析 ──
+  // 開くときはページ数だけを数えて応答が返る (大きな PDF でも待たせない)。ここで `parsePages` を
+  // 繰り返し呼び、解析が済んだページから件数を画面に反映する。RPC はサーバで 1 本ずつ処理される
+  // ので、この間のクリックや表示の呼び出しとぶつからない。未解析のページを表示したときは、
+  // 表示の RPC (`pageSvg`) がそのページをその場で解析する。
+  var parseLoopRunning = false;
+  var parseLoopFailed = false;  // 解析ループが例外で止まった (待っている操作は取り消す。自動では再開しない)
+  var parseWaiters = [];
+  var PARSE_RENDER_INTERVAL_MS = 1000;  // 解析中に画面を描き直す間隔 (レールの描き直しが重いため)
+
+  function allParsed() { var p = parseProgress(); return p.done >= p.total; }
+
+  function renderParseProgress() {
+    var p = parseProgress();
+    var el = document.getElementById("parse-progress");
+    el.hidden = p.done >= p.total;
+    el.textContent = "ページを解析中 " + p.done + " / " + p.total;
+    document.getElementById("parse-wait-text").textContent = el.textContent;
+  }
+
+  function wakeParseWaiters() {
+    parseWaiters = parseWaiters.filter(function (w) { return !w(); });
+  }
+
+  /** 解析の残りがあるファイルの fileId。無ければ null。 */
+  function nextUnparsedFileId() {
+    for (var i = 0; i < S.FILES.length; i++) {
+      var start = S.FILE_START[i];
+      for (var g = start; g < start + S.FILES[i].pages; g++) {
+        if (!S.parsed[g]) { return S.FILES[i].fileId; }
+      }
+    }
+    return null;
+  }
+
+  /** 解析中の定期的な描き直し。件数を出す部分 (ファイルカード・ヒント・レール) だけを描き直し、
+   *  手順 2 / 3 の編集中のページ (SVG) は作り直さない (操作の途中で DOM が差し替わらないように)。 */
+  function refreshCounts() {
+    renderFileCards();
+    if (S.phase === 2 && S.TOTAL) {
+      var mt = matchTotals();
+      setHint("用語の置換 — 辞書に一致 <b>" + mt.pages + "</b> ページ ・ 置換 <b>" + mt.applied + "</b> か所 / 未置換 <b>" + mt.pending + "</b> か所");
+      buildRail("pagenav");
+    } else if (S.phase === 3 && S.TOTAL) {
+      setHint("削除・枠線の編集 — 編集したページ <b>" + editTotals().pages + "</b> / " + S.TOTAL);
+      buildRail("pagenav-3");
+    } else if (S.phase === 1) {
+      render();
+    }
+  }
+
+  async function runParseLoop() {
+    if (parseLoopRunning) { return; }
+    parseLoopRunning = true;
+    parseLoopFailed = false;
+    var lastRender = 0;
+    try {
+      for (var fileId = nextUnparsedFileId(); fileId !== null; fileId = nextUnparsedFileId()) {
+        var res = await rpc("parsePages", { fileId: fileId });
+        if (res.missing) {
+          // 解析の途中でファイルが一覧から外れた。並びを取り直して続ける。
+          await reloadState();
+          renderFileCards();
+        } else if (!res.pages.length) {
+          // サーバでは解析が済んでいる (表示のついでに解析されたページがある)。件数を取り直して
+          // 追いつく。それでも同じファイルが残るなら、それ以上は進まないのでやめる。
+          syncParsed(await rpc("state"));
+          if (nextUnparsedFileId() === fileId) { break; }
+        } else {
+          applyParsed(res);
+        }
+        renderParseProgress();
+        wakeParseWaiters();
+        if (Date.now() - lastRender >= PARSE_RENDER_INTERVAL_MS) {
+          lastRender = Date.now();
+          refreshCounts();
+        }
+      }
+      noticeDegraded(await rpc("state"));
+    } catch (e) {
+      parseLoopFailed = true;
+      toast("ページの解析に失敗しました: " + String((e && e.message) || e), "error");
+    } finally {
+      parseLoopRunning = false;
+      renderParseProgress();
+      wakeParseWaiters();
+      renderFileCards();
+      render();
+    }
+  }
+
+  /** `cond()` が真になるまで解析を待つ。待つ間は進み具合と「やめる」を出す。
+   *  真になれば true、「やめる」なら false。「やめる」は待つ操作を取り消すだけで、解析は続ける。 */
+  function waitParsed(cond) {
+    if (cond()) { return Promise.resolve(true); }
+    var box = document.getElementById("parse-wait");
+    var cancel = document.getElementById("parse-wait-cancel");
+    renderParseProgress();
+    box.hidden = false;
+    runParseLoop();
+    return new Promise(function (resolve) {
+      function finish(ok) {
+        box.hidden = true;
+        cancel.removeEventListener("click", onCancel);
+        resolve(ok);
+      }
+      function onCancel() {
+        parseWaiters = parseWaiters.filter(function (w) { return w !== check; });
+        finish(false);
+      }
+      function check() {
+        if (cond()) { finish(true); return true; }
+        // 解析ループが例外で止まった、または進まなくなったら待つのをやめる (同じ失敗を繰り返さない)。
+        if (!parseLoopRunning) { finish(false); return true; }
+        return false;
+      }
+      cancel.addEventListener("click", onCancel);
+      parseWaiters.push(check);
+    });
   }
 
   async function doLoad() { await addFiles(await pickPdfFiles()); }
@@ -200,6 +327,8 @@ import { initMove, drawMoveOverlay, installMoveDrag, selectInRegion, clearMoveSe
         await reloadState();
         renderFileCards();
         render();
+        renderParseProgress();
+        runParseLoop();
       });
     });
   }
@@ -985,9 +1114,12 @@ import { initMove, drawMoveOverlay, installMoveDrag, selectInRegion, clearMoveSe
   }
 
   // ── 15. ナビゲーション ──
-  function tryNext() {
+  async function tryNext() {
     if (S.phase === 1) {
       if (!S.TOTAL) { return; }
+      // 解析済みが全部スキャンで未解析が残るときは、手順 2 を省くか決まるまで待つ。
+      var decided = await waitParsed(function () { return phaseAfterLoad() !== "wait"; });
+      if (!decided || S.phase !== 1) { return; }
       S.phase = phaseAfterLoad(); S.page = 0; resetPhaseUi();
       if (S.phase === 2) { S.page = firstEditablePage2(); }
       render();
@@ -1212,6 +1344,8 @@ import { initMove, drawMoveOverlay, installMoveDrag, selectInRegion, clearMoveSe
       await rpc("setSuggestJoin", { value: dictState.suggestJoin }); renderDict();
     });
     document.getElementById("btn-reapply").addEventListener("click", async function () {
+      // 全ページが対象なので、解析が終わるまで待つ (未解析ページの取りこぼしを防ぐ)。
+      if (!(await waitParsed(allParsed))) { return; }
       var r = await rpc("reapplyDict");
       await reloadState();
       var msg = "辞書を再適用しました（" + r.count + " 件置換";
@@ -1377,6 +1511,8 @@ import { initMove, drawMoveOverlay, installMoveDrag, selectInRegion, clearMoveSe
       }
       var list = exportPageList(expSpecValue(), parseSpec);
       if (!list.length) { setHint("書き出す対象のページがありません。"); return; }
+      // 複数ページの書き出しは解析が終わるまで待つ (表示と件数を揃えてから書き出す)。
+      if (!(await waitParsed(allParsed))) { return; }
       await exportEntries(list, btn, prog);
     } catch (e) {
       // 失敗を握り潰すと「押しても何も起きない」になる。理由を出して再試行できる状態へ戻す。

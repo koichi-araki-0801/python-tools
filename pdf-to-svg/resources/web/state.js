@@ -15,6 +15,7 @@ var S = {
   FILE_START: [],       // fileIndex -> 通し先頭ページ index
   TOTAL: 0,
   scanned: [],           // ページごとの純スキャン判定 (`state` の `scanned[]`)。手順 2 の対象外の判定源
+  parsed: [],            // ページごとの解析済みの印 (`state` の `parsed[]`)。未解析のページは件数 0・スキャンでない扱い
   matches2: [],          // ページごとの {applied, pending} (辞書に一致した箇所の 置換済み / 未置換 の件数)
   edits3: [],            // ページごとの {removed, borders, covers} (削除 / 枠線 / 上書き の件数)
   phase: 1,             // ウィザード手順 (1=取込 / 2=置換 / 3=削除 / 4=書き出し)
@@ -107,6 +108,8 @@ function samePageList(oldPages, newPages) {
 function applyState(st) {
   var samePages = samePageList(S.PAGES, st.pages);
   S.FILES = st.files; S.PAGES = st.pages; S.TOTAL = st.total;
+  // `parsed` を返さない古い応答 (テストの固定データ) は全ページ解析済みとみなす。
+  S.parsed = S.PAGES.map(function (_pg, g) { return st.parsed ? !!st.parsed[g] : true; });
   S.scanned = S.PAGES.map(function (_pg, g) { return !!(st.scanned && st.scanned[g]); });
   S.moveBlocked = S.PAGES.map(function (_pg, g) { return !!(st.moveBlocked && st.moveBlocked[g]); });
   S.matches2 = S.PAGES.map(function (_pg, g) {
@@ -192,8 +195,55 @@ function firstEditablePage2() {
  *  (レールに無いページに立つと、キャンバスに画像だけが出て何の画面か分からない)。スキャン以外に
  *  居るときは動かさない (「戻る」で見ていたページを保つ)。 */
 function landOnPhase2() { if (S.scanned[S.page]) { S.page = firstEditablePage2();  }}
-/** 手順 1 の「次へ」の行き先。グレーモードが最優先、次に手順 2 の省略 */
-function phaseAfterLoad() { return S.gray ? 4 : (skipsPhase2() ? 3 : 2); }
+/** 手順 1 の「次へ」の行き先。グレーモードが最優先、次に手順 2 の省略。
+ *  解析が終わる前は、解析済みにスキャンでないページが 1 つでもあれば手順 2 が要ると確定するので 2。
+ *  解析済みが全部スキャン (または 0 ページ) で未解析が残るときは、手順 2 を省くか決められないので
+ *  "wait" を返す。呼び出し側は解析が進んで "wait" でなくなるまで待つ。
+ *  @returns {1|2|3|4|"wait"} */
+function phaseAfterLoad() {
+  if (S.gray) { return 4; }
+  if (S.parsed.every(Boolean)) { return skipsPhase2() ? 3 : 2; }
+  var anyText = S.PAGES.some(function (_pg, g) { return S.parsed[g] && !S.scanned[g]; });
+  return anyText ? 2 : "wait";
+}
+
+/** 解析の進み具合 (全ファイルの合計)。 */
+function parseProgress() {
+  return { done: S.parsed.filter(Boolean).length, total: S.TOTAL };
+}
+
+/** `state` の応答のうち、画面がまだ未解析とみなしているのにサーバでは解析済みのページだけ件数を
+ *  写す。表示 (`pageSvg` など) のついでにサーバが解析したページは `parsePages` の応答に載らない
+ *  ので、解析ループがこれで追いつく。`applyState` と違い `svgCache` などは消さない。
+ *  ページの並びが変わっていたら (ファイルの追加・削除の行き違い) `applyState` で全部取り直す。 */
+function syncParsed(st) {
+  if (!samePageList(S.PAGES, st.pages)) { applyState(st); return; }
+  S.FILES = st.files;
+  S.PAGES.forEach(function (_pg, g) {
+    if (S.parsed[g] || !st.parsed[g]) { return; }
+    var m = st.matches2[g], e = st.edits3[g];
+    S.parsed[g] = true;
+    S.matches2[g] = { applied: m[0] | 0, pending: m[1] | 0 };
+    S.edits3[g] = { removed: e[0] | 0, borders: e[1] | 0, covers: e[2] | 0 };
+    S.scanned[g] = !!st.scanned[g];
+    S.moveBlocked[g] = !!st.moveBlocked[g];
+  });
+}
+
+/** `parsePages` の応答で、解析したページの位置だけ件数を書き換える。`applyState` と違い
+ *  `svgCache` などは消さない (解析は表示中のページの見た目を変えないため)。 */
+function applyParsed(res) {
+  var base = S.FILE_START[res.fileIndex];
+  if (base === undefined) { return; }
+  res.pages.forEach(function (p) {
+    var g = base + p.pageInFile;
+    S.parsed[g] = true;
+    S.matches2[g] = { applied: p.matches2[0] | 0, pending: p.matches2[1] | 0 };
+    S.edits3[g] = { removed: p.edits3[0] | 0, borders: p.edits3[1] | 0, covers: p.edits3[2] | 0 };
+    S.scanned[g] = !!p.scanned;
+    S.moveBlocked[g] = !!p.moveBlocked;
+  });
+}
 /** 手順 3 の「戻る」の行き先。手順 2 を省略していれば手順 1 へ */
 function phaseBeforeTrim() { return skipsPhase2() ? 1 : 2; }
 /** 手順 4 の「戻る」の行き先 */
@@ -315,6 +365,6 @@ export {
   figKey, svgKey, svgKeys, figSelOf, figSelPeek, figCount, seedFigSel, exportFigureList, adoptedFigures,
   matchCount, editCount, railPages, nextMatched, scannedCountOf, scannedTotal, matchTotals, editTotals,
   phaseAfterLoad, phaseBeforeExport, phaseBeforeTrim, stepAllowed, skipsPhase2, firstEditablePage2, landOnPhase2,
-  applyState, resetPhaseUi, advancePhase,
+  applyState, applyParsed, syncParsed, parseProgress, resetPhaseUi, advancePhase,
   exportPageList, expCount, zipName, chunkBySize,
 };

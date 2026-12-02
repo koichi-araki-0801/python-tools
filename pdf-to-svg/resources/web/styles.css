@@ -136,6 +136,10 @@
   white-space: nowrap;
 }
 .file-chip { white-space: nowrap; }
+.parse-progress { margin-left: 12px; font-size: 12px; font-weight: 600; color: var(--accent-ink); background: var(--accent-soft); border-radius: 999px; padding: 3px 10px; white-space: nowrap; }
+.parse-progress[hidden], .parse-wait[hidden] { display: none; }
+.parse-wait { position: fixed; inset: 0; display: grid; place-items: center; background: oklch(0.3 0.01 262/0.25); z-index: 40; }
+.parse-wait-box { display: flex; align-items: center; gap: 14px; background: var(--surface); border-radius: 12px; padding: 16px 20px; box-shadow: var(--shadow-pop); font-size: 13px; font-weight: 600; }
 .titlebar .file-chip b { color: var(--ink); font-weight: 500; }
 .titlebar .spacer { flex: 1; }
 .win-dots { display: flex; gap: 7px; }
