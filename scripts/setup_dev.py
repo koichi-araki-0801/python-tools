@@ -24,6 +24,13 @@
 
 `--list-requirements` / `--list-pins` を付けた場合は上記を一切行わず、導入対象の
 requirements / pin ファイルを 1 行 1 件で出力して終了する (CI が同じ一覧を参照するための入口)。
+
+`--project <name>` を付けると、`dev_projects.py` の表のそのプロジェクトの venv だけを作る
+(各サブ dir の `setup-dev.bat` がこの形で呼ぶ)。Edge の確認はプロジェクトの表が求めるときだけ、
+docs vendor の取得と hooksPath の設定は root のときだけ行う。作り直したときは、stamp を書く前に
+その venv の Python で分離の検査 (`scripts/lib/venv_isolation.py`) を流し、落ちたら stamp を
+書かずに止める。`--project` を付けない形は、venv をプロジェクトごとに分け終えるまでの移行用で、
+直下の `.venv` に全プロジェクトの依存を入れる (分離の検査はしない)。
 """
 
 from __future__ import annotations
@@ -36,6 +43,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+import dev_projects  # noqa: E402
+
 _PYTHON_VERSION = "3.13"
 _HOOKS_PATH = "scripts/hooks"
 
@@ -43,18 +53,12 @@ _HOOKS_PATH = "scripts/hooks"
 # 列挙せず、ここへ明示する。requirements を新設・移動したらこの一覧も更新する
 # (更新漏れは `scripts/test_python_tools_scripts.py` の
 # `test_requirements_constant_matches_files_in_repository` が落とす)。
-REQUIREMENTS: tuple[str, ...] = (
-    "docs/_build/requirements.txt",
-    "graph-editor/dev-requirements.txt",
-    "graph-editor/requirements.txt",
-    "pdf-to-svg/dev-requirements.txt",
-    "pdf-to-svg/requirements.txt",
-)
+REQUIREMENTS: tuple[str, ...] = dev_projects.all_requirements()
 
 # `pip install --no-deps -r` で入れる pin ファイル (リポジトリルートからの相対パス)。PyMuPDF
 # だけをここで入れる (理由は `scripts/lib/build_venv.py` の docstring)。更新漏れは
 # `test_pins_constant_matches_pin_files_in_repository` が落とす。
-PINS: tuple[str, ...] = ("pdf-to-svg/pymupdf-pin.txt",)
+PINS: tuple[str, ...] = dev_projects.all_pins()
 
 # `setup-dev.bat` はスクリプト直接起動 (`py -3.13 "%~dp0scripts\setup_dev.py"`) のため
 # `sys.path[0]` は既に `scripts/` になっているが、`pytest` 等の別経路からの import でも
@@ -96,8 +100,8 @@ def resolve_base_python() -> list[str]:
     return launcher
 
 
-def _running_inside_dev_venv() -> bool:
-    return Path(sys.prefix).resolve() == dev_venv.venv_dir(ROOT).resolve()
+def _running_inside_dev_venv(project: str) -> bool:
+    return Path(sys.prefix).resolve() == dev_venv.venv_dir(ROOT, project).resolve()
 
 
 def check_edge() -> None:
@@ -119,7 +123,7 @@ def check_edge() -> None:
 
 
 # ── 2. requirements ──
-def list_requirements() -> list[Path]:
+def list_requirements(rels: tuple[str, ...] = REQUIREMENTS) -> list[Path]:
     """導入対象の requirements を `REQUIREMENTS` (明示リスト) から解決する。
 
     列挙を git (`ls-files`) へ委ねない。導入対象が「作業コピーが git repo か」
@@ -132,24 +136,36 @@ def list_requirements() -> list[Path]:
     `test_requirements_constant_matches_files_in_repository` がリポジトリ内の実在集合との
     一致を固定する (新設した requirements の登録漏れはテストが落とす)。
     """
-    missing = [rel for rel in REQUIREMENTS if not (ROOT / rel).is_file()]
+    missing = [rel for rel in rels if not (ROOT / rel).is_file()]
     if missing:
         raise RuntimeError(
             "REQUIREMENTS に列挙したファイルが見つかりません "
-            f"(移動・改名したら scripts/setup_dev.py の一覧も更新してください): {', '.join(missing)}"
+            f"(移動・改名したら scripts/lib/dev_projects.py の表も更新してください): {', '.join(missing)}"
         )
-    return [ROOT / rel for rel in REQUIREMENTS]
+    return [ROOT / rel for rel in rels]
 
 
-def _list_pins() -> list[Path]:
+def _list_pins(rels: tuple[str, ...] = PINS) -> list[Path]:
     """導入対象の pin ファイルを `PINS` (明示リスト) から解決する。無いものがあれば止める。"""
-    missing = [rel for rel in PINS if not (ROOT / rel).is_file()]
+    missing = [rel for rel in rels if not (ROOT / rel).is_file()]
     if missing:
         raise RuntimeError(
             "PINS に列挙したファイルが見つかりません "
-            f"(移動・改名したら scripts/setup_dev.py の一覧も更新してください): {', '.join(missing)}"
+            f"(移動・改名したら scripts/lib/dev_projects.py の表も更新してください): {', '.join(missing)}"
         )
-    return [ROOT / rel for rel in PINS]
+    return [ROOT / rel for rel in rels]
+
+
+def run_isolation_check(venv_python: Path, project: str) -> None:
+    """作った venv の Python で分離の検査を流し、落ちたら `RuntimeError`。"""
+    p = dev_projects.get(project)
+    cmd = [str(venv_python), str(Path(__file__).resolve().parent / "lib" / "venv_isolation.py")]
+    cmd += ["--requirements", *(str(ROOT / r) for r in p.requirements)]
+    if p.pins:
+        cmd += ["--pins", *(str(ROOT / pin) for pin in p.pins)]
+    print(f"[setup] $ {' '.join(cmd)}")
+    if subprocess.run(cmd, cwd=ROOT).returncode != 0:
+        raise RuntimeError(f"{p.venv} の依存が requirements と一致しません (上の [isolation] の行を参照)。")
 
 
 def check_requirements(requirements: list[Path]) -> None:
@@ -185,7 +201,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="CI 用。Edge の確認・docs vendor の取得・git hooksPath の設定を省く",
     )
     parser.add_argument(
-        "--clean", action="store_true", help="requirements が変わっていなくても .venv を作り直す"
+        "--clean", action="store_true", help="requirements が変わっていなくても venv を作り直す"
+    )
+    parser.add_argument(
+        "--project",
+        choices=[p.name for p in dev_projects.PROJECTS],
+        help="このプロジェクトの venv だけを作る (省略時は移行用の全部入り)",
     )
     return parser.parse_args(argv)
 
@@ -196,16 +217,22 @@ def main(argv: list[str] | None = None) -> int:
     # 列挙だけを求められた場合は、前提ツールの確認も導入も行わずに一覧を出して終える。
     # CI (`.github/workflows/ci.yml`) はこの出力で対象を受け取り、`REQUIREMENTS` を
     # 唯一の正として共有する (CI 側へパスを書き写すとリストが二重管理になる)。
+    legacy = args.project is None
+    name = args.project or "root"
+    project = dev_projects.get(name)
+    req_rels = REQUIREMENTS if legacy else project.requirements
+    pin_rels = PINS if legacy else project.pins
+
     if args.list_requirements:
-        for req in list_requirements():
+        for req in list_requirements(req_rels):
             print(req.relative_to(ROOT).as_posix())
         return 0
     if args.list_pins:
-        for pin in _list_pins():
+        for pin in _list_pins(pin_rels):
             print(pin.relative_to(ROOT).as_posix())
         return 0
 
-    if _running_inside_dev_venv():
+    if _running_inside_dev_venv(name):
         print(
             "[error] setup-dev を .venv の Python から起動しています。.venv を作り直すと自分自身を"
             "消すため、リポジトリ直下の setup-dev.bat (py -3.13) から起動してください。",
@@ -214,37 +241,40 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     base = resolve_base_python()
-    if not args.ci:
+    if not args.ci and (legacy or project.needs_edge):
         check_edge()
 
-    requirements = list_requirements()
+    requirements = list_requirements(req_rels)
     if not requirements:
         print("[error] requirements.txt が 1 件も列挙されていません (REQUIREMENTS が空)。", file=sys.stderr)
         return 1
 
-    pins = _list_pins()
+    pins = _list_pins(pin_rels)
     check_requirements(requirements)
     for pin in pins:
         assert_pin_file(pin)
 
-    venv_dir = dev_venv.venv_dir(ROOT)
-    reason = None if args.clean else dev_venv.check(ROOT)
+    venv_dir = dev_venv.venv_dir(ROOT, name)
+    reason = None if args.clean else dev_venv.check(ROOT, name)
     if args.clean or reason is not None:
         if reason is not None:
-            print(f"[setup] .venv を作り直します: {reason}")
-        dev_venv.clear_stamp(ROOT)
+            print(f"[setup] {project.venv} を作り直します: {reason}")
+        dev_venv.clear_stamp(ROOT, name)
         venv_python = build_venv.ensure_venv(venv_dir, base, clean=True)
         build_venv.install_requirements(venv_python, requirements)
         build_venv.install_pins(venv_python, pins)
-        dev_venv.write_stamp(ROOT, files=REQUIREMENTS + PINS)
+        if not legacy:
+            run_isolation_check(venv_python, name)
+        dev_venv.write_stamp(ROOT, name, files=req_rels + pin_rels)
         install_note = "作り直して PyPI から導入しました"
     else:
         install_note = "requirements が前回と同じため導入を省きました"
 
     # docs の mermaid ランタイム。取得できなくてもセットアップは成功で終える。
-    vendor_ok = None if args.ci else fetch_docs_vendor.fetch()
+    root_duties = not args.ci and name == "root"
+    vendor_ok = fetch_docs_vendor.fetch() if root_duties else None
 
-    if not args.ci:
+    if root_duties:
         _run(["git", "config", "core.hooksPath", _HOOKS_PATH])
 
     print()
@@ -252,7 +282,7 @@ def main(argv: list[str] | None = None) -> int:
     print(" python-tools 開発環境セットアップ完了")
     print("=" * 60)
     print(f"  基の Python  : {' '.join(base)}")
-    print(f"  .venv        : {dev_venv.venv_python(ROOT)}")
+    print(f"  venv         : {dev_venv.venv_python(ROOT, name)}")
     print(f"  導入         : {install_note}")
     print(f"  requirements : {len(requirements)} 件")
     for req in requirements:
@@ -260,7 +290,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  pin          : {len(pins)} 件 (PyMuPDF は pymupdf-pin.txt から --no-deps で導入)")
     for pin in pins:
         print(f"    - {pin.relative_to(ROOT).as_posix()}")
-    if not args.ci:
+    if root_duties:
         print(f"  docs vendor  : {'配置済み' if vendor_ok else '未取得 (mermaid 図は整形コード表示)'}")
         print(f"  git hooksPath: {_HOOKS_PATH} (pre-commit でコメント規約を検査)")
     print()

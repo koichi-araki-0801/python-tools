@@ -40,6 +40,7 @@ import check_canon_summary  # noqa: E402
 import check_blocks  # noqa: E402
 import dev_venv  # noqa: E402
 import dev_projects  # noqa: E402
+import venv_isolation  # noqa: E402
 import pre_push  # noqa: E402
 import post_commit  # noqa: E402
 import pre_commit  # noqa: E402
@@ -813,18 +814,23 @@ def _fake_setup(monkeypatch, tmp_path, *, check_result):
     monkeypatch.setattr(setup_dev, "resolve_base_python", lambda: ["py", "-3.13"])
     monkeypatch.setattr(setup_dev, "check_edge", lambda: calls.append("check_edge"))
     monkeypatch.setattr(setup_dev, "assert_pin_file", lambda p: calls.append("assert_pin_file"))
-    monkeypatch.setattr(setup_dev.dev_venv, "check", lambda r: calls.append("check") or check_result)
+    monkeypatch.setattr(setup_dev.dev_venv, "check", lambda r, *a: calls.append("check") or check_result)
     monkeypatch.setattr(setup_dev.dev_venv, "write_stamp", lambda r, *a, **k: calls.append("write_stamp"))
-    monkeypatch.setattr(setup_dev.dev_venv, "clear_stamp", lambda r: calls.append("clear_stamp"))
+    monkeypatch.setattr(setup_dev.dev_venv, "clear_stamp", lambda r, *a: calls.append("clear_stamp"))
     monkeypatch.setattr(
         setup_dev.build_venv,
         "ensure_venv",
-        lambda d, launcher, *, clean: calls.append(f"ensure_venv(clean={clean})") or d / "py.exe",
+        lambda d, launcher, *, clean: calls.extend([f"venv_dir:{d}", f"ensure_venv(clean={clean})"]) or d / "py.exe",
     )
     monkeypatch.setattr(
         setup_dev.build_venv, "install_requirements", lambda py, reqs: calls.append("install_requirements")
     )
-    monkeypatch.setattr(setup_dev.build_venv, "install_pins", lambda py, pins: calls.append("install_pins"))
+    monkeypatch.setattr(
+        setup_dev.build_venv,
+        "install_pins",
+        lambda py, pins: calls.extend(["install_pins", "pins:" + ",".join(p.name for p in pins)]),
+    )
+    monkeypatch.setattr(setup_dev, "run_isolation_check", lambda py, project: calls.append("isolation"))
     monkeypatch.setattr(setup_dev.fetch_docs_vendor, "fetch", lambda: calls.append("fetch") or True)
     monkeypatch.setattr(setup_dev, "_run", lambda cmd, **kw: calls.append("run:" + " ".join(cmd)))
     return calls
@@ -1848,3 +1854,91 @@ def test_dev_venv_cli_check_names_project_bat(tmp_path, monkeypatch, capsys):
 
 def test_dev_venv_setup_hint_names_root_bat():
     assert "リポジトリ直下で setup-dev.bat" in dev_venv.setup_hint("root")
+
+
+# ── setup の --project と分離の検査 (scripts/lib/venv_isolation.py) ──
+def test_setup_dev_project_builds_only_that_venv(monkeypatch, tmp_path):
+    calls = _fake_setup(monkeypatch, tmp_path, check_result="無い")
+    assert setup_dev.main(["--project", "graph-editor"]) == 0
+    assert f"venv_dir:{tmp_path / 'graph-editor' / '.venv'}" in calls
+    assert "pins:" in calls and "check_edge" in calls
+    assert "fetch" not in calls and not any(c.startswith("run:git config") for c in calls)
+    assert calls.index("isolation") < calls.index("write_stamp")
+
+
+def test_setup_dev_root_project_sets_hooks_and_skips_edge(monkeypatch, tmp_path):
+    calls = _fake_setup(monkeypatch, tmp_path, check_result="無い")
+    assert setup_dev.main(["--project", "root"]) == 0
+    assert f"venv_dir:{tmp_path / '.venv'}" in calls
+    assert "check_edge" not in calls and "fetch" in calls
+    assert any(c.startswith("run:git config core.hooksPath") for c in calls)
+
+
+def test_setup_dev_without_project_keeps_all_in_one_venv(monkeypatch, tmp_path):
+    # 移行が終わるまでは、引数無しは今までどおり直下の .venv に全部を入れる (分離の検査はしない)
+    calls = _fake_setup(monkeypatch, tmp_path, check_result="無い")
+    assert setup_dev.main([]) == 0
+    assert f"venv_dir:{tmp_path / '.venv'}" in calls
+    assert "pins:pymupdf-pin.txt" in calls and "isolation" not in calls
+
+
+def test_setup_dev_isolation_failure_keeps_stamp_unwritten(monkeypatch, tmp_path):
+    calls = _fake_setup(monkeypatch, tmp_path, check_result="無い")
+
+    def fail(py, project):
+        raise RuntimeError("requirements に無い配布物: numpy")
+
+    monkeypatch.setattr(setup_dev, "run_isolation_check", fail)
+    with pytest.raises(RuntimeError):
+        setup_dev.main(["--project", "pdf-to-svg"])
+    assert "write_stamp" not in calls
+
+
+def test_setup_dev_refuses_only_its_own_venv(monkeypatch, tmp_path):
+    _fake_setup(monkeypatch, tmp_path, check_result="無い")
+    monkeypatch.setattr(setup_dev.sys, "prefix", str(tmp_path / "pdf-to-svg" / ".venv"))
+    assert setup_dev.main(["--project", "pdf-to-svg"]) == 1
+    assert setup_dev.main(["--project", "graph-editor"]) == 0
+
+
+def test_setup_dev_list_requirements_for_one_project(capsys):
+    assert setup_dev.main(["--list-requirements", "--project", "graph-editor"]) == 0
+    assert capsys.readouterr().out.split() == list(dev_projects.get("graph-editor").requirements)
+
+
+def test_isolation_reports_distributions_outside_allowed():
+    allowed = {"pytest", "pluggy"}
+    assert venv_isolation.extra_distributions(allowed, {"pytest", "pluggy", "pip", "numpy"}) == ["numpy"]
+
+
+def test_isolation_pip_check_ignores_pinned_lines():
+    out = (
+        "pymupdf 1.27.2 requires onnxruntime, which is not installed.\n"
+        "foo 1.0 requires bar, which is not installed.\n\n"
+    )
+    assert venv_isolation.unexpected_pip_check_lines(out, {"pymupdf"}) == [
+        "foo 1.0 requires bar, which is not installed."
+    ]
+
+
+def test_isolation_closure_follows_requires_dist():
+    # 実際に入っている pytest のメタデータでたどる (pytest -> pluggy・iniconfig・packaging)
+    closure = venv_isolation.dependency_closure({"pytest"})
+    assert {"pytest", "pluggy", "iniconfig", "packaging"} <= closure
+
+
+def test_isolation_declared_names_normalizes(tmp_path):
+    req = tmp_path / "requirements.txt"
+    req.write_text("# c\nMarkdown_It.Py==4.2.0  # x\n\npytest==9.1.1\n", encoding="utf-8")
+    assert venv_isolation.declared_names([req]) == {"markdown-it-py", "pytest"}
+
+
+@pytest.mark.parametrize(
+    "rel,project", [("pdf-to-svg/setup-dev.bat", "pdf-to-svg"), ("graph-editor/setup-dev.bat", "graph-editor")]
+)
+def test_project_setup_bat_passes_its_name(rel, project):
+    path = REPO_ROOT / rel
+    text = path.read_text(encoding="utf-8")
+    assert f'py -3.13 "%~dp0..\\scripts\\setup_dev.py" --project {project} %*' in text
+    assert "chcp 65001" in text
+    assert b"\x0d\x0a" in path.read_bytes()
