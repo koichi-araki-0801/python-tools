@@ -77,7 +77,11 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.sha }}
-        run: echo "projects=$(python scripts/lib/dev_projects.py --base "$BASE" --head "$HEAD_SHA")" >> "$GITHUB_OUTPUT"
+        # 代入を独立した行にする。echo の中の $(...) だと判定が落ちても echo の成功で段が通り、
+        # 後のジョブが分かりにくい形で落ちる (既定の shell は bash -e なので、代入の失敗で止まる)。
+        run: |
+          projects=$(python scripts/lib/dev_projects.py --base "$BASE" --head "$HEAD_SHA")
+          echo "projects=$projects" >> "$GITHUB_OUTPUT"
 
   root:
     needs: plan

@@ -249,7 +249,7 @@ def test_main_treats_values_after_pin_as_pin_files(tmp_path, capsys):
 
 # ── build_venv.py の純粋部品 ──
 def test_resolve_python_launcher_finds_py_or_python():
-    # この開発機(Windows)は `py -3.13` の前提を持つ (`.venv` の基になる Python。setup_dev.py と同じ前提)。
+    # Windows は `py -3.13` を優先し、py ランチャが無ければ `python` へ落ちる (setup_dev.py と同じ前提)。
     # CI(ubuntu)は `py` ランチャが無く `python` へフォールバックし、`shutil.which` は
     # フルパス(例 `/opt/hostedtoolcache/python/3.13.15/x64/bin/python`)を返すため、
     # 判定はフルパスそのものでなく basename(`.exe` 有無を問わない)で行う。
@@ -553,6 +553,15 @@ def test_ci_workflow_runs_tests_with_project_venv_python():
     for name in ("pdf-to-svg", "graph-editor"):
         assert f"run: {name}/.venv/bin/python -m playwright install --with-deps msedge" in lines
     assert not any(".venv/Scripts" in ln for ln in lines)
+
+
+def test_ci_workflow_plan_fails_when_dev_projects_fails():
+    # echo の中の $(...) は中のコマンドが落ちても echo の終了コードになり、段が成功してしまう。
+    # 代入を独立した行にすると bash -e が失敗で段を止める
+    lines = _ci_run_lines()
+    assert 'projects=$(python scripts/lib/dev_projects.py --base "$BASE" --head "$HEAD_SHA")' in lines
+    assert 'echo "projects=$projects" >> "$GITHUB_OUTPUT"' in lines
+    assert not any(ln.startswith("run: echo") and "$(python" in ln for ln in lines)
 
 
 def test_ci_workflow_plans_targets_with_dev_projects():
@@ -885,7 +894,17 @@ def test_setup_dev_refuses_to_run_from_inside_venv(monkeypatch, tmp_path, capsys
     monkeypatch.setattr(setup_dev.sys, "prefix", str(tmp_path / ".venv"))
     assert setup_dev.main([]) == 1
     assert not any(c.startswith("ensure_venv") for c in calls)
-    assert "py -3.13" in capsys.readouterr().err
+    assert "リポジトリ直下で setup-dev.bat" in capsys.readouterr().err
+
+
+def test_setup_dev_inside_project_venv_names_that_project(monkeypatch, tmp_path, capsys):
+    # プロジェクトの venv の Python から起動したら、直下ではなくそのプロジェクトの venv と bat を案内する
+    _fake_setup(monkeypatch, tmp_path, check_result="stamp が古い")
+    monkeypatch.setattr(setup_dev.sys, "prefix", str(setup_dev.ROOT / "pdf-to-svg" / ".venv"))
+    assert setup_dev.main(["--project", "pdf-to-svg"]) == 1
+    err = capsys.readouterr().err
+    assert "pdf-to-svg/.venv" in err
+    assert "pdf-to-svg\\setup-dev.bat" in err
 
 
 def test_setup_dev_ci_skips_edge_vendor_and_hooks(monkeypatch, tmp_path):
@@ -1933,9 +1952,31 @@ def test_isolation_declared_names_normalizes(tmp_path):
 def test_project_setup_bat_passes_its_name(rel, project):
     path = REPO_ROOT / rel
     text = path.read_text(encoding="utf-8")
-    assert f'py -3.13 "%~dp0..\\scripts\\setup_dev.py" --project {project} %*' in text
+    assert f'%BASE_PY% "%~dp0..\\scripts\\setup_dev.py" --project {project} %*' in text
     assert "chcp 65001" in text
     assert b"\x0d\x0a" in path.read_bytes()
+
+
+_BASE_PY_LINES = ('set "BASE_PY=python"', 'py -3.13 --version >nul 2>&1 && set "BASE_PY=py -3.13"')
+
+
+@pytest.mark.parametrize(
+    "rel,call",
+    [
+        ("setup-dev.bat", '%BASE_PY% "%~dp0scripts\\setup_dev.py" %*'),
+        ("pdf-to-svg/setup-dev.bat", '%BASE_PY% "%~dp0..\\scripts\\setup_dev.py" --project pdf-to-svg %*'),
+        ("graph-editor/setup-dev.bat", '%BASE_PY% "%~dp0..\\scripts\\setup_dev.py" --project graph-editor %*'),
+        ("scripts/check-requirements.bat", '%BASE_PY% "%~dp0check_requirements.py" %*'),
+    ],
+)
+def test_base_python_bat_falls_back_to_python_without_py(rel, call):
+    # py ランチャが無い端末でも動くよう、py -3.13 が起動できなければ PATH の python で起動する
+    # (版の確認は setup_dev.resolve_base_python が行う)
+    lines = [ln.strip() for ln in (REPO_ROOT / rel).read_text(encoding="utf-8").splitlines()]
+    assert "setlocal" in lines
+    for expected in (*_BASE_PY_LINES, call):
+        assert expected in lines, (rel, expected)
+    assert lines.index(_BASE_PY_LINES[0]) < lines.index(_BASE_PY_LINES[1]) < lines.index(call)
 
 
 # ── pre-push: push する範囲から検査の対象を決める ──
@@ -2095,6 +2136,29 @@ def test_isolation_pip_check_success_message_is_not_a_problem():
     assert venv_isolation.unexpected_pip_check_lines("No broken requirements found.\n", set()) == []
     out = "foo 1.0 has requirement bar>=2, but you have bar 1.0.\n"
     assert venv_isolation.unexpected_pip_check_lines(out, set()) == [out.strip()]
+
+
+def test_isolation_pip_check_counts_unknown_problem_lines():
+    # 知らない形の行も問題として数える (見落としより止める側へ倒す)
+    out = "foo 1.0 is not supported on this platform\n"
+    assert venv_isolation.unexpected_pip_check_lines(out, set()) == [out.strip()]
+
+
+def test_isolation_requirements_evaluate_markers():
+    requires = [
+        "always>=1",
+        'never; sys_platform == "no-such-platform"',
+        'here; python_version >= "3"',
+        'opt; extra == "dev"',
+    ]
+    assert venv_isolation._kept_requirements(requires) == ["always", "here"]
+
+
+def test_isolation_requirements_keep_markers_without_packaging(monkeypatch):
+    # pip 同梱の packaging が import できないときは、extra 以外を評価せず入る側に倒す
+    monkeypatch.setattr(venv_isolation, "_Marker", None)
+    requires = ['never; sys_platform == "no-such-platform"', 'opt; extra == "dev"']
+    assert venv_isolation._kept_requirements(requires) == ["never"]
 
 
 def _pinned_versions(name: str) -> dict[str, str]:

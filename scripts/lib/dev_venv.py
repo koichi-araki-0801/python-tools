@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """開発用 venv (プロジェクトごと) の場所と鮮度の判定。
 
-開発とテストは、グローバルの `py -3.13` ではなく各プロジェクトの venv で走らせる。venv の場所と
+開発とテストは、グローバルの Python ではなく各プロジェクトの venv で走らせる。venv の場所と
 見張る requirements は `dev_projects.py` の表から引く (直下の `.venv` = root、
 `pdf-to-svg/.venv`、`graph-editor/.venv`)。
 PyMuPDF は exe と同じく `--no-deps` で入れる (`scripts/lib/build_venv.py` の docstring) ので、

@@ -31,7 +31,7 @@
     scripts/lib/build_venv.py             -> root, pdf-to-svg, graph-editor (共有)
     newdir/x.py                           -> root, pdf-to-svg, graph-editor (表に無い)
 
-標準ライブラリだけで書く (CI の素の `python`、setup の `py -3.13` からも import するため)。
+標準ライブラリだけで書く (CI の素の `python`、setup の venv の外の Python からも import するため)。
 
 使い方 (CI): `python scripts/lib/dev_projects.py --base <sha> --head <sha>` または `--all`。
 対象プロジェクト名の JSON 配列を 1 行で出す。

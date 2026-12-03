@@ -8,16 +8,18 @@ venv をプロジェクトごとに分けたのは、各プロジェクトが自
 
   1. 余計なものが無い: 入っている配布物が、requirements と pin に書いた名前を起点に
      `Requires-Dist` をたどった閉包 (と pip・setuptools) に収まること。
-  2. 足りないものが無い: `pip check` の出力が、pin で入れた配布物の行を除いて空であること。
-     PyMuPDF は pin から `--no-deps` で入れるので、`pip check` は必ず PyMuPDF の依存不足を
-     出す。その行だけを除く (除く名前は pin ファイルから作り、決め打ちしない)。
+  2. 足りないものが無い: `pip check` の出力が、pin で入れた配布物の行と問題が無いときの
+     行を除いて空であること。PyMuPDF は pin から `--no-deps` で入れるので、`pip check` は必ず
+     PyMuPDF の依存不足を出す。その行だけを除く (除く名前は pin ファイルから作り、決め打ち
+     しない)。知らない形の行も問題として数える (見落としより止める側へ倒す)。
 
-閉包をたどるとき、マーカーに `extra` を含む要求は捨て、それ以外のマーカーは評価せずに
-「入る」側に倒す (許す集合が広がるだけで、余計なものの検出には害が無い。`packaging` に
-頼らないため)。
+閉包をたどるとき、要求のマーカーはこの venv の環境で評価し、偽になる要求は捨てる。`extra` は
+空として評価する (extra 付きの依存は入れていないため)。評価には venv に必ずある pip が同梱する
+`packaging` を使う。pip 内部の API なので、import できないときは `extra` を含む要求だけを捨て、
+それ以外は「入る」側に倒す (許す集合が広がるだけで、誤って止めることは無い)。
 
-標準ライブラリだけで書き、scripts の他モジュールを import しない (venv の Python から単独で
-起動するため)。
+標準ライブラリ (と venv の pip) だけで書き、scripts の他モジュールを import しない (venv の
+Python から単独で起動するため)。
 
 使い方: `<venv の python> scripts/lib/venv_isolation.py --requirements <file>... [--pins <file>...]`
 """
@@ -32,10 +34,20 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+try:
+    from pip._vendor.packaging.markers import InvalidMarker as _InvalidMarker
+    from pip._vendor.packaging.markers import Marker as _Marker
+except ImportError:  # pip の内部構成が変わったとき。評価せずに入る側へ倒す (docstring)
+    _Marker = None
+    _InvalidMarker = ValueError
+
 _NAME_RE = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 
 # venv が自前で持つ配布物。requirements に書かなくても入っている。
 _BASELINE = frozenset({"pip", "setuptools"})
+
+# `pip check` が問題の無いときに出す行。
+_PIP_CHECK_OK = "No broken requirements found."
 
 
 def _normalize(name: str) -> str:
@@ -56,20 +68,38 @@ def declared_names(files: Sequence[Path]) -> set[str]:
     return names
 
 
+def _marker_holds(marker: str) -> bool:
+    """要求のマーカーがこの venv の環境で真か。評価できないときは真 (入る側) に倒す。"""
+    marker = marker.strip()
+    if not marker:
+        return True
+    if _Marker is None:
+        return "extra" not in marker
+    try:
+        return _Marker(marker).evaluate({"extra": ""})
+    except (_InvalidMarker, ValueError, KeyError):
+        return "extra" not in marker
+
+
+def _kept_requirements(requires: Sequence[str]) -> list[str]:
+    """`Requires-Dist` の並びのうち、マーカーが真になる要求の名前 (正規化済み)。"""
+    found = []
+    for req in requires:
+        spec, _, marker = req.partition(";")
+        if not _marker_holds(marker):
+            continue
+        m = _NAME_RE.match(spec)
+        if m:
+            found.append(_normalize(m.group(1)))
+    return found
+
+
 def _requirements_of(name: str) -> list[str]:
     try:
         requires = importlib.metadata.requires(name) or []
     except importlib.metadata.PackageNotFoundError:
         return []
-    found = []
-    for req in requires:
-        _, _, marker = req.partition(";")
-        if "extra" in marker:
-            continue
-        m = _NAME_RE.match(req)
-        if m:
-            found.append(_normalize(m.group(1)))
-    return found
+    return _kept_requirements(requires)
 
 
 def dependency_closure(names: set[str]) -> set[str]:
@@ -90,14 +120,15 @@ def extra_distributions(allowed: set[str], installed: set[str]) -> list[str]:
 
 
 def unexpected_pip_check_lines(output: str, pinned: set[str]) -> list[str]:
-    """`pip check` の出力のうち依存の問題を述べた行から、pin で入れた配布物の行を除いた残り。
+    """`pip check` の出力から、空行・問題が無いときの行・pin で入れた配布物の行を除いた残り。
 
-    問題の行は「X requires Y, which is not installed.」か「X has requirement Y, but you have Z.」の
-    形。それ以外 (問題が無いときの「No broken requirements found.」など) は数えない。
+    問題の行の形 (「X requires Y, which is not installed.」「X has requirement Y, but you have Z.」
+    「X is not supported on this platform」など) を列挙して拾うと、知らない形を見落とす。
+    そこで除くものだけを決め、残りはすべて問題として数える。
     """
     lines = []
     for line in output.splitlines():
-        if " requires " not in line and " has requirement " not in line:
+        if not line.strip() or line.strip() == _PIP_CHECK_OK:
             continue
         m = _NAME_RE.match(line)
         if m and _normalize(m.group(1)) in pinned:

@@ -1,37 +1,37 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""python-tools の開発環境セットアップ (`setup-dev.bat` から起動)。
+"""python-tools の開発用 venv のセットアップ (各 `setup-dev.bat` から起動)。
 
-開発とテストはリポジトリ直下の `.venv` で走らせる (フック・bat ランチャ・CI は `.venv` が
-無い、または古いと止まる)。このスクリプトがその `.venv` を作る唯一の入口なので、自身は
-`.venv` の外の `py -3.13` から起動する (`.venv` の Python から起動されたら止める。作り直しで
-自分自身を消すため)。
+開発とテストはプロジェクトごとの venv で走らせる。venv は 3 つで、どれに何を入れるかは
+`scripts/lib/dev_projects.py` の表が正 (直下の `.venv` = scripts・docs/_build・フック、
+`pdf-to-svg/.venv`、`graph-editor/.venv`)。フック・bat ランチャ・CI は、対象の venv が無い、
+または古いと止まる。このスクリプトが venv を作る唯一の入口なので、自身は venv の外の Python
+(`py -3.13`。py ランチャが無ければ PATH の `python`) から起動する。作ろうとしている venv の
+Python から起動されたら止める (作り直しで自分自身を消すため)。
+
+`--project <name>` で作る venv を選ぶ。省略時は root (直下の `.venv`)。各サブ dir の
+`setup-dev.bat` は `--project <name>` を付けて呼ぶ。
 
 行うこと:
-  1. 基になる Python (`py -3.13`。CI では `python`) が 3.13 系であることと、Microsoft Edge の
-     存在を確かめる (Edge は `--ci` で省く。CI では依存の導入後に Playwright で入れる)。
-  2. requirements と pin ファイルの形式検査 (`check_requirements`)。
-  3. `.venv` の stamp (`scripts/lib/dev_venv.py`) が今の requirements と一致していれば導入を
-     省く。一致しない (または `--clean`) なら `.venv` を消して作り直し、`REQUIREMENTS` を PyPI から
-     入れ、続けて `PINS` の pin ファイル (PyMuPDF) を `--no-deps` で入れ、最後に stamp を書く。
-     上書きで入れ直さないのは、requirements から消した依存が残って「入っていないこと」の
-     テストの前提が崩れるため。途中で失敗したら stamp を書かない (次回も必ずやり直しになる)。
-  4. docs の mermaid ランタイムを GitHub Releases から取得する (`fetch_docs_vendor`。`--ci` で省く)。
-     取得できなくても警告に留めて続行する — docs の HTML ビルドだけが要る依存で、
-     未配置時は整形コード表示へフォールバックするため。
-  5. `git config core.hooksPath scripts/hooks` (`--ci` で省く)。
+  1. 基になる Python (`py -3.13`、無ければ `python`。CI では `python`) が 3.13 系であることを
+     確かめる。Edge を使うプロジェクト (表の `needs_edge`) では Microsoft Edge の存在も確かめる
+     (`--ci` で省く。CI では依存の導入後に Playwright で入れる)。
+  2. そのプロジェクトの requirements と pin ファイルの形式検査 (`check_requirements`)。
+  3. venv の stamp (`scripts/lib/dev_venv.py`) が今の requirements と一致していれば導入を
+     省く。一致しない (または `--clean`) なら venv を消して作り直し、requirements を PyPI から
+     入れ、続けて pin ファイル (PyMuPDF) を `--no-deps` で入れる。その venv の Python で分離の
+     検査 (`scripts/lib/venv_isolation.py`) を流し、通ったら stamp を書く。上書きで入れ直さない
+     のは、requirements から消した依存が残って「入っていないこと」のテストの前提が崩れるため。
+     途中で失敗したら stamp を書かない (次回も必ずやり直しになる)。
+  4. root のときだけ、docs の mermaid ランタイムを GitHub Releases から取得する
+     (`fetch_docs_vendor`。`--ci` で省く)。取得できなくても警告に留めて続行する — docs の
+     HTML ビルドだけが要る依存で、未配置時は整形コード表示へフォールバックするため。
+  5. root のときだけ `git config core.hooksPath scripts/hooks` (`--ci` で省く)。
   6. 実行内容のサマリを表示する。
 
 `--list-requirements` / `--list-pins` を付けた場合は上記を一切行わず、導入対象の
 requirements / pin ファイルを 1 行 1 件で出力して終了する (CI が同じ一覧を参照するための入口)。
-
-`--project <name>` を付けると、`dev_projects.py` の表のそのプロジェクトの venv だけを作る
-(各サブ dir の `setup-dev.bat` がこの形で呼ぶ)。Edge の確認はプロジェクトの表が求めるときだけ、
-docs vendor の取得と hooksPath の設定は root のときだけ行う。作り直したときは、stamp を書く前に
-その venv の Python で分離の検査 (`scripts/lib/venv_isolation.py`) を流し、落ちたら stamp を
-書かずに止める。`--project` を付けないときは root (直下の `.venv` = scripts と docs/_build)。
-`--list-requirements` / `--list-pins` は、`--project` を付けなければ全プロジェクトの和を出す
-(CI の形式検査が全ファイルを見るため)。
+`--project` を付けなければ全プロジェクトの和を出す (CI の形式検査が全ファイルを見るため)。
 """
 
 from __future__ import annotations
@@ -61,7 +61,7 @@ REQUIREMENTS: tuple[str, ...] = dev_projects.all_requirements()
 # `test_pins_constant_matches_pin_files_in_repository` が落とす。
 PINS: tuple[str, ...] = dev_projects.all_pins()
 
-# `setup-dev.bat` はスクリプト直接起動 (`py -3.13 "%~dp0scripts\setup_dev.py"`) のため
+# `setup-dev.bat` はスクリプト直接起動 (`%BASE_PY% "%~dp0scripts\setup_dev.py"`) のため
 # `sys.path[0]` は既に `scripts/` になっているが、`pytest` 等の別経路からの import でも
 # 同様に解決できるよう明示しておく。
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -79,7 +79,7 @@ def _run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
 
 # ── 1. 前提ツールの確認 ──
 def resolve_base_python() -> list[str]:
-    """`.venv` の基になる Python (`py -3.13`、無ければ `python`) を解決し、3.13 系であることを確かめる。"""
+    """venv の基になる Python (`py -3.13`、無ければ `python`) を解決し、3.13 系であることを確かめる。"""
     launcher = build_venv.resolve_python_launcher()
     if launcher is None:
         raise RuntimeError("Python が見つかりません。Python 3.13 を導入し PATH を通してください。")
@@ -234,8 +234,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if _running_inside_dev_venv(name):
         print(
-            "[error] setup-dev を .venv の Python から起動しています。.venv を作り直すと自分自身を"
-            "消すため、リポジトリ直下の setup-dev.bat (py -3.13) から起動してください。",
+            f"[error] setup-dev を {project.venv} の Python から起動しています。作り直すと自分自身を"
+            f"消すため、venv の外の Python から起動してください。{dev_venv.setup_hint(name)}",
             file=sys.stderr,
         )
         return 1

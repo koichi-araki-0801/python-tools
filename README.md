@@ -10,8 +10,9 @@
 
 ## 必要環境
 
-- Windows + `py -3.13`(Python ランチャ経由で 3.13 系を起動できること)。`py -3.13` を直接使うのは
-  各 `setup-dev.bat` が開発用の venv を、各 `scripts\build.bat` が exe ビルド用の `.venv-build` を
+- Windows + Python 3.13。`py -3.13`(Python ランチャ)を優先し、ランチャが無い端末では PATH の
+  `python` を使う(その場合は `python` が 3.13 系であること。違えば setup が止まる)。venv の外の
+  Python を直接使うのは各 `setup-dev.bat` が開発用の venv を、各 `scripts\build.bat` が exe ビルド用の `.venv-build` を
   作るときと、`scripts\check-requirements.bat` だけで、開発とテストはプロジェクトごとの開発用 venv の
   Python で行う(下記「開発用 venv の分け方」)。
 - Microsoft Edge(`pdf-to-svg` / `graph-editor` は Edge シェル UI が前提)。
@@ -44,7 +45,7 @@ graph-editor\setup-dev.bat
 
 各 bat が行うこと(中身はどれも `scripts/setup_dev.py --project <名前>`):
 
-1. `py -3.13` の確認。Edge を使うプロジェクト(pdf-to-svg・graph-editor)では Edge の存在も確かめる。
+1. 基になる Python(`py -3.13`、無ければ `python`)が 3.13 系であることの確認。Edge を使うプロジェクト(pdf-to-svg・graph-editor)では Edge の存在も確かめる。
 2. requirements と pin ファイルの形式検査(`scripts/check_requirements.py`)。
 3. その venv を作り、表に挙げた requirements を PyPI から導入する。pdf-to-svg の venv には
    続けて `pdf-to-svg/pymupdf-pin.txt`(PyMuPDF だけを固定するファイル)を `--no-deps` で入れる。
