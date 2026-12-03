@@ -110,7 +110,7 @@ def main() -> int:
     reason = dev_venv.check(_ROOT)
     if reason is not None:
         print(f"[post-commit] {reason}", file=sys.stderr)
-        print(f"[post-commit] {dev_venv.SETUP_HINT} auto-push は行いません。", file=sys.stderr)
+        print(f"[post-commit] {dev_venv.setup_hint("root")} auto-push は行いません。", file=sys.stderr)
         return 0
 
     _run_best_effort_step("auto-push", auto_push)

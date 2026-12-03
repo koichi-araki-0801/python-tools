@@ -124,7 +124,7 @@ def main() -> int:
     reason = dev_venv.check(_ROOT)
     if reason is not None:
         print(f"[pre-push] {reason}", file=sys.stderr)
-        print(f"[pre-push] {dev_venv.SETUP_HINT}", file=sys.stderr)
+        print(f"[pre-push] {dev_venv.setup_hint("root")}", file=sys.stderr)
         return 1
 
     started = time.monotonic()

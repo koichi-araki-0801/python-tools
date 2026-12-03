@@ -97,7 +97,7 @@ def resolve_base_python() -> list[str]:
 
 
 def _running_inside_dev_venv() -> bool:
-    return Path(sys.prefix).resolve() == (ROOT / dev_venv.VENV_DIRNAME).resolve()
+    return Path(sys.prefix).resolve() == dev_venv.venv_dir(ROOT).resolve()
 
 
 def check_edge() -> None:
@@ -227,7 +227,7 @@ def main(argv: list[str] | None = None) -> int:
     for pin in pins:
         assert_pin_file(pin)
 
-    venv_dir = ROOT / dev_venv.VENV_DIRNAME
+    venv_dir = dev_venv.venv_dir(ROOT)
     reason = None if args.clean else dev_venv.check(ROOT)
     if args.clean or reason is not None:
         if reason is not None:
@@ -236,7 +236,7 @@ def main(argv: list[str] | None = None) -> int:
         venv_python = build_venv.ensure_venv(venv_dir, base, clean=True)
         build_venv.install_requirements(venv_python, requirements)
         build_venv.install_pins(venv_python, pins)
-        dev_venv.write_stamp(ROOT)
+        dev_venv.write_stamp(ROOT, files=REQUIREMENTS + PINS)
         install_note = "作り直して PyPI から導入しました"
     else:
         install_note = "requirements が前回と同じため導入を省きました"

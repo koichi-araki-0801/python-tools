@@ -691,13 +691,13 @@ def test_pyproject_does_not_declare_pymupdf():
 # ═══════════════════════════════════════════════════════════════════════════
 
 
-def _fake_root(tmp_path, *, with_python=True):
-    for rel in setup_dev.REQUIREMENTS + setup_dev.PINS:
+def _fake_root(tmp_path, *, project="root", with_python=True):
+    for rel in dev_projects.all_requirements() + dev_projects.all_pins():
         p = tmp_path / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text("x==1\n", encoding="utf-8")
     if with_python:
-        py = dev_venv.venv_python(tmp_path)
+        py = dev_venv.venv_python(tmp_path, project)
         py.parent.mkdir(parents=True)
         py.write_bytes(b"")
     return tmp_path
@@ -720,8 +720,8 @@ def test_dev_venv_check_passes_after_write_stamp(tmp_path):
 def test_dev_venv_check_names_changed_file(tmp_path):
     root = _fake_root(tmp_path)
     dev_venv.write_stamp(root)
-    (root / "pdf-to-svg/pymupdf-pin.txt").write_text("PyMuPDF==2.0\n", encoding="utf-8")
-    assert "pdf-to-svg/pymupdf-pin.txt" in dev_venv.check(root)
+    (root / "docs/_build/requirements.txt").write_text("markdown-it-py==9\n", encoding="utf-8")
+    assert "docs/_build/requirements.txt" in dev_venv.check(root)
 
 
 def test_dev_venv_check_reports_unreadable_stamp(tmp_path):
@@ -814,7 +814,7 @@ def _fake_setup(monkeypatch, tmp_path, *, check_result):
     monkeypatch.setattr(setup_dev, "check_edge", lambda: calls.append("check_edge"))
     monkeypatch.setattr(setup_dev, "assert_pin_file", lambda p: calls.append("assert_pin_file"))
     monkeypatch.setattr(setup_dev.dev_venv, "check", lambda r: calls.append("check") or check_result)
-    monkeypatch.setattr(setup_dev.dev_venv, "write_stamp", lambda r: calls.append("write_stamp"))
+    monkeypatch.setattr(setup_dev.dev_venv, "write_stamp", lambda r, *a, **k: calls.append("write_stamp"))
     monkeypatch.setattr(setup_dev.dev_venv, "clear_stamp", lambda r: calls.append("clear_stamp"))
     monkeypatch.setattr(
         setup_dev.build_venv,
@@ -1815,3 +1815,36 @@ def test_cli_prints_json_and_falls_back_to_all(capsys):
     assert json.loads(capsys.readouterr().out) == _ALL_PROJECTS
     assert dev_projects.main(["--base", "0" * 40, "--head", "HEAD"]) == 0
     assert json.loads(capsys.readouterr().out) == _ALL_PROJECTS
+
+
+def test_dev_venv_check_is_per_project(tmp_path):
+    root = _fake_root(tmp_path, project="graph-editor")
+    dev_venv.write_stamp(root, "graph-editor")
+    assert dev_venv.check(root, "graph-editor") is None
+    (root / "pdf-to-svg/pymupdf-pin.txt").write_text("PyMuPDF==2.0\n", encoding="utf-8")
+    assert dev_venv.check(root, "graph-editor") is None  # 他プロジェクトの変更は見ない
+    (root / "graph-editor/dev-requirements.txt").write_text("pytest==9.9\n", encoding="utf-8")
+    assert "graph-editor/dev-requirements.txt" in dev_venv.check(root, "graph-editor")
+
+
+def test_dev_venv_check_ignores_extra_keys_in_old_stamp(tmp_path):
+    # 全部入りの .venv の stamp (全ファイルのキー) でも、root は自分のファイルだけを比べる
+    root = _fake_root(tmp_path, project="root")
+    dev_venv.write_stamp(root, "root", files=dev_projects.all_requirements() + dev_projects.all_pins())
+    assert dev_venv.check(root, "root") is None
+
+
+def test_dev_venv_stamp_lives_inside_project_venv(tmp_path):
+    root = _fake_root(tmp_path, project="pdf-to-svg")
+    dev_venv.write_stamp(root, "pdf-to-svg")
+    assert (root / "pdf-to-svg/.venv/python-tools-setup.json").is_file()
+
+
+def test_dev_venv_cli_check_names_project_bat(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(dev_venv, "ROOT", _fake_root(tmp_path, project="pdf-to-svg", with_python=False))
+    assert dev_venv.main(["--check", "--project", "pdf-to-svg"]) == 1
+    assert "pdf-to-svg\\setup-dev.bat" in capsys.readouterr().err
+
+
+def test_dev_venv_setup_hint_names_root_bat():
+    assert "リポジトリ直下で setup-dev.bat" in dev_venv.setup_hint("root")

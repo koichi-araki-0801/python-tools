@@ -34,7 +34,7 @@ def main() -> int:
     reason = dev_venv.check(_ROOT)
     if reason is not None:
         print(f"[pre-commit] {reason}", file=sys.stderr)
-        print(f"[pre-commit] {dev_venv.SETUP_HINT}", file=sys.stderr)
+        print(f"[pre-commit] {dev_venv.setup_hint("root")}", file=sys.stderr)
         return 1
 
     result = subprocess.run([sys.executable, str(_CHECK_COMMENTS), "--staged"], cwd=_ROOT)
