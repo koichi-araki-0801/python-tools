@@ -106,7 +106,7 @@ def main() -> int:
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
 
-    # .venv が無い・古いまま検査やテストを走らせると、exe と違う PyMuPDF を見たまま通ってしまう。
+    # .venv が無い・古いまま検査やテストを走らせると、requirements と違う依存を見たまま通ってしまう。
     reason = dev_venv.check(_ROOT)
     if reason is not None:
         print(f"[post-commit] {reason}", file=sys.stderr)

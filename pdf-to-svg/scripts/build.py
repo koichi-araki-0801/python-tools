@@ -13,7 +13,7 @@ excludes で外したモジュール (`_FORBIDDEN_PYZ_MODULES`) が入ってい�
 作業ディレクトリはプロジェクトルート (`pdf-to-svg/`) へ固定して PyInstaller を呼ぶ
 (`--distpath dist` / `--workpath build` の相対前提を保つため)。
 
-使い方: `.venv/Scripts/python.exe pdf-to-svg/scripts/build.py [clean] [--no-pause]`
+使い方: `pdf-to-svg/.venv/Scripts/python.exe pdf-to-svg/scripts/build.py [clean] [--no-pause]`
 (`build.bat` から `pdf-to-svg\\scripts\\build.bat [clean]` で呼ぶのが通常の入口)。
 """
 

@@ -11,56 +11,83 @@
 ## 必要環境
 
 - Windows + `py -3.13`(Python ランチャ経由で 3.13 系を起動できること)。`py -3.13` を直接使うのは
-  `setup-dev.bat` が開発用の `.venv` を、各 `scripts\build.bat` が exe ビルド用の `.venv-build` を
-  作るときと、`scripts\check-requirements.bat` だけで、開発とテストはリポジトリ直下の `.venv` の Python(`.venv\Scripts\python.exe`)で行う。
+  各 `setup-dev.bat` が開発用の venv を、各 `scripts\build.bat` が exe ビルド用の `.venv-build` を
+  作るときと、`scripts\check-requirements.bat` だけで、開発とテストはプロジェクトごとの開発用 venv の
+  Python で行う(下記「開発用 venv の分け方」)。
 - Microsoft Edge(`pdf-to-svg` / `graph-editor` は Edge シェル UI が前提)。
 
 ## セットアップ
 
+### 開発用 venv の分け方
+
+開発用 venv はプロジェクトごとに分かれている。各プロジェクトが自分の requirements だけで動くことを
+保証するためで、どの venv にどの requirements を入れるかは `scripts/lib/dev_projects.py` の表が
+唯一の正である。
+
+| venv | 使うもの | 作る bat |
+| --- | --- | --- |
+| `.venv`(リポジトリ直下) | `scripts/`・`docs/_build/`・Git フック | `setup-dev.bat` |
+| `pdf-to-svg\.venv` | pdf-to-svg(PyMuPDF を含む) | `pdf-to-svg\setup-dev.bat` |
+| `graph-editor\.venv` | graph-editor | `graph-editor\setup-dev.bat` |
+
+直下の `.venv` はフックが使うので、どのプロジェクトを触る人も最初に作る。プロジェクトの venv は、
+そのプロジェクトを触るときだけ作ればよい(全部を一度に作る bat は置かない)。
+
 ```bat
+rem 最初に一度だけ(フックと docs のビルド用)
 setup-dev.bat
+rem pdf-to-svg を触るとき
+pdf-to-svg\setup-dev.bat
+rem graph-editor を触るとき
+graph-editor\setup-dev.bat
 ```
 
-行うこと:
+各 bat が行うこと(中身はどれも `scripts/setup_dev.py --project <名前>`):
 
-1. `py -3.13` と Edge の存在確認。
+1. `py -3.13` の確認。Edge を使うプロジェクト(pdf-to-svg・graph-editor)では Edge の存在も確かめる。
 2. requirements と pin ファイルの形式検査(`scripts/check_requirements.py`)。
-3. リポジトリ直下に `.venv` を作り、`scripts/setup_dev.py` の `REQUIREMENTS`(明示リスト)に
-   挙げた requirements 一式を PyPI から導入する。続けて `PINS` に挙げた
-   `pdf-to-svg/pymupdf-pin.txt`(PyMuPDF だけを固定するファイル)を `pip install --no-deps -r`
-   で入れる。PyMuPDF のフル版は onnxruntime・numpy などを依存に持つが、pdf-to-svg はそれらを
-   使わないので、依存ごとは入れない(exe のビルドも同じ入れ方をする。理由は pdf-to-svg の
-   設計書 14 章)。requirements や pin ファイルを新設・移動したらこの一覧も更新する(更新漏れは
+3. その venv を作り、表に挙げた requirements を PyPI から導入する。pdf-to-svg の venv には
+   続けて `pdf-to-svg/pymupdf-pin.txt`(PyMuPDF だけを固定するファイル)を `--no-deps` で入れる。
+   PyMuPDF のフル版は onnxruntime・numpy などを依存に持つが、pdf-to-svg はそれらを使わない
+   ので、依存ごとは入れない(exe のビルドも同じ入れ方をする。理由は pdf-to-svg の設計書 14 章)。
+   requirements や pin ファイルを新設・移動したら表も更新する(更新漏れは
    `scripts/test_python_tools_scripts.py` が落とす)。
-4. 導入がすべて成功したら、requirements と pin ファイルのダイジェストを
-   `.venv/python-tools-setup.json` に書く。次回からは、これが今の requirements と一致すれば
-   導入を省く。一致しなければ `.venv` を消して作り直す(上書きで入れ直すと、requirements から
+4. 分離の検査(`scripts/lib/venv_isolation.py`)。入った配布物が requirements の依存の閉包に
+   収まり、`pip check` が PyMuPDF の行を除いて何も出さないことを確かめる。通らなければ stamp を
+   書かずに止まる。
+5. 導入と検査がすべて通ったら、その venv の requirements と pin ファイルのダイジェストを
+   `<venv>/python-tools-setup.json` に書く。次回からは、これが今の requirements と一致すれば
+   導入を省く。一致しなければ venv を消して作り直す(上書きで入れ直すと、requirements から
    消した依存が残るため)。
-5. docs の mermaid ランタイムを GitHub Releases から取得する(下記「docs の mermaid
-   ランタイム」節)。取得できなくても警告に留めてセットアップは続行する。
-6. `git config core.hooksPath scripts/hooks` — 下記「開発フロー」節の 3 フックを
-   有効化する。
+6. 直下の `setup-dev.bat` だけが、続けて docs の mermaid ランタイムを GitHub Releases から
+   取得し(下記「docs の mermaid ランタイム」節。取得できなくても警告に留めて続行する)、
+   `git config core.hooksPath scripts/hooks` で下記「開発フロー」節の 3 フックを有効化する。
 
-requirements が変わっていなくても作り直したいときは `setup-dev.bat --clean` を使う。
-`--ci` は CI 用(`python scripts/setup_dev.py --ci`)で、Edge の確認・docs の mermaid ランタイムの取得・
-`core.hooksPath` の設定を省く。
+requirements が変わっていなくても作り直したいときは、その bat に `--clean` を付ける。
+`--ci` は CI 用(`python scripts/setup_dev.py --ci --project <名前>`)で、Edge の確認・docs の
+mermaid ランタイムの取得・`core.hooksPath` の設定を省く。
 
-### `.venv` を使う決まり
+### venv を使う決まり
 
-フック・bat ランチャ(`pdf-to-svg\run.bat`・各 `scripts\build.bat`・`docs\_build\build_all.bat`
-など)・CI は `.venv` の Python で動く。`.venv` が無いとき、または requirements と pin ファイルが
-`.venv` を作ったときから変わっているとき(`scripts/lib/dev_venv.py --check` が判定する)は、
+フック・bat ランチャ・CI は、それぞれが使うプロジェクトの venv の Python で動く(フックと
+`docs\_build\build_all.bat` は直下の `.venv`、`pdf-to-svg\run.bat`・`pdf-to-svg\scripts\build.bat`・
+`docs\pdf-to-svg\_build\capture_screens.bat` は `pdf-to-svg\.venv`、`graph-editor\scripts\build.bat` は
+`graph-editor\.venv`)。venv が無いとき、または requirements と pin ファイルが venv を作ったときから
+変わっているとき(`scripts/lib/dev_venv.py --check --project <名前>` が判定する)は、そのプロジェクトの
 `setup-dev.bat` を実行するよう案内して止まる。グローバルの Python へは戻らない。
 
-テストも `.venv` で流す。
+テストも、そのプロジェクトの venv で流す。
 
 ```bat
-.venv\Scripts\python.exe -m pytest pdf-to-svg
+.venv\Scripts\python.exe -m pytest scripts
+pdf-to-svg\.venv\Scripts\python.exe -m pytest pdf-to-svg
+graph-editor\.venv\Scripts\python.exe -m pytest graph-editor
 ```
 
 グローバルの Python で pdf-to-svg のテストを流すと、PyMuPDF の依存(onnxruntime など)が
 入っていないことを確かめる `pdf-to-svg/test/test_pymupdf_no_deps.py` が落ちる。グローバルに
-PyMuPDF を依存ごと入れていると、そこで条件が崩れるためである。
+PyMuPDF を依存ごと入れていると、そこで条件が崩れるためである。graph-editor の venv には
+PyMuPDF が入っていないことを `graph-editor/test/test_no_pymupdf.py` が確かめる。
 
 ### docs の mermaid ランタイム
 
@@ -100,27 +127,40 @@ gh release upload docs-vendor-v1 docs-vendor.tar.gz --clobber
   `scripts/check_comments.py`(フルツリーのコメント規約検査) →
   `scripts/check_canon_summary.py`(`.claude/rules/design-canon-summary.md` が設計正典と
   同期しているかの検査。`.claude/` は git 管理外で CI では検査できず、ここが唯一のゲート。
-  要約が無い環境ではスキップ) → `pytest scripts` → `pytest docs/_build` →
+  要約が無い環境ではスキップ) → `scripts/check_blocks.py` → `pytest scripts` → `pytest docs/_build` →
   `pytest pdf-to-svg` → `pytest graph-editor` → `pytest pdf-to-svg -m e2e` →
   `pytest graph-editor -m e2e`。
+
+  pytest の段は**push する変更に関係するプロジェクトだけ**を、そのプロジェクトの venv の Python で
+  回す。push するコミットが変えたファイルを `scripts/lib/dev_projects.py` の表に照らして対象を
+  決める(`scripts`・`docs/_build` は常に対象。`scripts/` や `.github/` など共有のファイルを
+  変えたとき、差分が分からないとき、手で直接起動したときは全部)。対象外のプロジェクトは
+  飛ばし、`[pre-push] <名前> は変更が無いので飛ばしました` と出す。対象のプロジェクトの venv が
+  無い・古いときは、検査を始める前にそのプロジェクトの `setup-dev.bat` を案内して止まる。
 
   **実測(2026-08-29・全件緑の状態)**: 合計 **約 100 秒**(scripts 2.1s / docs/_build 0.6s /
   pdf-to-svg 39.3s / graph-editor 31.5s / pdf-to-svg e2e 9.7s / graph-editor e2e 16.8s)。
   想定していた 2-4 分より短く収まったため、e2e 2 種を pre-push から外す退避判断は
   **不要**と判断した(このまま維持する)。将来テストが増えて重くなった場合は、e2e 2 種を
-  pre-push から外し `.venv\Scripts\python.exe -m pytest <pdf-to-svg|graph-editor> -m e2e` による明示実行へ
+  pre-push から外し `<pdf-to-svg|graph-editor>\.venv\Scripts\python.exe -m pytest <pdf-to-svg|graph-editor> -m e2e` による明示実行へ
   切り替える(その場合は本節と CI 実測の記録も更新すること)。
 
 ## CI(GitHub Actions)
 
-`.github/workflows/ci.yml` は push / PR のたび ubuntu-latest + Python 3.13 で実行する:
-コメント規約の検査(`check_comments.py`)→ requirements と pin ファイルの形式検査
-(`check_requirements.py ... --pin ...`)→ `python scripts/setup_dev.py --ci` で `.venv` を作り
-依存を導入(PyMuPDF は開発機と同じく `--no-deps`)→
-`.venv/bin/python -m playwright install --with-deps msedge` → `.venv/bin/python -m pytest` で
-`scripts` / `pdf-to-svg` / `graph-editor` / `docs/_build`(既定収集。`browser` マーカーは含み
-`e2e` は addopts で除外)。先頭の 2 つの検査は依存を使わないので、`.venv` を作る前に
-ランナーの `python` で走らせる(`.venv` の作成に失敗しても結果が見えるようにするため)。
+`.github/workflows/ci.yml` は push / PR のたび ubuntu-latest + Python 3.13 で、次のジョブに
+分けて実行する。
+
+- `checks`: 依存を使わない検査(コメント規約の `check_comments.py`、`check_blocks.py`、
+  requirements と pin ファイルの形式検査 `check_requirements.py ... --pin ...`)。venv を作らず
+  ランナーの `python` で走らせる(venv の作成に失敗しても結果が見えるようにするため)。
+- `plan`: push された範囲の変更から、検査するプロジェクトを決める。判定は pre-push と同じ
+  `scripts/lib/dev_projects.py` の表で行う。比べる元が取れないとき(最初の push・force push の
+  後など)は全プロジェクト。
+- `root`(常に)・`pdf-to-svg`・`graph-editor`(`plan` が対象としたときだけ): 開発機と同じ
+  `python scripts/setup_dev.py --ci --project <名前>` でそのプロジェクトの venv を作り(分離の
+  検査も流れる)、そのプロジェクトのテストをその venv で流す(既定収集。`browser` マーカーは
+  含み、`e2e` は addopts で除外)。pdf-to-svg・graph-editor では先に
+  `<名前>/.venv/bin/python -m playwright install --with-deps msedge` で Edge を入れる。
 
 ## コメント規約
 

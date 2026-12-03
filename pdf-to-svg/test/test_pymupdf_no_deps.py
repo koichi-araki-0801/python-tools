@@ -22,7 +22,7 @@ import pytest
 
 SRC = Path(__file__).resolve().parent.parent / "src"
 SAMPLE = Path(__file__).resolve().parent / "fixtures" / "sample.pdf"
-HINT = "PyMuPDF は pymupdf-pin.txt から --no-deps で入れる前提です。setup-dev.bat --clean で .venv を作り直してください。"
+HINT = "PyMuPDF は pymupdf-pin.txt から --no-deps で入れる前提です。pdf-to-svg\\setup-dev.bat --clean で pdf-to-svg\\.venv を作り直してください。"
 ABSENT_DISTS = ["onnxruntime", "numpy", "pymupdf4llm", "pymupdf-layout", "networkx", "psutil", "tabulate"]
 ABSENT_MODULES = ["onnxruntime", "numpy", "pymupdf4llm", "pymupdf.layout"]
 

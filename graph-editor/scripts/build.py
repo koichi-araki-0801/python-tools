@@ -15,7 +15,7 @@ venv 準備ロジックは pdf-to-svg の同名スクリプトと共通化して
 作業ディレクトリはプロジェクトルート (`graph-editor/`) へ固定して PyInstaller を呼ぶ
 (`--add-data` の相対元 `resources/web/*`、`app.py`、出力 `dist/` の相対前提を保つため)。
 
-使い方: `.venv/Scripts/python.exe graph-editor/scripts/build.py [clean] [--no-pause]`
+使い方: `graph-editor/.venv/Scripts/python.exe graph-editor/scripts/build.py [clean] [--no-pause]`
 (`build.bat` から `graph-editor\\scripts\\build.bat [clean]` で呼ぶのが通常の入口)。
 """
 

@@ -58,13 +58,13 @@ pie-chart のレンダラ（`src/`）には一切依存しません。ブラウ�
 ### 開発実行
 
 ```bat
-rem python-tools のリポジトリ直下で一度だけ実行する（開発用の .venv を作る）
+rem graph-editor\ で一度だけ実行する（graph-editor の開発用 venv = graph-editor\.venv を作る）
 setup-dev.bat
 rem graph-editor\ で起動する
-..\.venv\Scripts\python.exe app.py
+.venv\Scripts\python.exe app.py
 ```
 
-依存（ビルド用の `pyinstaller` と、テスト用の pytest・playwright）は setup-dev が `.venv` へ入れるので、
+依存（ビルド用の `pyinstaller` と、テスト用の pytest・playwright）は `setup-dev.bat` が `graph-editor\.venv` へ入れるので、
 `pip` で直接入れないでください。
 
 ### exe をビルド
