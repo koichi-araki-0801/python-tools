@@ -101,7 +101,9 @@ title: PdfToSvg 仕様一覧（画面項目 / 入出力 / RPC・HTTP / テスト
 | 17.3 | RPC | `updateCover` | 手動の上書きの矩形/置換語を変更（引数 `fileIndex, pageInFile, elId` + 任意で `rect, text`。`UpdateCoverCommand` で Undo へ push）。`rect` の検査は `addCover` と同じ `_parse_rect_arg` |
 | 17.4 | RPC | `selectRegion` | 矩形に完全に入る live 要素を返す（読み取りのみ。引数 `fileIndex, pageInFile, rect`。返り値 `{elIds, bbox}`、0 件なら `bbox` は null）。`rect` はページ外へはみ出してよい |
 | 17.5 | RPC | `moveElements` | 選んだ要素を平行移動（引数 `fileIndex, pageInFile, elIds, dx, dy`。`MoveCommand` で Undo へ push）。id がそのページの live 要素か・移動量が有限の数かを検査し、ページ外へ出ない量に丸めて実際の量 `{dx, dy}` を返す。`moveBlocked` のページでは拒否 |
-| 18 | RPC | `undo / redo` | 操作の取消 / やり直し |
+| 17.6 | RPC | `copyElements / cutElements / clearClipboard` | 選んだ要素を置き場（セッションに 1 件）へ入れる / 空にする（引数は `moveElements` から `dx, dy` を除いたもの。`moveElements` と同じ検査）。コピーはその時点の写しを持ち、切り取りは要素を動かさず貼るまで元のページに残す。`state` の `clipboard` に種類・位置・id を載せる。同じ PDF の中だけで、ファイルを外すと消える |
+| 17.7 | RPC | `pasteElements` | 置き場の要素を指定ページへ貼る（引数 `fileIndex, pageInFile`。`TransferCommand` / `PasteCopyCommand` で 1 回の Undo）。切り取りは別ページへ移して置き場を空にし、同じページでは何もせず置き場だけ空にする。コピーは別ページへは同座標、同じページへは右下へ 10pt ずらし、ページの中へ寄せる（何回でも貼れる）。別の PDF・`moveBlocked` のページ・要素数の上限では拒否 |
+| 18 | RPC | `undo / redo` | 操作の取消 / やり直し（触ったページを `pages` で返す。表示中でないページの操作なら画面はページを移さず知らせるだけ） |
 | 19 | RPC | `exportSvg` | 範囲指定で SVG 書き出し。引数に `grayscale`, `clip`, `figIndex: int = 1` を追加。`clip` があれば `_fig<k>`、`grayscale` が真なら `_gray` を独立して付け加える（`<stem>_p<N>[_fig<k>][_gray].svg`）。UI のグレーモードは常に両方を送るため成果物は `<stem>_p<N>_fig<k>_gray.svg` |
 | 20 | RPC | `zipEntries` | 複数 SVG を ZIP 1 本にまとめて base64 で返す |
 | 21 | RPC | `removeFile` | 選択ファイルを一覧から除去 |
@@ -176,3 +178,5 @@ title: PdfToSvg 仕様一覧（画面項目 / 入出力 / RPC・HTTP / テスト
 | 64 | `test_pdftosvg_lazy_load_e2e.py` | 300 ページの PDF がすぐ開いて裏で解析されること、全ページの書き出しが解析を待つこと、解析中のファイルの削除、表示のついでに解析されたページで進み具合が止まらないこと、解析中と解析の終わりに編集中のページを作り直さないこと、解析待ちを重ねたときの待ち画面（E2E） | 解析中も画面の操作が切れない | 未 |
 | 65 | `test_pdftosvg_state_js.py::test_apply_parsed_places_pages_by_file_id` ほか | `parsePages` の応答を `fileId` で探したファイルの位置へ書き込むこと、知らないファイルの応答は無視すること、表示のついでに解析されたページを `state` から写すこと（実ブラウザ単体） | ファイルの削除と解析が行き違っても件数の位置がずれない | 未 |
 | 66 | `test_build_bundle_guard.py` | exe の `_internal` に onnxruntime・numpy・pymupdf4llm・pymupdf_layout、PyMuPDF のデータ（`layout`・`mupdf-devel`）があるとき、PYZ に pymupdf4llm・pymupdf.layout があるとき、PYZ の一覧が無い・読めないときにビルドを失敗にすること | 配布物に使わない依存とデータが入らない | 未 |
+| 67 | `test_paste_command.py` | `TransferCommand` が別ページへ要素を移し Undo で元の添字へ戻すこと、折返し置換の後続行と「戻す」の復元元も移ること、`clone_for_paste` が新しい id を振り `dict_revert` を持たせず手動の上書きも複製すること、`PasteCopyCommand` の Undo、`fit_move` がページの中へ寄せ、ページより大きいときは左上へ置くこと | ページを跨ぐ貼り付けが Undo 可能で、元の要素と整合する | 未 |
+| 68 | `test_web_rpc.py::test_cut_paste_moves_to_other_page_and_clears` ほか、`test_pdftosvg_app_flow_e2e.py::test_move_tool_cut_paste_to_next_page_and_undo` ほか | 切り取り・コピー・貼り付けの RPC（別ページへの移動と同じページでの何もしない貼り付け、コピーの 10pt のずれ・同座標・ページの中への寄せ、写しが後の編集に影響されないこと、拒否の各場合、予算の消費、ファイルを外したあとの置き場）と、移動ツールでの切り取り→貼り付け→Undo、切り取りの印と Esc、「貼り付け」ボタンの可否（E2E） | 範囲をページを跨いで移す・複製する操作が画面で成立する | 未 |
