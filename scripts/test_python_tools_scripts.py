@@ -15,6 +15,7 @@
 import hashlib
 import importlib.util
 import io
+import json
 import pathlib
 import re
 import shutil
@@ -38,6 +39,7 @@ import fetch_docs_vendor  # noqa: E402
 import check_canon_summary  # noqa: E402
 import check_blocks  # noqa: E402
 import dev_venv  # noqa: E402
+import dev_projects  # noqa: E402
 import pre_push  # noqa: E402
 import post_commit  # noqa: E402
 import pre_commit  # noqa: E402
@@ -1757,3 +1759,59 @@ def test_docs_do_not_tell_users_to_pip_install_dependencies():
         text = (REPO_ROOT / rel).read_text(encoding="utf-8")
         assert "pip install -e ." not in text and "pip install PyMuPDF" not in text, rel
         assert not re.search(r"python -m pip install (pyinstaller|pytest|-r requirements)", text), rel
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# scripts/lib/dev_projects.py (開発用 venv のプロジェクト表と変更の判定)
+# ═══════════════════════════════════════════════════════════════════════════
+
+_ALL_PROJECTS = ["root", "pdf-to-svg", "graph-editor"]
+
+
+def test_projects_for_changes_maps_paths():
+    f = dev_projects.projects_for_changes
+    assert f(["graph-editor/resources/web/lib/pie-rules.js"]) == ["root", "graph-editor"]
+    assert f(["graph-editor/app.py"]) == _ALL_PROJECTS
+    assert f(["docs/_build/md2html.py"]) == ["root", "pdf-to-svg"]
+    assert f(["pdf-to-svg/src/app.py"]) == ["root", "pdf-to-svg"]
+    assert f(["README.md"]) == ["root"]
+    assert f([]) == ["root"]
+
+
+@pytest.mark.parametrize(
+    "path", ["scripts/lib/build_venv.py", ".github/workflows/ci.yml", "setup-dev.bat", ".gitignore", "LICENSE",
+             "newdir/x.py"]
+)
+def test_projects_for_changes_runs_all_for_shared_or_unknown(path):
+    assert dev_projects.projects_for_changes([path]) == _ALL_PROJECTS
+
+
+def test_projects_for_changes_unknown_diff_runs_all():
+    assert dev_projects.projects_for_changes(None) == _ALL_PROJECTS
+
+
+def test_projects_for_changes_normalizes_separators():
+    assert dev_projects.projects_for_changes(["graph-editor\\test\\x.py"]) == ["root", "graph-editor"]
+    assert dev_projects.projects_for_changes(["./pdf-to-svg/run.py"]) == ["root", "pdf-to-svg"]
+
+
+def test_file_trigger_is_exact_not_prefix():
+    # graph-editor/app.py は完全一致。app.py.bak では pdf-to-svg を走らせない
+    assert dev_projects.projects_for_changes(["graph-editor/app.py.bak"]) == ["root", "graph-editor"]
+
+
+def test_all_requirements_and_pins_cover_every_project():
+    assert set(dev_projects.all_requirements()) == {r for p in dev_projects.PROJECTS for r in p.requirements}
+    assert dev_projects.all_pins() == ("pdf-to-svg/pymupdf-pin.txt",)
+
+
+def test_get_rejects_unknown_project():
+    with pytest.raises(KeyError):
+        dev_projects.get("nope")
+
+
+def test_cli_prints_json_and_falls_back_to_all(capsys):
+    assert dev_projects.main(["--all"]) == 0
+    assert json.loads(capsys.readouterr().out) == _ALL_PROJECTS
+    assert dev_projects.main(["--base", "0" * 40, "--head", "HEAD"]) == 0
+    assert json.loads(capsys.readouterr().out) == _ALL_PROJECTS
