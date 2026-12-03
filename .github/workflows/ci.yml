@@ -15,7 +15,8 @@ permissions:
 # コメントで残し、更新時は SHA とコメントの両方を書き換える(monorepo `.github/workflows/ci.yml`
 # と同じ方針。SHA はそちらから流用)。
 jobs:
-  verify:
+  # 依存を使わない検査。ランナーの `python` で走らせる(venv の作成に失敗しても結果が見える)。
+  checks:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -52,25 +53,116 @@ jobs:
       - name: Check requirements files
         run: python scripts/check_requirements.py $(python scripts/setup_dev.py --list-requirements) --pin $(python scripts/setup_dev.py --list-pins)
 
-      # 開発機と同じ `setup_dev.py` で `.venv` を作り、依存を入れる(PyMuPDF は pin ファイルから
-      # `--no-deps`)。`--ci` は Edge の確認・docs vendor の取得・git hooksPath の設定を省く。
+  # push された範囲の変更から、検査するプロジェクトを決める。判定は pre-push と同じ
+  # `scripts/lib/dev_projects.py` の表で行う(2 か所に書かない)。比べる元が取れないとき
+  # (最初の push・force push の後など)は全プロジェクトを対象にする。
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      projects: ${{ steps.plan.outputs.projects }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          # 比べる元のコミットを読むため、履歴を全部取る。
+          fetch-depth: 0
+
+      - name: Setup Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+
+      - name: Decide target projects
+        id: plan
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: echo "projects=$(python scripts/lib/dev_projects.py --base "$BASE" --head "$HEAD_SHA")" >> "$GITHUB_OUTPUT"
+
+  root:
+    needs: plan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          # この job は remote へ git しない。既定では checkout が認証情報を
+          # .git/config へ残すため、後続ステップ(requirements のインストール等)から
+          # トークンを使われないよう明示的に無効化する。
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+
+      # 開発機と同じ `setup_dev.py` で、このプロジェクトの開発用 venv だけを作る(分離の検査も
+      # 流れる)。`--ci` は Edge の確認・docs vendor の取得・git hooksPath の設定を省く。
       - name: Set up .venv
-        run: python scripts/setup_dev.py --ci
+        run: python scripts/setup_dev.py --ci --project root
 
-      # pdf-to-svg / graph-editor の `browser` マーカー付きテスト(既定収集に含む)は
-      # 実 Edge を要する。CI ランナーに msedge は無いため明示導入する。
-      - name: Install Edge for browser-marked tests
-        run: .venv/bin/python -m playwright install --with-deps msedge
-
-      # scripts/ 自身の単体テスト(pip 入口ガード・requirements 検査・docs vendor 取得)を
-      # 先に走らせる(依存が薄く早期に失敗を検出できるため)。pdf-to-svg / graph-editor /
-      # docs/_build は `test/` に同名モジュール(`test_edge_launch.py` 等)を含むため
-      # 1 回の `pytest` 呼び出しへまとめない(import file mismatch。個別実行はローカルの
-      # 検証コマンドと同じ)。既定収集のため addopts の `-m "not e2e"` により e2e は
-      # 走らない(`browser` マーカー単体は既定収集に乗る)。
+      # 既定収集のため addopts の `-m "not e2e"` により e2e は走らない。ディレクトリは 1 回の
+      # `pytest` 呼び出しへまとめない(同名モジュールの import file mismatch。ローカルと同じ)。
       - name: Test (pytest)
         run: |
           .venv/bin/python -m pytest scripts
-          .venv/bin/python -m pytest pdf-to-svg
-          .venv/bin/python -m pytest graph-editor
           .venv/bin/python -m pytest docs/_build
+
+  pdf-to-svg:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.projects), 'pdf-to-svg')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          # この job は remote へ git しない。既定では checkout が認証情報を
+          # .git/config へ残すため、後続ステップ(requirements のインストール等)から
+          # トークンを使われないよう明示的に無効化する。
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+
+      # 開発機と同じ `setup_dev.py` で、このプロジェクトの開発用 venv だけを作る(分離の検査も
+      # 流れる)。`--ci` は Edge の確認・docs vendor の取得・git hooksPath の設定を省く。
+      - name: Set up pdf-to-svg/.venv
+        run: python scripts/setup_dev.py --ci --project pdf-to-svg
+
+      # `browser` マーカー付きテスト(既定収集に含む)は実 Edge を要する。CI ランナーに msedge は
+      # 無いため明示導入する。
+      - name: Install Edge for browser-marked tests
+        run: pdf-to-svg/.venv/bin/python -m playwright install --with-deps msedge
+
+      - name: Test (pytest)
+        run: pdf-to-svg/.venv/bin/python -m pytest pdf-to-svg
+
+  graph-editor:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.projects), 'graph-editor')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          # この job は remote へ git しない。既定では checkout が認証情報を
+          # .git/config へ残すため、後続ステップ(requirements のインストール等)から
+          # トークンを使われないよう明示的に無効化する。
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+
+      # 開発機と同じ `setup_dev.py` で、このプロジェクトの開発用 venv だけを作る(分離の検査も
+      # 流れる)。`--ci` は Edge の確認・docs vendor の取得・git hooksPath の設定を省く。
+      - name: Set up graph-editor/.venv
+        run: python scripts/setup_dev.py --ci --project graph-editor
+
+      # `browser` マーカー付きテスト(既定収集に含む)は実 Edge を要する。CI ランナーに msedge は
+      # 無いため明示導入する。
+      - name: Install Edge for browser-marked tests
+        run: graph-editor/.venv/bin/python -m playwright install --with-deps msedge
+
+      - name: Test (pytest)
+        run: graph-editor/.venv/bin/python -m pytest graph-editor

@@ -483,23 +483,26 @@ def test_hook_shim_runs_repo_venv_python(shim, body):
     assert "py -3.13" not in text
 
 
-BAT_LAUNCHERS = [
-    "pdf-to-svg/run.bat",
-    "docs/_build/build_all.bat",
-    "docs/pdf-to-svg/_build/capture_screens.bat",
-    "pdf-to-svg/scripts/build.bat",
-    "graph-editor/scripts/build.bat",
-]
+# bat -> その bat が使う開発用 venv のプロジェクト
+BAT_LAUNCHERS = {
+    "pdf-to-svg/run.bat": "pdf-to-svg",
+    "docs/_build/build_all.bat": "root",
+    "docs/pdf-to-svg/_build/capture_screens.bat": "pdf-to-svg",
+    "pdf-to-svg/scripts/build.bat": "pdf-to-svg",
+    "graph-editor/scripts/build.bat": "graph-editor",
+}
 
 
-@pytest.mark.parametrize("rel", BAT_LAUNCHERS)
-def test_bat_launcher_resolves_repo_venv_and_checks_stamp(rel):
+@pytest.mark.parametrize("rel,project", BAT_LAUNCHERS.items())
+def test_bat_launcher_resolves_project_venv_and_checks_stamp(rel, project):
     path = REPO_ROOT / rel
     text = path.read_text(encoding="utf-8")
-    m = re.search(r'set "VENV_PY=%~dp0([^"]*)\\\.venv\\Scripts\\python\.exe"', text)
+    m = re.search(r'set "VENV_PY=%~dp0([^"]*)\\Scripts\\python\.exe"', text)
     assert m, rel
-    assert (path.parent / m.group(1).replace("\\", "/")).resolve() == REPO_ROOT.resolve()
-    assert 'dev_venv.py" --check' in text
+    venv = (path.parent / m.group(1).replace("\\", "/")).resolve()
+    assert venv == (REPO_ROOT / dev_projects.get(project).venv).resolve(), rel
+    check = 'dev_venv.py" --check' + ("" if project == "root" else f" --project {project}")
+    assert check in text, rel
     assert "py -3.13" not in text
     assert b"\x0d\x0a" in path.read_bytes()
 
@@ -535,18 +538,29 @@ def _ci_run_lines() -> list[str]:
     return [ln.strip() for ln in text.splitlines() if not ln.strip().startswith("#")]
 
 
-def test_ci_workflow_sets_up_venv_with_setup_dev():
+def test_ci_workflow_sets_up_each_project_venv_with_setup_dev():
     lines = _ci_run_lines()
-    assert "run: python scripts/setup_dev.py --ci" in lines
+    for name in ("root", "pdf-to-svg", "graph-editor"):
+        assert f"run: python scripts/setup_dev.py --ci --project {name}" in lines
     assert not any(check_requirements._PIP_CALL_RE.search(ln) for ln in lines)
 
 
-def test_ci_workflow_runs_tests_with_venv_python():
+def test_ci_workflow_runs_tests_with_project_venv_python():
     lines = _ci_run_lines()
-    for d in ("scripts", "pdf-to-svg", "graph-editor", "docs/_build"):
-        assert f".venv/bin/python -m pytest {d}" in lines
-    assert "run: .venv/bin/python -m playwright install --with-deps msedge" in lines
+    for p in dev_projects.PROJECTS:
+        for step in p.unit_steps:
+            assert any(ln.endswith(f"{p.venv}/bin/python -m pytest {' '.join(step)}") for ln in lines), (p.name, step)
+    for name in ("pdf-to-svg", "graph-editor"):
+        assert f"run: {name}/.venv/bin/python -m playwright install --with-deps msedge" in lines
     assert not any(".venv/Scripts" in ln for ln in lines)
+
+
+def test_ci_workflow_plans_targets_with_dev_projects():
+    text = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "python scripts/lib/dev_projects.py" in text
+    assert "fetch-depth: 0" in text
+    for name in ("pdf-to-svg", "graph-editor"):
+        assert f"contains(fromJSON(needs.plan.outputs.projects), '{name}')" in text
 
 
 def test_find_pip_call_files_detects_non_ascii_named_file(tmp_path):
@@ -774,10 +788,7 @@ def test_setup_dev_clears_stamp_before_rmtree_fails(monkeypatch, tmp_path):
     assert "clear_stamp" in calls and "write_stamp" not in calls
 
 
-@pytest.mark.parametrize(
-    "rel", ["pdf-to-svg/scripts/build.bat", "graph-editor/scripts/build.bat", "docs/_build/build_all.bat",
-            "docs/pdf-to-svg/_build/capture_screens.bat", "pdf-to-svg/run.bat"]
-)
+@pytest.mark.parametrize("rel", list(BAT_LAUNCHERS))
 def test_bat_launcher_pauses_before_exiting_on_venv_failure(rel):
     # ダブルクリック起動で案内を読めずに窓が閉じないよう、.venv の検査に落ちたら pause してから終える。
     text = (REPO_ROOT / rel).read_text(encoding="utf-8")
@@ -1858,12 +1869,11 @@ def test_setup_dev_root_project_sets_hooks_and_skips_edge(monkeypatch, tmp_path)
     assert any(c.startswith("run:git config core.hooksPath") for c in calls)
 
 
-def test_setup_dev_without_project_keeps_all_in_one_venv(monkeypatch, tmp_path):
-    # 移行が終わるまでは、引数無しは今までどおり直下の .venv に全部を入れる (分離の検査はしない)
+def test_setup_dev_without_project_builds_root(monkeypatch, tmp_path):
     calls = _fake_setup(monkeypatch, tmp_path, check_result="無い")
     assert setup_dev.main([]) == 0
     assert f"venv_dir:{tmp_path / '.venv'}" in calls
-    assert "pins:pymupdf-pin.txt" in calls and "isolation" not in calls
+    assert "pins:" in calls and "isolation" in calls
 
 
 def test_setup_dev_isolation_failure_keeps_stamp_unwritten(monkeypatch, tmp_path):
@@ -2085,3 +2095,28 @@ def test_isolation_pip_check_success_message_is_not_a_problem():
     assert venv_isolation.unexpected_pip_check_lines("No broken requirements found.\n", set()) == []
     out = "foo 1.0 has requirement bar>=2, but you have bar 1.0.\n"
     assert venv_isolation.unexpected_pip_check_lines(out, set()) == [out.strip()]
+
+
+def _pinned_versions(name: str) -> dict[str, str]:
+    found = {}
+    for rel in dev_projects.all_requirements():
+        for line in (REPO_ROOT / rel).read_text(encoding="utf-8").splitlines():
+            m = re.match(rf"^{name}==(\S+)", line.strip(), re.IGNORECASE)
+            if m:
+                found[rel] = m.group(1)
+    return found
+
+
+def test_requirements_pin_same_pytest_and_playwright_versions():
+    # playwright のブラウザは全 venv で共有のキャッシュを使うので、版がずれると二重に入る
+    pytest_pins = _pinned_versions("pytest")
+    playwright_pins = _pinned_versions("playwright")
+    assert set(pytest_pins.values()) == {"9.1.1"}, pytest_pins
+    assert set(playwright_pins.values()) == {"1.64.1"}, playwright_pins
+    assert "scripts/requirements.txt" in pytest_pins
+    assert "docs/_build/requirements.txt" in playwright_pins
+
+
+def test_root_venv_requirements_declare_what_docs_build_imports():
+    names = venv_isolation.declared_names([REPO_ROOT / r for r in dev_projects.get("root").requirements])
+    assert {"pytest", "pyyaml", "markdown-it-py", "python-frontmatter", "playwright"} <= names

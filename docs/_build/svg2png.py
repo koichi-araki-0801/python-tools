@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """`docs/<project>/images/` の手書き SVG 図版を Word 挿入用 PNG へラスタライズする。
 
-SVG が正典・PNG はコミット済み成果物という運用（`build_all.py` には組み込まない。playwright を
-文書ビルドの必須依存にしないため）。図版（*.svg）を追加・変更したときだけ本スクリプトを手動
+SVG が正典・PNG はコミット済み成果物という運用（`build_all.py` には組み込まない。文書ビルドを
+ブラウザの起動に頼らせないため）。図版（*.svg）を追加・変更したときだけ本スクリプトを手動
 実行し、隣に同名 .png を再生成して両方コミットする。python-docx は SVG を直接埋め込めないため
 PNG 化が必要。
 
@@ -10,6 +10,10 @@ PNG 化が必要。
 制約に反するため不採用）。launch/コンテキスト/撮影の定型部と解像度規約（印刷ににじまない
 `device_scale_factor`）は同階層の `shot.py` に集約している。フォント（`BIZ UDPGothic`）は
 Windows 同梱のものを chromium の実描画で使う。
+
+リポジトリ直下の `.venv`（scripts と docs/_build の開発用 venv）で動く。playwright は
+`docs/_build/requirements.txt` にあるが、ブラウザ本体は初回だけ
+`.venv\\Scripts\\python.exe -m playwright install chromium` で入れる（全 venv で共有のキャッシュ）。
 
 使い方:
   python docs/_build/svg2png.py                    docs/*/images/*.svg 全件

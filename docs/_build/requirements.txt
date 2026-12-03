@@ -1,6 +1,9 @@
 # docs 閲覧 HTML ビルド(docs/_build/build_all.py)の Python 依存。
 # setup-dev (scripts/setup_dev.py) がリポジトリ直下の .venv へ導入する(PyPI から)。
-# markdown-it-py=Markdown 解析 / python-frontmatter=front-matter(PyYAML を推移依存で導入)。
+# markdown-it-py=Markdown 解析 / python-frontmatter=front-matter / PyYAML=md2html.py が直接 import する。
+# playwright=shot.py と手動ツールの svg2png.py が使う(build_all.py は使わない)。版は全プロジェクトで揃える。
 # 版は == で完全固定する（ピンの正典。入れ方はルート README のセットアップ節）。
 markdown-it-py==4.2.0
 python-frontmatter==1.3.0
+PyYAML==6.0.3
+playwright==1.64.1

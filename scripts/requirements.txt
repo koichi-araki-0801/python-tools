@@ -1,0 +1,4 @@
+# scripts/ のテストの依存。setup-dev (scripts/setup_dev.py) がリポジトリ直下の .venv へ入れる。
+# 直下の .venv は scripts と docs/_build の開発用 venv (docs/_build/requirements.txt と一緒に入る)。
+# pytest の版は全プロジェクトの requirements で揃える (scripts のテストが固定する)。
+pytest==9.1.1

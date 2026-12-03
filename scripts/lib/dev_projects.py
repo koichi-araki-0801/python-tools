@@ -68,7 +68,7 @@ PROJECTS: tuple[_Project, ...] = (
     _Project(
         name="root",
         venv=".venv",
-        requirements=("docs/_build/requirements.txt",),
+        requirements=("scripts/requirements.txt", "docs/_build/requirements.txt"),
         pins=(),
         unit_steps=(("scripts",), ("docs/_build",)),
         e2e_steps=(),

@@ -29,8 +29,9 @@ requirements / pin ファイルを 1 行 1 件で出力して終了する (CI �
 (各サブ dir の `setup-dev.bat` がこの形で呼ぶ)。Edge の確認はプロジェクトの表が求めるときだけ、
 docs vendor の取得と hooksPath の設定は root のときだけ行う。作り直したときは、stamp を書く前に
 その venv の Python で分離の検査 (`scripts/lib/venv_isolation.py`) を流し、落ちたら stamp を
-書かずに止める。`--project` を付けない形は、venv をプロジェクトごとに分け終えるまでの移行用で、
-直下の `.venv` に全プロジェクトの依存を入れる (分離の検査はしない)。
+書かずに止める。`--project` を付けないときは root (直下の `.venv` = scripts と docs/_build)。
+`--list-requirements` / `--list-pins` は、`--project` を付けなければ全プロジェクトの和を出す
+(CI の形式検査が全ファイルを見るため)。
 """
 
 from __future__ import annotations
@@ -206,7 +207,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--project",
         choices=[p.name for p in dev_projects.PROJECTS],
-        help="このプロジェクトの venv だけを作る (省略時は移行用の全部入り)",
+        help="このプロジェクトの venv だけを作る (省略時は root = 直下の .venv)",
     )
     return parser.parse_args(argv)
 
@@ -217,18 +218,17 @@ def main(argv: list[str] | None = None) -> int:
     # 列挙だけを求められた場合は、前提ツールの確認も導入も行わずに一覧を出して終える。
     # CI (`.github/workflows/ci.yml`) はこの出力で対象を受け取り、`REQUIREMENTS` を
     # 唯一の正として共有する (CI 側へパスを書き写すとリストが二重管理になる)。
-    legacy = args.project is None
     name = args.project or "root"
     project = dev_projects.get(name)
-    req_rels = REQUIREMENTS if legacy else project.requirements
-    pin_rels = PINS if legacy else project.pins
+    req_rels = project.requirements
+    pin_rels = project.pins
 
     if args.list_requirements:
-        for req in list_requirements(req_rels):
+        for req in list_requirements(REQUIREMENTS if args.project is None else req_rels):
             print(req.relative_to(ROOT).as_posix())
         return 0
     if args.list_pins:
-        for pin in _list_pins(pin_rels):
+        for pin in _list_pins(PINS if args.project is None else pin_rels):
             print(pin.relative_to(ROOT).as_posix())
         return 0
 
@@ -241,7 +241,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     base = resolve_base_python()
-    if not args.ci and (legacy or project.needs_edge):
+    if not args.ci and project.needs_edge:
         check_edge()
 
     requirements = list_requirements(req_rels)
@@ -263,8 +263,7 @@ def main(argv: list[str] | None = None) -> int:
         venv_python = build_venv.ensure_venv(venv_dir, base, clean=True)
         build_venv.install_requirements(venv_python, requirements)
         build_venv.install_pins(venv_python, pins)
-        if not legacy:
-            run_isolation_check(venv_python, name)
+        run_isolation_check(venv_python, name)
         dev_venv.write_stamp(ROOT, name, files=req_rels + pin_rels)
         install_note = "作り直して PyPI から導入しました"
     else:
