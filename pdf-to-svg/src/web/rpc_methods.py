@@ -9,6 +9,8 @@
 from __future__ import annotations
 
 import base64
+import copy
+import dataclasses
 import io
 import json
 import logging
@@ -24,23 +26,40 @@ from dictionary import apply as dict_apply
 from dictionary.store import DictionaryStore
 from export.svg_exporter import ExportReport, page_to_svg
 from model import fonts
+from engine import pdf_engine
 from engine.pdf_engine import ElementBudget, RasterBudget
 from model.document import Document, Page
 from model.figure_detect import detect_stewardship_figure
 from model.text_wrap import cover_line_count, element_overflow, normalize_newlines
-from model.elements import DictMatch, Rect, RectElement, TextElement, sanitize_color, sanitize_text
+from model.elements import DictMatch, Element, Rect, RectElement, TextElement, sanitize_color, sanitize_text
 
 _log = logging.getLogger("pdftosvg")
 from web.commands import (
     AddElementCommand,
     DeleteCommand,
     MoveCommand,
+    PasteCopyCommand,
     ReplaceTextCommand,
     RestoreCommand,
     RevertDictMatchCommand,
+    TransferCommand,
     UpdateBorderCommand,
     UpdateCoverCommand,
+    clone_for_paste,
+    fit_move,
 )
+
+
+@dataclasses.dataclass
+class _Clipboard:
+    """切り取り・コピーの置き場 (1 件)。ページの位置ではなく ``file_id`` と ``Page`` で持つ
+    (ファイルを外すと並びの番号がずれるため)。``snapshot`` は copy のときだけ持つ。"""
+
+    kind: str
+    file_id: int
+    page: Page
+    ids: List[int]
+    snapshot: List[Element]
 
 
 class WebSession:
@@ -65,6 +84,7 @@ class WebSession:
         self._match_cache: Dict[int, Tuple[int, int, Tuple[int, int]]] = {}
         # file_id -> まだ解析していないページの数。0 になったら開いたままの PDF を閉じる。
         self._unparsed: Dict[int, int] = {}
+        self.clipboard: Optional[_Clipboard] = None
 
     # ---- 参照ヘルパ ----
     def add_document(self, doc: Document) -> None:
@@ -146,6 +166,8 @@ class WebSession:
     def remove_document(self, file_index: int) -> None:
         """PDF を一覧から外し、開いたままの文書を閉じて、解析済みの分の予算を戻す。"""
         d = self.docs.pop(file_index)
+        if self.clipboard is not None and self.clipboard.file_id == d.file_id:
+            self.clipboard = None
         for pg in d.pages:
             self._match_cache.pop(id(pg), None)
         self._unparsed.pop(d.file_id, None)
@@ -300,11 +322,23 @@ def _rpc_state(s: WebSession, _args: dict) -> dict:
             scanned.append(bool(pg.is_scanned))
             move_blocked.append(_move_blocked(pg))
     total = len(pages)
+    clipboard = None
+    if s.clipboard is not None:
+        loc = _page_location(s, s.clipboard.file_id, s.clipboard.page)
+        if loc is not None:
+            clipboard = {
+                "kind": s.clipboard.kind,
+                "fileIndex": loc[0],
+                "pageInFile": loc[1],
+                "elIds": list(s.clipboard.ids),
+            }
     # suggestJoin は state には含めない (クライアントの読者は
     # files/pages/total/matches2/edits3/scanned のみ。辞書設定は dictList 側ペイロードが正)。
     return {
         "files": files,
         "pages": pages,
+        # 切り取り・コピーの置き場 (無ければ None)。位置は今の並びで引き直した値。
+        "clipboard": clipboard,
         "matches2": matches2,
         "edits3": edits3,
         "scanned": scanned,
@@ -442,6 +476,8 @@ def _rpc_planPage(s: WebSession, args: dict) -> dict:
                     # 置換語が収め先の箱を超える恐れ ("width_overflow" / "height_overflow")。
                     "warning": element_overflow(el),
                     "state": "applied",
+                    # 複製した置換は元の文字へ戻す材料 (`dict_revert`) を持たない。
+                    "revertable": el.dict_revert is not None,
                 }
             )
         elif el.id in pending:
@@ -731,6 +767,103 @@ def _rpc_moveElements(s: WebSession, args: dict) -> dict:
     return {"dx": dx, "dy": dy}
 
 
+_PASTE_OFFSET_PT = 10.0  # 同じページへコピーを貼るときの右下へのずらし
+
+
+def _page_location(s: WebSession, file_id: int, page: Page) -> Optional[Tuple[int, int]]:
+    """``file_id`` の文書の中で ``page`` が今どの位置にあるか (fileIndex, pageInFile)。"""
+    for fi, d in enumerate(s.docs):
+        if d.file_id != file_id:
+            continue
+        for pi, cand in enumerate(d.pages):
+            if cand is page:
+                return fi, pi
+    return None
+
+
+def _set_clipboard(s: WebSession, kind: str, args: dict) -> dict:
+    """copy / cut 共通。検証は `moveElements` と同じ (動かせないページ → 対象の生存)。"""
+    fi = _int_arg(args["fileIndex"])
+    pg = s.page(fi, _int_arg(args["pageInFile"]))
+    if _move_blocked(pg):
+        raise ValueError("スキャンした画像のページでは、文字や線を動かせません。")
+    ids = _id_set_arg(args)
+    live = {e.id: e for e in pg.live_elements()}
+    if not ids or any(i not in live for i in ids):
+        raise ValueError("対象の要素が見つかりません。")
+    els = sorted((live[i] for i in ids), key=lambda e: e.z)
+    # copy はこの時点の写しを持つ (あとで元を編集しても貼る中身は変わらない)。
+    snapshot = [copy.deepcopy(e) for e in els] if kind == "copy" else []
+    s.clipboard = _Clipboard(kind, s.docs[fi].file_id, pg, [e.id for e in els], snapshot)
+    return {}
+
+
+def _rpc_copyElements(s: WebSession, args: dict) -> dict:
+    return _set_clipboard(s, "copy", args)
+
+
+def _rpc_cutElements(s: WebSession, args: dict) -> dict:
+    return _set_clipboard(s, "cut", args)
+
+
+def _rpc_clearClipboard(s: WebSession, _args: dict) -> dict:
+    s.clipboard = None
+    return {}
+
+
+def _check_paste_room(dst: Page, count: int) -> None:
+    if len(dst.elements) + count > pdf_engine.MAX_PAGE_ELEMENTS:
+        raise ValueError("このページの要素数が上限を超えるため、貼り付けられません。")
+
+
+def _paste_cut(s: WebSession, clip: _Clipboard, dst: Page) -> dict:
+    live = {e.id: e for e in clip.page.live_elements()}
+    els = [live[i] for i in clip.ids if i in live]
+    if not els:
+        s.clipboard = None
+        raise ValueError("対象の要素が見つかりません。")
+    if dst is clip.page:
+        s.clipboard = None
+        return {"elIds": [], "cleared": True}
+    _check_paste_room(dst, len(els))
+    dx, dy = fit_move(_union_bbox(els), dst, 0.0, 0.0)
+    s.undo.push(TransferCommand(clip.page, dst, els, dx, dy))
+    s.clipboard = None
+    return {"elIds": [e.id for e in els], "cleared": True}
+
+
+def _paste_copy(s: WebSession, clip: _Clipboard, dst: Page, file_id: int) -> dict:
+    n = len(clip.snapshot)
+    _check_paste_room(dst, n)
+    off = _PASTE_OFFSET_PT if dst is clip.page else 0.0
+    dx, dy = fit_move(_union_bbox(clip.snapshot), dst, off, off)
+    top_z = max((e.z for e in dst.elements), default=0)
+    clones = clone_for_paste(clip.snapshot, dx, dy, top_z)
+    if not s.element_budget.take(n):
+        raise ValueError("このページの要素数が上限を超えるため、貼り付けられません。")
+    # Undo しても予算は戻さない (ファイルを外すと戻る)。
+    s._taken.setdefault(file_id, [0, 0])[0] += n
+    s.undo.push(PasteCopyCommand(dst, clones))
+    return {"elIds": [c.id for c in clones], "cleared": False}
+
+
+def _rpc_pasteElements(s: WebSession, args: dict) -> dict:
+    """置き場の要素を指定ページへ貼る。cut は移動、copy は複製 (どちらも Undo 可)。"""
+    clip = s.clipboard
+    if clip is None:
+        raise ValueError("貼り付けるものがありません。")
+    fi = _int_arg(args["fileIndex"])
+    dst = s.page(fi, _int_arg(args["pageInFile"]))
+    file_id = s.docs[fi].file_id
+    if file_id != clip.file_id:
+        raise ValueError("別の PDF へは貼り付けられません。")
+    if _move_blocked(dst):
+        raise ValueError("スキャンした画像のページには貼り付けられません。")
+    if clip.kind == "cut":
+        return _paste_cut(s, clip, dst)
+    return _paste_copy(s, clip, dst, file_id)
+
+
 def _rpc_removeFile(s: WebSession, args: dict) -> dict:
     """追加済み PDF を 1 つ一覧から取り除く。Undo 履歴は旧 doc の要素を参照する
     ため無効化する (アップロードと同方針)。クライアントは直後に state を取り直す。"""
@@ -927,16 +1060,25 @@ def _rpc_updateCover(s: WebSession, args: dict) -> dict:
     return {}
 
 
+def _pages_touched(s: WebSession, cmd) -> List[dict]:
+    """コマンドが触ったページを {fileIndex, pageInFile} に直す (画面の描き直し用)。"""
+    out: List[dict] = []
+    for pg in getattr(cmd, "pages", ()):
+        for fi, d in enumerate(s.docs):
+            for pi, cand in enumerate(d.pages):
+                if cand is pg:
+                    out.append({"fileIndex": fi, "pageInFile": pi})
+    return out
+
+
 def _rpc_undo(s: WebSession, _args: dict) -> dict:
-    if s.undo.canUndo():
-        s.undo.undo()
-    return {}
+    cmd = s.undo.undo() if s.undo.canUndo() else None
+    return {"pages": _pages_touched(s, cmd)}
 
 
 def _rpc_redo(s: WebSession, _args: dict) -> dict:
-    if s.undo.canRedo():
-        s.undo.redo()
-    return {}
+    cmd = s.undo.redo() if s.undo.canRedo() else None
+    return {"pages": _pages_touched(s, cmd)}
 
 
 # ---- 書き出し (SVG 文字列を返す。ファイル保存はブラウザの FSA が行う) ----
@@ -1124,6 +1266,10 @@ _HANDLERS: Dict[str, Callable[[WebSession, dict], dict]] = {
     "deleteRegion": _rpc_deleteRegion,
     "selectRegion": _rpc_selectRegion,
     "moveElements": _rpc_moveElements,
+    "copyElements": _rpc_copyElements,
+    "cutElements": _rpc_cutElements,
+    "pasteElements": _rpc_pasteElements,
+    "clearClipboard": _rpc_clearClipboard,
     "removeFile": _rpc_removeFile,
     "addBorder": _rpc_addBorder,
     "borderList": _rpc_borderList,

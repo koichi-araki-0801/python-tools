@@ -53,11 +53,16 @@ class FakeUndo:
         if self.canUndo():
             self._pos -= 1
             self._stack[self._pos].undo()
+            return self._stack[self._pos]
+        return None
 
     def redo(self):
         if self.canRedo():
-            self._stack[self._pos].redo()
+            cmd = self._stack[self._pos]
+            cmd.redo()
             self._pos += 1
+            return cmd
+        return None
 
 
 def _make_doc(path="部品表.pdf") -> Document:
@@ -1101,3 +1106,224 @@ def test_el_ids_string_is_rejected(session):
     for method, extra in (("moveElements", {"dx": 1, "dy": 1}), ("applyDelete", {})):
         with pytest.raises(ValueError, match="elIds"):
             rpc_methods.dispatch(session, method, _args(elIds=str(body.id), **extra))
+
+
+# ---- 切り取り・コピー・貼り付け ----
+
+def _two_pages(session, width=200.0, height=300.0):
+    """2 ページ目に空のページ (指定の大きさ) を足し、(1 ページ目の本文, 2 ページ目) を返す。"""
+    pg = Page(index=1, width_pt=width, height_pt=height)
+    session.docs[0].pages.append(pg)
+    return session.page(0, 0).elements[1], pg
+
+
+def _p(page_in_file=0, **extra):
+    return {"fileIndex": 0, "pageInFile": page_in_file, **extra}
+
+
+def test_cut_paste_moves_to_other_page_and_clears(session):
+    body, pg2 = _two_pages(session)
+    rpc_methods.dispatch(session, "cutElements", _p(elIds=[body.id]))
+    assert rpc_methods.dispatch(session, "state", {})["clipboard"] == {
+        "kind": "cut", "fileIndex": 0, "pageInFile": 0, "elIds": [body.id],
+    }
+    r = rpc_methods.dispatch(session, "pasteElements", _p(1))
+    assert r == {"elIds": [body.id], "cleared": True}
+    assert body not in session.page(0, 0).elements and body in pg2.elements
+    assert rpc_methods.dispatch(session, "state", {})["clipboard"] is None
+    u = rpc_methods.dispatch(session, "undo", {})
+    assert u["pages"] == [{"fileIndex": 0, "pageInFile": 0}, {"fileIndex": 0, "pageInFile": 1}]
+    assert body in session.page(0, 0).elements and body not in pg2.elements
+    assert session.clipboard is None
+
+
+def test_cut_paste_same_page_is_noop_and_clears(session):
+    body = session.page(0, 0).elements[1]
+    rpc_methods.dispatch(session, "cutElements", _p(elIds=[body.id]))
+    r = rpc_methods.dispatch(session, "pasteElements", _p())
+    assert r == {"elIds": [], "cleared": True}
+    assert not session.undo.canUndo()
+    assert session.clipboard is None
+
+
+def _bbox(el):
+    return (el.bbox.x, el.bbox.y)
+
+
+def test_copy_paste_same_page_offsets_10pt(session):
+    body = session.page(0, 0).elements[1]
+    rpc_methods.dispatch(session, "copyElements", _p(elIds=[body.id]))
+    for _ in range(2):
+        r = rpc_methods.dispatch(session, "pasteElements", _p())
+        assert r["cleared"] is False and len(r["elIds"]) == 1
+        clone = next(e for e in session.page(0, 0).elements if e.id == r["elIds"][0])
+        assert clone is not body and _bbox(clone) == (20, 50)
+    assert rpc_methods.dispatch(session, "state", {})["clipboard"]["kind"] == "copy"
+
+
+def test_copy_paste_other_page_same_coords(session):
+    body, pg2 = _two_pages(session)
+    rpc_methods.dispatch(session, "copyElements", _p(elIds=[body.id]))
+    r = rpc_methods.dispatch(session, "pasteElements", _p(1))
+    clone = next(e for e in pg2.elements if e.id == r["elIds"][0])
+    assert _bbox(clone) == _bbox(body) and body in session.page(0, 0).elements
+
+
+def test_copy_paste_other_page_fits_smaller_page(session):
+    body, pg2 = _two_pages(session, width=65.0, height=300.0)
+    rpc_methods.dispatch(session, "copyElements", _p(elIds=[body.id]))
+    r = rpc_methods.dispatch(session, "pasteElements", _p(1))
+    clone = next(e for e in pg2.elements if e.id == r["elIds"][0])
+    assert clone.bbox.x + clone.bbox.w <= 65.0 and clone.bbox.x == 5
+
+
+def test_copy_snapshot_ignores_later_edits(session):
+    body, pg2 = _two_pages(session)
+    rpc_methods.dispatch(session, "copyElements", _p(elIds=[body.id]))
+    rpc_methods.dispatch(session, "moveElements", _p(elIds=[body.id], dx=30, dy=30))
+    r = rpc_methods.dispatch(session, "pasteElements", _p(1))
+    clone = next(e for e in pg2.elements if e.id == r["elIds"][0])
+    assert _bbox(clone) == (10, 40)
+
+
+def test_paste_rejects(session, monkeypatch):
+    from engine import pdf_engine
+    body, pg2 = _two_pages(session)
+    with pytest.raises(ValueError, match="貼り付けるものがありません。"):
+        rpc_methods.dispatch(session, "pasteElements", _p(1))
+
+    rpc_methods.dispatch(session, "copyElements", _p(elIds=[body.id]))
+    # スキャンしたページへ
+    pg2.is_scanned = True
+    with pytest.raises(ValueError, match="スキャンした画像のページには貼り付けられません。"):
+        rpc_methods.dispatch(session, "pasteElements", _p(1))
+    pg2.is_scanned = False
+    # ページ上限
+    monkeypatch.setattr(pdf_engine, "MAX_PAGE_ELEMENTS", 0)
+    with pytest.raises(ValueError, match="このページの要素数が上限を超えるため、貼り付けられません。"):
+        rpc_methods.dispatch(session, "pasteElements", _p(1))
+    monkeypatch.undo()
+    # 全体の上限
+    session.element_budget.remaining = 0
+    with pytest.raises(ValueError, match="このページの要素数が上限を超えるため、貼り付けられません。"):
+        rpc_methods.dispatch(session, "pasteElements", _p(1))
+    assert pg2.elements == []
+    # 別の PDF へ
+    other = _make_doc("図面.pdf")
+    other.file_id = 5
+    session.docs.append(other)
+    with pytest.raises(ValueError, match="別の PDF へは貼り付けられません。"):
+        rpc_methods.dispatch(session, "pasteElements", {"fileIndex": 1, "pageInFile": 0})
+
+
+def test_paste_rejects_cut_page_limit(session, monkeypatch):
+    from engine import pdf_engine
+    body, pg2 = _two_pages(session)
+    rpc_methods.dispatch(session, "cutElements", _p(elIds=[body.id]))
+    monkeypatch.setattr(pdf_engine, "MAX_PAGE_ELEMENTS", 0)
+    with pytest.raises(ValueError, match="このページの要素数が上限を超えるため"):
+        rpc_methods.dispatch(session, "pasteElements", _p(1))
+
+
+def test_copy_cut_reject_unknown_or_blocked(session):
+    with pytest.raises(ValueError, match="対象の要素が見つかりません。"):
+        rpc_methods.dispatch(session, "copyElements", _p(elIds=[999999]))
+    ocr = TextElement(bbox=Rect(10, 10, 40, 12), text="OCR", invisible=True)
+    _add_page(session, ocr)
+    with pytest.raises(ValueError, match="スキャンした画像のページでは、文字や線を動かせません。"):
+        rpc_methods.dispatch(session, "cutElements", _p(1, elIds=[ocr.id]))
+
+
+def test_paste_rejects_blocked_destination(session):
+    body = session.page(0, 0).elements[1]
+    _add_page(session, TextElement(bbox=Rect(10, 10, 40, 12), text="OCR", invisible=True))
+    rpc_methods.dispatch(session, "copyElements", _p(elIds=[body.id]))
+    with pytest.raises(ValueError, match="スキャンした画像のページには貼り付けられません。"):
+        rpc_methods.dispatch(session, "pasteElements", _p(1))
+
+
+def test_copy_paste_takes_element_budget(session):
+    body, pg2 = _two_pages(session)
+    session._taken[0] = [0, 0]
+    before = session.element_budget.remaining
+    rpc_methods.dispatch(session, "copyElements", _p(elIds=[body.id]))
+    rpc_methods.dispatch(session, "pasteElements", _p(1))
+    assert session.element_budget.remaining == before - 1
+    assert session._taken[0][0] == 1
+    rpc_methods.dispatch(session, "removeFile", {"fileIndex": 0})
+    assert session.element_budget.remaining == before
+
+
+def test_cut_partially_deleted_pastes_rest(session):
+    body, pg2 = _two_pages(session)
+    hdr = session.page(0, 0).elements[0]
+    rpc_methods.dispatch(session, "cutElements", _p(elIds=[body.id, hdr.id]))
+    rpc_methods.dispatch(session, "deleteRegion", _p(rect={"x": 0, "y": 35, "w": 100, "h": 30}))
+    assert body.deleted
+    r = rpc_methods.dispatch(session, "pasteElements", _p(1))
+    assert r["elIds"] == [hdr.id] and hdr in pg2.elements and body not in pg2.elements
+
+
+def test_cut_all_deleted_rejects_and_clears(session):
+    body, pg2 = _two_pages(session)
+    rpc_methods.dispatch(session, "cutElements", _p(elIds=[body.id]))
+    rpc_methods.dispatch(session, "deleteRegion", _p(rect={"x": 0, "y": 35, "w": 100, "h": 30}))
+    with pytest.raises(ValueError, match="対象の要素が見つかりません。"):
+        rpc_methods.dispatch(session, "pasteElements", _p(1))
+    assert session.clipboard is None
+
+
+def test_clipboard_follows_file_id_after_remove_file(session):
+    session.docs[0].file_id = 1
+    other = _make_doc("図面.pdf")
+    other.file_id = 2
+    session.docs.append(other)
+    el = session.page(1, 0).elements[1]
+    rpc_methods.dispatch(session, "cutElements", {"fileIndex": 1, "pageInFile": 0, "elIds": [el.id]})
+    rpc_methods.dispatch(session, "removeFile", {"fileIndex": 0})
+    assert rpc_methods.dispatch(session, "state", {})["clipboard"]["fileIndex"] == 0
+    rpc_methods.dispatch(session, "removeFile", {"fileIndex": 0})
+    assert session.clipboard is None
+
+
+def test_plan_page_copied_replacement_not_revertable(tmp_path):
+    s, top, bottom = _wrapped_pair_session(tmp_path)
+    rpc_methods.dispatch(s, "dictAdd", {"source": "商品名称", "target": "Product", "joined": True})
+    rpc_methods.dispatch(s, "reapplyDictPage", _p())
+    rpc_methods.dispatch(s, "copyElements", _p(elIds=[top.id]))
+    r = rpc_methods.dispatch(s, "pasteElements", _p())
+    rows = rpc_methods.dispatch(s, "planPage", _p())["changes"]
+    by_id = {row["elId"]: row for row in rows}
+    assert by_id[top.id]["revertable"] is True
+    row = by_id[r["elIds"][0]]
+    assert row["state"] == "applied" and row["revertable"] is False
+    clone = next(e for e in s.page(0, 0).elements if e.id == r["elIds"][0])
+    text = clone.text
+    rpc_methods.dispatch(s, "reapplyDictPage", _p())
+    assert clone.text == text
+
+
+def test_paste_result_exports(session):
+    from export.svg_exporter import page_to_svg
+    body, pg2 = _two_pages(session)
+    body.text = "COPYME-77"
+    rpc_methods.dispatch(session, "copyElements", _p(elIds=[body.id]))
+    rpc_methods.dispatch(session, "pasteElements", _p(1))
+    assert "COPYME-77" in page_to_svg(pg2, annotate=False)
+
+
+def test_undo_redo_always_return_pages(session):
+    assert rpc_methods.dispatch(session, "undo", {}) == {"pages": []}
+    assert rpc_methods.dispatch(session, "redo", {}) == {"pages": []}
+    body = session.page(0, 0).elements[1]
+    rpc_methods.dispatch(session, "moveElements", _p(elIds=[body.id], dx=5, dy=5))
+    assert rpc_methods.dispatch(session, "redo", {}) == {"pages": []}
+    assert rpc_methods.dispatch(session, "undo", {}) == {"pages": [{"fileIndex": 0, "pageInFile": 0}]}
+    assert rpc_methods.dispatch(session, "redo", {}) == {"pages": [{"fileIndex": 0, "pageInFile": 0}]}
+
+
+def test_clear_clipboard(session):
+    body = session.page(0, 0).elements[1]
+    rpc_methods.dispatch(session, "copyElements", _p(elIds=[body.id]))
+    assert rpc_methods.dispatch(session, "clearClipboard", {}) == {}
+    assert session.clipboard is None
