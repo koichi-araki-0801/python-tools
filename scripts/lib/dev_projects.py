@@ -18,7 +18,7 @@
   needs_edge    setup で Microsoft Edge の存在を確かめるか
   setup_bat     venv を作る bat (案内の文言に使う)
 
-判定は「走らせすぎ」の側に倒す。共有パス (`SHARED`) と、どの表にも載らないパスに触れたら全部を
+判定は「走らせすぎ」の側に倒す。共有パス (`_SHARED`) と、どの表にも載らないパスに触れたら全部を
 検査し、差分が分からないとき (`None`) も全部を検査する。root は常に検査する (軽く、直下の
 `.venv` はフックのために常にあるため)。
 
@@ -47,11 +47,11 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+_ROOT = Path(__file__).resolve().parents[2]
 
 
 @dataclass(frozen=True)
-class Project:
+class _Project:
     name: str
     venv: str
     requirements: tuple[str, ...]
@@ -64,8 +64,8 @@ class Project:
 
 
 # 表の順は検査の順でもある (pre-push は unit をこの順に全部回してから e2e を回す)。
-PROJECTS: tuple[Project, ...] = (
-    Project(
+PROJECTS: tuple[_Project, ...] = (
+    _Project(
         name="root",
         venv=".venv",
         requirements=("docs/_build/requirements.txt",),
@@ -76,7 +76,7 @@ PROJECTS: tuple[Project, ...] = (
         needs_edge=False,
         setup_bat="setup-dev.bat",
     ),
-    Project(
+    _Project(
         name="pdf-to-svg",
         venv="pdf-to-svg/.venv",
         requirements=("pdf-to-svg/requirements.txt", "pdf-to-svg/dev-requirements.txt"),
@@ -95,7 +95,7 @@ PROJECTS: tuple[Project, ...] = (
         needs_edge=True,
         setup_bat="pdf-to-svg/setup-dev.bat",
     ),
-    Project(
+    _Project(
         name="graph-editor",
         venv="graph-editor/.venv",
         requirements=("graph-editor/requirements.txt", "graph-editor/dev-requirements.txt"),
@@ -109,15 +109,15 @@ PROJECTS: tuple[Project, ...] = (
 )
 
 # 触れたら全プロジェクトを検査するパス。
-SHARED: tuple[str, ...] = ("scripts/", ".github/", "setup-dev.bat", ".gitignore", ".gitattributes")
+_SHARED: tuple[str, ...] = ("scripts/", ".github/", "setup-dev.bat", ".gitignore", ".gitattributes")
 
 # 触れても root だけを検査する直下のファイル (どのプロジェクトのテストも読まない)。
-ROOT_ONLY: tuple[str, ...] = ("README.md",)
+_ROOT_ONLY: tuple[str, ...] = ("README.md",)
 
 _ZERO_SHA = "0" * 40
 
 
-def get(name: str) -> Project:
+def get(name: str) -> _Project:
     for project in PROJECTS:
         if project.name == name:
             return project
@@ -154,9 +154,9 @@ def projects_for_changes(paths: Iterable[str] | None) -> list[str]:
     targets = {"root"}
     for raw in paths:
         path = _normalize(raw)
-        if any(_matches(path, s) for s in SHARED):
+        if any(_matches(path, s) for s in _SHARED):
             return every
-        if path in ROOT_ONLY:
+        if path in _ROOT_ONLY:
             continue
         hit = {p.name for p in PROJECTS if any(_matches(path, t) for t in p.triggers)}
         if not hit:
@@ -170,7 +170,7 @@ def _changed_between(base: str, head: str) -> list[str] | None:
         return None
     result = subprocess.run(
         ["git", "diff", "--name-only", base, head],
-        cwd=ROOT,
+        cwd=_ROOT,
         capture_output=True,
         text=True,
         encoding="utf-8",
