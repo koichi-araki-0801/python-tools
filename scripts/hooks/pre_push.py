@@ -58,13 +58,6 @@ def _git(args: list[str]) -> subprocess.CompletedProcess:
     )
 
 
-def _diff_names(base: str, head: str, git: _GitRunner) -> list[str] | None:
-    result = git(["diff", "--name-only", base, head])
-    if result.returncode != 0:
-        return None
-    return [line for line in result.stdout.splitlines() if line.strip()]
-
-
 def changed_files(stdin_text: str, *, git: _GitRunner = _git) -> list[str] | None:
     """push するコミットが変えたファイル。分からなければ `None` (全プロジェクトを検査する)。
 
@@ -91,7 +84,7 @@ def changed_files(stdin_text: str, *, git: _GitRunner = _git) -> list[str] | Non
             if mb.returncode != 0 or not mb.stdout.strip():
                 return None
             base = mb.stdout.strip()
-        names = _diff_names(base, local_sha, git)
+        names = dev_projects.diff_names(base, local_sha, git=git)
         if names is None:
             return None
         files += [n for n in names if n not in files]

@@ -165,20 +165,30 @@ def projects_for_changes(paths: Iterable[str] | None) -> list[str]:
     return [name for name in every if name in targets]
 
 
+def _git(args: list[str]) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["git", *args], cwd=_ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace"
+    )
+
+
+def diff_names(base: str, head: str, *, git=_git) -> list[str] | None:
+    """`base` から `head` までに変わったファイル (リポジトリ直下からの相対)。失敗したら `None`。
+
+    pre-push と CI の判定が同じ差分を見るよう、git の呼び方はここ 1 か所に置く。
+      - `core.quotepath=off`: 既定では日本語のパスが `"docs/.../\\350..."` と引用されて表に当たらない。
+      - `--no-renames`: 移動を見つけると `--name-only` は移動先しか出さず、移動元のプロジェクトを飛ばす。
+      - `-z`: 区切りを NUL にし、パスの中の文字に左右されない。
+    """
+    result = git(["-c", "core.quotepath=off", "diff", "--name-only", "--no-renames", "-z", base, head])
+    if result.returncode != 0:
+        return None
+    return [name for name in result.stdout.split("\0") if name]
+
+
 def _changed_between(base: str, head: str) -> list[str] | None:
     if not base or base == _ZERO_SHA:
         return None
-    result = subprocess.run(
-        ["git", "diff", "--name-only", base, head],
-        cwd=_ROOT,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
-    if result.returncode != 0:
-        return None
-    return [line for line in result.stdout.splitlines() if line.strip()]
+    return diff_names(base, head)
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -1948,9 +1948,9 @@ def _fake_git(diffs, merge_base=None):
     def run(args):
         if args[0] == "merge-base":
             return subprocess.CompletedProcess(args, 0 if merge_base else 1, (merge_base or "") + "\n", "")
-        key = (args[2], args[3])
+        key = (args[-2], args[-1])
         if key in diffs:
-            return subprocess.CompletedProcess(args, 0, "\n".join(diffs[key]) + "\n", "")
+            return subprocess.CompletedProcess(args, 0, "".join(name + "\0" for name in diffs[key]), "")
         return subprocess.CompletedProcess(args, 128, "", "bad object")
 
     return run
@@ -2120,3 +2120,56 @@ def test_requirements_pin_same_pytest_and_playwright_versions():
 def test_root_venv_requirements_declare_what_docs_build_imports():
     names = venv_isolation.declared_names([REPO_ROOT / r for r in dev_projects.get("root").requirements])
     assert {"pytest", "pyyaml", "markdown-it-py", "python-frontmatter", "playwright"} <= names
+
+
+def _git_repo_with_move_and_japanese_doc(tmp_path):
+    """日本語名の原稿の変更と、プロジェクトをまたぐ移動を含む 2 コミットの一時リポジトリ。"""
+
+    def git(*args):
+        return subprocess.run(
+            ["git", *args], cwd=tmp_path, capture_output=True, text=True, encoding="utf-8", check=True
+        ).stdout.strip()
+
+    git("init", "-q")
+    git("config", "user.email", "t@example.invalid")
+    git("config", "user.name", "t")
+    git("config", "core.quotepath", "true")  # 既定の quote を明示し、端末の設定に左右されない
+    (tmp_path / "pdf-to-svg" / "src").mkdir(parents=True)
+    (tmp_path / "pdf-to-svg" / "src" / "x.py").write_text("x = 1\n" * 20, encoding="utf-8")
+    doc = tmp_path / "docs" / "graph-editor" / "src" / "設計正典.md"
+    doc.parent.mkdir(parents=True)
+    doc.write_text("a\n", encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-q", "-m", "base")
+    base = git("rev-parse", "HEAD")
+    (tmp_path / "graph-editor").mkdir()
+    git("mv", "pdf-to-svg/src/x.py", "graph-editor/x.py")
+    doc.write_text("b\n", encoding="utf-8")
+    git("commit", "-q", "-am", "head")
+    return base, git("rev-parse", "HEAD")
+
+
+def _git_runner_in(cwd):
+    def run(args):
+        return subprocess.run(
+            ["git", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace"
+        )
+
+    return run
+
+
+def test_diff_names_keeps_japanese_paths_and_both_sides_of_a_move(tmp_path):
+    base, head = _git_repo_with_move_and_japanese_doc(tmp_path)
+    names = dev_projects.diff_names(base, head, git=_git_runner_in(tmp_path))
+    assert set(names) == {"docs/graph-editor/src/設計正典.md", "pdf-to-svg/src/x.py", "graph-editor/x.py"}
+
+
+def test_japanese_doc_change_targets_only_its_project():
+    assert dev_projects.projects_for_changes(["docs/graph-editor/src/設計正典.md"]) == ["root", "graph-editor"]
+
+
+def test_pre_push_changed_files_uses_shared_diff(tmp_path):
+    base, head = _git_repo_with_move_and_japanese_doc(tmp_path)
+    stdin = f"refs/heads/main {head} refs/heads/main {base}\n"
+    files = pre_push.changed_files(stdin, git=_git_runner_in(tmp_path))
+    assert "pdf-to-svg/src/x.py" in files and "docs/graph-editor/src/設計正典.md" in files
