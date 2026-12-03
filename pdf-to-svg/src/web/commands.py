@@ -407,7 +407,17 @@ class TransferCommand:
         pos = {id(e): i for i, e in enumerate(src.elements)}
         self._src_index = sorted((pos[id(e)], e) for e in moved if id(e) in pos)
         top = max((e.z for e in dst.elements), default=0)
-        for i, el in enumerate(picked, start=1):
+        # z は「親 → その後続行」の順に振る (後続行が貼り先の既存要素より下に残らないように)
+        followers = {e.id: e for e in moved[len(picked):]}
+        order: List[Element] = []
+        for el in picked:
+            order.append(el)
+            revert = getattr(el, "dict_revert", None)
+            for fid in (revert.extra_ids if revert else ()):
+                if fid in followers:
+                    order.append(followers.pop(fid))
+        order.extend(followers.values())
+        for i, el in enumerate(order, start=1):
             _add(self._changes, el, "z", top + i)
 
     def redo(self) -> None:

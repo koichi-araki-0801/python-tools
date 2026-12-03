@@ -273,7 +273,7 @@ async function pasteHere() {
   await ui.afterEdit();
 }
 
-/** 置き場を空にする (Esc・手順 3 を離れる・カラーとグレーの切り替え)。サーバの応答は待たない
+/** 置き場を空にする (切り取り待ちの Esc・手順 3 を離れる・カラーとグレーの切り替え)。サーバの応答は待たない
  *  (RPC はサーバで 1 本ずつ処理されるので、後に送る `state` は空の置き場を返す)。 */
 function dropClipboard() {
   if (!S.clipboard) { return; }
@@ -310,11 +310,12 @@ function handleClipKey(key) {
   return false;
 }
 
-/** Esc: 移動の選択と置き場をまとめて解く。どちらも無ければ扱わない */
+/** Esc: 移動の選択を外し、切り取り待ちの置き場も消す。コピーの置き場は残す (何度でも貼れる
+ *  ので、Esc で選択を外しても次のページで貼れるようにする)。どちらも無ければ扱わない */
 function escapeMove() {
   var handled = false;
   if (currentSel()) { clearMoveSel(); handled = true; }
-  if (S.clipboard) { dropClipboard(); handled = true; }
+  if (S.clipboard && S.clipboard.kind === "cut") { dropClipboard(); handled = true; }
   return handled;
 }
 
@@ -323,9 +324,11 @@ function escapeMove() {
 function handleMoveKey(e) {
   if (!isMoveActive()) { return false; }
   if (e.ctrlKey || e.altKey || e.metaKey) { return false; } // Alt+← (戻る) などブラウザの操作を奪わない
-  // Esc は選択が無くても置き場を消すのに使う (ページを移ると選択は外れるが、切り取り待ちは残る)
+  // Esc は選択が無くても切り取り待ちを消すのに使う (ページを移ると選択は外れるが、置き場は残る)
   if (e.key === "Escape") { return escapeMove(); }
-  if (!currentSel()) { return false; }
+  var sel = currentSel();
+  // 貼り付け直後は外接矩形がまだ無い (描き直しで測る)。その間の矢印キーは何もしない
+  if (!sel || !sel.bbox) { return false; }
   var d = arrowDelta(e.key, e.shiftKey);
   if (!d) { return false; }
   // ドラッグ中の矢印キーは握り潰す。送ると再描画が入り、続く mouseup が古いノードと古い

@@ -94,3 +94,38 @@ def test_fit_move_pushes_back_inside():
 def test_fit_move_larger_than_page_goes_top_left():
     pg = Page(index=0, width_pt=100, height_pt=100)
     assert fit_move(Rect(20, 30, 300, 400), pg, 0, 0) == (-20, -30)
+
+
+def _wrapped_pair(top_x, z_top, z_bottom):
+    top, bottom = _text("商品", top_x, 40, z=z_top), _text("名称", top_x, 52, z=z_bottom)
+    ReplaceTextCommand(
+        top, "Product", DictMatch(source="商品名称", target="Product"),
+        new_bbox=Rect(top_x, 28, 20, 24), wrap_align="left", baseline_y=52.0, extras=[bottom],
+        line_pitch=12.0, first_baseline=40.0, line_count=2,
+    ).redo()
+    bottom.deleted = True
+    return top, bottom
+
+
+def test_transfer_follower_z_goes_above_destination_elements():
+    top, bottom = _wrapped_pair(50, 1, 2)
+    src, dst = _page(top, bottom), _page(_text("x", 0, 10, z=7))
+    cmd = TransferCommand(src, dst, [top], 0, 0)
+    cmd.redo()
+    assert (top.z, bottom.z) == (8, 9)
+    cmd.undo()
+    assert (top.z, bottom.z) == (1, 2)
+
+
+def test_transfer_two_elements_z_order_and_redo_undo_redo():
+    a, b = _text("a", 10, 20, z=3), _text("b", 30, 20, z=5)
+    top, bottom = _wrapped_pair(60, 4, 6)
+    src, dst = _page(a, top, bottom, b), _page(_text("x", 0, 10, z=7))
+    cmd = TransferCommand(src, dst, [b, top], 0, 0)
+    cmd.redo()
+    # 親の直後にその後続行が来る (z の小さい親から順)
+    assert (top.z, bottom.z, b.z) == (8, 9, 10)
+    cmd.undo()
+    assert (a.z, top.z, bottom.z, b.z) == (3, 4, 6, 5)
+    cmd.redo()
+    assert (top.z, bottom.z, b.z) == (8, 9, 10)

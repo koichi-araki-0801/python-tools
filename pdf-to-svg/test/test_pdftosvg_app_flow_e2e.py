@@ -1735,6 +1735,39 @@ def test_cut_mark_survives_redraw_and_escape_clears(e2e_page, vector_two_page_pd
     assert _server_clipboard(page) is None
 
 
+def test_escape_keeps_copied_clipboard(e2e_page, vector_two_page_pdf):
+    """Esc は移動の選択を外すが、コピーの置き場は残す (切り取り待ちだけが Esc で消える)。
+    残った置き場は次のページでそのまま貼れる。"""
+    page = e2e_page
+    _goto_step3(page, vector_two_page_pdf)
+    _select_header_with_move_tool(page)
+    page.keyboard.press("Control+c")
+    page.wait_for_function("() => !!window.__state.clipboard")
+
+    page.keyboard.press("Escape")
+    expect(page.locator("#trim-stage .move-box")).to_have_count(0)
+    expect(page.locator("#btn-paste")).to_be_enabled()
+    assert _server_clipboard(page)["kind"] == "copy"
+
+    _goto_page_in_step3(page, 1)
+    page.keyboard.press("Control+v")
+    assert len(_header_xs(page, 2)) == 2
+
+
+def test_arrow_key_without_selection_bbox_does_nothing(e2e_page, vector_pdf):
+    """貼り付け直後のように選択の外接矩形がまだ無い間は、矢印キーを押しても何も起きない
+    (TypeError で未処理の例外を出さない)。"""
+    page = e2e_page
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    _goto_step3(page, vector_pdf)
+    _select_header_with_move_tool(page)
+    page.evaluate("() => { window.__state.moveSel.bbox = null; }")
+    page.keyboard.press("ArrowRight")
+    page.wait_for_timeout(500)
+    assert errors == []
+
+
 def test_ctrl_c_in_text_input_is_not_taken(e2e_page, vector_pdf):
     """入力欄にフォーカスがある間の Ctrl+X / Ctrl+C / Ctrl+V は入力欄のもので、要素を
     置き場へ入れも貼りもしない。手順 3 の入力欄として「ページへ移動」の番号欄を使う。"""
