@@ -25,12 +25,24 @@ def vector_pdf() -> Path:
     """テキスト・線・塗り矩形を含むベクタ PDF。`load_document` の基本経路を覆う。"""
     FIXTURES.mkdir(exist_ok=True)
     path = FIXTURES / "vector_sample.pdf"
+    return _build_vector_pdf(path, 1)
+
+
+@pytest.fixture(scope="session")
+def vector_two_page_pdf() -> Path:
+    """`vector_pdf` と同じページを 2 枚並べた PDF。ページを跨ぐ切り取り・貼り付けに使う。"""
+    FIXTURES.mkdir(exist_ok=True)
+    return _build_vector_pdf(FIXTURES / "vector_two_page_sample.pdf", 2)
+
+
+def _build_vector_pdf(path: Path, n_pages: int) -> Path:
     doc = pymupdf.open()
-    page = doc.new_page(width=300, height=200)
-    page.insert_text((50, 50), "Header A", fontsize=14, color=(0, 0, 0))
-    page.insert_text((50, 80), "Value 123", fontsize=11, color=(0.2, 0.2, 0.8))
-    page.draw_line((40, 100), (260, 100), color=(0, 0, 0), width=1.5)
-    page.draw_rect(pymupdf.Rect(40, 120, 260, 170), color=(0, 0, 0), fill=(0.9, 0.9, 0.9), width=1)
+    for _ in range(n_pages):
+        page = doc.new_page(width=300, height=200)
+        page.insert_text((50, 50), "Header A", fontsize=14, color=(0, 0, 0))
+        page.insert_text((50, 80), "Value 123", fontsize=11, color=(0.2, 0.2, 0.8))
+        page.draw_line((40, 100), (260, 100), color=(0, 0, 0), width=1.5)
+        page.draw_rect(pymupdf.Rect(40, 120, 260, 170), color=(0, 0, 0), fill=(0.9, 0.9, 0.9), width=1)
     doc.save(str(path))
     doc.close()
     return path

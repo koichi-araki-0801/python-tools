@@ -20,7 +20,10 @@ import { initPageJump, buildPageJump } from "./page-jump.js";
 import { initFigure, buildFigRail, buildFigSelist, drawFigOverlay, installFigDrag } from "./figure.js";
 import { initCover, drawCoverOverlay, installCoverDrag, commitCoverText, clearCoverSel } from "./cover.js";
 import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, clearBorderSel } from "./border.js";
-import { initMove, drawMoveOverlay, installMoveDrag, selectInRegion, clearMoveSel, handleMoveKey } from "./move.js";
+import {
+  initMove, drawMoveOverlay, installMoveDrag, selectInRegion, clearMoveSel, handleMoveKey,
+  cutSel, copySel, pasteHere, dropClipboard, paintCutMarks, handleClipKey,
+} from "./move.js";
 
 (function () {
   "use strict";
@@ -486,8 +489,9 @@ import { initMove, drawMoveOverlay, installMoveDrag, selectInRegion, clearMoveSe
       }
       var badge = isApplied ? "" : '<span class="state">未置換</span>';
       // 置換済み行は「戻す」、未置換行 (戻した箇所・まだ当てていない箇所) は「置換」。
+      // コピーを貼った置換済みの文字は戻す材料を持たない (`revertable` が偽) ので「戻す」を出さない。
       var act = isApplied
-        ? '<button type="button" class="row-btn act-revert" title="この箇所だけ置換前に戻す">戻す</button>'
+        ? (ch.revertable ? '<button type="button" class="row-btn act-revert" title="この箇所だけ置換前に戻す">戻す</button>' : "")
         : '<button type="button" class="row-btn act-apply" title="この箇所だけ置換する">置換</button>';
       return '<div class="change-row' + (isApplied ? "" : " pending") + '" data-el="' + ch.elId + '">' +
         '<span class="num">' + (i + 1) + '</span><span class="loc">' + esc(ch.loc) +
@@ -1096,9 +1100,12 @@ import { initMove, drawMoveOverlay, installMoveDrag, selectInRegion, clearMoveSe
       if (bo) { bo.hidden = S.tool !== "border"; }
       var co = document.getElementById("cover-opts");
       if (co) { co.hidden = S.tool !== "cover"; }
+      var mo = document.getElementById("move-opts");
+      if (mo) { mo.hidden = S.tool !== "move"; }
       syncDeleteButton();
       mountPage(document.getElementById("trim-stage"), ed3, true, function () {
         wireTrimStage();
+        paintCutMarks(document.getElementById("trim-stage").querySelector("svg"));
         drawCoverOverlay(document.getElementById("trim-stage"));
         drawBorderOverlay(document.getElementById("trim-stage"));
         drawMoveOverlay();
@@ -1136,11 +1143,13 @@ import { initMove, drawMoveOverlay, installMoveDrag, selectInRegion, clearMoveSe
       if (S.gray) { prefetchFigCand(); }
       return;
     }
+    if (S.phase === 3) { dropClipboard(); }
     if (S.phase === 2 || S.phase === 3) { advancePhase(); render(); }
   }
   // 戻るときは表示中のページ (`S.page`) を保つ。手順 4 で気付いた直しへそのページのまま戻れるようにするため
   // (ページ番号は全手順で共通の通し index なので、そのまま引き継げる)。
   function back() {
+    if (S.phase === 3) { dropClipboard(); }
     resetPhaseUi();
     if (S.phase === 2) { S.phase = 1; }
     else if (S.phase === 3) { S.phase = phaseBeforeTrim(); }
@@ -1197,6 +1206,7 @@ import { initMove, drawMoveOverlay, installMoveDrag, selectInRegion, clearMoveSe
       document.addEventListener(ev, function (e) { e.preventDefault(); });
     });
     function setGray(on) {
+      dropClipboard(); // 切り取り待ちはカラーの手順 3 のもの。グレーは手順 3 を通らない
       S.gray = on;
       S.expMode = "all";  // グレーモードに spec は無い (手順 2・3 を通らない)
       S.svgCache = {};    // カラー/グレーで SVG が違う (キーも違うが、古い方を持ち続けない)
@@ -1228,19 +1238,37 @@ import { initMove, drawMoveOverlay, installMoveDrag, selectInRegion, clearMoveSe
   function wireNav() {
     document.getElementById("btn-back").addEventListener("click", back);
     document.getElementById("btn-next").addEventListener("click", tryNext);
-    // Undo/Redo は移動の選択を解く。要素が元の位置へ戻っても選択枠は動いた先に残ってしまう
-    document.getElementById("btn-undo").addEventListener("click", async function () { clearMoveSel(); await rpc("undo"); await afterEdit(); });
-    document.getElementById("btn-redo").addEventListener("click", async function () { clearMoveSel(); await rpc("redo"); await afterEdit(); });
+    document.getElementById("btn-undo").addEventListener("click", function () { undoRedo("undo"); });
+    document.getElementById("btn-redo").addEventListener("click", function () { undoRedo("redo"); });
     app.querySelectorAll("#stepbar .step").forEach(function (st) {
       st.addEventListener("click", function () {
         var n = +st.dataset.step; if (n > S.phase || !S.TOTAL || !stepAllowed(n)) { return; }
         // `back` と同じく表示中のページを保つ。今いる手順を押しただけなら編集中の選択・ツールは残す
         if (n !== S.phase) { resetPhaseUi(); }
+        if (n !== S.phase && S.phase === 3) { dropClipboard(); }
         S.phase = n;
         if (n === 2) { landOnPhase2(); }
         render();
       });
     });
+  }
+
+  // Undo / Redo のトーストの文言 (「ページ n の操作を」に続ける)
+  var UNDO_DONE_MSG = Object.freeze({ undo: "取り消しました", redo: "やり直しました" });
+
+  /** Undo / Redo (`kind`: "undo" | "redo")。戻した操作が表示中のページ以外にも及んだとき
+   *  (別のページへの貼り付けなど) は、ページは移らずにどのページの操作かをトーストで知らせる。
+   *  番号は「ページへ移動」の欄と同じファイル内の番号。移動の選択は解く (要素が元の位置へ
+   *  戻っても選択枠は動いた先に残ってしまうため)。 */
+  async function undoRedo(kind) {
+    var cur = S.PAGES[S.page];
+    clearMoveSel();
+    var res = await rpc(kind);
+    await afterEdit();
+    var other = (res.pages || []).filter(function (p) {
+      return !cur || p.fileIndex !== cur.fileIndex || p.pageInFile !== cur.pageInFile;
+    })[0];
+    if (other) { toast("ページ " + (other.pageInFile + 1) + " の操作を" + UNDO_DONE_MSG[kind]); }
   }
 
   /** 手順2 パネルタブ・手順3 ツール切替・選択削除 */
@@ -1299,6 +1327,9 @@ import { initMove, drawMoveOverlay, installMoveDrag, selectInRegion, clearMoveSe
     coverInput.addEventListener("change", function () { commitCoverText(this.value); });
     // Enter は改行 (複数行の置換語)。確定は Ctrl+Enter (blur → change)。
     coverInput.addEventListener("keydown", function (e) { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); this.blur(); } });
+    document.getElementById("btn-cut").addEventListener("click", cutSel);
+    document.getElementById("btn-copy").addEventListener("click", copySel);
+    document.getElementById("btn-paste").addEventListener("click", pasteHere);
     document.getElementById("btn-deletesel").addEventListener("click", async function () {
       var pg = S.PAGES[S.page]; if (!pg) { return; }
       var ids = Object.keys(curElSel());
@@ -1440,8 +1471,15 @@ import { initMove, drawMoveOverlay, installMoveDrag, selectInRegion, clearMoveSe
       if (isTextEntry(e.target)) { return; }
       if (!S.TOTAL || !S.PAGES[S.page]) { return; }
       e.preventDefault();
-      clearMoveSel();
-      rpc(key === "z" ? "undo" : "redo").then(afterEdit);
+      undoRedo(key === "z" ? "undo" : "redo");
+    });
+    // 移動ツールの Ctrl+X / Ctrl+C / Ctrl+V。入力欄と選択肢では奪わない。選択や置き場が無い
+    // ときもブラウザ標準のコピー・貼り付けに任せる (扱ったときだけ既定動作を止める)。
+    window.addEventListener("keydown", function (e) {
+      if (!e.ctrlKey || e.altKey || e.shiftKey) { return; }
+      if (isTextEntry(e.target) || (e.target && e.target.tagName === "SELECT")) { return; }
+      if (!S.TOTAL || !S.PAGES[S.page]) { return; }
+      if (handleClipKey(e.key.toLowerCase())) { e.preventDefault(); }
     });
     // 移動ツールの矢印キー (1pt / Shift で 10pt) と Esc (選択解除)。Ctrl+Z と同じく入力欄では
     // 奪わない。選択肢 (`select`) も矢印キーで値を変えるので譲る。

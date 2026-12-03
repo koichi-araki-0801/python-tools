@@ -634,6 +634,9 @@ textarea.multiline {
 .border-opts[hidden] { display: none; }
 .cover-opts { display: flex; align-items: center; gap: 8px; }
 .cover-opts[hidden] { display: none; }
+/* 移動ツールの切り取り・コピー・貼り付け */
+.move-opts { display: flex; align-items: center; gap: 6px; }
+.move-opts[hidden] { display: none; }
 .cover-opts input { width: 200px; height: 30px; border: 1px solid var(--border); border-radius: 8px; padding: 0 10px; font-size: 13px; }
 .cover-rubber { position: absolute; border: 1.5px dashed var(--good); background: oklch(0.62 0.12 150 / 0.08); pointer-events: none; border-radius: 2px; }
 .cover-box { position: absolute; border: 2px solid var(--good); background: transparent; cursor: move; border-radius: 3px; box-sizing: border-box; }

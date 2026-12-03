@@ -37,6 +37,7 @@ var S = {
   borderDrag: null,     // 枠線の移動・伸縮中の状態 (`border.js` が使う)
   moveSel: null,        // 移動ツールで選んだ要素 {elIds, bbox:{x,y,w,h}} (null = 未選択。`move.js` が使う)
   moveBlocked: [],      // ページごとの「移動できない」判定 (`state` の `moveBlocked[]`。スキャン・OCR 文字層のページ)
+  clipboard: null,      // 切り取り・コピーの置き場 (`state` の `clipboard`。null = 空 / {kind:"cut"|"copy", fileIndex, pageInFile, elIds})
   expMode: "all",       // 書き出しモード: page/all/spec
   expFile: 0,           // spec モードの対象ファイル
   lastChanges: [],       // 直近の `planPage` 結果 (`renderConfirm` と SVG 差替え後の再描画で共有)
@@ -112,6 +113,7 @@ function applyState(st) {
   S.parsed = S.PAGES.map(function (_pg, g) { return st.parsed ? !!st.parsed[g] : true; });
   S.scanned = S.PAGES.map(function (_pg, g) { return !!(st.scanned && st.scanned[g]); });
   S.moveBlocked = S.PAGES.map(function (_pg, g) { return !!(st.moveBlocked && st.moveBlocked[g]); });
+  S.clipboard = st.clipboard || null;
   S.matches2 = S.PAGES.map(function (_pg, g) {
     var m = st.matches2 && st.matches2[g];
     return { applied: m ? (m[0] | 0) : 0, pending: m ? (m[1] | 0) : 0 };

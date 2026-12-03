@@ -21,6 +21,8 @@
     box-shadow: 0 1px 1px oklch(0.4 0.02 262/0.08), 0 18px 50px oklch(0.4 0.02 262/0.16);
   }
   #trim-stage svg { display: block; }
+  /* 移動ツールで切り取って、まだ貼っていない要素 (`move.js` の `paintCutMarks` が付ける) */
+  #trim-stage svg .cut-pending { opacity: .45; outline: 1px dashed; }
   .page-loading { color: var(--faint); font-size: 12px; font-family: var(--font-ui); line-height: 1.5; }
   .sel-box { position: absolute; border: 1.5px solid var(--accent);
     background: oklch(0.58 0.105 240/0.14); pointer-events: none; border-radius: 2px; }
@@ -200,6 +202,11 @@
           </div>
           <div class="cover-opts" id="cover-opts" hidden="">
             <textarea id="cover-text" class="input multiline" rows="2" maxlength="200" placeholder="置換語（空なら矩形だけ）" title="矩形の上に描く語。選んだ上書きがあればその語を変える。Enter で改行、Ctrl+Enter で確定"></textarea>
+          </div>
+          <div class="move-opts" id="move-opts" hidden="">
+            <button class="btn ghost" id="btn-cut" title="選んだ要素を切り取る（Ctrl+X）。貼り付けたページへ移る" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12"></path></svg>切り取り</button>
+            <button class="btn ghost" id="btn-copy" title="選んだ要素をコピーする（Ctrl+C）" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="1.5"></rect><path d="M5 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5"></path></svg>コピー</button>
+            <button class="btn ghost" id="btn-paste" title="切り取り・コピーした要素をこのページへ貼り付ける（Ctrl+V）" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="17" rx="1.5"></rect><path d="M9 4V3h6v1"></path></svg>貼り付け</button>
           </div>
           <button class="btn ghost" id="btn-deletesel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"></path><path d="M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7"></path><path d="M6 7v12.5A1.5 1.5 0 0 0 7.5 21h9a1.5 1.5 0 0 0 1.5-1.5V7"></path><path d="M10 11v6M14 11v6"></path></svg>削除</button>
         </div>

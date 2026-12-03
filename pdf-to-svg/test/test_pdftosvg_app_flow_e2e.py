@@ -1637,3 +1637,139 @@ def test_move_tool_arrow_down_moves_down_by_1(e2e_page, vector_pdf):
             fileIndex: 0, pageInFile: 0, rect: { x: 0, y: 0, w: 300, h: 64 } })).bbox.y"""
     )
     assert y1 == pytest.approx(y0 + 1)
+
+
+# ── 移動ツールの切り取り・コピー・貼り付け ──
+
+_CUT_MARKS = "#trim-stage svg .cut-pending"
+
+
+def _goto_page_in_step3(page, g):
+    """手順 3 のレールで通し g ページ目を開き、"Value 123" (各ページに 1 つずつある) が描かれるまで待つ。"""
+    page.click(f'#pagenav-3 .pg-row2[data-g="{g}"]')
+    expect(page.locator("#pgnav-3 .pj-num")).to_have_value(str(g + 1))
+    expect(page.locator("#trim-stage svg [data-el]", has_text="Value 123")).to_have_count(1)
+
+
+def _header_xs(page, count):
+    """"Header A" のノードがちょうど count 個になるまで待ち、それぞれの x を小さい順で返す。"""
+    handle = page.wait_for_function(
+        """(n) => {
+            var xs = Array.from(document.querySelectorAll('#trim-stage svg [data-el]'))
+                .filter(function (t) { return t.textContent.indexOf('Header A') >= 0; })
+                .map(function (t) { return +t.getAttribute('x'); });
+            return xs.length === n ? xs.sort(function (a, b) { return a - b; }) : false;
+        }""",
+        arg=count,
+        timeout=10_000,
+    )
+    return handle.json_value()
+
+
+def _server_clipboard(page):
+    return page.evaluate('async () => (await window.rpc("state")).clipboard')
+
+
+def test_move_tool_cut_paste_to_next_page_and_undo(e2e_page, vector_two_page_pdf):
+    """1 ページ目で切り取った要素を 2 ページ目へ貼ると移り、1 ページ目で Ctrl+Z を押すと
+    ページは移らずに戻り、どのページの操作を戻したかをトーストで知らせる。"""
+    page = e2e_page
+    _goto_step3(page, vector_two_page_pdf)
+    el_id = _select_header_with_move_tool(page)
+    node = page.locator(f'#trim-stage svg [data-el="{el_id}"]')
+
+    page.keyboard.press("Control+x")
+    expect(page.locator(_CUT_MARKS)).not_to_have_count(0)
+    expect(node).to_have_class(re.compile(r"\bcut-pending\b"))
+
+    _goto_page_in_step3(page, 1)
+    page.keyboard.press("Control+v")
+    expect(node).to_have_count(1)  # 2 ページ目に移った (自分の "Header A" と合わせて 2 つ)
+    assert len(_header_xs(page, 2)) == 2
+    expect(page.locator("#trim-stage .move-box")).to_have_count(1)  # 貼った要素が選ばれている
+    expect(page.locator(_CUT_MARKS)).to_have_count(0)
+    assert _server_clipboard(page) is None
+
+    _goto_page_in_step3(page, 0)
+    expect(node).to_have_count(0)  # 1 ページ目からは消えた
+    page.keyboard.press("Control+z")
+    expect(page.locator("#toast")).to_contain_text("ページ 2 の操作を取り消しました")
+    expect(node).to_have_count(1)
+    expect(page.locator("#pgnav-3 .pj-num")).to_have_value("1")
+    assert page.evaluate("() => window.__state.page") == 0
+
+
+def test_move_tool_copy_paste_same_page_offsets(e2e_page, vector_pdf):
+    """同じページへのコピーの貼り付けは、元から右下へ 10pt ずらした複製を作る。"""
+    page = e2e_page
+    _goto_step3(page, vector_pdf)
+    _select_header_with_move_tool(page)
+
+    page.keyboard.press("Control+c")
+    page.wait_for_function("() => !!window.__state.clipboard")
+    expect(page.locator(_CUT_MARKS)).to_have_count(0)  # コピーは印を付けない
+    page.keyboard.press("Control+v")
+    xs = _header_xs(page, 2)
+    assert xs[1] == pytest.approx(xs[0] + 10)
+    # コピーは何度でも貼れるので置き場は残る
+    assert _server_clipboard(page)["kind"] == "copy"
+
+
+def test_cut_mark_survives_redraw_and_escape_clears(e2e_page, vector_two_page_pdf):
+    """切り取り待ちの印はページを描き直しても付き直し、Esc で印も置き場も消える。"""
+    page = e2e_page
+    _goto_step3(page, vector_two_page_pdf)
+    _select_header_with_move_tool(page)
+    page.keyboard.press("Control+x")
+    expect(page.locator(_CUT_MARKS)).to_have_count(1)
+    expect(page.locator("#btn-paste")).to_be_enabled()
+
+    _goto_page_in_step3(page, 1)
+    expect(page.locator(_CUT_MARKS)).to_have_count(0)  # 2 ページ目の要素には付けない
+    _goto_page_in_step3(page, 0)
+    expect(page.locator(_CUT_MARKS)).to_have_count(1)
+
+    page.keyboard.press("Escape")
+    expect(page.locator(_CUT_MARKS)).to_have_count(0)
+    expect(page.locator("#btn-paste")).to_be_disabled()
+    assert _server_clipboard(page) is None
+
+
+def test_ctrl_c_in_text_input_is_not_taken(e2e_page, vector_pdf):
+    """入力欄にフォーカスがある間の Ctrl+X / Ctrl+C / Ctrl+V は入力欄のもので、要素を
+    置き場へ入れも貼りもしない。手順 3 の入力欄として「ページへ移動」の番号欄を使う。"""
+    page = e2e_page
+    _goto_step3(page, vector_pdf)
+    _select_header_with_move_tool(page)
+    num = page.locator("#pgnav-3 .pj-num")
+
+    num.focus()
+    page.keyboard.press("Control+x")
+    page.keyboard.press("Control+c")
+    assert _server_clipboard(page) is None
+    expect(page.locator(_CUT_MARKS)).to_have_count(0)
+
+    # 置き場があっても、入力欄での Ctrl+V は貼らない
+    page.click("#btn-copy")
+    page.wait_for_function("() => !!window.__state.clipboard")
+    num.focus()
+    page.keyboard.press("Control+v")
+    page.wait_for_timeout(500)
+    assert len(_header_xs(page, 1)) == 1
+
+
+def test_paste_button_disabled_without_clipboard(e2e_page, vector_pdf):
+    """置き場が空の間は「貼り付け」を押せず、移動の選択が無い間は「切り取り」「コピー」を押せない。"""
+    page = e2e_page
+    _goto_step3(page, vector_pdf)
+    page.click('[data-tool="move"]')
+    expect(page.locator("#btn-paste")).to_be_visible()
+    expect(page.locator("#btn-paste")).to_be_disabled()
+    expect(page.locator("#btn-cut")).to_be_disabled()
+    expect(page.locator("#btn-copy")).to_be_disabled()
+
+    page.click('[data-tool="move"]')  # いったん外す (_select_header_with_move_tool が押し直す)
+    _select_header_with_move_tool(page)
+    expect(page.locator("#btn-cut")).to_be_enabled()
+    expect(page.locator("#btn-copy")).to_be_enabled()
+    expect(page.locator("#btn-paste")).to_be_disabled()
