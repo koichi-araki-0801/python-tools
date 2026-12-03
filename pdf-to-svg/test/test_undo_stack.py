@@ -84,3 +84,31 @@ def test_restore_command_is_mirror_of_delete_command():
     assert el.deleted is True
     stack.redo()
     assert el.deleted is False
+
+
+class _PagedCmd(_Cmd):
+    def __init__(self, log, name, pages):
+        super().__init__(log, name)
+        self.pages = pages
+
+
+def test_undo_redo_return_the_command_or_none():
+    s = UndoStack()
+    assert s.undo() is None and s.redo() is None
+    c = _Cmd([], "a")
+    s.push(c)
+    assert s.undo() is c
+    assert s.undo() is None
+    assert s.redo() is c
+    assert s.redo() is None
+
+
+def test_macro_pages_concatenate_without_duplicates():
+    p, q, r = object(), object(), object()
+    s = UndoStack()
+    s.beginMacro()
+    s.push(_PagedCmd([], "a", (p, q)))
+    s.push(_PagedCmd([], "b", (q, r)))
+    s.push(_Cmd([], "c"))  # pages を持たないコマンドは無視
+    s.endMacro()
+    assert s.undo().pages == (p, q, r)

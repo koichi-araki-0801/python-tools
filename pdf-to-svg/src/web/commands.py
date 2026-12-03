@@ -7,7 +7,9 @@
 """
 from __future__ import annotations
 
-from typing import List, Optional
+import copy
+import dataclasses
+from typing import List, Optional, Sequence, Tuple
 
 from model.document import Page
 from model.elements import (
@@ -19,6 +21,7 @@ from model.geometry_ops import translate_path_d
 
 class DeleteCommand:
     def __init__(self, elements: List[Element]):
+        self.pages: tuple = ()
         self.elements = list(elements)
 
     def redo(self) -> None:
@@ -38,6 +41,7 @@ class RestoreCommand:
     """
 
     def __init__(self, elements: List[Element]):
+        self.pages: tuple = ()
         self.elements = list(elements)
 
     def redo(self) -> None:
@@ -54,6 +58,7 @@ class AddElementCommand:
     redo で可視化・undo で非表示にする (要素はリストに残し ``deleted`` で制御)。"""
 
     def __init__(self, page: Page, element: Element):
+        self.pages = (page,)
         self.page = page
         self.element = element
 
@@ -80,6 +85,7 @@ class ReplaceTextCommand:
         first_baseline: Optional[float] = None,
         line_count: Optional[int] = None,
     ):
+        self.pages: tuple = ()
         self.el = el
         self.new_text = new_text
         self.dict_match = dict_match
@@ -146,6 +152,7 @@ class RevertDictMatchCommand:
     """
 
     def __init__(self, el: TextElement, extras: List[TextElement]):
+        self.pages: tuple = ()
         self.el = el
         self.extras = list(extras)
         info = el.dict_revert
@@ -202,6 +209,7 @@ class UpdateCoverCommand:
 
     def __init__(self, el: TextElement, rect: Optional[Rect], text: Optional[str], font_size: Optional[float]):
         self.label = "上書きの変更"
+        self.pages: tuple = ()
         self.el = el
         self.new_bbox = rect
         self.new_font_size = font_size
@@ -244,6 +252,7 @@ class UpdateBorderCommand:
 
     def __init__(self, el: RectElement, rect: Optional[Rect], color: Optional[str], width: Optional[float]):
         self.label = "枠線の変更"
+        self.pages: tuple = ()
         self.el = el
         self.new_rect = rect
         self.new_color = color
@@ -273,6 +282,79 @@ def _shift_rect(r: Rect, dx: float, dy: float) -> Rect:
     return Rect(r.x + dx, r.y + dy, r.w, r.h)
 
 
+_Change = Tuple[object, str, object, object]  # (対象, 属性名, 元の値, 新しい値)
+
+
+def _plan_translate(
+    picked: Sequence[Element], by_id: dict, dx: float, dy: float,
+) -> List[_Change]:
+    """要素と、折返し置換の復元情報・削除済みの後続行を (dx, dy) 動かす変更表を作る。
+
+    `MoveCommand` と `TransferCommand` / `clone_for_paste` が共有する。z は含めない
+    (動かし方が呼び出し元ごとに違うため)。Path / Image の座標列が動かせなければ
+    ValueError を投げる (何も書き換えない)。
+    """
+    changes: List[_Change] = []
+    done: set = set()
+    for el in picked:
+        _plan_element(changes, el, dx, dy, done)
+        info = el.dict_revert if isinstance(el, TextElement) else None
+        if info is None:
+            continue
+        _plan_revert(changes, info, dx, dy)
+        for ex_id in info.extra_ids:
+            ex = by_id.get(ex_id)
+            if ex is not None:
+                _plan_element(changes, ex, dx, dy, done)
+    return changes
+
+
+def _add(changes: List[_Change], obj, attr: str, new) -> None:
+    changes.append((obj, attr, getattr(obj, attr), new))
+
+
+def _plan_revert(changes: List[_Change], info: DictRevertInfo, dx: float, dy: float) -> None:
+    _add(changes, info, "bbox", _shift_rect(info.bbox, dx, dy))
+    _add(changes, info, "origin_y", info.origin_y + dy)
+    if info.wrap_first_baseline is not None:
+        _add(changes, info, "wrap_first_baseline", info.wrap_first_baseline + dy)
+
+
+def _plan_element(changes: List[_Change], el: Element, dx: float, dy: float, done: set) -> None:
+    if el.id in done:
+        return
+    done.add(el.id)
+    _add(changes, el, "bbox", _shift_rect(el.bbox, dx, dy))
+    if isinstance(el, TextElement):
+        _add(changes, el, "origin_x", el.origin_x + dx)
+        _add(changes, el, "origin_y", el.origin_y + dy)
+        if el.wrap_first_baseline is not None:
+            _add(changes, el, "wrap_first_baseline", el.wrap_first_baseline + dy)
+    elif isinstance(el, LineElement):
+        _add(changes, el, "x0", el.x0 + dx)
+        _add(changes, el, "y0", el.y0 + dy)
+        _add(changes, el, "x1", el.x1 + dx)
+        _add(changes, el, "y1", el.y1 + dy)
+    elif isinstance(el, RectElement):
+        _add(changes, el, "rect", _shift_rect(el.rect, dx, dy))
+    elif isinstance(el, PathElement):
+        _add(changes, el, "d", translate_path_d(el.d, dx, dy))
+    elif isinstance(el, ImageElement):
+        _add(changes, el, "rect", _shift_rect(el.rect, dx, dy))
+        if el.clip_d:
+            _add(changes, el, "clip_d", translate_path_d(el.clip_d, dx, dy))
+
+
+def _apply(changes: List[_Change]) -> None:
+    for obj, attr, _old, new in changes:
+        setattr(obj, attr, new)
+
+
+def _unapply(changes: List[_Change]) -> None:
+    for obj, attr, old, _new in reversed(changes):
+        setattr(obj, attr, old)
+
+
 class MoveCommand:
     """選んだ要素を (dx, dy) だけ平行移動し、最前面へ上げる。
 
@@ -285,62 +367,111 @@ class MoveCommand:
 
     def __init__(self, page: Page, elements: List[Element], dx: float, dy: float):
         self.label = "移動"
-        # (対象, 属性名, 元の値, 新しい値)。redo / undo はこの表を適用するだけ。
-        self._changes: List[tuple] = []
+        self.pages = (page,)
         picked = sorted(elements, key=lambda e: e.z)
         by_id = {e.id: e for e in page.elements}
-        done: set = set()
-        for el in picked:
-            self._plan_element(el, dx, dy, done)
-            info = el.dict_revert if isinstance(el, TextElement) else None
-            if info is None:
-                continue
-            self._plan_revert(info, dx, dy)
-            for ex_id in info.extra_ids:
-                ex = by_id.get(ex_id)
-                if ex is not None:
-                    self._plan_element(ex, dx, dy, done)
+        self._changes: List[_Change] = _plan_translate(picked, by_id, dx, dy)
         top = max((e.z for e in page.elements), default=0)
         for i, el in enumerate(picked, start=1):
-            self._add(el, "z", top + i)
-
-    def _add(self, obj, attr: str, new) -> None:
-        self._changes.append((obj, attr, getattr(obj, attr), new))
-
-    def _plan_revert(self, info: DictRevertInfo, dx: float, dy: float) -> None:
-        self._add(info, "bbox", _shift_rect(info.bbox, dx, dy))
-        self._add(info, "origin_y", info.origin_y + dy)
-        if info.wrap_first_baseline is not None:
-            self._add(info, "wrap_first_baseline", info.wrap_first_baseline + dy)
-
-    def _plan_element(self, el: Element, dx: float, dy: float, done: set) -> None:
-        if el.id in done:
-            return
-        done.add(el.id)
-        self._add(el, "bbox", _shift_rect(el.bbox, dx, dy))
-        if isinstance(el, TextElement):
-            self._add(el, "origin_x", el.origin_x + dx)
-            self._add(el, "origin_y", el.origin_y + dy)
-            if el.wrap_first_baseline is not None:
-                self._add(el, "wrap_first_baseline", el.wrap_first_baseline + dy)
-        elif isinstance(el, LineElement):
-            self._add(el, "x0", el.x0 + dx)
-            self._add(el, "y0", el.y0 + dy)
-            self._add(el, "x1", el.x1 + dx)
-            self._add(el, "y1", el.y1 + dy)
-        elif isinstance(el, RectElement):
-            self._add(el, "rect", _shift_rect(el.rect, dx, dy))
-        elif isinstance(el, PathElement):
-            self._add(el, "d", translate_path_d(el.d, dx, dy))
-        elif isinstance(el, ImageElement):
-            self._add(el, "rect", _shift_rect(el.rect, dx, dy))
-            if el.clip_d:
-                self._add(el, "clip_d", translate_path_d(el.clip_d, dx, dy))
+            _add(self._changes, el, "z", top + i)
 
     def redo(self) -> None:
-        for obj, attr, _old, new in self._changes:
-            setattr(obj, attr, new)
+        _apply(self._changes)
 
     def undo(self) -> None:
-        for obj, attr, old, _new in reversed(self._changes):
-            setattr(obj, attr, old)
+        _unapply(self._changes)
+
+
+class TransferCommand:
+    """要素を別のページへ移す (切り取り + 貼り付け)。(dx, dy) だけ動かし、dst の最前面へ置く。
+
+    折返し置換の削除済み後続行 (`dict_revert.extra_ids`) も一緒に移す。置き去りにすると
+    「戻す」が元のページの存在しない行を探してしまうため。undo は src の元の添字へ
+    挿し戻すので、並び (描画順) も元どおりになる。
+    """
+
+    def __init__(self, src: Page, dst: Page, elements: List[Element], dx: float, dy: float):
+        self.label = "貼り付け"
+        self.pages = (src, dst)
+        self._src = src
+        self._dst = dst
+        picked = sorted(elements, key=lambda e: e.z)
+        by_id = {e.id: e for e in src.elements}
+        self._changes: List[_Change] = _plan_translate(picked, by_id, dx, dy)
+        # 移す集合 = 選んだ要素 + その後続行 (変更表に出た要素のうち重複を除いた順)
+        moved: List[Element] = list(picked)
+        for ex in (o for o, a, _o, _n in self._changes if a == "bbox" and isinstance(o, Element)):
+            if all(ex is not m for m in moved):
+                moved.append(ex)
+        self._moved = moved
+        pos = {id(e): i for i, e in enumerate(src.elements)}
+        self._src_index = sorted((pos[id(e)], e) for e in moved if id(e) in pos)
+        top = max((e.z for e in dst.elements), default=0)
+        for i, el in enumerate(picked, start=1):
+            _add(self._changes, el, "z", top + i)
+
+    def redo(self) -> None:
+        gone = {id(e) for e in self._moved}
+        self._src.elements[:] = [e for e in self._src.elements if id(e) not in gone]
+        self._dst.elements.extend(self._moved)
+        _apply(self._changes)
+
+    def undo(self) -> None:
+        gone = {id(e) for e in self._moved}
+        self._dst.elements[:] = [e for e in self._dst.elements if id(e) not in gone]
+        for i, e in self._src_index:  # 添字の昇順に挿すと元の位置へ戻る
+            self._src.elements.insert(i, e)
+        _unapply(self._changes)
+
+
+class PasteCopyCommand:
+    """複製した要素 (`clone_for_paste` の結果) を dst の末尾へ足す。undo で取り除く。"""
+
+    def __init__(self, dst: Page, clones: List[Element]):
+        self.label = "貼り付け"
+        self.pages = (dst,)
+        self._dst = dst
+        self._clones = list(clones)
+
+    def redo(self) -> None:
+        self._dst.elements.extend(self._clones)
+
+    def undo(self) -> None:
+        gone = {id(e) for e in self._clones}
+        self._dst.elements[:] = [e for e in self._dst.elements if id(e) not in gone]
+
+
+def clone_for_paste(
+    snapshot: Sequence[Element], dx: float, dy: float, top_z: int,
+) -> List[Element]:
+    """要素を複製して (dx, dy) 動かし、z を ``top_z + 1`` から元の順で振り直す。
+
+    ``dataclasses.replace`` は id を引き継ぐので使わず、id を除いたフィールドで作り直して
+    新しい id を振る。折返し置換の復元情報 (`dict_revert`) は複製元の後続行を指すので
+    持たせない。``snapshot`` は書き換えない。
+    """
+    clones: List[Element] = []
+    for el in sorted(snapshot, key=lambda e: e.z):
+        src = copy.deepcopy(el)
+        fields = {
+            f.name: getattr(src, f.name)
+            for f in dataclasses.fields(src) if f.init and f.name != "id"
+        }
+        clone = type(src)(**fields)
+        if isinstance(clone, TextElement):
+            clone.dict_revert = None
+        clones.append(clone)
+    _apply(_plan_translate(clones, {}, dx, dy))
+    for i, clone in enumerate(clones, start=1):
+        clone.z = top_z + i
+    return clones
+
+
+def fit_move(u: Rect, pg: Page, dx: float, dy: float) -> Tuple[float, float]:
+    """``u`` を (dx, dy) 動かした先がページ内に収まるよう補正した移動量を返す。
+
+    ページより大きいときは左上へ寄せる。
+    """
+    x = min(max(u.x + dx, 0.0), max(0.0, pg.width_pt - u.w))
+    y = min(max(u.y + dy, 0.0), max(0.0, pg.height_pt - u.h))
+    return x - u.x, y - u.y

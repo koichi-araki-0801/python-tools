@@ -26,6 +26,16 @@ class _Macro:
     def __init__(self):
         self.cmds: list = []
 
+    @property
+    def pages(self) -> tuple:
+        """中のコマンドが触ったページを、順を保って重複なく連ねたもの。"""
+        out: list = []
+        for c in self.cmds:
+            for pg in getattr(c, "pages", ()):
+                if all(pg is not p for p in out):
+                    out.append(pg)
+        return tuple(out)
+
     def redo(self) -> None:
         for c in self.cmds:
             c.redo()
@@ -81,15 +91,23 @@ class UndoStack:
     def canRedo(self) -> bool:  # noqa: N802
         return self._pos < len(self._stack)
 
-    def undo(self) -> None:
-        if self.canUndo():
-            self._pos -= 1
-            self._stack[self._pos].undo()
+    def undo(self) -> Optional[object]:
+        """1 段戻し、戻したコマンドを返す (戻せなければ None)。"""
+        if not self.canUndo():
+            return None
+        self._pos -= 1
+        cmd = self._stack[self._pos]
+        cmd.undo()
+        return cmd
 
-    def redo(self) -> None:
-        if self.canRedo():
-            self._stack[self._pos].redo()
-            self._pos += 1
+    def redo(self) -> Optional[object]:
+        """1 段やり直し、やり直したコマンドを返す (できなければ None)。"""
+        if not self.canRedo():
+            return None
+        cmd = self._stack[self._pos]
+        cmd.redo()
+        self._pos += 1
+        return cmd
 
     def clear(self) -> None:
         self._stack = []
