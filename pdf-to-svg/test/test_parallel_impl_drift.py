@@ -10,10 +10,11 @@ verbose ログ既定 OFF は graph-editor にだけ入った。申し送りで�
 「揃え忘れ」ではなく「揃えるか、揃えない理由を書いてこの表を直すか」の二択になる。
 **新しい共有の決めごとを足したら、この表にも足すこと。**
 
-同じ主張を graph-editor 側 (`test/test_parallel_impl_drift.py`) にも置いてある。CI は
-`pnpm run ci:pdf-to-svg` / `ci:graph-editor` のように片側だけ走ることがあり、検査が片側に
-しか無いと「変えた側の CI では落ちない」= drift を検出できないためで、この複製は
-意図的である。
+この検査は pdf-to-svg 側にだけ置く。graph-editor の開発用 venv は PyMuPDF を持たないので、
+graph-editor 側から pdf-to-svg の `src` を読み込めない。片側だけの検査でも「変えた側で落ちない」
+ことにならないよう、ここで読む graph-editor のファイルを `GRAPH_EDITOR_FILES_READ` に並べ、
+pre-push と CI の判定表 (`scripts/lib/dev_projects.py`) が、それらを変えたら pdf-to-svg も検査する。
+読むファイルを増やしたら、この定数と判定表の両方に足すこと。
 
 graph-editor は実行時依存ゼロ (標準ライブラリのみ) なので、相手側の読み込みに追加の依存は
 要らない (同梱資産の読み込みは `main()`/初回 GET の遅延読込で、import に副作用は無い)。
@@ -30,8 +31,13 @@ import pytest
 
 from web import origin_guard, server
 
-GRAPH_EDITOR_DIR = Path(__file__).resolve().parents[2] / "graph-editor"
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+GRAPH_EDITOR_DIR = _REPO_ROOT / "graph-editor"
 PDF_TO_SVG_DIR = Path(__file__).resolve().parents[1]
+
+# この検査が読む graph-editor のファイル (リポジトリ直下からの相対)。判定表と照合する。
+GRAPH_EDITOR_FILES_READ: tuple[str, ...] = ("graph-editor/app.py", "graph-editor/resources/web/js/utils.js")
+_GE_APP, _GE_UTILS_JS = (_REPO_ROOT / rel for rel in GRAPH_EDITOR_FILES_READ)
 
 # graph-editor 側の `app.py` を読み込むときの別名。こちらにも `src/app.py` があり、素の
 # `app` で読むと**どちらか一方が他方を上書きする**ため、必ず別名で読む。
@@ -45,7 +51,7 @@ def _graph_editor_app():
     """
     if _ALIAS in sys.modules:
         return sys.modules[_ALIAS]
-    path = GRAPH_EDITOR_DIR / "app.py"
+    path = _GE_APP
     if not path.exists():
         pytest.skip("graph-editor のソースが同居していない")
     sys.path.insert(0, str(GRAPH_EDITOR_DIR))
@@ -102,8 +108,7 @@ def test_html_escape_map_matches():
     if not GRAPH_EDITOR_DIR.exists():
         pytest.skip("graph-editor のソースが同居していない")
     pdf_map = _js_escape_map(PDF_TO_SVG_DIR / "resources" / "web" / "dom.js", "esc")
-    ge_map = _js_escape_map(
-        GRAPH_EDITOR_DIR / "resources" / "web" / "js" / "utils.js", "escapeHtml")
+    ge_map = _js_escape_map(_GE_UTILS_JS, "escapeHtml")
     assert pdf_map == ge_map
     assert pdf_map == {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}
 

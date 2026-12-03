@@ -12,6 +12,7 @@
 アクセスしない。
 """
 
+import ast
 import hashlib
 import importlib.util
 import io
@@ -516,9 +517,8 @@ def test_pre_commit_main_stops_with_setup_dev_hint_when_venv_is_stale(monkeypatc
 
 
 def test_pre_push_main_stops_before_any_step_when_venv_is_stale(monkeypatch, capsys):
-    calls = _stub_pre_push_steps(monkeypatch)
-    monkeypatch.setattr(pre_push.dev_venv, "check", lambda root: "stamp が古い")
-    assert pre_push.main() == 1
+    calls = _stub_pre_push_steps(monkeypatch, stale={"root"})
+    assert pre_push.main("") == 1
     assert calls == []
     assert "setup-dev.bat" in capsys.readouterr().err
 
@@ -1207,36 +1207,6 @@ def test_whitespace_rules_match_javascript(tmp_path, monkeypatch):
 # ═══════════════════════════════════════════════════════════════════════════
 
 
-# ── run_pytest_suite: 失敗したステップで即座に打ち切る ──
-def test_run_pytest_suite_stops_at_first_failure(monkeypatch, tmp_path):
-    calls: list[list[str]] = []
-
-    def fake_run(cmd, cwd=None):
-        calls.append(list(cmd))
-        # 2 ステップ目(docs/_build)を失敗させる。
-        rc = 1 if cmd[-1] == "docs/_build" else 0
-        return subprocess.CompletedProcess(args=cmd, returncode=rc)
-
-    monkeypatch.setattr(pre_push.subprocess, "run", fake_run)
-    code = pre_push.run_pytest_suite(cwd=tmp_path)
-    assert code == 1
-    # scripts, docs/_build までで打ち切り、pdf-to-svg 以降は呼ばれない。
-    assert [c[-1] for c in calls] == ["scripts", "docs/_build"]
-
-
-def test_run_pytest_suite_runs_all_steps_when_all_pass(monkeypatch, tmp_path):
-    calls: list[list[str]] = []
-
-    def fake_run(cmd, cwd=None):
-        calls.append(list(cmd))
-        return subprocess.CompletedProcess(args=cmd, returncode=0)
-
-    monkeypatch.setattr(pre_push.subprocess, "run", fake_run)
-    code = pre_push.run_pytest_suite(cwd=tmp_path)
-    assert code == 0
-    assert len(calls) == len(pre_push.PYTEST_STEPS)
-
-
 # ── run_check_comments / main: I-5 (check_comments はフルツリー・pytest より先) ──
 def test_run_check_comments_invokes_script_without_staged_flag(monkeypatch, tmp_path):
     calls: list[list[str]] = []
@@ -1260,39 +1230,53 @@ def test_run_check_comments_returns_nonzero_on_failure(monkeypatch, tmp_path):
     assert pre_push.run_check_comments(cwd=tmp_path) == 1
 
 
-def _stub_pre_push_steps(monkeypatch, comments=0, canon=0, blocks=0, suite=0):
+def _stub_pre_push_steps(monkeypatch, comments=0, canon=0, blocks=0, suite=0, stale=frozenset(), changed=None):
+    """pre_push.main の外部作用を記録する偽物。`stale` のプロジェクトは venv が古い扱い。
+
+    `changed` は push する範囲で変わったファイル (None は「不明」= 全プロジェクト)。
+    pytest の段は "pytest_suite" と、回した段のプロジェクト名の列 ("steps:root,root,...") を記録する。
+    """
     calls: list[str] = []
-    monkeypatch.setattr(pre_push.dev_venv, "check", lambda root: None)
+    monkeypatch.setattr(
+        pre_push.dev_venv, "check", lambda root, project="root": "stamp が古い" if project in stale else None
+    )
+    monkeypatch.setattr(pre_push, "changed_files", lambda text: changed)
     monkeypatch.setattr(pre_push, "run_check_comments", lambda: calls.append("check_comments") or comments)
     monkeypatch.setattr(pre_push, "run_check_canon_summary", lambda: calls.append("check_canon_summary") or canon)
     monkeypatch.setattr(pre_push, "run_check_blocks", lambda: calls.append("check_blocks") or blocks)
-    monkeypatch.setattr(pre_push, "run_pytest_suite", lambda: calls.append("pytest_suite") or suite)
+
+    def steps(planned):
+        calls.append("pytest_suite")
+        calls.append("steps:" + ",".join(name for name, _ in planned))
+        return suite
+
+    monkeypatch.setattr(pre_push, "run_pytest_steps", steps)
     return calls
 
 
 def test_main_runs_check_comments_before_pytest_suite_and_stops_on_failure(monkeypatch):
     # check_comments が失敗したら、後続(要約の検査・pytest 一式)は 1 つも走らせない。
     calls = _stub_pre_push_steps(monkeypatch, comments=1)
-    assert pre_push.main() == 1
+    assert pre_push.main("") == 1
     assert calls == ["check_comments"]
 
 
 def test_main_stops_before_pytest_when_canon_summary_fails(monkeypatch):
     calls = _stub_pre_push_steps(monkeypatch, canon=1)
-    assert pre_push.main() == 1
+    assert pre_push.main("") == 1
     assert calls == ["check_comments", "check_canon_summary"]
 
 
 def test_main_stops_before_pytest_when_check_blocks_fails(monkeypatch):
     calls = _stub_pre_push_steps(monkeypatch, blocks=1)
-    assert pre_push.main() == 1
+    assert pre_push.main("") == 1
     assert calls == ["check_comments", "check_canon_summary", "check_blocks"]
 
 
 def test_main_runs_all_steps_in_order_when_all_pass(monkeypatch):
     calls = _stub_pre_push_steps(monkeypatch)
-    assert pre_push.main() == 0
-    assert calls == ["check_comments", "check_canon_summary", "check_blocks", "pytest_suite"]
+    assert pre_push.main("") == 0
+    assert calls[:4] == ["check_comments", "check_canon_summary", "check_blocks", "pytest_suite"]
 
 
 def test_run_check_blocks_invokes_script(monkeypatch, tmp_path):
@@ -2021,3 +2005,83 @@ def test_run_pytest_steps_stops_at_first_failure(monkeypatch, tmp_path):
     steps = [("root", ("scripts",)), ("root", ("docs/_build",))]
     assert pre_push.run_pytest_steps(steps, root=tmp_path) == 3
     assert len(seen) == 1
+
+
+# ── pre-push: 対象プロジェクトの venv で回す ──
+def test_pre_push_runs_only_target_projects(monkeypatch, capsys):
+    calls = _stub_pre_push_steps(monkeypatch, changed=["graph-editor/test/x.py"])
+    assert pre_push.main("x") == 0
+    assert "steps:root,root,graph-editor,graph-editor" in calls
+    assert "pdf-to-svg は変更が無いので飛ばしました" in capsys.readouterr().out
+
+
+def test_pre_push_stops_when_target_venv_is_stale(monkeypatch, capsys):
+    calls = _stub_pre_push_steps(monkeypatch, stale={"pdf-to-svg"}, changed=["pdf-to-svg/src/app.py"])
+    assert pre_push.main("x") == 1
+    assert "pytest_suite" not in calls
+    err = capsys.readouterr().err
+    assert "pdf-to-svg" in err and "setup-dev.bat" in err
+
+
+def test_pre_push_ignores_stale_untouched_venv(monkeypatch):
+    calls = _stub_pre_push_steps(monkeypatch, stale={"pdf-to-svg"}, changed=["graph-editor/test/x.py"])
+    assert pre_push.main("x") == 0
+    assert "pytest_suite" in calls
+
+
+def _git_ls_files() -> list[str]:
+    out = subprocess.run(
+        ["git", "ls-files"], cwd=REPO_ROOT, capture_output=True, text=True, encoding="utf-8", check=True
+    ).stdout
+    return [line for line in out.splitlines() if line]
+
+
+def _string_constants_in(directory: pathlib.Path) -> set[str]:
+    found: set[str] = set()
+    for path in directory.rglob("*.py"):
+        if "__pycache__" in path.parts:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        found |= {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+    return found
+
+
+def _tuple_constant(path: pathlib.Path, name: str) -> tuple[str, ...]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    for node in tree.body:
+        targets = node.targets if isinstance(node, ast.Assign) else [getattr(node, "target", None)]
+        if any(isinstance(t, ast.Name) and t.id == name for t in targets) and node.value is not None:
+            return tuple(ast.literal_eval(node.value))
+    return ()
+
+
+@pytest.mark.parametrize("name", ["pdf-to-svg", "graph-editor"])
+def test_project_test_cross_references_are_in_trigger_table(name):
+    # test/ 配下の .py に、値がちょうどリポジトリのトップレベル名 (自分と共有パスを除く) に等しい
+    # 文字列定数があれば、そのプロジェクトの triggers のどれかがその名前の下を指していること。
+    # docstring は名前と完全一致しないので拾わない。動的に組み立てたパスは拾えない。
+    shared = {t.rstrip("/") for t in dev_projects._SHARED}
+    top = {line.split("/", 1)[0] for line in _git_ls_files()} - {name} - shared
+    found = _string_constants_in(REPO_ROOT / name / "test") & top
+    triggers = dev_projects.get(name).triggers
+    missing = [n for n in found if not any(t.startswith(n + "/") for t in triggers)]
+    assert not missing, missing
+
+
+def test_drift_files_read_are_pdf_to_svg_triggers():
+    # import すると pdf-to-svg の conftest に依存するので、ast で定数のタプルを読む
+    path = REPO_ROOT / "pdf-to-svg" / "test" / "test_parallel_impl_drift.py"
+    read = _tuple_constant(path, "GRAPH_EDITOR_FILES_READ")
+    assert read and set(read) <= set(dev_projects.get("pdf-to-svg").triggers)
+
+
+def test_graph_editor_has_no_drift_copy():
+    # drift の検査は pdf-to-svg 側 1 本に寄せた (graph-editor の venv は PyMuPDF を持たない)
+    assert not (REPO_ROOT / "graph-editor" / "test" / "test_parallel_impl_drift.py").exists()
+
+
+def test_isolation_pip_check_success_message_is_not_a_problem():
+    # pip check は問題が無いとき「No broken requirements found.」を出す。これを不足と数えない
+    assert venv_isolation.unexpected_pip_check_lines("No broken requirements found.\n", set()) == []
+    out = "foo 1.0 has requirement bar>=2, but you have bar 1.0.\n"
+    assert venv_isolation.unexpected_pip_check_lines(out, set()) == [out.strip()]

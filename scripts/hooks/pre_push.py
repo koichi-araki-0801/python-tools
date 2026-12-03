@@ -1,15 +1,22 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""pre-push フック本体。check_comments と pytest 一式を順に実行する。
+"""pre-push フック本体。check_comments と、push する変更に関係するプロジェクトの pytest を順に実行する。
 
 `scripts/hooks/pre-push`(sh シム。`git config core.hooksPath scripts/hooks` で有効化する)
-から、リポジトリ直下の `.venv` の Python で起動される。`.venv` が無い・古いときは
+から、リポジトリ直下の `.venv` の Python で起動される。直下の `.venv` が無い・古いときは
 setup-dev を案内して、どの段も走らせずに止まる。
+
+開発用 venv はプロジェクトごとに分かれている (`scripts/lib/dev_projects.py` の表)。標準入力の
+ref 行から push するコミットが変えたファイルを集め、表で検査するプロジェクトを決める (root は
+常に対象。差分が分からないときと、手で直接起動して標準入力が空のときは全部)。対象のプロジェクトの
+venv が無い・古いときは、そのプロジェクトの setup-dev.bat を案内して止まる。対象外の
+プロジェクトは飛ばし、飛ばしたことを出力する。
 
 次を順に実行し、1 つでも失敗したら以降を走らせず終了コードをそのまま返す。`pdf-to-svg` と
 `graph-editor` の `test/` は
 同名モジュール(`test_edge_launch.py` 等)を含むため、1 回の `pytest` 呼び出しへ
-まとめない(import file mismatch。README の検証コマンドと同じ個別実行)。
+まとめない(import file mismatch。README の検証コマンドと同じ個別実行)。各 pytest の段は、
+そのプロジェクトの venv の Python で回す。
   0. `python scripts/check_comments.py`(フルツリー。I-5: pre-commit フックは `--staged`
      でステージ済みファイルだけを見るため、`--no-verify`・`core.hooksPath` 未設定 clone・
      非 ASCII パスの quotepath 問題(I-1)のいずれでも素通りしうる。push 前に全ツリーを
@@ -18,12 +25,9 @@ setup-dev を案内して、どの段も走らせずに止まる。
      git 管理外で CI が見られないため、ここが唯一のゲート)
   0.7. `python scripts/check_blocks.py`(JS の if / for / while の本体を波括弧で囲む規範。
      Node の lint 基盤が無いので、構文木でなく字句で判定する)
-  1. `pytest scripts`
-  2. `pytest docs/_build`
-  3. `pytest pdf-to-svg`
-  4. `pytest graph-editor`
-  5. `pytest pdf-to-svg -m e2e`
-  6. `pytest graph-editor -m e2e`
+  1. `pytest scripts` / `pytest docs/_build` (直下の `.venv`。常に走る)
+  2. `pytest pdf-to-svg` / `pytest graph-editor` (対象のときだけ)
+  3. `pytest pdf-to-svg -m e2e` / `pytest graph-editor -m e2e` (対象のときだけ)
 """
 
 from __future__ import annotations
@@ -42,16 +46,6 @@ _ROOT = Path(__file__).resolve().parent.parent.parent
 CHECK_COMMENTS_SCRIPT = _ROOT / "scripts" / "check_comments.py"
 CHECK_CANON_SUMMARY_SCRIPT = _ROOT / "scripts" / "check_canon_summary.py"
 CHECK_BLOCKS_SCRIPT = _ROOT / "scripts" / "check_blocks.py"
-
-# 実行順(README の個別検証コマンドと同じ並び)。要素は `python -m pytest` へ渡す追加引数。
-PYTEST_STEPS: tuple[tuple[str, ...], ...] = (
-    ("scripts",),
-    ("docs/_build",),
-    ("pdf-to-svg",),
-    ("graph-editor",),
-    ("pdf-to-svg", "-m", "e2e"),
-    ("graph-editor", "-m", "e2e"),
-)
 
 
 _ZERO_SHA = "0" * 40
@@ -175,30 +169,36 @@ def run_check_blocks(*, cwd: Path = _ROOT) -> int:
     return result.returncode
 
 
-def run_pytest_suite(*, cwd: Path = _ROOT) -> int:
-    """`PYTEST_STEPS` を順に実行する。各ステップの所要を出力し、失敗したら即座に返す。"""
-    for extra in PYTEST_STEPS:
-        cmd = [sys.executable, "-m", "pytest", *extra]
-        print(f"[pre-push] $ {' '.join(cmd)}")
-        started = time.monotonic()
-        result = subprocess.run(cmd, cwd=cwd)
-        elapsed = time.monotonic() - started
-        print(f"[pre-push]   -> {elapsed:.1f}s (exit {result.returncode})")
-        if result.returncode != 0:
-            return result.returncode
-    return 0
+def _target_venvs_ready(projects: list[str]) -> bool:
+    for name in projects:
+        reason = dev_venv.check(_ROOT, name)
+        if reason is not None:
+            print(f"[pre-push] {reason}", file=sys.stderr)
+            print(f"[pre-push] {dev_venv.setup_hint(name)}", file=sys.stderr)
+            return False
+    return True
 
 
-def main() -> int:
+def main(stdin_text: str | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
+    if stdin_text is None:
+        stdin_text = sys.stdin.read()
 
-    # .venv が無い・古いまま検査やテストを走らせると、exe と違う PyMuPDF を見たまま通ってしまう。
+    # 直下の .venv が無い・古いまま検査を走らせると、requirements と違う依存を見たまま通ってしまう。
     reason = dev_venv.check(_ROOT)
     if reason is not None:
         print(f"[pre-push] {reason}", file=sys.stderr)
         print(f"[pre-push] {dev_venv.setup_hint("root")}", file=sys.stderr)
+        return 1
+
+    projects = dev_projects.projects_for_changes(changed_files(stdin_text))
+    for p in dev_projects.PROJECTS:
+        if p.name not in projects:
+            print(f"[pre-push] {p.name} は変更が無いので飛ばしました")
+    # 検査を始める前に、対象の venv がそろっているかを確かめる (途中まで走ってから止まらない)。
+    if not _target_venvs_ready(projects):
         return 1
 
     started = time.monotonic()
@@ -208,7 +208,7 @@ def main() -> int:
     if code == 0:
         code = run_check_blocks()
     if code == 0:
-        code = run_pytest_suite()
+        code = run_pytest_steps(plan_steps(projects))
     elapsed = time.monotonic() - started
     print(f"[pre-push] 検証一式 合計 {elapsed:.1f}s (exit {code})")
     if code != 0:

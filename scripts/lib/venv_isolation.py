@@ -90,10 +90,14 @@ def extra_distributions(allowed: set[str], installed: set[str]) -> list[str]:
 
 
 def unexpected_pip_check_lines(output: str, pinned: set[str]) -> list[str]:
-    """`pip check` の出力から、空行と pin で入れた配布物の行を除いた残り。"""
+    """`pip check` の出力のうち依存の問題を述べた行から、pin で入れた配布物の行を除いた残り。
+
+    問題の行は「X requires Y, which is not installed.」か「X has requirement Y, but you have Z.」の
+    形。それ以外 (問題が無いときの「No broken requirements found.」など) は数えない。
+    """
     lines = []
     for line in output.splitlines():
-        if not line.strip():
+        if " requires " not in line and " has requirement " not in line:
             continue
         m = _NAME_RE.match(line)
         if m and _normalize(m.group(1)) in pinned:

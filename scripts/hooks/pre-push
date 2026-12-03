@@ -1,10 +1,10 @@
 #!/bin/sh
-# pre-push フック本体 (scripts/hooks/pre_push.py) を、リポジトリ直下の .venv の Python で起動する薄いシム。
+# pre-push フック本体 (scripts/hooks/pre_push.py) を、リポジトリ直下の .venv (scripts と docs/_build の開発用 venv) の Python で起動する薄いシム。
 # Git for Windows は core.hooksPath 配下のフックを sh.exe (MinGW) 経由で実行するため、
 # .py を直接フックには置けない (実行属性/インタプリタ解決の両方が絡む)。stdin (push 対象の
 # ref 列) は exec によりそのまま子プロセスへ引き継がれる。
-# .venv が無ければ setup-dev を案内して止める (グローバルの Python へは戻らない。テストが exe と同じ
-# --no-deps 構成の PyMuPDF を見るため)。存在確認を -x でなく -f にしたのは、Git for Windows の
+# .venv が無ければ setup-dev を案内して止める (グローバルの Python へは戻らない。requirements と
+# 違う依存のまま検査が通らないようにするため)。存在確認を -x でなく -f にしたのは、Git for Windows の
 # sh が .exe の実行属性をどう扱うかに頼らないため。
 set -e
 DIR="$(cd "$(dirname "$0")" && pwd)"
