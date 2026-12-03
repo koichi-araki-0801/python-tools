@@ -31,9 +31,11 @@ from __future__ import annotations
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import dev_projects  # noqa: E402
 import dev_venv  # noqa: E402
 
 _ROOT = Path(__file__).resolve().parent.parent.parent
@@ -50,6 +52,78 @@ PYTEST_STEPS: tuple[tuple[str, ...], ...] = (
     ("pdf-to-svg", "-m", "e2e"),
     ("graph-editor", "-m", "e2e"),
 )
+
+
+_ZERO_SHA = "0" * 40
+_GitRunner = Callable[[list[str]], subprocess.CompletedProcess]
+
+
+def _git(args: list[str]) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["git", *args], cwd=_ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace"
+    )
+
+
+def _diff_names(base: str, head: str, git: _GitRunner) -> list[str] | None:
+    result = git(["diff", "--name-only", base, head])
+    if result.returncode != 0:
+        return None
+    return [line for line in result.stdout.splitlines() if line.strip()]
+
+
+def changed_files(stdin_text: str, *, git: _GitRunner = _git) -> list[str] | None:
+    """push するコミットが変えたファイル。分からなければ `None` (全プロジェクトを検査する)。
+
+    標準入力の 1 行は `<local ref> <local sha> <remote ref> <remote sha>`。
+      - local sha が全 0: ブランチの削除。変えたファイルは無い。
+      - remote sha が全 0: 新しいブランチ。`origin/main` との merge-base から比べ、取れなければ不明。
+      - それ以外で `git diff` が失敗 (remote sha がローカルに無い、force push の後など): 不明。
+    標準入力が空 (手で直接起動したとき) も不明として扱う。
+    """
+    lines = [line.split() for line in stdin_text.splitlines() if line.strip()]
+    if not lines:
+        return None
+
+    files: list[str] = []
+    for fields in lines:
+        if len(fields) != 4:
+            return None
+        _, local_sha, _, remote_sha = fields
+        if local_sha == _ZERO_SHA:
+            continue
+        base = remote_sha
+        if remote_sha == _ZERO_SHA:
+            mb = git(["merge-base", "origin/main", local_sha])
+            if mb.returncode != 0 or not mb.stdout.strip():
+                return None
+            base = mb.stdout.strip()
+        names = _diff_names(base, local_sha, git)
+        if names is None:
+            return None
+        files += [n for n in names if n not in files]
+    return files
+
+
+def plan_steps(projects: list[str]) -> list[tuple[str, tuple[str, ...]]]:
+    """(プロジェクト名, pytest の引数) の列。対象の unit を表の順に全部、そのあと e2e を表の順に全部。"""
+    chosen = [p for p in dev_projects.PROJECTS if p.name in projects]
+    units = [(p.name, step) for p in chosen for step in p.unit_steps]
+    e2es = [(p.name, step) for p in chosen for step in p.e2e_steps]
+    return units + e2es
+
+
+def run_pytest_steps(steps: list[tuple[str, tuple[str, ...]]], *, root: Path = _ROOT) -> int:
+    """各段をそのプロジェクトの venv の Python で回す。所要を出力し、失敗したら即座に返す。"""
+    for name, extra in steps:
+        cmd = [str(dev_venv.venv_python(root, name)), "-m", "pytest", *extra]
+        print(f"[pre-push] $ {' '.join(cmd)}")
+        started = time.monotonic()
+        result = subprocess.run(cmd, cwd=root)
+        elapsed = time.monotonic() - started
+        print(f"[pre-push]   -> {elapsed:.1f}s (exit {result.returncode})")
+        if result.returncode != 0:
+            return result.returncode
+    return 0
 
 
 def run_check_comments(*, cwd: Path = _ROOT) -> int:

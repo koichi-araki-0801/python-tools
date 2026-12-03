@@ -1942,3 +1942,82 @@ def test_project_setup_bat_passes_its_name(rel, project):
     assert f'py -3.13 "%~dp0..\\scripts\\setup_dev.py" --project {project} %*' in text
     assert "chcp 65001" in text
     assert b"\x0d\x0a" in path.read_bytes()
+
+
+# ── pre-push: push する範囲から検査の対象を決める ──
+_Z = "0" * 40
+
+
+def _fake_git(diffs, merge_base=None):
+    """`pre_push.changed_files` に渡す偽の git。diffs は (base, head) -> 変更ファイルの列。"""
+
+    def run(args):
+        if args[0] == "merge-base":
+            return subprocess.CompletedProcess(args, 0 if merge_base else 1, (merge_base or "") + "\n", "")
+        key = (args[2], args[3])
+        if key in diffs:
+            return subprocess.CompletedProcess(args, 0, "\n".join(diffs[key]) + "\n", "")
+        return subprocess.CompletedProcess(args, 128, "", "bad object")
+
+    return run
+
+
+def test_changed_files_reads_push_range():
+    stdin = "refs/heads/main aaa refs/heads/main bbb\n"
+    git = _fake_git({("bbb", "aaa"): ["graph-editor/app.py"]})
+    assert pre_push.changed_files(stdin, git=git) == ["graph-editor/app.py"]
+
+
+def test_changed_files_new_branch_uses_merge_base_or_all():
+    stdin = f"refs/heads/x aaa refs/heads/x {_Z}\n"
+    git = _fake_git({("mmm", "aaa"): ["README.md"]}, merge_base="mmm")
+    assert pre_push.changed_files(stdin, git=git) == ["README.md"]
+    assert pre_push.changed_files(stdin, git=_fake_git({})) is None
+
+
+def test_changed_files_delete_push_has_no_changes():
+    assert pre_push.changed_files(f"(delete) {_Z} refs/heads/x ccc\n", git=_fake_git({})) == []
+
+
+def test_changed_files_unknown_remote_sha_runs_all():
+    assert pre_push.changed_files("refs/heads/main aaa refs/heads/main zzz\n", git=_fake_git({})) is None
+
+
+def test_changed_files_empty_stdin_runs_all():
+    assert pre_push.changed_files("", git=_fake_git({})) is None
+
+
+def test_plan_steps_orders_unit_before_e2e():
+    assert pre_push.plan_steps(["root", "pdf-to-svg", "graph-editor"]) == [
+        ("root", ("scripts",)),
+        ("root", ("docs/_build",)),
+        ("pdf-to-svg", ("pdf-to-svg",)),
+        ("graph-editor", ("graph-editor",)),
+        ("pdf-to-svg", ("pdf-to-svg", "-m", "e2e")),
+        ("graph-editor", ("graph-editor", "-m", "e2e")),
+    ]
+    assert pre_push.plan_steps(["root", "graph-editor"]) == [
+        ("root", ("scripts",)),
+        ("root", ("docs/_build",)),
+        ("graph-editor", ("graph-editor",)),
+        ("graph-editor", ("graph-editor", "-m", "e2e")),
+    ]
+
+
+def test_run_pytest_steps_uses_each_project_venv(monkeypatch, tmp_path):
+    seen = []
+    monkeypatch.setattr(
+        pre_push.subprocess, "run", lambda cmd, cwd: seen.append(cmd) or subprocess.CompletedProcess(cmd, 0)
+    )
+    assert pre_push.run_pytest_steps([("graph-editor", ("graph-editor",))], root=tmp_path) == 0
+    assert seen == [[str(dev_venv.venv_python(tmp_path, "graph-editor")), "-m", "pytest", "graph-editor"]]
+
+
+def test_run_pytest_steps_stops_at_first_failure(monkeypatch, tmp_path):
+    seen = []
+    monkeypatch.setattr(
+        pre_push.subprocess, "run", lambda cmd, cwd: seen.append(cmd) or subprocess.CompletedProcess(cmd, 3)
+    )
+    steps = [("root", ("scripts",)), ("root", ("docs/_build",))]
+    assert pre_push.run_pytest_steps(steps, root=tmp_path) == 3
+    assert len(seen) == 1
