@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """PdfToSvg 操作手順書向けの実機スクリーンショット自動取得ハーネス。
 
-`pdf-to-svg/src/web/server.py` の `create_server()` を直接起動し（`app.py` の Edge 起動・
+`pdftosvg/src/web/server.py` の `create_server()` を直接起動し（`app.py` の Edge 起動・
 60 秒アイドル watchdog を経由しないので撮影中にサーバが落ちない）、Playwright(chromium) で
-4 ステップの実画面を撮影して `docs/pdf-to-svg/images/` に PNG 出力する。
+4 ステップの実画面を撮影して `docs/pdftosvg/images/` に PNG 出力する。
 
 - 入力 PDF (色モード): `test/fixtures/vector_sample.pdf`（"Header A" / "Value 123"）。
   無ければ `test/conftest.py::vector_pdf` と同じ PyMuPDF のコードでその場で生成する
@@ -25,9 +25,9 @@ import tempfile
 import threading
 import time
 
-# リポジトリルートからの相対解決 (このファイルは <repo>/docs/pdf-to-svg/_build/ にある)。
+# リポジトリルートからの相対解決 (このファイルは <repo>/docs/pdftosvg/_build/ にある)。
 _REPO = pathlib.Path(__file__).resolve().parents[3]
-_ROOT = _REPO / "pdf-to-svg"
+_ROOT = _REPO / "pdftosvg"
 sys.path.insert(0, str(_ROOT / "src"))
 # 共通撮影ヘルパ (docs/_build/shot.py)。launch/コンテキスト/解像度規約を集約。
 sys.path.insert(0, str(_REPO / "docs" / "_build"))
@@ -40,9 +40,9 @@ from web.rpc_methods import WebSession  # noqa: E402
 from web.server import create_server  # noqa: E402
 from web.undo_stack import UndoStack  # noqa: E402
 
-_OUT = _REPO / "docs" / "pdf-to-svg" / "images"
+_OUT = _REPO / "docs" / "pdftosvg" / "images"
 _OUT.mkdir(parents=True, exist_ok=True)
-# 実体は pdf-to-svg/test/fixtures/ (tests/ ではない)。pytest 未実行の環境でも撮影できるよう
+# 実体は pdftosvg/test/fixtures/ (tests/ ではない)。pytest 未実行の環境でも撮影できるよう
 # 無ければ _ensure_vector_sample() がその場で作る。
 _SAMPLE = _ROOT / "test" / "fixtures" / "vector_sample.pdf"
 

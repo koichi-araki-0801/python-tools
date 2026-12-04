@@ -1,4 +1,4 @@
-# pdf-to-svg/test/test_figure_detect.py
+# pdftosvg/test/test_figure_detect.py
 """スチュワードシップ図の文字アンカー検出 (``model/figure_detect.py``)。
 
 幾何の指紋ではなく、見出し「当社のスチュワードシップ活動」と図内ラベルの文言で

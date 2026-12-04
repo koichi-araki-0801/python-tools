@@ -1,7 +1,7 @@
 # =============================================================================
 # conftest.py — graph-editor pytest の共有 fixtures
 # =============================================================================
-# 静的サーバは pdf-to-svg/test/conftest.py のコピー流用（設計書 §6 の道具複製枠。改善は
+# 静的サーバは pdftosvg/test/conftest.py のコピー流用（設計書 §6 の道具複製枠。改善は
 # コピー元と相互反映する）。graph-editor 固有:
 # - playwright は単一の session Browser（edge_browser）へ括り出す。単体（edge_page）と
 #   E2E（e2e_page）が同じ Browser を共有し、sync_playwright の二重起動を作らない。
@@ -70,7 +70,7 @@ def edge_page(edge_browser, web_root_url):
     静的 import した同一モジュールインスタンス（シングルトン `S`）を共有してしまい、
     稼働中 app の /rpc 失敗処理・/ping ハートビートがテスト状態を汚すため。
     404 の文書でも origin は静的サーバなので dynamic import は同じ URL 空間で解決する
-    （pdf-to-svg 側 conftest と同じ理由）。"""
+    （pdftosvg 側 conftest と同じ理由）。"""
     page = edge_browser.new_page()
     page.goto(web_root_url + "/__pytest_blank__")
     cdp = page.context.new_cdp_session(page)

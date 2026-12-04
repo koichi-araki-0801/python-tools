@@ -17,7 +17,7 @@ CLI は `-Path <file>` と位置引数の両方を受け付ける。`-Path` は�
 `docs/_build/build_all.bat` (本リポの `docs/_build/` と対で保守する) が monorepo 側の
 `check-requirements.bat` を `-Path` 付きで呼ぶ形と揃えるために残す。
 複数ファイルを渡すと全件を検査する。`--pin <file> ...` で PyMuPDF の pin ファイル
-(`pdf-to-svg/pymupdf-pin.txt`) を `assert_pin_file` の形式で検査する。
+(`pdftosvg/pymupdf-pin.txt`) を `assert_pin_file` の形式で検査する。
 
 pip を呼ぶ入口の列挙ガード(`KNOWN_PIP_ENTRYPOINTS` / `find_pip_call_files`)もここに置く。
 検査を経ない pip 入口を作らないための機械検査で、`scripts/test_python_tools_scripts.py` が
@@ -80,7 +80,7 @@ def assert_requirements_file(path: Path) -> None:
 
     `SystemExit` でなく `RuntimeError` を送出する: `SystemExit` は `BaseException` 直系で
     `Exception` を継承しないため、呼び出し側 (`build_venv.py` 経由の `graph-editor` /
-    `pdf-to-svg` の `scripts/build.py`) が持つ通常の `except Exception` を素通りしてしまう
+    `pdftosvg` の `scripts/build.py`) が持つ通常の `except Exception` を素通りしてしまう
     (捕まらないと `[エラー] ...` 表示とダブルクリック起動時の一時停止が飛ぶ)。CLI (`main`)
     側でこの例外を受けて終了コード化する。
     """

@@ -33,7 +33,7 @@ def test_only_pdf_engine_imports_pymupdf():
 
 def test_no_fitz_left_in_code():
     this = Path(__file__).resolve()
-    roots = [SRC, SRC.parent / "test", SRC.parent / "packaging", SRC.parents[1] / "docs" / "pdf-to-svg" / "_build"]
+    roots = [SRC, SRC.parent / "test", SRC.parent / "packaging", SRC.parents[1] / "docs" / "pdftosvg" / "_build"]
     hits = [
         f"{p}:{i}"
         for r in roots

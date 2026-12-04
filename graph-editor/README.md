@@ -36,7 +36,7 @@ pie-chart が生成した円グラフ SVG を読み込み、**ラベル（文字
 | ファイル | 役割 |
 |---|---|
 | `app.py` | 標準ライブラリの小さな HTTP サーバ（127.0.0.1）で `resources/web/` の `ui.html` と `lib/leader_geom.cjs` を配信し、Edge をアプリモードで起動・常駐管理。実行時の外部依存なし |
-| `resources/web/` | Web 資産集約先（`pdf-to-svg` と同構成）。`ui.html`（画面骨格のみ・インライン JS なし）/ `styles.css` / `js/`（編集ロジック本体の ES モジュール群。`editor.js` が中核）/ `lib/leader_geom.cjs` |
+| `resources/web/` | Web 資産集約先（`pdftosvg` と同構成）。`ui.html`（画面骨格のみ・インライン JS なし）/ `styles.css` / `js/`（編集ロジック本体の ES モジュール群。`editor.js` が中核）/ `lib/leader_geom.cjs` |
 | `resources/web/lib/leader_geom.cjs` | 引出線まわりの DOM 非依存な純粋関数（`clampPointToBox`/`parsePath`/`buildPath` 等）。`ui.html` と `pie-chart` 側の vitest 単体テストで同一実装を共有（UMD: ブラウザは global `LeaderGeom`、node は `module.exports`） |
 | `requirements.txt` | 実行は標準ライブラリのみ。`pyinstaller`（ビルド時のみ） |
 | `scripts\build.bat` | exe をワンクリックでビルド（`--onefile`、`resources/web/` 一式を同梱） |

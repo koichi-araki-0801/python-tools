@@ -5,7 +5,7 @@
 (`Test-OfflineRequirementLine`) の受理/拒否ケースを逐語移植する。`build_venv.py` は
 実際の venv 作成・依存導入を伴わない純粋な部品 (Python ランチャ解決・検査と導入の順序)
 だけを単体対象とする。実際にビルドが通ることは
-`graph-editor/scripts/build.bat` / `pdf-to-svg/scripts/build.bat` の実行で確認する。
+`graph-editor/scripts/build.bat` / `pdftosvg/scripts/build.bat` の実行で確認する。
 
 実 git を使うテスト (`init`/`add`/`commit`。`check_comments` のステージ済みファイル列挙)
 はローカルで完結し、ネットワークには一切アクセスしない。`fetch_docs_vendor.py` の HTTP 取得も注入可能で、実ネットワークへは
@@ -138,7 +138,7 @@ def test_assert_requirements_file_passes_clean_file(tmp_path):
 
 
 def test_assert_requirements_file_exception_is_caught_by_except_exception(tmp_path):
-    """`graph-editor` / `pdf-to-svg` の `scripts/build.py` が持つ通常の `except Exception`
+    """`graph-editor` / `pdftosvg` の `scripts/build.py` が持つ通常の `except Exception`
     で確実に捕まることを回帰的に確認する。`SystemExit` を送出していた版では
     `BaseException` 直系のため `except Exception` を素通りし、`[エラー] ...` 表示と
     ダブルクリック起動時の一時停止 (`_pause()`) が飛んでいた。"""
@@ -373,7 +373,7 @@ def test_build_venv_without_pin_runs_no_no_deps_install(monkeypatch, tmp_path):
 
 def test_pdf_to_svg_build_passes_pin_path(monkeypatch, tmp_path):
     spec = importlib.util.spec_from_file_location(
-        "pdftosvg_build", REPO_ROOT / "pdf-to-svg" / "scripts" / "build.py"
+        "pdftosvg_build", REPO_ROOT / "pdftosvg" / "scripts" / "build.py"
     )
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -393,7 +393,7 @@ def test_pdf_to_svg_build_passes_pin_path(monkeypatch, tmp_path):
     toc.parent.mkdir(parents=True)
     toc.write_text(repr(("PYZ-00.pyz", [("pymupdf", "pymupdf.py", "PYMODULE")])), encoding="utf-8")
     assert mod.main(["--no-pause"]) == 0
-    assert seen["pin_path"] == REPO_ROOT / "pdf-to-svg" / "pymupdf-pin.txt"
+    assert seen["pin_path"] == REPO_ROOT / "pdftosvg" / "pymupdf-pin.txt"
 
 
 # ── テスト用の一時 git repo (check_comments のステージ済みファイル列挙のテストで使う) ──
@@ -485,10 +485,10 @@ def test_hook_shim_runs_repo_venv_python(shim, body):
 
 # bat -> その bat が使う開発用 venv のプロジェクト
 BAT_LAUNCHERS = {
-    "pdf-to-svg/run.bat": "pdf-to-svg",
+    "pdftosvg/run.bat": "pdftosvg",
     "docs/_build/build_all.bat": "root",
-    "docs/pdf-to-svg/_build/capture_screens.bat": "pdf-to-svg",
-    "pdf-to-svg/scripts/build.bat": "pdf-to-svg",
+    "docs/pdftosvg/_build/capture_screens.bat": "pdftosvg",
+    "pdftosvg/scripts/build.bat": "pdftosvg",
     "graph-editor/scripts/build.bat": "graph-editor",
 }
 
@@ -540,7 +540,7 @@ def _ci_run_lines() -> list[str]:
 
 def test_ci_workflow_sets_up_each_project_venv_with_setup_dev():
     lines = _ci_run_lines()
-    for name in ("root", "pdf-to-svg", "graph-editor"):
+    for name in ("root", "pdftosvg", "graph-editor"):
         assert f"run: python scripts/setup_dev.py --ci --project {name}" in lines
     assert not any(check_requirements._PIP_CALL_RE.search(ln) for ln in lines)
 
@@ -550,7 +550,7 @@ def test_ci_workflow_runs_tests_with_project_venv_python():
     for p in dev_projects.PROJECTS:
         for step in p.unit_steps:
             assert any(ln.endswith(f"{p.venv}/bin/python -m pytest {' '.join(step)}") for ln in lines), (p.name, step)
-    for name in ("pdf-to-svg", "graph-editor"):
+    for name in ("pdftosvg", "graph-editor"):
         assert f"run: {name}/.venv/bin/python -m playwright install --with-deps msedge" in lines
     assert not any(".venv/Scripts" in ln for ln in lines)
 
@@ -568,7 +568,7 @@ def test_ci_workflow_plans_targets_with_dev_projects():
     text = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert "python scripts/lib/dev_projects.py" in text
     assert "fetch-depth: 0" in text
-    for name in ("pdf-to-svg", "graph-editor"):
+    for name in ("pdftosvg", "graph-editor"):
         assert f"contains(fromJSON(needs.plan.outputs.projects), '{name}')" in text
 
 
@@ -704,7 +704,7 @@ def test_main_list_pins_prints_one_path_per_line(capsys):
 
 
 def test_pyproject_does_not_declare_pymupdf():
-    text = (REPO_ROOT / "pdf-to-svg" / "pyproject.toml").read_text(encoding="utf-8")
+    text = (REPO_ROOT / "pdftosvg" / "pyproject.toml").read_text(encoding="utf-8")
     deps = tomllib.loads(text)["project"]["dependencies"]
     names = [check_requirements.normalize_name(re.split(r"[<>=!~\s]", d, maxsplit=1)[0]) for d in deps]
     assert not any(n.startswith("pymupdf") for n in names)
@@ -756,7 +756,7 @@ def test_dev_venv_check_reports_unreadable_stamp(tmp_path):
 
 def test_requirements_digest_ignores_comments(tmp_path):
     root = _fake_root(tmp_path)
-    rel = "pdf-to-svg/requirements.txt"
+    rel = "pdftosvg/requirements.txt"
     (root / rel).write_text("# 依存\nPillow==12.3.0\n", encoding="utf-8")
     before = dev_venv.requirements_digest(root)[rel]
     (root / rel).write_bytes("# 依存（説明を直した）\n\n# もう 1 行\nPillow==12.3.0  # 画像\r\n".encode("utf-8"))
@@ -768,7 +768,7 @@ def test_requirements_digest_ignores_comments(tmp_path):
 
 def test_requirements_digest_ignores_line_order(tmp_path):
     root = _fake_root(tmp_path)
-    rel = "pdf-to-svg/requirements.txt"
+    rel = "pdftosvg/requirements.txt"
     (root / rel).write_text("Pillow==13.0.0\nfonttools==4.67.0\n", encoding="utf-8")
     before = dev_venv.requirements_digest(root)[rel]
     # 行の順序は pip の解決に効かないので、並べ替えただけでは変わらない
@@ -900,11 +900,11 @@ def test_setup_dev_refuses_to_run_from_inside_venv(monkeypatch, tmp_path, capsys
 def test_setup_dev_inside_project_venv_names_that_project(monkeypatch, tmp_path, capsys):
     # プロジェクトの venv の Python から起動したら、直下ではなくそのプロジェクトの venv と bat を案内する
     _fake_setup(monkeypatch, tmp_path, check_result="stamp が古い")
-    monkeypatch.setattr(setup_dev.sys, "prefix", str(setup_dev.ROOT / "pdf-to-svg" / ".venv"))
-    assert setup_dev.main(["--project", "pdf-to-svg"]) == 1
+    monkeypatch.setattr(setup_dev.sys, "prefix", str(setup_dev.ROOT / "pdftosvg" / ".venv"))
+    assert setup_dev.main(["--project", "pdftosvg"]) == 1
     err = capsys.readouterr().err
-    assert "pdf-to-svg/.venv" in err
-    assert "pdf-to-svg\\setup-dev.bat" in err
+    assert "pdftosvg/.venv" in err
+    assert "pdftosvg\\setup-dev.bat" in err
 
 
 def test_setup_dev_ci_skips_edge_vendor_and_hooks(monkeypatch, tmp_path):
@@ -1392,7 +1392,7 @@ def test_check_blocks_main_reports_and_fails(tmp_path, capsys):
 
 
 def test_check_blocks_main_passes_on_clean_tree(tmp_path):
-    web = tmp_path / "pdf-to-svg" / "resources" / "web"
+    web = tmp_path / "pdftosvg" / "resources" / "web"
     web.mkdir(parents=True)
     (web / "ok.js").write_text("if (a) { b(); }\n", encoding="utf-8")
     assert check_blocks.main([], root=tmp_path) == 0
@@ -1770,10 +1770,10 @@ def test_requirements_comments_point_to_existing_sections():
 def test_docs_do_not_tell_users_to_pip_install_dependencies():
     # PyMuPDF を依存ごと入れてしまう手順が利用者向けの文書に残っていないこと (入れ方の正は setup-dev)。
     for rel in [
-        "pdf-to-svg/README.md",
+        "pdftosvg/README.md",
         "graph-editor/README.md",
         "README.md",
-        "docs/pdf-to-svg/src/デプロイ運用手順書.md",
+        "docs/pdftosvg/src/デプロイ運用手順書.md",
         "docs/graph-editor/src/デプロイ運用手順書.md",
     ]:
         text = (REPO_ROOT / rel).read_text(encoding="utf-8")
@@ -1785,15 +1785,15 @@ def test_docs_do_not_tell_users_to_pip_install_dependencies():
 # scripts/lib/dev_projects.py (開発用 venv のプロジェクト表と変更の判定)
 # ═══════════════════════════════════════════════════════════════════════════
 
-_ALL_PROJECTS = ["root", "pdf-to-svg", "graph-editor"]
+_ALL_PROJECTS = ["root", "pdftosvg", "graph-editor"]
 
 
 def test_projects_for_changes_maps_paths():
     f = dev_projects.projects_for_changes
     assert f(["graph-editor/resources/web/lib/pie-rules.js"]) == ["root", "graph-editor"]
     assert f(["graph-editor/app.py"]) == _ALL_PROJECTS
-    assert f(["docs/_build/md2html.py"]) == ["root", "pdf-to-svg"]
-    assert f(["pdf-to-svg/src/app.py"]) == ["root", "pdf-to-svg"]
+    assert f(["docs/_build/md2html.py"]) == ["root", "pdftosvg"]
+    assert f(["pdftosvg/src/app.py"]) == ["root", "pdftosvg"]
     assert f(["README.md"]) == ["root"]
     assert f([]) == ["root"]
 
@@ -1812,17 +1812,17 @@ def test_projects_for_changes_unknown_diff_runs_all():
 
 def test_projects_for_changes_normalizes_separators():
     assert dev_projects.projects_for_changes(["graph-editor\\test\\x.py"]) == ["root", "graph-editor"]
-    assert dev_projects.projects_for_changes(["./pdf-to-svg/run.py"]) == ["root", "pdf-to-svg"]
+    assert dev_projects.projects_for_changes(["./pdftosvg/run.py"]) == ["root", "pdftosvg"]
 
 
 def test_file_trigger_is_exact_not_prefix():
-    # graph-editor/app.py は完全一致。app.py.bak では pdf-to-svg を走らせない
+    # graph-editor/app.py は完全一致。app.py.bak では pdftosvg を走らせない
     assert dev_projects.projects_for_changes(["graph-editor/app.py.bak"]) == ["root", "graph-editor"]
 
 
 def test_all_requirements_and_pins_cover_every_project():
     assert set(dev_projects.all_requirements()) == {r for p in dev_projects.PROJECTS for r in p.requirements}
-    assert dev_projects.all_pins() == ("pdf-to-svg/pymupdf-pin.txt",)
+    assert dev_projects.all_pins() == ("pdftosvg/pymupdf-pin.txt",)
 
 
 def test_get_rejects_unknown_project():
@@ -1841,7 +1841,7 @@ def test_dev_venv_check_is_per_project(tmp_path):
     root = _fake_root(tmp_path, project="graph-editor")
     dev_venv.write_stamp(root, "graph-editor")
     assert dev_venv.check(root, "graph-editor") is None
-    (root / "pdf-to-svg/pymupdf-pin.txt").write_text("PyMuPDF==2.0\n", encoding="utf-8")
+    (root / "pdftosvg/pymupdf-pin.txt").write_text("PyMuPDF==2.0\n", encoding="utf-8")
     assert dev_venv.check(root, "graph-editor") is None  # 他プロジェクトの変更は見ない
     (root / "graph-editor/dev-requirements.txt").write_text("pytest==9.9\n", encoding="utf-8")
     assert "graph-editor/dev-requirements.txt" in dev_venv.check(root, "graph-editor")
@@ -1855,15 +1855,15 @@ def test_dev_venv_check_ignores_extra_keys_in_old_stamp(tmp_path):
 
 
 def test_dev_venv_stamp_lives_inside_project_venv(tmp_path):
-    root = _fake_root(tmp_path, project="pdf-to-svg")
-    dev_venv.write_stamp(root, "pdf-to-svg")
-    assert (root / "pdf-to-svg/.venv/python-tools-setup.json").is_file()
+    root = _fake_root(tmp_path, project="pdftosvg")
+    dev_venv.write_stamp(root, "pdftosvg")
+    assert (root / "pdftosvg/.venv/python-tools-setup.json").is_file()
 
 
 def test_dev_venv_cli_check_names_project_bat(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(dev_venv, "ROOT", _fake_root(tmp_path, project="pdf-to-svg", with_python=False))
-    assert dev_venv.main(["--check", "--project", "pdf-to-svg"]) == 1
-    assert "pdf-to-svg\\setup-dev.bat" in capsys.readouterr().err
+    monkeypatch.setattr(dev_venv, "ROOT", _fake_root(tmp_path, project="pdftosvg", with_python=False))
+    assert dev_venv.main(["--check", "--project", "pdftosvg"]) == 1
+    assert "pdftosvg\\setup-dev.bat" in capsys.readouterr().err
 
 
 def test_dev_venv_setup_hint_names_root_bat():
@@ -1903,14 +1903,14 @@ def test_setup_dev_isolation_failure_keeps_stamp_unwritten(monkeypatch, tmp_path
 
     monkeypatch.setattr(setup_dev, "run_isolation_check", fail)
     with pytest.raises(RuntimeError):
-        setup_dev.main(["--project", "pdf-to-svg"])
+        setup_dev.main(["--project", "pdftosvg"])
     assert "write_stamp" not in calls
 
 
 def test_setup_dev_refuses_only_its_own_venv(monkeypatch, tmp_path):
     _fake_setup(monkeypatch, tmp_path, check_result="無い")
-    monkeypatch.setattr(setup_dev.sys, "prefix", str(tmp_path / "pdf-to-svg" / ".venv"))
-    assert setup_dev.main(["--project", "pdf-to-svg"]) == 1
+    monkeypatch.setattr(setup_dev.sys, "prefix", str(tmp_path / "pdftosvg" / ".venv"))
+    assert setup_dev.main(["--project", "pdftosvg"]) == 1
     assert setup_dev.main(["--project", "graph-editor"]) == 0
 
 
@@ -1947,7 +1947,7 @@ def test_isolation_declared_names_normalizes(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "rel,project", [("pdf-to-svg/setup-dev.bat", "pdf-to-svg"), ("graph-editor/setup-dev.bat", "graph-editor")]
+    "rel,project", [("pdftosvg/setup-dev.bat", "pdftosvg"), ("graph-editor/setup-dev.bat", "graph-editor")]
 )
 def test_project_setup_bat_passes_its_name(rel, project):
     path = REPO_ROOT / rel
@@ -1964,7 +1964,7 @@ _BASE_PY_LINES = ('set "BASE_PY=python"', 'py -3.13 --version >nul 2>&1 && set "
     "rel,call",
     [
         ("setup-dev.bat", '%BASE_PY% "%~dp0scripts\\setup_dev.py" %*'),
-        ("pdf-to-svg/setup-dev.bat", '%BASE_PY% "%~dp0..\\scripts\\setup_dev.py" --project pdf-to-svg %*'),
+        ("pdftosvg/setup-dev.bat", '%BASE_PY% "%~dp0..\\scripts\\setup_dev.py" --project pdftosvg %*'),
         ("graph-editor/setup-dev.bat", '%BASE_PY% "%~dp0..\\scripts\\setup_dev.py" --project graph-editor %*'),
         ("scripts/check-requirements.bat", '%BASE_PY% "%~dp0check_requirements.py" %*'),
     ],
@@ -2023,12 +2023,12 @@ def test_changed_files_empty_stdin_runs_all():
 
 
 def test_plan_steps_orders_unit_before_e2e():
-    assert pre_push.plan_steps(["root", "pdf-to-svg", "graph-editor"]) == [
+    assert pre_push.plan_steps(["root", "pdftosvg", "graph-editor"]) == [
         ("root", ("scripts",)),
         ("root", ("docs/_build",)),
-        ("pdf-to-svg", ("pdf-to-svg",)),
+        ("pdftosvg", ("pdftosvg",)),
         ("graph-editor", ("graph-editor",)),
-        ("pdf-to-svg", ("pdf-to-svg", "-m", "e2e")),
+        ("pdftosvg", ("pdftosvg", "-m", "e2e")),
         ("graph-editor", ("graph-editor", "-m", "e2e")),
     ]
     assert pre_push.plan_steps(["root", "graph-editor"]) == [
@@ -2063,19 +2063,19 @@ def test_pre_push_runs_only_target_projects(monkeypatch, capsys):
     calls = _stub_pre_push_steps(monkeypatch, changed=["graph-editor/test/x.py"])
     assert pre_push.main("x") == 0
     assert "steps:root,root,graph-editor,graph-editor" in calls
-    assert "pdf-to-svg は変更が無いので飛ばしました" in capsys.readouterr().out
+    assert "pdftosvg は変更が無いので飛ばしました" in capsys.readouterr().out
 
 
 def test_pre_push_stops_when_target_venv_is_stale(monkeypatch, capsys):
-    calls = _stub_pre_push_steps(monkeypatch, stale={"pdf-to-svg"}, changed=["pdf-to-svg/src/app.py"])
+    calls = _stub_pre_push_steps(monkeypatch, stale={"pdftosvg"}, changed=["pdftosvg/src/app.py"])
     assert pre_push.main("x") == 1
     assert "pytest_suite" not in calls
     err = capsys.readouterr().err
-    assert "pdf-to-svg" in err and "setup-dev.bat" in err
+    assert "pdftosvg" in err and "setup-dev.bat" in err
 
 
 def test_pre_push_ignores_stale_untouched_venv(monkeypatch):
-    calls = _stub_pre_push_steps(monkeypatch, stale={"pdf-to-svg"}, changed=["graph-editor/test/x.py"])
+    calls = _stub_pre_push_steps(monkeypatch, stale={"pdftosvg"}, changed=["graph-editor/test/x.py"])
     assert pre_push.main("x") == 0
     assert "pytest_suite" in calls
 
@@ -2106,7 +2106,7 @@ def _tuple_constant(path: pathlib.Path, name: str) -> tuple[str, ...]:
     return ()
 
 
-@pytest.mark.parametrize("name", ["pdf-to-svg", "graph-editor"])
+@pytest.mark.parametrize("name", ["pdftosvg", "graph-editor"])
 def test_project_test_cross_references_are_in_trigger_table(name):
     # test/ 配下の .py に、値がちょうどリポジトリのトップレベル名 (自分と共有パスを除く) に等しい
     # 文字列定数があれば、そのプロジェクトの triggers のどれかがその名前の下を指していること。
@@ -2120,14 +2120,14 @@ def test_project_test_cross_references_are_in_trigger_table(name):
 
 
 def test_drift_files_read_are_pdf_to_svg_triggers():
-    # import すると pdf-to-svg の conftest に依存するので、ast で定数のタプルを読む
-    path = REPO_ROOT / "pdf-to-svg" / "test" / "test_parallel_impl_drift.py"
+    # import すると pdftosvg の conftest に依存するので、ast で定数のタプルを読む
+    path = REPO_ROOT / "pdftosvg" / "test" / "test_parallel_impl_drift.py"
     read = _tuple_constant(path, "GRAPH_EDITOR_FILES_READ")
-    assert read and set(read) <= set(dev_projects.get("pdf-to-svg").triggers)
+    assert read and set(read) <= set(dev_projects.get("pdftosvg").triggers)
 
 
 def test_graph_editor_has_no_drift_copy():
-    # drift の検査は pdf-to-svg 側 1 本に寄せた (graph-editor の venv は PyMuPDF を持たない)
+    # drift の検査は pdftosvg 側 1 本に寄せた (graph-editor の venv は PyMuPDF を持たない)
     assert not (REPO_ROOT / "graph-editor" / "test" / "test_parallel_impl_drift.py").exists()
 
 
@@ -2198,8 +2198,8 @@ def _git_repo_with_move_and_japanese_doc(tmp_path):
     git("config", "user.email", "t@example.invalid")
     git("config", "user.name", "t")
     git("config", "core.quotepath", "true")  # 既定の quote を明示し、端末の設定に左右されない
-    (tmp_path / "pdf-to-svg" / "src").mkdir(parents=True)
-    (tmp_path / "pdf-to-svg" / "src" / "x.py").write_text("x = 1\n" * 20, encoding="utf-8")
+    (tmp_path / "pdftosvg" / "src").mkdir(parents=True)
+    (tmp_path / "pdftosvg" / "src" / "x.py").write_text("x = 1\n" * 20, encoding="utf-8")
     doc = tmp_path / "docs" / "graph-editor" / "src" / "設計正典.md"
     doc.parent.mkdir(parents=True)
     doc.write_text("a\n", encoding="utf-8")
@@ -2207,7 +2207,7 @@ def _git_repo_with_move_and_japanese_doc(tmp_path):
     git("commit", "-q", "-m", "base")
     base = git("rev-parse", "HEAD")
     (tmp_path / "graph-editor").mkdir()
-    git("mv", "pdf-to-svg/src/x.py", "graph-editor/x.py")
+    git("mv", "pdftosvg/src/x.py", "graph-editor/x.py")
     doc.write_text("b\n", encoding="utf-8")
     git("commit", "-q", "-am", "head")
     return base, git("rev-parse", "HEAD")
@@ -2225,7 +2225,7 @@ def _git_runner_in(cwd):
 def test_diff_names_keeps_japanese_paths_and_both_sides_of_a_move(tmp_path):
     base, head = _git_repo_with_move_and_japanese_doc(tmp_path)
     names = dev_projects.diff_names(base, head, git=_git_runner_in(tmp_path))
-    assert set(names) == {"docs/graph-editor/src/設計正典.md", "pdf-to-svg/src/x.py", "graph-editor/x.py"}
+    assert set(names) == {"docs/graph-editor/src/設計正典.md", "pdftosvg/src/x.py", "graph-editor/x.py"}
 
 
 def test_japanese_doc_change_targets_only_its_project():
@@ -2236,4 +2236,4 @@ def test_pre_push_changed_files_uses_shared_diff(tmp_path):
     base, head = _git_repo_with_move_and_japanese_doc(tmp_path)
     stdin = f"refs/heads/main {head} refs/heads/main {base}\n"
     files = pre_push.changed_files(stdin, git=_git_runner_in(tmp_path))
-    assert "pdf-to-svg/src/x.py" in files and "docs/graph-editor/src/設計正典.md" in files
+    assert "pdftosvg/src/x.py" in files and "docs/graph-editor/src/設計正典.md" in files

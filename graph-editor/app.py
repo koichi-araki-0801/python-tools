@@ -53,7 +53,7 @@ _EDGE_INSTALL_ENV_DIRS = ("ProgramFiles(x86)", "ProgramFiles", "LocalAppData")
 
 # 同梱ファイルの基準ディレクトリ。PyInstaller 実行時は展開先 `_MEIPASS`(ui.html 等を
 # ルート直下へ収録: `scripts/build.ps1` の --add-data 配置先を参照)、開発実行時は Web 資産を
-# 集約した `resources/web/`(`pdf-to-svg` と同じ構成)。
+# 集約した `resources/web/`(`pdftosvg` と同じ構成)。
 _RESOURCE_BASE = getattr(
     sys, "_MEIPASS", os.path.join(os.path.dirname(os.path.abspath(__file__)), "resources", "web")
 )
@@ -84,7 +84,7 @@ def _load_resources():
     モジュールトップレベル (import 時) に読まないのは、配布物をネットワークドライブ・
     共有フォルダへ置いた構成で読み込みが瞬断すると、その OSError が `_setup_logging()`
     より前に発生し、`--windowed` の exe では**何も表示されず何も記録されずに**死ぬため
-    (pdf-to-svg は同種の読み込みをハンドラ内の try に置いている)。`main()` がログ確保後に
+    (pdftosvg は同種の読み込みをハンドラ内の try に置いている)。`main()` がログ確保後に
     呼んで失敗を `startup.log` へ残す。`do_GET` 側の遅延読込は `main()` を通らない経路
     (テストの使い捨てサーバ) の保険。
     """
@@ -127,12 +127,12 @@ def _load_resources():
 # のような前方一致バイパスを構造的に排除する)。`Access-Control-Allow-Origin` は**将来も
 # 出さない**: 出さないこと自体が防御で、許可外オリジンのプリフライトを必ず失敗させる。
 #
-# 本セクションは `pdf-to-svg/src/web/origin_guard.py` と**同一仕様の並行実装**である
+# 本セクションは `pdftosvg/src/web/origin_guard.py` と**同一仕様の並行実装**である
 # (graph-editor は実行時依存ゼロ・単一 `app.py` が設計前提のため共有モジュールを持てない。
 # `resources/web/lib/leader_geom.cjs` と pie-chart の関係と同じ運用)。判定順・理由コード・
 # 許可リストの中身は逐語で揃えてあり、**片方を変えたら必ず両方を変える**こと。テストベクタも
 # 両プロジェクトへ複製している (`test/test_app_guard.py` と
-# `pdf-to-svg/test/test_origin_guard.py`)。
+# `pdftosvg/test/test_origin_guard.py`)。
 
 # 非安全メソッドで許す Content-Type。どちらも CORS セーフリスト外なので、クロスオリジンから
 # 送るにはプリフライトが要る。本サーバは `do_OPTIONS` を持たず ACAO も出さないため、
@@ -163,7 +163,7 @@ _TOKEN_QUERY = "token"
 # - `img-src`/`font-src` の `data:`: その `@font-face` と、SVG に埋め込まれた画像のため。
 # - `nosniff` / `Cross-Origin-Resource-Policy: same-origin`: MIME 誤解釈と、他オリジンからの
 #   no-cors 読み出し (既知パスの 200/404 差によるポート探索オラクル) を断つ。
-# ⚠ pdf-to-svg (`src/web/origin_guard.py` の `_SECURITY_HEADERS`) との並行実装。ヘッダ名・
+# ⚠ pdftosvg (`src/web/origin_guard.py` の `_SECURITY_HEADERS`) との並行実装。ヘッダ名・
 # 値・順序を逐語で揃え、片方を変えたら必ず両方を変えること。
 _SECURITY_HEADERS = (
     ("X-Frame-Options", "DENY"),
@@ -283,7 +283,7 @@ class _GuardedHandler(http.server.BaseHTTPRequestHandler):
             self.server.last_seen = time.monotonic()
 
     def _guard_reason(self):
-        """拒否理由コードを返す。通してよければ `None`。判定順は pdf-to-svg と同一。"""
+        """拒否理由コードを返す。通してよければ `None`。判定順は pdftosvg と同一。"""
         hosts = getattr(self.server, "guard_hosts", None)
         origins = getattr(self.server, "guard_origins", None)
         if not hosts or not origins:
@@ -503,7 +503,7 @@ def _log_safe(value):
 # (ガードはリクエスト行とヘッダが届いて初めて走る)。何も送らない接続を並べるだけで
 # ハンドラスレッドを恒久的に占有できてしまうので、期限を切って閉じる。
 # ローカル UI との往復は数ミリ秒なので、10 秒は正常系に十分な余裕がある。
-# ⚠ pdf-to-svg (`server.py` の同名定数) との並行実装。値ごと揃えること。
+# ⚠ pdftosvg (`server.py` の同名定数) との並行実装。値ごと揃えること。
 _REQUEST_TIMEOUT = 10.0
 
 # 同時に処理する接続数の上限。`ThreadingHTTPServer` は接続ごとに無制限にスレッドを
@@ -511,15 +511,15 @@ _REQUEST_TIMEOUT = 10.0
 # 即切断**する (キューに積むと結局その接続を抱えることになる)。UI は 1 つで、
 # 同時接続は静的資産の並列取得ぶん程度しか要らない。応答後にクライアントの FIN を待つ間
 # (`_CLIENT_CLOSE_WAIT`) も枠を持つので、閉じてすぐ張り直すクライアントは一時的に 2 枠を使う。
-# ⚠ pdf-to-svg (`server.py` の同名定数) との並行実装。値ごと揃えること。
+# ⚠ pdftosvg (`server.py` の同名定数) との並行実装。値ごと揃えること。
 _MAX_CONNECTIONS = 32
 
 # 応答を送った後、クライアントが接続を閉じるのを待つ上限 (秒、接続単位の絶対期限)。
 # サーバが先に閉じるとサーバ側に TIME_WAIT が残り、Edge が同じ接続元ポートを直後に使い直した
 # とき (大きな要求の直後) に Windows がその SYN を無視して 1 秒で失敗する (2026-09-29 に
-# pdf-to-svg のアップロードで実測)。クライアントに先に閉じさせれば TIME_WAIT はクライアント
+# pdftosvg のアップロードで実測)。クライアントに先に閉じさせれば TIME_WAIT はクライアント
 # 側に残り、そのポートは同じ宛先へ使い直されない。
-# ⚠ pdf-to-svg (`server.py` の同名定数) との並行実装。値ごと揃えること。
+# ⚠ pdftosvg (`server.py` の同名定数) との並行実装。値ごと揃えること。
 _CLIENT_CLOSE_WAIT = 2.0
 
 # 1 要求あたりの実時間の絶対上限 (秒)。`_Handler.timeout` (= `_REQUEST_TIMEOUT`) は **recv ごとに
@@ -528,7 +528,7 @@ _CLIENT_CLOSE_WAIT = 2.0
 # バイト上限 65537 に達するまで日単位で握れる)。要求の読み取りは `_DeadlineSocketIO` が
 # **要求単位の絶対期限**で縛り、各 recv の手前で残り時間へタイムアウトを張り直す
 # (`_linger_close` と同じ「期限は per-recv でなく単位ごと」の規約)。正常系の往復は数ミリ秒。
-# ⚠ pdf-to-svg (`origin_guard.py` の同名定数) との並行実装。値ごと揃えること。
+# ⚠ pdftosvg (`origin_guard.py` の同名定数) との並行実装。値ごと揃えること。
 _MAX_REQUEST_SECONDS = 30.0
 
 
@@ -537,7 +537,7 @@ class _DeadlineSocketIO(socket.SocketIO):
     残り」へ張り直す。`BufferedReader` の内部読み取りはすべて `readinto` を通るので、改行を
     送らずにドリップして `readline` を無限に引き延ばす形もここで閉じる。素の per-recv
     タイムアウトは recv ごとに再武装されるため、これが無いと期限が効かない。
-    ⚠ pdf-to-svg (`origin_guard.py`) との並行実装。"""
+    ⚠ pdftosvg (`origin_guard.py`) との並行実装。"""
 
     def __init__(self, sock, handler):
         super().__init__(sock, "rb")
@@ -677,7 +677,7 @@ def _idle_watchdog(server):
 
 
 # 可変状態の置き場を明示指定する環境変数。可搬運用と検証で使う。指定した人が置き場の
-# 権限に責任を持つ、という意味でもある (pdf-to-svg の `PDFTOSVG_DATA_DIR` と同趣旨。
+# 権限に責任を持つ、という意味でもある (pdftosvg の `PDFTOSVG_DATA_DIR` と同趣旨。
 # 環境変数**名**だけがプロジェクト固有)。
 _DATA_DIR_ENV = "LABELEDITOR_DATA_DIR"
 
@@ -722,7 +722,7 @@ def _data_dir():
     """データ・診断ログを置く基準フォルダ。
 
     **配布 exe では exe の隣ではなくユーザー専用領域 (`%LOCALAPPDATA%/LabelEditor/data`)
-    を既定にする** (pdf-to-svg と同じ判断)。exe を共有フォルダ・ネットワーク
+    を既定にする** (pdftosvg と同じ判断)。exe を共有フォルダ・ネットワーク
     ドライブへ置いて複数人が起動すると、exe 隣の `data/logs/startup.log` を全員が
     開きっぱなしで共同追記して記録が混ざり・欠け、さらに「プログラムフォルダが書き込み
     可能であること」を要件化して DLL 差し替え (CWE-427) の温床にもなるためである。
@@ -732,7 +732,7 @@ def _data_dir():
     (書き込みの実確認付き) → ④ exe 隣 `data/` (ユーザー領域が使えない VDI の最終
     フォールバック。この経路はプログラムフォルダの ACL 要件が効く)。
 
-    pdf-to-svg と違い「既存の可搬インストール継続」判定 (辞書実体の有無) を持たないのは、
+    pdftosvg と違い「既存の可搬インストール継続」判定 (辞書実体の有無) を持たないのは、
     graph-editor が失って困る利用者データを持たない (置くのは診断ログのみ) ため。
     置き場が変わっても失われるのは過去の startup.log だけで、移行を壊さない。
     """
@@ -922,7 +922,7 @@ class _BoundedThreadingHTTPServer(http.server.ThreadingHTTPServer):
     同一マシンの別プロセスは自由に繋げるので、上限が無いとスレッド数で押し潰せる。
     空きが無ければ**キューへ積まず即切断**する: 積んでも接続とメモリは抱えたままで、
     上限の意味が消えるためである。
-    ⚠ pdf-to-svg (`server.py` の同名クラス) との並行実装。
+    ⚠ pdftosvg (`server.py` の同名クラス) との並行実装。
     """
 
     def __init__(self, *args, max_connections=None, **kwargs):

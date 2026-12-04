@@ -2,7 +2,7 @@
 # 単一 app.py + resources/」が設計前提なので、`requirements.txt` は触らず、ここにも
 # `[project]` (配布パッケージ定義) を書かない。pytest は `dev-requirements.txt` に固定し、
 # `graph-editor/setup-dev.bat` (`scripts/setup_dev.py --project graph-editor`) が `graph-editor/.venv`
-# へ入れる。pdf-to-svg 側と同じく、自分の venv の Python で `python -m pytest` として走る。
+# へ入れる。pdftosvg 側と同じく、自分の venv の Python で `python -m pytest` として走る。
 [tool.pytest.ini_options]
 testpaths = ["test"]
 pythonpath = ["."]

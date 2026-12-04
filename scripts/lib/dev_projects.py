@@ -3,7 +3,7 @@
 """開発用 venv のプロジェクト表と、変更ファイルから検査の対象を決める判定。
 
 開発用 venv はプロジェクトごとに分かれている (直下の `.venv` = scripts と docs/_build、
-`pdf-to-svg/.venv`、`graph-editor/.venv`)。setup・鮮度の stamp・pre-push・CI は、どの venv に
+`pdftosvg/.venv`、`graph-editor/.venv`)。setup・鮮度の stamp・pre-push・CI は、どの venv に
 何を入れ、どのテストを回し、どの変更でそのプロジェクトを検査するかを、すべてこの表から引く
 (2 か所に書き写すとずれるため)。
 
@@ -25,11 +25,11 @@
 例 (変更ファイル -> 対象):
 
     graph-editor/resources/web/lib/x.js   -> root, graph-editor
-    graph-editor/app.py                   -> root, pdf-to-svg, graph-editor
-    docs/_build/md2html.py                -> root, pdf-to-svg
+    graph-editor/app.py                   -> root, pdftosvg, graph-editor
+    docs/_build/md2html.py                -> root, pdftosvg
     README.md                             -> root
-    scripts/lib/build_venv.py             -> root, pdf-to-svg, graph-editor (共有)
-    newdir/x.py                           -> root, pdf-to-svg, graph-editor (表に無い)
+    scripts/lib/build_venv.py             -> root, pdftosvg, graph-editor (共有)
+    newdir/x.py                           -> root, pdftosvg, graph-editor (表に無い)
 
 標準ライブラリだけで書く (CI の素の `python`、setup の venv の外の Python からも import するため)。
 
@@ -77,23 +77,23 @@ PROJECTS: tuple[_Project, ...] = (
         setup_bat="setup-dev.bat",
     ),
     _Project(
-        name="pdf-to-svg",
-        venv="pdf-to-svg/.venv",
-        requirements=("pdf-to-svg/requirements.txt", "pdf-to-svg/dev-requirements.txt"),
-        pins=("pdf-to-svg/pymupdf-pin.txt",),
-        unit_steps=(("pdf-to-svg",),),
-        e2e_steps=(("pdf-to-svg", "-m", "e2e"),),
-        # graph-editor の 2 ファイルは pdf-to-svg の drift テスト
+        name="pdftosvg",
+        venv="pdftosvg/.venv",
+        requirements=("pdftosvg/requirements.txt", "pdftosvg/dev-requirements.txt"),
+        pins=("pdftosvg/pymupdf-pin.txt",),
+        unit_steps=(("pdftosvg",),),
+        e2e_steps=(("pdftosvg", "-m", "e2e"),),
+        # graph-editor の 2 ファイルは pdftosvg の drift テスト
         # (`test_parallel_impl_drift.py` の `GRAPH_EDITOR_FILES_READ`) が読むもの。
         triggers=(
-            "pdf-to-svg/",
-            "docs/pdf-to-svg/",
+            "pdftosvg/",
+            "docs/pdftosvg/",
             "docs/_build/",
             "graph-editor/app.py",
             "graph-editor/resources/web/js/utils.js",
         ),
         needs_edge=True,
-        setup_bat="pdf-to-svg/setup-dev.bat",
+        setup_bat="pdftosvg/setup-dev.bat",
     ),
     _Project(
         name="graph-editor",

@@ -1,8 +1,8 @@
-"""並行実装の drift 検出 — pdf-to-svg `src/web/` + `src/app.py` ⇔ graph-editor `app.py`。
+"""並行実装の drift 検出 — pdftosvg `src/web/` + `src/app.py` ⇔ graph-editor `app.py`。
 
 2 つのローカル HTTP サーバは同一仕様の並行実装で、両プロジェクトの設計正典に「片方を変えたら
 必ず両方」と書いてある。それでも**片側だけの変更は実際に起きた**: 接続の資源上限
-(`_REQUEST_TIMEOUT` / `_MAX_CONNECTIONS` / linger 期限) は pdf-to-svg にだけ入り、Edge の
+(`_REQUEST_TIMEOUT` / `_MAX_CONNECTIONS` / linger 期限) は pdftosvg にだけ入り、Edge の
 verbose ログ既定 OFF は graph-editor にだけ入った。申し送りではなく機械で落とすのが本ファイル
 の役目である。
 
@@ -10,10 +10,10 @@ verbose ログ既定 OFF は graph-editor にだけ入った。申し送りで�
 「揃え忘れ」ではなく「揃えるか、揃えない理由を書いてこの表を直すか」の二択になる。
 **新しい共有の決めごとを足したら、この表にも足すこと。**
 
-この検査は pdf-to-svg 側にだけ置く。graph-editor の開発用 venv は PyMuPDF を持たないので、
-graph-editor 側から pdf-to-svg の `src` を読み込めない。片側だけの検査でも「変えた側で落ちない」
+この検査は pdftosvg 側にだけ置く。graph-editor の開発用 venv は PyMuPDF を持たないので、
+graph-editor 側から pdftosvg の `src` を読み込めない。片側だけの検査でも「変えた側で落ちない」
 ことにならないよう、ここで読む graph-editor のファイルを `GRAPH_EDITOR_FILES_READ` に並べ、
-pre-push と CI の判定表 (`scripts/lib/dev_projects.py`) が、それらを変えたら pdf-to-svg も検査する。
+pre-push と CI の判定表 (`scripts/lib/dev_projects.py`) が、それらを変えたら pdftosvg も検査する。
 読むファイルを増やしたら、この定数と判定表の両方に足すこと。
 
 graph-editor は実行時依存ゼロ (標準ライブラリのみ) なので、相手側の読み込みに追加の依存は
@@ -99,7 +99,7 @@ def _js_escape_map(js_path: Path, func_name: str) -> dict:
 
 
 def test_html_escape_map_matches():
-    """pdf-to-svg `dom.js` の `esc` と graph-editor `utils.js` の `escapeHtml` が
+    """pdftosvg `dom.js` の `esc` と graph-editor `utils.js` の `escapeHtml` が
     同じ置換表を持つこと。
 
     `'` の抜けは (属性が二重引用符で書かれる限り) 表示上の破綻を起こさないが、片方だけ
@@ -139,7 +139,7 @@ def test_security_headers_are_attached_at_end_headers_on_both_sides():
     主張は「`end_headers()` を override して 1 応答 1 回だけ載せる」形であること。
     """
     other = _graph_editor_app()
-    # クラス名は両側で揃っていない(pdf-to-svg=`GuardedHTTPRequestHandler` /
+    # クラス名は両側で揃っていない(pdftosvg=`GuardedHTTPRequestHandler` /
     # graph-editor=`_GuardedHandler`)。揃えるべきは名前ではなく**付与のやり方**なので、
     # それぞれの基底ハンドラを名指しで取る。
     for mod, handler in (
@@ -269,7 +269,7 @@ def test_mutable_state_stays_out_of_the_program_directory(monkeypatch, tmp_path)
     書くと、複数人の同時起動が `startup.log` を共同追記して記録が混ざるうえ、プログラム
     フォルダの書き込み可能要件が DLL 差し替え (CWE-427) の温床になる。両実装とも frozen 時は
     ユーザー専用領域 (`%LOCALAPPDATA%/<App>/data`) を最優先し、書けない端末だけ exe 隣へ
-    落とす。graph-editor に可搬インストール継続マーカー (pdf-to-svg の `dictionary.json`
+    落とす。graph-editor に可搬インストール継続マーカー (pdftosvg の `dictionary.json`
     判定) が無いのは、失って困る利用者データを持たない (診断ログのみ) ための**意図した差分**。
     """
     import config

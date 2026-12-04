@@ -2,7 +2,7 @@
 
 PyMuPDF は `--no-deps` で入れる前提 (`scripts/lib/build_venv.py` の docstring)。誰かが
 `.venv-build` へ依存ごと入れると、exe が約 66 MB 太り、起動のたびに ONNX まで読み込む。
-`pdf-to-svg/scripts/build.py` が PyInstaller の後に `_internal` を見て止める。
+`pdftosvg/scripts/build.py` が PyInstaller の後に `_internal` を見て止める。
 """
 
 import sys

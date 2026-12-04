@@ -10,11 +10,11 @@ spec ファイルを渡すだけ。ビルドの後で `_internal` を見て、�
 が同梱されていたら失敗にする。あわせて PYZ の一覧 (`build/pdftosvg/PYZ-00.toc`) を見て、spec の
 excludes で外したモジュール (`_FORBIDDEN_PYZ_MODULES`) が入っていたら失敗にする。
 
-作業ディレクトリはプロジェクトルート (`pdf-to-svg/`) へ固定して PyInstaller を呼ぶ
+作業ディレクトリはプロジェクトルート (`pdftosvg/`) へ固定して PyInstaller を呼ぶ
 (`--distpath dist` / `--workpath build` の相対前提を保つため)。
 
-使い方: `pdf-to-svg/.venv/Scripts/python.exe pdf-to-svg/scripts/build.py [clean] [--no-pause]`
-(`build.bat` から `pdf-to-svg\\scripts\\build.bat [clean]` で呼ぶのが通常の入口)。
+使い方: `pdftosvg/.venv/Scripts/python.exe pdftosvg/scripts/build.py [clean] [--no-pause]`
+(`build.bat` から `pdftosvg\\scripts\\build.bat [clean]` で呼ぶのが通常の入口)。
 """
 
 from __future__ import annotations

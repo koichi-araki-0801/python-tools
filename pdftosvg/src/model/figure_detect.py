@@ -1,4 +1,4 @@
-# pdf-to-svg/src/model/figure_detect.py
+# pdftosvg/src/model/figure_detect.py
 """「当社のスチュワードシップ活動」の図を文字アンカーで見つける純粋関数。
 
 運用報告書の当該図は号・ファンドごとに掲載ページも位置も違うが、見出しと図内ラベルの

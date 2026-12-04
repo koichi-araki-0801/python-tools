@@ -8,7 +8,7 @@
 **何も送らない接続はガードの手前でブロックし続ける**。ここを閉じられるのはハンドラ側の
 期限と受け入れ枠だけで、認可のテスト (`test_app_guard.py`) では捕まえられない。
 
-pdf-to-svg の `test/test_resource_limits.py`「接続の資源上限」節と**同一仕様の複製**
+pdftosvg の `test/test_resource_limits.py`「接続の資源上限」節と**同一仕様の複製**
 である (並行実装)。2 実装の値が揃っていることは `test_parallel_impl_drift.py` が検証する。
 """
 from __future__ import annotations
@@ -75,7 +75,7 @@ def test_dripping_connection_is_closed_by_the_request_deadline(monkeypatch):
     per-recv の `timeout` は recv ごとに再武装されるので、per-recv より短い間隔で 1 バイトずつ
     送り続ければ `readline` を無限に引き延ばして 1 スレッドを恒久占有できた。`_MAX_REQUEST_SECONDS`
     はこれを閉じる。per-recv を十分長く (5s)、期限を短く (1s) して、閉じているのが期限であること
-    を主張する (pdf-to-svg 側と同一挙動)。
+    を主張する (pdftosvg 側と同一挙動)。
     """
     monkeypatch.setattr(app._Handler, "timeout", 5.0)
     monkeypatch.setattr(app, "_MAX_REQUEST_SECONDS", 1.0)

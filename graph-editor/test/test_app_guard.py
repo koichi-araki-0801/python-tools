@@ -12,7 +12,7 @@
 効いていない退行を取りこぼすため。逆にトークンの検査は、ヘッダをすべて正規値に揃えた
 うえでトークンだけを外す/壊すことで主張する。
 
-ここのテストベクタ表は `pdf-to-svg/test/test_origin_guard.py` と**同一仕様の複製**である
+ここのテストベクタ表は `pdftosvg/test/test_origin_guard.py` と**同一仕様の複製**である
 (2 プロジェクトは並行実装で、片方を変えたら両方を変える)。`urllib` は URL から Host を
 強制するので `Host: evil.example` を送れない。`http.client` の `putrequest(skip_host=True)`
 で任意のリクエスト行・ヘッダを手組みする。
@@ -443,7 +443,7 @@ def test_security_headers_are_sent_on_every_response(server):
 def test_csp_opens_only_the_exceptions_the_ui_actually_needs(server):
     """CSP の例外は「実際に要るものだけ」。`unsafe-inline` はスタイルのみ (読み込んだ SVG の
     `<style>` に入る `@font-face`)、`data:` は画像とフォントのみ。**script へは一切開けない**
-    ことをここで固定する。**pdf-to-svg の同名テストと逐語で揃えること** (並行実装)。"""
+    ことをここで固定する。**pdftosvg の同名テストと逐語で揃えること** (並行実装)。"""
     port = server.server_address[1]
     csp = (_request(port, "GET", "/")[2].get("Content-Security-Policy") or "")
     directives = {}
@@ -461,7 +461,7 @@ def test_csp_opens_only_the_exceptions_the_ui_actually_needs(server):
     assert directives["base-uri"] == ["'none'"]
 
 
-# pdf-to-svg との drift 検出 (`_SECURITY_HEADERS` / `TOKEN_*` / 資源上限 / Edge 起動引数の
+# pdftosvg との drift 検出 (`_SECURITY_HEADERS` / `TOKEN_*` / 資源上限 / Edge 起動引数の
 # 突き合わせ) は `test_parallel_impl_drift.py` に集約した。ここは graph-editor 単体の外形を見る。
 
 

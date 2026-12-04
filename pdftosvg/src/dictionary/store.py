@@ -69,7 +69,7 @@ def _replace_with_retry(src: str, dst: Path) -> None:
 class _ImportResult:
     """`import_json` の結果。取り込めた件数と、壊れていて捨てた件数。
 
-    捨てた件数を返すのは「黙って消さない」ため (`docs/pdf-to-svg/src/設計正典.md`
+    捨てた件数を返すのは「黙って消さない」ため (`docs/pdftosvg/src/設計正典.md`
     のセキュリティ節と同じ作法)。呼び出し側は利用者へ件数を見せること。
     """
 

@@ -4,7 +4,7 @@
 
 開発とテストはプロジェクトごとの venv で走らせる。venv は 3 つで、どれに何を入れるかは
 `scripts/lib/dev_projects.py` の表が正 (直下の `.venv` = scripts・docs/_build・フック、
-`pdf-to-svg/.venv`、`graph-editor/.venv`)。フック・bat ランチャ・CI は、対象の venv が無い、
+`pdftosvg/.venv`、`graph-editor/.venv`)。フック・bat ランチャ・CI は、対象の venv が無い、
 または古いと止まる。このスクリプトが venv を作る唯一の入口なので、自身は venv の外の Python
 (`py -3.13`。py ランチャが無ければ PATH の `python`) から起動する。作ろうとしている venv の
 Python から起動されたら止める (作り直しで自分自身を消すため)。
@@ -106,7 +106,7 @@ def _running_inside_dev_venv(project: str) -> bool:
 
 
 def check_edge() -> None:
-    """pdf-to-svg / graph-editor は Edge シェル UI 前提のため、起動可否を先に確認する。"""
+    """pdftosvg / graph-editor は Edge シェル UI 前提のため、起動可否を先に確認する。"""
     program_files = [
         os.environ.get("PROGRAMFILES", r"C:\Program Files"),
         os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"),
@@ -115,7 +115,7 @@ def check_edge() -> None:
     found = any(c.is_file() for c in candidates) or shutil.which("msedge") is not None
     if not found:
         print(
-            "[error] Microsoft Edge (msedge.exe) が見つかりません。pdf-to-svg / graph-editor は "
+            "[error] Microsoft Edge (msedge.exe) が見つかりません。pdftosvg / graph-editor は "
             "Edge シェル UI 前提のため、先に Edge を導入してください。",
             file=sys.stderr,
         )

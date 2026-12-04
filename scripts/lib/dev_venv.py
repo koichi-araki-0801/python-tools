@@ -4,7 +4,7 @@
 
 開発とテストは、グローバルの Python ではなく各プロジェクトの venv で走らせる。venv の場所と
 見張る requirements は `dev_projects.py` の表から引く (直下の `.venv` = root、
-`pdf-to-svg/.venv`、`graph-editor/.venv`)。
+`pdftosvg/.venv`、`graph-editor/.venv`)。
 PyMuPDF は exe と同じく `--no-deps` で入れる (`scripts/lib/build_venv.py` の docstring) ので、
 テストが exe と違う PyMuPDF を見ないようにするためである。
 

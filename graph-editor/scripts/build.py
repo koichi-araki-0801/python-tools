@@ -5,7 +5,7 @@
 共通ライブラリ `scripts/lib/build_venv.py` で隔離 venv (`.venv-build`) を用意し、
 依存を install した後、PyInstaller の
 `--onefile` で `dist/LabelEditor.exe` (単一ファイル、実行に Python 不要) を生成する。
-venv 準備ロジックは pdf-to-svg の同名スクリプトと共通化してある。
+venv 準備ロジックは pdftosvg の同名スクリプトと共通化してある。
 
 設計: ブラウザエンジンは同梱しない。exe は小さなローカル HTTP サーバを起動し、OS の Edge を
 アプリモードで開く。ファイル入出力は `<input>` (開く) / ダウンロード (保存) 固定

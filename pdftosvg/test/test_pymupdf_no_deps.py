@@ -2,8 +2,8 @@
 
 PyMuPDF 2.0 のフル版は pymupdf4llm・pymupdf.layout・numpy・onnxruntime などに依存し、
 依存ごと入れると `import pymupdf` の時点で ONNX のレイアウトモデルまで読み込む
-(上流の `try: import pymupdf4llm` が成功するため)。pdf-to-svg はこれらを使わないので、
-`pdf-to-svg/pymupdf-pin.txt` から `--no-deps` で入れる。ここで落ちたら、誰かが依存ごと
+(上流の `try: import pymupdf4llm` が成功するため)。pdftosvg はこれらを使わないので、
+`pdftosvg/pymupdf-pin.txt` から `--no-deps` で入れる。ここで落ちたら、誰かが依存ごと
 入れたか、requirements へ PyMuPDF を戻したかのどちらか。
 
 `import pymupdf` の副作用は子プロセスで確かめる (このプロセスの `sys.modules` は他の
@@ -22,7 +22,7 @@ import pytest
 
 SRC = Path(__file__).resolve().parent.parent / "src"
 SAMPLE = Path(__file__).resolve().parent / "fixtures" / "sample.pdf"
-HINT = "PyMuPDF は pymupdf-pin.txt から --no-deps で入れる前提です。pdf-to-svg\\setup-dev.bat --clean で pdf-to-svg\\.venv を作り直してください。"
+HINT = "PyMuPDF は pymupdf-pin.txt から --no-deps で入れる前提です。pdftosvg\\setup-dev.bat --clean で pdftosvg\\.venv を作り直してください。"
 ABSENT_DISTS = ["onnxruntime", "numpy", "pymupdf4llm", "pymupdf-layout", "networkx", "psutil", "tabulate"]
 ABSENT_MODULES = ["onnxruntime", "numpy", "pymupdf4llm", "pymupdf.layout"]
 

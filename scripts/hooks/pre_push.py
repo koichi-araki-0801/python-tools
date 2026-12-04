@@ -12,7 +12,7 @@ ref 行から push するコミットが変えたファイルを集め、表で�
 venv が無い・古いときは、そのプロジェクトの setup-dev.bat を案内して止まる。対象外の
 プロジェクトは飛ばし、飛ばしたことを出力する。
 
-次を順に実行し、1 つでも失敗したら以降を走らせず終了コードをそのまま返す。`pdf-to-svg` と
+次を順に実行し、1 つでも失敗したら以降を走らせず終了コードをそのまま返す。`pdftosvg` と
 `graph-editor` の `test/` は
 同名モジュール(`test_edge_launch.py` 等)を含むため、1 回の `pytest` 呼び出しへ
 まとめない(import file mismatch。README の検証コマンドと同じ個別実行)。各 pytest の段は、
@@ -26,8 +26,8 @@ venv が無い・古いときは、そのプロジェクトの setup-dev.bat を
   0.7. `python scripts/check_blocks.py`(JS の if / for / while の本体を波括弧で囲む規範。
      Node の lint 基盤が無いので、構文木でなく字句で判定する)
   1. `pytest scripts` / `pytest docs/_build` (直下の `.venv`。常に走る)
-  2. `pytest pdf-to-svg` / `pytest graph-editor` (対象のときだけ)
-  3. `pytest pdf-to-svg -m e2e` / `pytest graph-editor -m e2e` (対象のときだけ)
+  2. `pytest pdftosvg` / `pytest graph-editor` (対象のときだけ)
+  3. `pytest pdftosvg -m e2e` / `pytest graph-editor -m e2e` (対象のときだけ)
 """
 
 from __future__ import annotations

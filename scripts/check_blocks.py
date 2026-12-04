@@ -11,7 +11,7 @@
   ``if (a) /re/.test(s)`` のような書き方は取り違えるが、その形自体が違反なので困らない。
 - プロパティ名・メソッド名としての ``if`` / ``for`` 等(``obj.if`` ``{ if: 1 }``)は数えない。
 
-対象は ``graph-editor/resources/web`` と ``pdf-to-svg/resources/web`` の git 管理下の
+対象は ``graph-editor/resources/web`` と ``pdftosvg/resources/web`` の git 管理下の
 ``.js`` / ``.cjs`` / ``.mjs``(``*.min.js`` を除く)。違反を ``path:line`` で出し、1 件でも
 あれば終了コード 1 を返す。pre-push(``scripts/hooks/pre_push.py``)が呼ぶ。
 
@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parent.parent
-_TARGET_DIRS = ("graph-editor/resources/web", "pdf-to-svg/resources/web")
+_TARGET_DIRS = ("graph-editor/resources/web", "pdftosvg/resources/web")
 _TARGET_SUFFIXES = (".js", ".cjs", ".mjs")
 
 # 後ろに `(...)` を取ってから本体が来るキーワード。

@@ -20,7 +20,7 @@ import {
  *  新しく動的な値を画面へ出す時は、まず `textContent` / `setAttribute` を検討すること。
  *  文字列連結 + `innerHTML` は「1 箇所だけエスケープを忘れる」形で必ず破られる
  *  (インスペクタの色が素通しだった事例)。本関数は既存の一覧表示のためだけに残す。
- *  pdf-to-svg `dom.js` の `esc` と置換表を逐語一致させる(並行実装。片方を変えたら両方)。
+ *  pdftosvg `dom.js` の `esc` と置換表を逐語一致させる(並行実装。片方を変えたら両方)。
  *  一致は `test_parallel_impl_drift.py` が機械検証する。 */
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));

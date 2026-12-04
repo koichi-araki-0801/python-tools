@@ -20,8 +20,8 @@ PDF を編集可能な **SVG** に変換し、非エンジニアでも
 
 ## かんたん操作（バッチ・ダブルクリック）
 
-コマンド不要。pdf-to-svg 直下の .bat をダブルクリックするだけ。初回だけ、`setup-dev.bat`
-（pdf-to-svg 直下）を実行して pdf-to-svg の開発用 venv（`pdf-to-svg\.venv`）を作っておく（下の 2 つの
+コマンド不要。pdftosvg 直下の .bat をダブルクリックするだけ。初回だけ、`setup-dev.bat`
+（pdftosvg 直下）を実行して pdftosvg の開発用 venv（`pdftosvg\.venv`）を作っておく（下の 2 つの
 .bat はこの venv の Python で動き、無ければ `setup-dev.bat` を案内して止まる）。
 
 | バッチ | 役割 |
@@ -32,15 +32,15 @@ PDF を編集可能な **SVG** に変換し、非エンジニアでも
 ## 動かし方（開発・コマンド）
 
 ```powershell
-# 依存の導入（pdf-to-svg\ で。pdf-to-svg\.venv を作る）
+# 依存の導入（pdftosvg\ で。pdftosvg\.venv を作る）
 setup-dev.bat
-# 起動（pdf-to-svg\ で）
+# 起動（pdftosvg\ で）
 .venv\Scripts\python.exe run.py
 ```
 
 依存を `pip` で直接入れない。PyMuPDF は `pymupdf-pin.txt` に書いた版を `pip install --no-deps`
 で入れる決まりで（`requirements.txt` と `pyproject.toml` の `dependencies` には書いていない）、
-`setup-dev.bat` がその手順で `pdf-to-svg\.venv` を作る。依存ごと入れると、pdf-to-svg が使わない onnxruntime・
+`setup-dev.bat` がその手順で `pdftosvg\.venv` を作る。依存ごと入れると、pdftosvg が使わない onnxruntime・
 numpy などまで入る（理由は設計書 14 章）。
 
 ## 基本操作（4 ステップ・ウィザード）
@@ -90,7 +90,7 @@ PDF → engine(PyMuPDF抽出 + vector/scan判定) → model(Document/Page/Elemen
 ### 触りやすさマップ（どこから触るか / どこは慎重に）
 
 初めての変更は 🟢 から着手し、🔴 はレビュー（またはペア作業）を挟むこと。
-禁じ手（Edge 起動フラグ追加・ネイティブピッカー等）は `docs/pdf-to-svg/src/設計正典.md` の
+禁じ手（Edge 起動フラグ追加・ネイティブピッカー等）は `docs/pdftosvg/src/設計正典.md` の
 「却下済み設計」を先に読むこと。
 
 | ゾーン | 場所 | 理由 |
@@ -109,18 +109,18 @@ PDF → engine(PyMuPDF抽出 + vector/scan判定) → model(Document/Page/Elemen
 ## テスト
 
 ```powershell
-# python-tools のリポジトリ直下で（pytest は setup-dev.bat が pdf-to-svg\.venv へ入れる）
-pdf-to-svg\.venv\Scripts\python.exe -m pytest pdf-to-svg
+# python-tools のリポジトリ直下で（pytest は setup-dev.bat が pdftosvg\.venv へ入れる）
+pdftosvg\.venv\Scripts\python.exe -m pytest pdftosvg
 ```
 
-テストは `pdf-to-svg\.venv` で流す。グローバルの Python で流すと、PyMuPDF の依存が入っていないことを
+テストは `pdftosvg\.venv` で流す。グローバルの Python で流すと、PyMuPDF の依存が入っていないことを
 確かめる `test/test_pymupdf_no_deps.py` が落ちる。
 
 抽出→辞書適用→クロップ→SVG 書き出し、正規化、ストア照合、スキャン画像埋め込み、RPC
 ディスパッチ・Undo スタック・SVG 書き出しを網羅。コアは UI/Qt 非依存のため Qt 無しで走る。
 
-フロントは `pnpm --filter pdf-to-svg run test`（vitest: `geometry.js` / `state.js` の純粋関数）と
-`pnpm --filter pdf-to-svg run test:e2e`（Playwright: 実 Python サーバ + 実ブラウザで
+フロントは `pnpm --filter pdftosvg run test`（vitest: `geometry.js` / `state.js` の純粋関数）と
+`pnpm --filter pdftosvg run test:e2e`（Playwright: 実 Python サーバ + 実ブラウザで
 取込→置換→削除/Undo→書き出しを通し、書き出した SVG の中身まで検証。
 `test/e2e_server.py` が Edge を開かず固定ポートで起動する）。
 
@@ -131,7 +131,7 @@ pdf-to-svg\.venv\Scripts\python.exe -m pytest pdf-to-svg
 通常は `scripts\build.bat`（隔離 venv で依存導入 + ビルド）をダブルクリックすればよい。手動の場合:
 
 ```powershell
-# pdf-to-svg\ で。.venv-build は scripts\build.bat が一度作ったもの（PyInstaller もここに入っている）
+# pdftosvg\ で。.venv-build は scripts\build.bat が一度作ったもの（PyInstaller もここに入っている）
 .venv-build\Scripts\python.exe -m PyInstaller packaging/pdftosvg.spec --clean --noconfirm --distpath dist --workpath build
 # 出力: dist/PdfToSvg/PdfToSvg.exe (onedir)
 ```

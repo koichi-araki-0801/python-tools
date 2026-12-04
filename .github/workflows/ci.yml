@@ -111,9 +111,9 @@ jobs:
           .venv/bin/python -m pytest scripts
           .venv/bin/python -m pytest docs/_build
 
-  pdf-to-svg:
+  pdftosvg:
     needs: plan
-    if: contains(fromJSON(needs.plan.outputs.projects), 'pdf-to-svg')
+    if: contains(fromJSON(needs.plan.outputs.projects), 'pdftosvg')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -130,16 +130,16 @@ jobs:
 
       # 開発機と同じ `setup_dev.py` で、このプロジェクトの開発用 venv だけを作る(分離の検査も
       # 流れる)。`--ci` は Edge の確認・docs vendor の取得・git hooksPath の設定を省く。
-      - name: Set up pdf-to-svg/.venv
-        run: python scripts/setup_dev.py --ci --project pdf-to-svg
+      - name: Set up pdftosvg/.venv
+        run: python scripts/setup_dev.py --ci --project pdftosvg
 
       # `browser` マーカー付きテスト(既定収集に含む)は実 Edge を要する。CI ランナーに msedge は
       # 無いため明示導入する。
       - name: Install Edge for browser-marked tests
-        run: pdf-to-svg/.venv/bin/python -m playwright install --with-deps msedge
+        run: pdftosvg/.venv/bin/python -m playwright install --with-deps msedge
 
       - name: Test (pytest)
-        run: pdf-to-svg/.venv/bin/python -m pytest pdf-to-svg
+        run: pdftosvg/.venv/bin/python -m pytest pdftosvg
 
   graph-editor:
     needs: plan

@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """共通ライブラリ: Python の隔離 venv の準備と依存の導入。
 
-`graph-editor/scripts/build.py` / `pdf-to-svg/scripts/build.py` (exe ビルド用の `.venv-build`)
+`graph-editor/scripts/build.py` / `pdftosvg/scripts/build.py` (exe ビルド用の `.venv-build`)
 と `scripts/setup_dev.py` (開発用の `.venv`) から import して使う。venv の作成と pip の呼び出しを
 ここへ集め、pip の入口と形式検査の位置を 1 か所に保つ (monorepo
 `scripts/lib/build-python-venv.ps1` の移植が元)。
@@ -11,9 +11,9 @@
 (`assert_requirements_file`)。索引がネットワーク上にあるぶん、オプション行や直 URL 参照で
 解決先を差し替えられないことの確認は省けない。
 
-PyMuPDF だけは requirements に書かず、pin ファイル (`pdf-to-svg/pymupdf-pin.txt`) から
+PyMuPDF だけは requirements に書かず、pin ファイル (`pdftosvg/pymupdf-pin.txt`) から
 `--no-deps` で入れる (`install_pins`)。フル版 2.0 の依存 (pymupdf4llm・onnxruntime・numpy など)
-を pdf-to-svg は使わず、入れると `import pymupdf` の時点で ONNX まで読み込むため。
+を pdftosvg は使わず、入れると `import pymupdf` の時点で ONNX まで読み込むため。
 `--no-deps` は requirements の行には書けない (行内のオプションは形式検査が拒否する) ので、
 pip のコマンドラインに付ける。
 
