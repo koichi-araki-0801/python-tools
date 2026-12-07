@@ -18,7 +18,7 @@ from typing import List, Optional, Tuple
 from PIL import Image, ImageChops, ImageStat
 
 from export.grayscale import has_alpha_channel
-from model.elements import Rect, local_box
+from model.elements import UPRIGHT_ORIENT, Rect, local_box
 
 # 画像 1 枚あたりのデコード上限画素数。`grayscale.MAX_GRAY_IMAGE_PIXELS` と同値 (片方を変えたら両方)。
 MAX_COVER_IMAGE_PIXELS = 16_000_000
@@ -122,9 +122,6 @@ def _box_mean(
     return tuple(int(round(m)) for m in mean)  # type: ignore[return-value]
 
 
-_UPRIGHT = (1, 0, 0, 1)
-
-
 def _unorient(
     img_rect: Rect, bbox: Rect, orient: Tuple[int, int, int, int]
 ) -> Tuple[Rect, Rect]:
@@ -151,7 +148,7 @@ def sample_colors(
     img: Optional[Image.Image],
     img_rect: Rect,
     bbox: Rect,
-    orient: Tuple[int, int, int, int] = _UPRIGHT,
+    orient: Tuple[int, int, int, int] = UPRIGHT_ORIENT,
 ) -> CoverColors:
     """``img`` (``img_rect`` へ貼られた画像) の ``bbox`` 内から背景色と文字色を採る。
 
@@ -162,7 +159,7 @@ def sample_colors(
     """
     if img is None:
         return _FALLBACK
-    if orient != _UPRIGHT:
+    if orient != UPRIGHT_ORIENT:
         img_rect, bbox = _unorient(img_rect, bbox, orient)
     px = _pixel_box(img_rect, bbox, img.width, img.height)
     if px is None:

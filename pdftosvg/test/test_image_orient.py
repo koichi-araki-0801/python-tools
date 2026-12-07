@@ -61,7 +61,7 @@ def test_clip_wraps_rotated_image():
     assert svg.startswith("<g clip-path=") and "<image " in svg and "transform=" in svg
 
 
-@pytest.mark.parametrize("rotate", [90, 270])
+@pytest.mark.parametrize("rotate", [90, 180, 270])
 def test_cover_color_on_rotated_scan(tmp_path, rotate):
     # 帯 (200,220,240) の上の不可視文字を置換したとき、覆い隠しの背景色が帯の色になる
     pg = _extract(build_rotated_ocr_pdf(tmp_path / "c.pdf", rotate))

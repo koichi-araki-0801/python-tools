@@ -21,23 +21,36 @@ _FONT_SIZE = 12
 _VISIBLE_AT = (300.0, 421.0)
 _INVISIBLE_AT = (250.0, 300.0)
 _UPRIGHT_ROTATE = 90  # 回転前の空間で下から上へ書く向き (`insert_text` の rotate)
+# 線の端点と塗り矩形 (x0, y0, x1, y1)。回転前の空間の座標で、テストが表示上の期待値を出す元。
+LINE_FROM = (50.0, 50.0)
+LINE_TO = (150.0, 80.0)
+FILL_RECT = (60.0, 700.0, 160.0, 760.0)
+# `with_path=True` で足す折れ線 (閉じた三角形)。線分が 2 本以上なので `PathElement` になる。
+POLYLINE = ((400.0, 100.0), (500.0, 150.0), (450.0, 220.0))
 
 
 def build_rotated_pdf(
-    path: Path, rotate: int, counter_rotated: bool, cropbox_offset: float = 0.0
+    path: Path,
+    rotate: int,
+    counter_rotated: bool,
+    cropbox_offset: float = 0.0,
+    *,
+    with_path: bool = False,
 ) -> Path:
     """595.22x842 のページ 1 枚に文字・線・塗り矩形・不可視文字を置き、`rotate` で回す。
 
     `counter_rotated=True` は文字を `-rotate` 方向に回して置き、表示上で横書きに見せる。
     `False` は `rotate` に関係なく回転前の空間で下から上へ書く。`cropbox_offset > 0` なら
-    CropBox の原点をその分ずらす。
+    CropBox の原点をその分ずらす。`with_path=True` なら `POLYLINE` の折れ線も置く。
     """
     text_rotate = rotate if counter_rotated else _UPRIGHT_ROTATE
     doc = pymupdf.open()
     page = doc.new_page(width=PAGE_W, height=PAGE_H)
     page.insert_text(_VISIBLE_AT, VISIBLE_TEXT, fontsize=_FONT_SIZE, rotate=text_rotate)
-    page.draw_line((50, 50), (150, 80), color=(0, 0, 0), width=1)
-    page.draw_rect(pymupdf.Rect(60, 700, 160, 760), color=None, fill=(0.8, 0.2, 0.2))
+    page.draw_line(LINE_FROM, LINE_TO, color=(0, 0, 0), width=1)
+    page.draw_rect(pymupdf.Rect(*FILL_RECT), color=None, fill=(0.8, 0.2, 0.2))
+    if with_path:
+        page.draw_polyline(POLYLINE, color=(0, 0, 1), width=1, closePath=True)
     page.insert_text(
         _INVISIBLE_AT, INVISIBLE_TEXT, fontsize=_FONT_SIZE, rotate=text_rotate, render_mode=3
     )

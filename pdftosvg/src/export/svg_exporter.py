@@ -18,6 +18,8 @@ from export.grayscale import to_gray_color, to_gray_image
 from model import fonts
 from model.document import Page, RasterBackground
 from model.elements import (
+    CLOCKWISE_TURNS,
+    UPRIGHT_ORIENT,
     Element,
     ImageElement,
     LineElement,
@@ -307,6 +309,11 @@ def _intersects_export(bbox: Rect, export: Rect) -> bool:
     return bbox.intersects(export)
 
 
+def _center(box: Rect) -> Tuple[float, float]:
+    """箱の中心。向きのある文字を回す中心と、採色する画像を選ぶ点に使う。"""
+    return box.x + box.w / 2, box.y + box.h / 2
+
+
 def _cover_svg(el: TextElement, colors: cover.CoverColors) -> str:
     """不可視・置換済みの文字: 背景色の矩形で元の字面を隠し、その上に置換語を描く。
 
@@ -324,8 +331,7 @@ def _cover_svg(el: TextElement, colors: cover.CoverColors) -> str:
             local = _local_copy(el)
             top, bottom = _lines_ink_span(local, len(lines))
             span = Rect.from_xyxy(local.bbox.x, top, local.bbox.x1, bottom)
-            cx, cy = el.bbox.x + el.bbox.w / 2, el.bbox.y + el.bbox.h / 2
-            span = _turn_box(span, el.rotation, cx, cy)
+            span = _turn_box(span, el.rotation, *_center(el.bbox))
             box = Rect.from_xyxy(
                 min(box.x, span.x), min(box.y, span.y), max(box.x1, span.x1), max(box.y1, span.y1)
             )
@@ -369,8 +375,7 @@ def _cover_sampler(
         return decoded[key]
 
     def sample(el: TextElement) -> cover.CoverColors:
-        cx = el.bbox.x + el.bbox.w / 2
-        cy = el.bbox.y + el.bbox.h / 2
+        cx, cy = _center(el.bbox)
         for img in images:
             r = img.rect
             if r.x <= cx <= r.x1 and r.y <= cy <= r.y1:
@@ -496,7 +501,7 @@ def _element_to_svg(el, color_fn: _ColorFn = sanitize_color, image_fn: _ImageFn 
     if isinstance(el, ImageElement):
         data, ext = image_fn(el.img_bytes, el.ext)
         clip_id = _image_clip_id(el.clip_d) if el.clip_d else None
-        if el.orient != _UPRIGHT_ORIENT:
+        if el.orient != UPRIGHT_ORIENT:
             return _oriented_image_tag(el, data, ext, clip_id)
         return _image_tag(el.rect, data, ext, clip_id)
     return ""
@@ -566,7 +571,7 @@ def _text_to_svg(
         return _text_body_svg(el, color_fn, fill=fill, transparent=transparent, edited=edited)
     is_edited = edited if edited is not None else el.text != el.original_text
     if is_edited:
-        cx, cy = el.bbox.x + el.bbox.w / 2, el.bbox.y + el.bbox.h / 2
+        cx, cy = _center(el.bbox)
         local = _local_copy(el)
     else:
         cx, cy = el.origin_x, el.origin_y
@@ -583,17 +588,9 @@ def _local_copy(el: TextElement) -> TextElement:
     return replace(el, bbox=local_box(el.bbox, el.rotation), rotation=0)
 
 
-# SVG の rotate (時計回り) で中心からの変位 (dx, dy) を写す。90 なら (-dy, dx)。
-_TURNS = {
-    90: lambda dx, dy: (-dy, dx),
-    180: lambda dx, dy: (-dx, -dy),
-    270: lambda dx, dy: (dy, -dx),
-}
-
-
 def _turn_box(box: Rect, rotation: int, cx: float, cy: float) -> Rect:
     """`box` を (cx, cy) を中心に `rotation` (90/180/270) だけ回した、軸に揃った箱。"""
-    turn = _TURNS[rotation]
+    turn = CLOCKWISE_TURNS[rotation]
     pts = [turn(x - cx, y - cy) for x in (box.x, box.x1) for y in (box.y, box.y1)]
     xs = [cx + p[0] for p in pts]
     ys = [cy + p[1] for p in pts]
@@ -773,9 +770,6 @@ def _multiline_svg(el: TextElement, lines: List[str], head: str) -> str:
         + "".join(spans)
         + "</text>"
     )
-
-
-_UPRIGHT_ORIENT = (1, 0, 0, 1)
 
 
 def _oriented_image_tag(el: ImageElement, data: bytes, ext: str, clip_id: Optional[str]) -> str:

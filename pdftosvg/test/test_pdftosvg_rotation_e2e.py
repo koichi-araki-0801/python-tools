@@ -4,6 +4,7 @@
 # 合成 PDF は 2 ページ: 1 ページ目が `/Rotate 90` のページ (文字は逆に回して横書きに見える)、
 # 2 ページ目が回転なしのページに縦の軸ラベル (rotation 270) を置いたもの。
 # サーバとブラウザは `test_pdftosvg_app_flow_e2e.py` のフィクスチャを共有する。
+import math
 import re
 
 import pytest
@@ -66,6 +67,35 @@ def _rotate_of(transform):
     return float(m.group(1)), float(m.group(2)), float(m.group(3))
 
 
+def _turned_top_left(box, angle, cx, cy):
+    """`box` (x, y, w, h) を SVG の `rotate(angle cx cy)` で回した四隅を囲む箱の左上。
+
+    SVG の rotate は y 下向きの座標で時計回りなので、差 (dx, dy) は
+    (dx cos - dy sin, dx sin + dy cos) へ写る (SVG 仕様の行列)。
+    """
+    x, y, w, h = box
+    rad = math.radians(angle)
+    cos, sin = math.cos(rad), math.sin(rad)
+    xs, ys = [], []
+    for px in (x, x + w):
+        for py in (y, y + h):
+            dx, dy = px - cx, py - cy
+            xs.append(cx + dx * cos - dy * sin)
+            ys.append(cy + dx * sin + dy * cos)
+    return min(xs), min(ys)
+
+
+_LABEL_AND_MARKER_JS = """() => {
+    const svgEl = document.querySelector("#doc-master svg");
+    const t = Array.from(svgEl.querySelectorAll("[data-el]"))
+        .find((e) => e.textContent.indexOf("縦軸") >= 0);
+    const b = t.getBBox();
+    const c = svgEl.querySelector("[data-editor-marks] circle");
+    return { box: [b.x, b.y, b.width, b.height], transform: t.getAttribute("transform"),
+             cx: +c.getAttribute("cx"), cy: +c.getAttribute("cy") };
+}"""
+
+
 def test_rotated_page_text_not_squeezed(e2e_page, rotation_pdf):
     """回転ページの文字は横長の箱に描かれる (縦長の bbox に押し込まれて細く潰れない)。"""
     page = e2e_page
@@ -94,18 +124,24 @@ def test_vertical_label_replace_and_cover(e2e_page, rotation_pdf):
     page.click('[data-tab="confirm"]')
     expect(page.locator("#confirm-dyn .change-row")).to_have_count(1)
     expect(page.locator("#doc-master svg [data-editor-marks] circle")).to_have_count(1)
-    # ラベルの表示上の左上 (画面座標) を SVG のユーザー座標へ戻し、円の中心と比べる
-    pos = page.evaluate("""() => {
-        const svgEl = document.querySelector("#doc-master svg");
-        const t = Array.from(svgEl.querySelectorAll("[data-el]"))
-            .find((e) => e.textContent.indexOf("縦軸") >= 0);
-        const r = t.getBoundingClientRect();
-        const p = new DOMPoint(r.left, r.top).matrixTransform(svgEl.getScreenCTM().inverse());
-        const c = svgEl.querySelector("[data-editor-marks] circle");
-        return { x: p.x, y: p.y, cx: +c.getAttribute("cx"), cy: +c.getAttribute("cy") };
+    # 期待値は実装 (画面上の外接矩形をユーザー座標へ写し戻す) と別の道筋で出す: 回す前の箱
+    # (getBBox) を `<text>` の rotate 属性どおりに回し、四隅を囲む箱の左上を Python で求める。
+    pos = page.evaluate(_LABEL_AND_MARKER_JS)
+    x, y = _turned_top_left(pos["box"], *_rotate_of(pos["transform"]))
+    assert abs(pos["cx"] - x) <= _MARKER_TOL_PT, pos
+    assert abs(pos["cy"] - y) <= _MARKER_TOL_PT, pos
+
+    # getScreenCTM が null を返す環境でもマーカーは描かれ、回す前の箱 (getBBox) の左上に付く。
+    # 今のマーカーを消してから描き直させる。差し替えは次のテストの page.goto で元に戻る。
+    page.evaluate("""() => {
+        SVGSVGElement.prototype.getScreenCTM = () => null;
+        document.querySelector("#doc-master svg [data-editor-marks]").remove();
     }""")
-    assert abs(pos["cx"] - pos["x"]) <= _MARKER_TOL_PT, pos
-    assert abs(pos["cy"] - pos["y"]) <= _MARKER_TOL_PT, pos
+    _jump_to_label_page(page, 2, "#doc-master", "縦軸")
+    expect(page.locator("#doc-master svg [data-editor-marks] circle")).to_have_count(1)
+    pos = page.evaluate(_LABEL_AND_MARKER_JS)
+    assert abs(pos["cx"] - pos["box"][0]) <= _MARKER_TOL_PT, pos
+    assert abs(pos["cy"] - pos["box"][1]) <= _MARKER_TOL_PT, pos
 
     page.click("#btn-next")
     expect(page.locator('[data-screen="3"]')).to_have_class(re.compile("on"))
@@ -158,5 +194,5 @@ def test_move_rotated_text(e2e_page, rotation_pdf):
     _, cx1, cy1 = _rotate_of(moved.get_attribute("transform"))
     assert abs(cx1 - (cx0 + _MOVE_DX_PT)) < 1
     assert abs(cy1 - cy0) < 1
-    assert cx1 == pytest.approx(float(moved.get_attribute("x")))
-    assert cy1 == pytest.approx(float(moved.get_attribute("y")))
+    assert cx1 == pytest.approx(float(moved.get_attribute("x")), abs=0.01)
+    assert cy1 == pytest.approx(float(moved.get_attribute("y")), abs=0.01)

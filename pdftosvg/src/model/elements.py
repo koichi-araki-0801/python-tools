@@ -112,8 +112,9 @@ def local_box(bbox: Rect, rotation: int) -> Rect:
     return Rect(cx - bbox.h / 2, cy - bbox.w / 2, bbox.h, bbox.w)
 
 
-# SVG 座標 (y 下向き) で中心からの差 (dx, dy) を時計回りに回す。`svg_exporter._TURNS` と同じ向き。
-_CLOCKWISE_TURNS = {
+# SVG 座標 (y 下向き) で中心からの差 (dx, dy) を時計回りに 90/180/270 回す。SVG の
+# `rotate(...)` と同じ向きで、90 なら (-dy, dx)。
+CLOCKWISE_TURNS = {
     90: lambda dx, dy: (-dy, dx),
     180: lambda dx, dy: (-dx, -dy),
     270: lambda dx, dy: (dy, -dx),
@@ -126,13 +127,17 @@ def cover_origin(rect: Rect, rotation: int) -> Tuple[float, float]:
     回すときは `local_box` (横に戻した箱) の左下を、矩形の中心を中心に `rotation` だけ
     時計回りに回した点にする。例えば 270 (下から上へ読む) なら矩形の右下になる。
     """
-    if rotation not in _CLOCKWISE_TURNS:
+    if rotation not in CLOCKWISE_TURNS:
         return (rect.x, rect.y1)
     box = local_box(rect, rotation)
     cx = rect.x + rect.w / 2
     cy = rect.y + rect.h / 2
-    dx, dy = _CLOCKWISE_TURNS[rotation](box.x - cx, box.y1 - cy)
+    dx, dy = CLOCKWISE_TURNS[rotation](box.x - cx, box.y1 - cy)
     return (cx + dx, cy + dy)
+
+
+# `ImageElement.orient` の既定値。画素の向きがそのまま表示上の向き (回転・反転なし)。
+UPRIGHT_ORIENT: Tuple[int, int, int, int] = (1, 0, 0, 1)
 
 
 def image_local_rect(el: "ImageElement") -> Rect:
@@ -280,4 +285,4 @@ class ImageElement(Element):
     # 掛ける PyMuPDF / SVG の matrix と同じ並び)。成分は -1/0/1 で、90° 単位の回転・反転の
     # 8 通りのどれか。`/Rotate` 付きページのスキャン画像は画素が縦長のまま保存されていて、
     # 表示上の向きと食い違う。
-    orient: Tuple[int, int, int, int] = (1, 0, 0, 1)
+    orient: Tuple[int, int, int, int] = UPRIGHT_ORIENT

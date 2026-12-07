@@ -598,13 +598,20 @@ import {
     g.setAttribute("font-size", String(r * 1.3));
     g.setAttribute("pointer-events", "none");
     // 画面座標 → SVG のユーザー座標。getBBox は transform を掛ける前の箱なので、rotate の付いた
-    // 文字では表示上の左上にならない。表示上の外接矩形を写し戻して左上を使う。
-    var ctm = svgEl.getScreenCTM(); if (!ctm) { return; }
-    var toUser = ctm.inverse();
+    // 文字では表示上の左上にならない。表示上の外接矩形を写し戻して左上を使う。写し戻せない
+    // (getScreenCTM が null) ときと、外接矩形の幅・高さがともに 0 のときは getBBox の左上に倒す。
+    var ctm = svgEl.getScreenCTM();
+    var toUser = ctm ? ctm.inverse() : null;
+    function markerAt(t) {
+      var cr = t.getBoundingClientRect();
+      if (toUser && (cr.width > 0 || cr.height > 0)) {
+        return new DOMPoint(cr.left, cr.top).matrixTransform(toUser);
+      }
+      return t.getBBox();
+    }
     changes.forEach(function (ch, i) {
       var t = svgEl.querySelector('[data-el="' + ch.elId + '"]'); if (!t) { return; }
-      var cr = t.getBoundingClientRect();
-      var bb = new DOMPoint(cr.left, cr.top).matrixTransform(toUser);
+      var bb = markerAt(t);
       var m = document.createElementNS(SVG_NS, "g");
       var c = document.createElementNS(SVG_NS, "circle");
       c.setAttribute("cx", bb.x); c.setAttribute("cy", bb.y); c.setAttribute("r", r);

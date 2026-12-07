@@ -6,13 +6,14 @@
 from __future__ import annotations
 
 import math
-from typing import Dict, Iterator, List, Optional, Tuple
+from typing import Dict, Iterator, List, Optional, Sequence, Tuple
 
 import pymupdf  # PyMuPDF
 
 from model import fonts
 from model.document import Document, Page, RasterBackground
 from model.elements import (
+    UPRIGHT_ORIENT,
     Element,
     ImageElement,
     LineElement,
@@ -679,7 +680,9 @@ def _orient_axis(x: float, y: float) -> Optional[Tuple[int, int]]:
     return sx, sy
 
 
-def _image_orient(transform, rot: "pymupdf.Matrix | None") -> Tuple[int, int, int, int]:
+def _image_orient(
+    transform: Optional[Sequence[float]], rot: "pymupdf.Matrix | None"
+) -> Tuple[int, int, int, int]:
     """画像ブロックの ``transform`` から、画素空間 → 表示上の向き (`ImageElement.orient`)。
 
     PyMuPDF の画像ブロックの ``transform`` は、画素空間 (x 右・y 下、0〜1 に正規化) を回転前の
@@ -689,14 +692,14 @@ def _image_orient(transform, rot: "pymupdf.Matrix | None") -> Tuple[int, int, in
     退化した行列は既定の向き (書き出しは従来どおり軸に揃った箱へ貼るだけ) にする。
     """
     if not transform:
-        return (1, 0, 0, 1)
+        return UPRIGHT_ORIENT
     m = pymupdf.Matrix(transform)
     if rot is not None:
         m = m * rot
     u = _orient_axis(m.a, m.b)
     v = _orient_axis(m.c, m.d)
     if u is None or v is None or (u[0] == 0) == (v[0] == 0):
-        return (1, 0, 0, 1)
+        return UPRIGHT_ORIENT
     return (u[0], u[1], v[0], v[1])
 
 

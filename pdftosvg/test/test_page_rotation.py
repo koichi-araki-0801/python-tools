@@ -6,6 +6,8 @@ PyMuPDF は文字・描画・画像・クリップを回転前の空間で返し
 """
 from __future__ import annotations
 
+import re
+
 import pymupdf
 import pytest
 
@@ -13,10 +15,12 @@ from engine import pdf_engine
 from engine.pdf_engine import ElementBudget, RasterBudget
 from dictionary import apply
 from model.document import Page
-from model.elements import Rect, TextElement, local_box
+from model.elements import (
+    LineElement, PathElement, Rect, RectElement, TextElement, local_box,
+)
 from web import rpc_methods
 
-from .rotation_pdfs import build_rotated_pdf
+from .rotation_pdfs import FILL_RECT, LINE_FROM, LINE_TO, PAGE_H, POLYLINE, build_rotated_pdf
 
 _TOL = 0.5  # 箱がページ内かを見る許容 (pt)
 
@@ -43,6 +47,20 @@ def _inside(b: Rect, w, h) -> bool:
     return _inside_point(b.x, b.y, w, h) and _inside_point(b.x1, b.y1, w, h)
 
 
+def _drawing_points(el):
+    """線・矩形・パスの要素が持つ点 (表示上の座標)。パスは `d` の "x,y" の組をすべて拾う。"""
+    if isinstance(el, LineElement):
+        return [(el.x0, el.y0), (el.x1, el.y1)]
+    if isinstance(el, RectElement):
+        return [(el.rect.x, el.rect.y), (el.rect.x1, el.rect.y1)]
+    assert isinstance(el, PathElement)
+    return [(float(x), float(y)) for x, y in re.findall(r"(-?[\d.]+),(-?[\d.]+)", el.d)]
+
+
+def _in_box(x, y, b: Rect) -> bool:
+    return b.x - _TOL <= x <= b.x1 + _TOL and b.y - _TOL <= y <= b.y1 + _TOL
+
+
 @pytest.mark.parametrize("rotate", [0, 90, 180, 270])
 def test_counter_rotated_text_is_horizontal(tmp_path, rotate):
     pdf = build_rotated_pdf(tmp_path / "r.pdf", rotate, counter_rotated=True)
@@ -63,10 +81,18 @@ def test_upright_content_gets_rotation(tmp_path, rotate, expected):
 
 @pytest.mark.parametrize("rotate", [90, 180, 270])
 def test_drawings_follow_rotation(tmp_path, rotate):
-    pg = _extract(build_rotated_pdf(tmp_path / "d.pdf", rotate, counter_rotated=True))
-    for el in pg.elements:
-        if not isinstance(el, TextElement):
-            assert _inside(el.bbox, pg.width_pt, pg.height_pt)
+    # 箱 (`bbox`) だけでなく、線の端点・矩形・パスの点も表示上へ写っている (ページ内かつ箱の内)。
+    pdf = build_rotated_pdf(tmp_path / "d.pdf", rotate, counter_rotated=True, with_path=True)
+    pg = _extract(pdf)
+    drawings = [e for e in pg.elements if not isinstance(e, TextElement)]
+    assert {type(e) for e in drawings} == {LineElement, RectElement, PathElement}
+    for el in drawings:
+        assert _inside(el.bbox, pg.width_pt, pg.height_pt)
+        points = _drawing_points(el)
+        assert len(points) >= 2
+        for x, y in points:
+            assert _inside_point(x, y, pg.width_pt, pg.height_pt)
+            assert _in_box(x, y, el.bbox)
 
 
 def test_rotation_keeps_matching(tmp_path):
@@ -80,8 +106,27 @@ def test_rotation_keeps_matching(tmp_path):
 
 
 def test_cropbox_offset_rotated(tmp_path):
-    pg = _extract(build_rotated_pdf(tmp_path / "c.pdf", 90, counter_rotated=True, cropbox_offset=30))
+    # 期待値は実装の行列を使わずに出す。CropBox の左上を (off, off) へずらすと、回転前の点
+    # (x, y) は CropBox 基準で (x - off, y - off) になり、/Rotate 90 (時計回り) は回転前の
+    # 高さ h を使って (x, y) -> (h - y, x) と写す。ずれを引き忘れても二重に引いても値が変わる。
+    off = 30.0
+    pg = _extract(build_rotated_pdf(tmp_path / "c.pdf", 90, counter_rotated=True, cropbox_offset=off))
+    h = PAGE_H - off
+
+    def shown(x, y):
+        return (h - (y - off), x - off)
+
     assert all(_inside(e.bbox, pg.width_pt, pg.height_pt) for e in pg.elements)
+    line = next(e for e in pg.elements if isinstance(e, LineElement))
+    assert (line.x0, line.y0, line.x1, line.y1) == pytest.approx(
+        (*shown(*LINE_FROM), *shown(*LINE_TO)), abs=0.01
+    )
+    rect = next(e for e in pg.elements if isinstance(e, RectElement)).rect
+    x0, y0, x1, y1 = FILL_RECT
+    (ax, ay), (bx, by) = shown(x0, y0), shown(x1, y1)
+    assert (rect.x, rect.y, rect.x1, rect.y1) == pytest.approx(
+        (min(ax, bx), min(ay, by), max(ax, bx), max(ay, by)), abs=0.01
+    )
 
 
 def test_local_box_swaps_for_quarter_turns():
@@ -97,11 +142,73 @@ def test_rotated_lines_do_not_wrap_join():
     assert apply._wrap_groups([a, b]) == [[a], [b]]
 
 
+def test_mixed_rotation_wrap_keeps_horizontal_pair():
+    # 横書き 2 行の間に、同じ列に入る向きのある要素が挟まっても、横書きの 2 行は連結され、
+    # 向きのある要素は単独のまま。グループは先頭要素の並び (y 昇順) の順に並ぶ。
+    a = TextElement(bbox=Rect(10, 10, 50, 12), text="上の行", font_size=12, origin_x=10, origin_y=20)
+    r = TextElement(bbox=Rect(10, 17, 50, 12), text="縦", font_size=12, origin_x=10, origin_y=27, rotation=90)
+    b = TextElement(bbox=Rect(10, 24, 50, 12), text="下の行", font_size=12, origin_x=10, origin_y=34)
+    assert apply._wrap_groups([b, r, a]) == [[a, b], [r]]
+
+
+def test_rotated_elements_do_not_use_wrap_scan_budget():
+    # 横書き 2 行の間 (同じ y 帯) に向きのある要素が走査上限ぶん並んでも、横書きの 2 行は連結
+    # される (向きのある要素は追随の候補にならないので、走査の数に入れない)。
+    a = TextElement(bbox=Rect(10, 10, 50, 12), text="上の行", font_size=12, origin_x=10, origin_y=20)
+    b = TextElement(bbox=Rect(10, 24, 50, 12), text="下の行", font_size=12, origin_x=10, origin_y=34)
+    rotated = [
+        TextElement(bbox=Rect(200, 17, 12, 12), text="縦", font_size=12, origin_x=200 + i,
+                    origin_y=27, rotation=90)
+        for i in range(apply.MAX_WRAP_SCAN)
+    ]
+    groups = apply._wrap_groups([a, b, *rotated])
+    assert groups[0] == [a, b]
+    assert len(groups) == 1 + len(rotated)
+
+
 def test_rotated_text_is_not_header():
-    page = Page(index=0, width_pt=600, height_pt=800, elements=[
-        TextElement(bbox=Rect(10, 5, 50, 12), text="縦ラベル", font_size=12, origin_x=10, origin_y=15, rotation=270)])
+    # 太字・最上段の行のどちらにも当たる向きのある文字。既定値 False のままでは検出力が無いので、
+    # True にしておいて `detect_headers` が倒すことを見る。
+    label = TextElement(bbox=Rect(10, 5, 50, 12), text="縦ラベル", font_size=12, origin_x=10,
+                        origin_y=15, rotation=270, weight=700, is_header=True)
+    page = Page(index=0, width_pt=600, height_pt=800, elements=[label])
     apply.detect_headers(page)
-    assert page.elements[0].is_header is False
+    assert label.is_header is False
+
+
+def _text(rect: Rect, rotation: int, **kw) -> TextElement:
+    return TextElement(bbox=rect, text="字", rotation=rotation, **kw)
+
+
+def _cover_page(*elements) -> Page:
+    return Page(index=0, width_pt=600, height_pt=800, elements=list(elements))
+
+
+def test_cover_rotation_skips_deleted_and_manual():
+    # 削除済み・手動の上書きは、重なりが最大でも向きの元にしない。
+    pg = _cover_page(
+        _text(Rect(0, 0, 100, 100), 90, deleted=True),
+        _text(Rect(0, 0, 100, 100), 180, manual_cover=True),
+        _text(Rect(0, 0, 10, 10), 270),
+    )
+    assert rpc_methods._cover_rotation(pg, Rect(0, 0, 100, 100)) == 270
+
+
+def test_cover_rotation_nothing_under_is_zero():
+    pg = _cover_page(_text(Rect(200, 200, 10, 10), 90), _text(Rect(0, 0, 10, 10), 180, deleted=True))
+    assert rpc_methods._cover_rotation(pg, Rect(0, 0, 100, 100)) == 0
+
+
+def test_cover_rotation_takes_largest_overlap():
+    # 並びの後ろでも、重なり面積が大きいほうの向きを採る。
+    pg = _cover_page(_text(Rect(0, 0, 10, 10), 90), _text(Rect(20, 20, 50, 50), 270))
+    assert rpc_methods._cover_rotation(pg, Rect(0, 0, 100, 100)) == 270
+
+
+def test_cover_rotation_tie_takes_first():
+    # 重なり面積が同じなら、ページの並びで先の要素の向き。
+    pg = _cover_page(_text(Rect(0, 0, 10, 10), 270), _text(Rect(50, 50, 10, 10), 90))
+    assert rpc_methods._cover_rotation(pg, Rect(0, 0, 100, 100)) == 270
 
 
 def test_fingerprint_sees_rotation():

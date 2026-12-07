@@ -118,7 +118,24 @@ def _is_wrap_follower(top: TextElement, below: TextElement) -> bool:
 def _wrap_groups(texts: List[TextElement]) -> List[List[TextElement]]:
     """縦に折り返された同一列・同一スタイルの要素を上→下のグループに束ねる。
 
-    単独行は要素 1 個のグループになる (= 連結対象外)。
+    単独行は要素 1 個のグループになる (= 連結対象外)。向きのある文字 (`rotation != 0`) は
+    縦に並んでも折返しではないので、横書きの走査 (`_horizontal_wrap_groups`) に入れず
+    単独のグループにする。グループは先頭要素の並び (y 昇順、同じ y なら x 昇順) の順に返す。
+    """
+    ordered = sorted(texts, key=lambda t: (round(t.origin_y, 1), t.origin_x))
+    horizontal = [t for t in ordered if t.rotation == 0]
+    by_head = {id(g[0]): g for g in _horizontal_wrap_groups(horizontal)}
+    groups: List[List[TextElement]] = []
+    for t in ordered:
+        if t.rotation != 0:
+            groups.append([t])
+        elif id(t) in by_head:
+            groups.append(by_head[id(t)])
+    return groups
+
+
+def _horizontal_wrap_groups(ordered: List[TextElement]) -> List[List[TextElement]]:
+    """`_wrap_groups` の横書きの部分。``ordered`` は横書きの要素だけを並べ替えたもの。
 
     走査量の上限が要点である。要素ごとに `ordered[i + 1:]` を**毎回スライスして
     全部見る**素朴な走査だと、ページ内テキスト要素数 n に対して n^2/2 回の判定 + 同数の
@@ -132,7 +149,6 @@ def _wrap_groups(texts: List[TextElement]) -> List[List[TextElement]]:
     (`_is_wrap_follower`) の許容ギャップが `max(cur, u)` の font_size 基準であるため、
     残りに存在しうる最大サイズで押さえれば追随候補を取りこぼさない。
     """
-    ordered = sorted(texts, key=lambda t: (round(t.origin_y, 1), t.origin_x))
     n = len(ordered)
     if n == 0:
         return []
@@ -149,9 +165,6 @@ def _wrap_groups(texts: List[TextElement]) -> List[List[TextElement]]:
         cur = ordered[i]
         group = [cur]
         used[i] = True
-        if cur.rotation != 0:
-            groups.append(group)  # 向きのある文字は縦に並んでも折返しではない
-            continue
         j = i + 1
         scanned = 0
         while j < n and scanned < MAX_WRAP_SCAN:
@@ -160,7 +173,7 @@ def _wrap_groups(texts: List[TextElement]) -> List[List[TextElement]]:
             if u.origin_y - cur.origin_y > limit + _GAP_SORT_EPS:
                 break  # 以降はさらに下 = どれも追随になりえない
             scanned += 1
-            if not used[j] and u.rotation == 0 and _is_wrap_follower(cur, u):
+            if not used[j] and _is_wrap_follower(cur, u):
                 group.append(u)
                 used[j] = True
                 cur = u
