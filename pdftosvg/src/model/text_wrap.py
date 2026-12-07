@@ -14,7 +14,7 @@ import re
 import unicodedata
 from typing import List, Optional
 
-from .elements import Rect, TextElement
+from .elements import Rect, TextElement, local_box
 from .fonts import WIDTH_OVERFLOW_TOL, estimate_text_width, is_width_overflow
 
 # 改行・上書きの行間隔 = `font_size * LINE_PITCH_RATIO`。
@@ -175,10 +175,10 @@ def element_lines(el: TextElement) -> List[str]:
     """置換済みの要素が描く行のリスト。書き出しと警告の判定が同じ分け方を使うための入口。
 
     自動折返しは折返し連結の置換 (`wrap_align` あり) と手動の上書きだけに効かせる。
-    幅は `bbox.w`。
+    幅は「回転前の箱」(`local_box`) の幅 (向きのある文字では表示上の bbox の高さになる)。
     """
     auto = _is_auto_wrap(el)
-    return _target_lines(el.text, el.font_size, el.bbox.w, auto=auto)
+    return _target_lines(el.text, el.font_size, local_box(el.bbox, el.rotation).w, auto=auto)
 
 
 def cover_line_count(text: str, font_size: float, box_w: float) -> int:
@@ -223,7 +223,7 @@ def target_overflow(
 
 
 def element_overflow(el: TextElement) -> Optional[str]:
-    """置換済みの要素の警告種別 (`element_lines` と同じ行分け)。"""
+    """置換済みの要素の警告種別 (`element_lines` と同じ行分け、同じ「回転前の箱」)。"""
     auto = _is_auto_wrap(el)
     if el.manual_cover:
         max_lines = None
@@ -232,5 +232,6 @@ def element_overflow(el: TextElement) -> Optional[str]:
     else:
         max_lines = 1
     return target_overflow(
-        el.text, el.font_size, el.bbox, el.line_pitch, auto=auto, max_lines=max_lines
+        el.text, el.font_size, local_box(el.bbox, el.rotation), el.line_pitch,
+        auto=auto, max_lines=max_lines,
     )

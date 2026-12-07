@@ -9,7 +9,7 @@ import base64
 import hashlib
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable, Dict, List, Optional, Tuple
 from xml.sax.saxutils import escape, quoteattr
 
@@ -25,6 +25,7 @@ from model.elements import (
     Rect,
     RectElement,
     TextElement,
+    local_box,
     sanitize_color,
     sanitize_text,
 )
@@ -317,8 +318,15 @@ def _cover_svg(el: TextElement, colors: cover.CoverColors) -> str:
     box = el.bbox
     lines = element_lines(el) if el.text else []
     if len(lines) > 1:
-        top, bottom = _lines_ink_span(el, len(lines))
-        box = Rect.from_xyxy(box.x, min(box.y, top), box.x1, max(box.y1, bottom))
+        # 向きのある文字は回転前の箱で行の範囲を測り、表示の向きへ回して元の bbox と合わせる。
+        local = _local_copy(el) if el.rotation else el
+        top, bottom = _lines_ink_span(local, len(lines))
+        span = Rect.from_xyxy(local.bbox.x, top, local.bbox.x1, bottom)
+        if el.rotation:
+            span = _rotated_box(span, el)
+        box = Rect.from_xyxy(
+            min(box.x, span.x), min(box.y, span.y), max(box.x1, span.x1), max(box.y1, span.y1)
+        )
     rect = (
         "<rect "
         + _attr("x", _fmt(box.x))
@@ -532,6 +540,51 @@ def _fullwidth_punct_anchor(text: str) -> Optional[str]:
 
 
 def _text_to_svg(
+    el: TextElement,
+    color_fn: _ColorFn = sanitize_color,
+    *,
+    fill: Optional[str] = None,
+    transparent: bool = False,
+    edited: Optional[bool] = None,
+) -> str:
+    """文字要素 1 個の ``<text>``。向きのある文字 (``rotation != 0``) は「回転前の箱」で
+    今の組み方をし、出来た ``<text>`` を ``transform="rotate(...)"`` で表示の向きへ回す。
+
+    回す中心は、未編集なら元のベースライン原点 (回転前の箱の中でも同じ点)、置換後は bbox の
+    中心。``rotation == 0`` は従来の出力を 1 バイトも変えない (単位の transform も付けない)。
+    """
+    if el.rotation == 0:
+        return _text_body_svg(el, color_fn, fill=fill, transparent=transparent, edited=edited)
+    is_edited = edited if edited is not None else el.text != el.original_text
+    svg = _text_body_svg(
+        _local_copy(el), color_fn, fill=fill, transparent=transparent, edited=is_edited
+    )
+    if is_edited:
+        cx, cy = el.bbox.x + el.bbox.w / 2, el.bbox.y + el.bbox.h / 2
+    else:
+        cx, cy = el.origin_x, el.origin_y
+    rotate = _attr("transform", f"rotate({el.rotation} {_fmt(cx)} {_fmt(cy)})")
+    return "<text " + rotate + " " + svg[len("<text "):]
+
+
+def _local_copy(el: TextElement) -> TextElement:
+    """bbox を「回転前の箱」に差し替え、向きを 0 にした写し。origin はそのまま使う。"""
+    return replace(el, bbox=local_box(el.bbox, el.rotation), rotation=0)
+
+
+def _rotated_box(box: Rect, el: TextElement) -> Rect:
+    """回転前の座標で表した `box` を、bbox の中心で `el.rotation` だけ回した表示上の箱。"""
+    cx, cy = el.bbox.x + el.bbox.w / 2, el.bbox.y + el.bbox.h / 2
+    # SVG の rotate (時計回り) で (dx, dy) を写す。90 なら (-dy, dx)。
+    turn = {90: lambda dx, dy: (-dy, dx), 180: lambda dx, dy: (-dx, -dy),
+            270: lambda dx, dy: (dy, -dx)}[el.rotation]
+    pts = [turn(x - cx, y - cy) for x in (box.x, box.x1) for y in (box.y, box.y1)]
+    xs = [cx + p[0] for p in pts]
+    ys = [cy + p[1] for p in pts]
+    return Rect.from_xyxy(min(xs), min(ys), max(xs), max(ys))
+
+
+def _text_body_svg(
     el: TextElement,
     color_fn: _ColorFn = sanitize_color,
     *,
