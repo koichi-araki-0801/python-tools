@@ -132,14 +132,17 @@ def test_vertical_label_replace_and_cover(e2e_page, rotation_pdf):
     assert abs(pos["cy"] - y) <= _MARKER_TOL_PT, pos
 
     # getScreenCTM が null を返す環境でもマーカーは描かれ、回す前の箱 (getBBox) の左上に付く。
-    # 今のマーカーを消してから描き直させる。差し替えは次のテストの page.goto で元に戻る。
+    # 今のマーカーを消してから描き直させる。差し替えは確かめた直後に元へ戻し、この後の
+    # 手順 3 の操作 (上書き・ドラッグ) へ持ち越さない。
     page.evaluate("""() => {
+        window.__origGetScreenCTM = SVGSVGElement.prototype.getScreenCTM;
         SVGSVGElement.prototype.getScreenCTM = () => null;
         document.querySelector("#doc-master svg [data-editor-marks]").remove();
     }""")
     _jump_to_label_page(page, 2, "#doc-master", "縦軸")
     expect(page.locator("#doc-master svg [data-editor-marks] circle")).to_have_count(1)
     pos = page.evaluate(_LABEL_AND_MARKER_JS)
+    page.evaluate("() => { SVGSVGElement.prototype.getScreenCTM = window.__origGetScreenCTM; }")
     assert abs(pos["cx"] - pos["box"][0]) <= _MARKER_TOL_PT, pos
     assert abs(pos["cy"] - pos["box"][1]) <= _MARKER_TOL_PT, pos
 
