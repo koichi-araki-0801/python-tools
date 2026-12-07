@@ -319,16 +319,19 @@ def _cover_svg(el: TextElement, colors: cover.CoverColors) -> str:
     box = el.bbox
     lines = element_lines(el) if el.text else []
     if len(lines) > 1:
-        # 向きのある文字は回転前の箱で行の範囲を測り、表示の向きへ回して元の bbox と合わせる。
-        local = _local_copy(el) if el.rotation else el
-        top, bottom = _lines_ink_span(local, len(lines))
-        span = Rect.from_xyxy(local.bbox.x, top, local.bbox.x1, bottom)
         if el.rotation:
+            # 向きのある文字は回転前の箱で行の範囲を測り、表示の向きへ回して元の bbox と合わせる。
+            local = _local_copy(el)
+            top, bottom = _lines_ink_span(local, len(lines))
+            span = Rect.from_xyxy(local.bbox.x, top, local.bbox.x1, bottom)
             cx, cy = el.bbox.x + el.bbox.w / 2, el.bbox.y + el.bbox.h / 2
             span = _turn_box(span, el.rotation, cx, cy)
-        box = Rect.from_xyxy(
-            min(box.x, span.x), min(box.y, span.y), max(box.x1, span.x1), max(box.y1, span.y1)
-        )
+            box = Rect.from_xyxy(
+                min(box.x, span.x), min(box.y, span.y), max(box.x1, span.x1), max(box.y1, span.y1)
+            )
+        else:
+            top, bottom = _lines_ink_span(el, len(lines))
+            box = Rect.from_xyxy(box.x, min(box.y, top), box.x1, max(box.y1, bottom))
     rect = (
         "<rect "
         + _attr("x", _fmt(box.x))

@@ -203,7 +203,8 @@ class UpdateCoverCommand:
     """手動の上書き (`TextElement.manual_cover`) の位置・大きさ・置換語を変える。
 
     ``rect`` を渡すと bbox とベースライン原点 (`cover_origin`。回さないなら左下) を据え直し、
-    文字サイズを新しい高さから計算し直す。``text`` を渡すと置換語と `dict_match.target` を変える。矩形色・文字色は
+    文字サイズを新しい矩形の文字方向と直交する辺 (回さないなら高さ) から計算し直す。
+    ``text`` を渡すと置換語と `dict_match.target` を変える。矩形色・文字色は
     書き出し時に新しい bbox から採り直されるので、ここでは持たない。
     """
 
