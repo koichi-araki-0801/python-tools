@@ -8,7 +8,7 @@ from __future__ import annotations
 import itertools
 import re
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 # 要素 ID 採番 (プロセス内で一意であれば十分)
 _id_counter = itertools.count(1)
@@ -110,6 +110,14 @@ def local_box(bbox: Rect, rotation: int) -> Rect:
     cx = bbox.x + bbox.w / 2
     cy = bbox.y + bbox.h / 2
     return Rect(cx - bbox.h / 2, cy - bbox.w / 2, bbox.h, bbox.w)
+
+
+def image_local_rect(el: "ImageElement") -> Rect:
+    """`orient` を掛ける前の、画素の縦横のままの箱。`orient` が縦横を入れ替えるなら `rect` の
+    中心を中心に縦横を入れ替えた箱 (`local_box(rect, 90)` と同じ)、そうでなければ `rect`。"""
+    if el.orient[0] == 0:
+        return local_box(el.rect, 90)
+    return el.rect
 
 
 @dataclass
@@ -244,3 +252,9 @@ class ImageElement(Element):
     # 空文字列はクリップ無し。シェーディングを螺旋等の形へ切り抜いて描く PDF では、
     # これが無いと bbox の矩形がそのまま貼られ、下の図形を覆い隠す。
     clip_d: str = ""
+    # 画像の画素空間 (x 右・y 下、0〜1 に正規化) から表示上の向きへの線形部分 (a, b, c, d)。
+    # 画素の点 (u, v) は表示上で (u*a + v*c, u*b + v*d) の向きへ伸びる (行ベクトルに右から
+    # 掛ける PyMuPDF / SVG の matrix と同じ並び)。成分は -1/0/1 で、90° 単位の回転・反転の
+    # 8 通りのどれか。`/Rotate` 付きページのスキャン画像は画素が縦長のまま保存されていて、
+    # 表示上の向きと食い違う。
+    orient: Tuple[int, int, int, int] = (1, 0, 0, 1)

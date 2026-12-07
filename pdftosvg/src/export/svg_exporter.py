@@ -25,6 +25,7 @@ from model.elements import (
     Rect,
     RectElement,
     TextElement,
+    image_local_rect,
     local_box,
     sanitize_color,
     sanitize_text,
@@ -370,7 +371,8 @@ def _cover_sampler(
         for img in images:
             r = img.rect
             if r.x <= cx <= r.x1 and r.y <= cy <= r.y1:
-                return cover.sample_colors(image_for(img.id, img.img_bytes, img.ext), r, el.bbox)
+                decoded_img = image_for(img.id, img.img_bytes, img.ext)
+                return cover.sample_colors(decoded_img, r, el.bbox, img.orient)
         bg = background
         if bg is not None:
             # ラスタ背景は要素ではないので負のキーを使う (要素 id は `model/elements.py` の
@@ -491,6 +493,8 @@ def _element_to_svg(el, color_fn: _ColorFn = sanitize_color, image_fn: _ImageFn 
     if isinstance(el, ImageElement):
         data, ext = image_fn(el.img_bytes, el.ext)
         clip_id = _image_clip_id(el.clip_d) if el.clip_d else None
+        if el.orient != _UPRIGHT_ORIENT:
+            return _oriented_image_tag(el, data, ext, clip_id)
         return _image_tag(el.rect, data, ext, clip_id)
     return ""
 
@@ -768,10 +772,39 @@ def _multiline_svg(el: TextElement, lines: List[str], head: str) -> str:
     )
 
 
-def _image_tag(rect: Rect, data: bytes, ext: str, clip_id: Optional[str] = None) -> str:
+_UPRIGHT_ORIENT = (1, 0, 0, 1)
+
+
+def _oriented_image_tag(el: ImageElement, data: bytes, ext: str, clip_id: Optional[str]) -> str:
+    """向きのある画像 (`orient` が既定以外) を、画素の縦横のままの箱に置いて `transform` で回す。
+
+    `orient` は `rect` の中心 (cx, cy) を中心にした回転・反転なので、行列の平行移動は
+    中心が動かない分 (cx, cy) - orient * (cx, cy) になる。クリップは表示上の形なので、回す前の
+    `<image>` には付けず外側の `<g>` に付ける。
+    """
+    a, b, c, d = el.orient
+    cx = el.rect.x + el.rect.w / 2
+    cy = el.rect.y + el.rect.h / 2
+    e = cx - a * cx - c * cy
+    f = cy - b * cx - d * cy
+    matrix = "matrix(" + " ".join(_fmt(v) for v in (a, b, c, d, e, f)) + ")"
+    tag = _image_tag(image_local_rect(el), data, ext, transform=matrix)
+    if not clip_id:
+        return tag
+    return "<g " + _attr("clip-path", "url(#" + clip_id + ")") + ">" + tag + "</g>"
+
+
+def _image_tag(
+    rect: Rect,
+    data: bytes,
+    ext: str,
+    clip_id: Optional[str] = None,
+    transform: Optional[str] = None,
+) -> str:
     b64 = base64.b64encode(data).decode("ascii")
     href = f"data:{_mime(ext)};base64,{b64}"
     clip = " " + _attr("clip-path", "url(#" + clip_id + ")") if clip_id else ""
+    turn = " " + _attr("transform", transform) if transform else ""
     return (
         "<image "
         + _attr("x", _fmt(rect.x))
@@ -784,5 +817,6 @@ def _image_tag(rect: Rect, data: bytes, ext: str, clip_id: Optional[str] = None)
         + " "
         + _attr("xlink:href", href)
         + clip
+        + turn
         + "/>"
     )

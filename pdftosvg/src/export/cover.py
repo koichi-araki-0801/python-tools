@@ -18,7 +18,7 @@ from typing import List, Optional, Tuple
 from PIL import Image, ImageChops, ImageStat
 
 from export.grayscale import has_alpha_channel
-from model.elements import Rect
+from model.elements import Rect, local_box
 
 # 画像 1 枚あたりのデコード上限画素数。`grayscale.MAX_GRAY_IMAGE_PIXELS` と同値 (片方を変えたら両方)。
 MAX_COVER_IMAGE_PIXELS = 16_000_000
@@ -122,14 +122,48 @@ def _box_mean(
     return tuple(int(round(m)) for m in mean)  # type: ignore[return-value]
 
 
-def sample_colors(img: Optional[Image.Image], img_rect: Rect, bbox: Rect) -> CoverColors:
+_UPRIGHT = (1, 0, 0, 1)
+
+
+def _unorient(
+    img_rect: Rect, bbox: Rect, orient: Tuple[int, int, int, int]
+) -> Tuple[Rect, Rect]:
+    """表示上の ``img_rect`` / ``bbox`` を、画像の画素の縦横のままの空間へ戻す。
+
+    ``orient`` (`ImageElement.orient`) は ``img_rect`` の中心を中心にした回転・反転なので、
+    逆はその転置で、同じ中心のまま ``bbox`` の四隅を戻して軸に揃った箱にする。
+    """
+    a, b, c, d = orient
+    local = local_box(img_rect, 90) if a == 0 else img_rect
+    cx = img_rect.x + img_rect.w / 2
+    cy = img_rect.y + img_rect.h / 2
+    xs: List[float] = []
+    ys: List[float] = []
+    for x in (bbox.x, bbox.x1):
+        for y in (bbox.y, bbox.y1):
+            dx, dy = x - cx, y - cy
+            xs.append(cx + a * dx + b * dy)
+            ys.append(cy + c * dx + d * dy)
+    return local, Rect.from_xyxy(min(xs), min(ys), max(xs), max(ys))
+
+
+def sample_colors(
+    img: Optional[Image.Image],
+    img_rect: Rect,
+    bbox: Rect,
+    orient: Tuple[int, int, int, int] = _UPRIGHT,
+) -> CoverColors:
     """``img`` (``img_rect`` へ貼られた画像) の ``bbox`` 内から背景色と文字色を採る。
 
-    採れない (画像無し・bbox が画像の外) ときは白/黒の ``fallback=True``。文字色が決まらない
-    ときの黒/白への倒しは背景が採れているので ``fallback=False``。
+    ``orient`` は画像の向き (`ImageElement.orient`)。既定以外なら表示上の ``bbox`` を画像の
+    画素空間へ戻してから採る。採れない (画像無し・bbox が画像の外) ときは白/黒の
+    ``fallback=True``。文字色が決まらないときの黒/白への倒しは背景が採れているので
+    ``fallback=False``。
     """
     if img is None:
         return _FALLBACK
+    if orient != _UPRIGHT:
+        img_rect, bbox = _unorient(img_rect, bbox, orient)
     px = _pixel_box(img_rect, bbox, img.width, img.height)
     if px is None:
         return _FALLBACK

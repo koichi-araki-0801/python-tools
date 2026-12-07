@@ -6,9 +6,11 @@ conftest.py に置かない理由は `pdftosvg_js_harness.py` と同じ (テス�
 """
 from __future__ import annotations
 
+import io
 from pathlib import Path
 
 import pymupdf
+from PIL import Image
 
 PAGE_W = 595.22
 PAGE_H = 842.0
@@ -45,6 +47,75 @@ def build_rotated_pdf(
         box = page.mediabox
         page.set_cropbox(pymupdf.Rect(cropbox_offset, cropbox_offset, box.x1, box.y1))
     page.set_rotation(rotate)
+    doc.save(str(path))
+    doc.close()
+    return path
+
+
+def _derotated(page: pymupdf.Page, rotate: int) -> pymupdf.Matrix:
+    """表示上 (`rotate` を掛けたあと) の点を回転前の空間へ戻す行列。"""
+    page.set_rotation(rotate)
+    m = page.derotation_matrix
+    page.set_rotation(0)
+    return m
+
+
+def _ocr_band_png(rotate: int) -> bytes:
+    """`conftest._build_ocr_layer_pdf` と同じ画像 (600x400、上 80px が帯色 (200,220,240)・下が白)
+    を、反時計回りに `rotate` 度回したもの (ページの `/Rotate` は時計回りなので、貼ると戻る)。"""
+    img = Image.new("RGB", (600, 400), (255, 255, 255))
+    img.paste((200, 220, 240), (0, 0, 600, 80))
+    img = img.rotate(rotate, expand=True)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def build_rotated_ocr_pdf(path: Path, rotate: int) -> Path:
+    """`ocr_layer_pdf` と同じ中身を、表示上で同じ 300x200 に見えるよう回して置いた PDF。
+
+    回転前のページは 90/270 なら 200x300、180 なら 300x200。画像と文字は回転前の空間で
+    `-rotate` 方向に回して置き、最後に `set_rotation(rotate)` する。画像は画素そのものを回して
+    (スキャナが縦長のまま保存した形) 回転なしで貼るので、画素の向きと表示上の向きが食い違う。
+    """
+    w, h = (200, 300) if rotate in (90, 270) else (300, 200)
+    doc = pymupdf.open()
+    page = doc.new_page(width=w, height=h)
+    back = _derotated(page, rotate)
+    page.insert_image(page.rect, stream=_ocr_band_png(rotate))
+    for at, text, mode in (
+        ((20, 30), "Header Text", 3),
+        ((20, 120), "Body line one", 3),
+        ((20, 150), "visible text", 0),
+    ):
+        page.insert_text(
+            pymupdf.Point(at) * back, text, fontsize=_FONT_SIZE, rotate=rotate, render_mode=mode
+        )
+    page.set_rotation(rotate)
+    doc.save(str(path))
+    doc.close()
+    return path
+
+
+def build_rotated_clipped_image_pdf(path: Path) -> Path:
+    """三角形で切り抜いた画像を 1 枚持つ 200x300 のページを `/Rotate 90` で回した PDF。
+
+    画像は回転前の (50,50)-(150,250)、クリップは三角形 (50,50)-(150,50)-(150,250)。表示上
+    (x, y) -> (300 - y, x) に写るので、画像は (50,50)-(250,150)、三角形は
+    (250,50)-(250,150)-(50,150) になる。作り方は `conftest.clipped_image_pdf` と同じ。
+    """
+    img = Image.new("RGB", (40, 80), (255, 0, 0))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    doc = pymupdf.open()
+    page = doc.new_page(width=200, height=300)
+    page.insert_image(pymupdf.Rect(50, 50, 150, 250), stream=buf.getvalue())
+    page.clean_contents()
+    xref = page.get_contents()[0]
+    src = doc.xref_stream(xref)
+    # 生のコンテンツストリームは左下原点なので raw y = 300 - page_y で書く。
+    doc.update_stream(xref, b"q 50 250 m 150 250 l 150 50 l h W n\n" + src + b"\nQ\n")
+    page.set_rotation(90)
     doc.save(str(path))
     doc.close()
     return path

@@ -659,7 +659,45 @@ def _image_element(
         img_bytes=data,
         ext=block.get("ext", "png"),
         clip_d=clip_d,
+        orient=_image_orient(block.get("transform"), rot),
     )
+
+
+# `_image_orient` で成分を 0 と見なす相対の大きさ (軸の長さに対する比)。
+_ORIENT_EPS = 1e-3
+
+
+def _orient_axis(x: float, y: float) -> Optional[Tuple[int, int]]:
+    """軸ベクトル (x, y) を符号へ正規化する。縦横どちらか一方だけに伸びていなければ None。"""
+    length = math.hypot(x, y)
+    if not math.isfinite(length) or length == 0:
+        return None
+    sx = 0 if abs(x) < length * _ORIENT_EPS else (1 if x > 0 else -1)
+    sy = 0 if abs(y) < length * _ORIENT_EPS else (1 if y > 0 else -1)
+    if (sx == 0) == (sy == 0):
+        return None
+    return sx, sy
+
+
+def _image_orient(transform, rot: "pymupdf.Matrix | None") -> Tuple[int, int, int, int]:
+    """画像ブロックの ``transform`` から、画素空間 → 表示上の向き (`ImageElement.orient`)。
+
+    PyMuPDF の画像ブロックの ``transform`` は、画素空間 (x 右・y 下、0〜1 に正規化) を回転前の
+    ページ空間 (y 下) へ写す (`insert_image(..., rotate=...)` と `/Rotate` の組合せを描画して
+    実測した。画素の y 下はページの y 下へそのまま対応し、上下の反転は挟まない)。これに ``rot``
+    を合成した線形部分が 90° 単位の回転・反転のどれかなら、その符号を返す。斜めの配置や
+    退化した行列は既定の向き (書き出しは従来どおり軸に揃った箱へ貼るだけ) にする。
+    """
+    if not transform:
+        return (1, 0, 0, 1)
+    m = pymupdf.Matrix(transform)
+    if rot is not None:
+        m = m * rot
+    u = _orient_axis(m.a, m.b)
+    v = _orient_axis(m.c, m.d)
+    if u is None or v is None or (u[0] == 0) == (v[0] == 0):
+        return (1, 0, 0, 1)
+    return (u[0], u[1], v[0], v[1])
 
 
 def _drawing_elements(
