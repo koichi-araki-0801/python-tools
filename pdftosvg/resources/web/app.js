@@ -579,7 +579,7 @@ import {
     host.appendChild(box);
   }
 
-  // 一覧の通し番号をページ上の該当要素の左上へ描く。SVG 座標系 (getBBox) に置くので
+  // 一覧の通し番号をページ上の該当要素の左上へ描く。SVG のユーザー座標に置くので
   // ズームに追随し、表示用 DOM にだけ入る (書き出しはサーバ側 exportSvg で別生成)。
   var SVG_NS = "http://www.w3.org/2000/svg";
   function drawChangeMarkers(changes) {
@@ -597,9 +597,14 @@ import {
     g.setAttribute("font-weight", "700");
     g.setAttribute("font-size", String(r * 1.3));
     g.setAttribute("pointer-events", "none");
+    // 画面座標 → SVG のユーザー座標。getBBox は transform を掛ける前の箱なので、rotate の付いた
+    // 文字では表示上の左上にならない。表示上の外接矩形を写し戻して左上を使う。
+    var ctm = svgEl.getScreenCTM(); if (!ctm) { return; }
+    var toUser = ctm.inverse();
     changes.forEach(function (ch, i) {
       var t = svgEl.querySelector('[data-el="' + ch.elId + '"]'); if (!t) { return; }
-      var bb = t.getBBox();
+      var cr = t.getBoundingClientRect();
+      var bb = new DOMPoint(cr.left, cr.top).matrixTransform(toUser);
       var m = document.createElementNS(SVG_NS, "g");
       var c = document.createElementNS(SVG_NS, "circle");
       c.setAttribute("cx", bb.x); c.setAttribute("cy", bb.y); c.setAttribute("r", r);

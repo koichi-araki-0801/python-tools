@@ -52,6 +52,26 @@ def build_rotated_pdf(
     return path
 
 
+VERTICAL_LABEL = "Axis Label"
+# 縦の軸ラベルの起点。下から上へ書くので、文字列は起点から上へ伸びる。
+_VERTICAL_LABEL_AT = (100.0, 500.0)
+
+
+def build_rotated_and_label_pdf(path: Path) -> Path:
+    """2 ページの PDF。1 ページ目は `build_rotated_pdf(rotate=90, counter_rotated=True)` と
+    同じ中身、2 ページ目は回転なしのページに縦の軸ラベル (下から上へ読む) を 1 つ置く。"""
+    rotated = build_rotated_pdf(path.with_suffix(".p1.pdf"), 90, counter_rotated=True)
+    doc = pymupdf.open(str(rotated))
+    page = doc.new_page(width=PAGE_W, height=PAGE_H)
+    page.insert_text(
+        _VERTICAL_LABEL_AT, VERTICAL_LABEL, fontsize=_FONT_SIZE, rotate=_UPRIGHT_ROTATE
+    )
+    doc.save(str(path))
+    doc.close()
+    rotated.unlink()
+    return path
+
+
 def _derotated(page: pymupdf.Page, rotate: int) -> pymupdf.Matrix:
     """表示上 (`rotate` を掛けたあと) の点を回転前の空間へ戻す行列。"""
     page.set_rotation(rotate)

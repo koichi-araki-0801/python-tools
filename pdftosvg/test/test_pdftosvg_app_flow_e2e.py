@@ -532,8 +532,8 @@ def test_click_transparent_ocr_text_collects_into_dictionary(e2e_page, ocr_layer
 
 def test_confirm_marker_is_drawn_over_replaced_invisible_text_group(e2e_page, ocr_layer_pdf):
     """辞書置換後の確認マーカーは、不可視 OCR 文字の置換結果 `<g><rect/><text/></g>` の
-    上に描かれる (`drawChangeMarkers` は対象要素の `getBBox()` を使い、`<g>` は子要素の
-    bbox を合併するので `<text>` 単体のときと同じ位置に置ける)。マーカーの中心 (`cx`/`cy`)
+    上に描かれる (`drawChangeMarkers` は対象要素の表示上の外接矩形を使い、`<g>` は子要素の
+    箱を合併するので `<text>` 単体のときと同じ位置に置ける)。マーカーの中心 (`cx`/`cy`)
     が置換矩形 (`<rect>`) の左上と一致することで、`<g>` へのラップ後も位置がずれて
     いないと確かめる。
     """
