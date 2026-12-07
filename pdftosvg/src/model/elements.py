@@ -102,6 +102,16 @@ class Rect:
         return cls(x0, y0, x1 - x0, y1 - y0)
 
 
+def local_box(bbox: Rect, rotation: int) -> Rect:
+    """文字の進む向きを横に戻したときの箱。`TextElement.rotation` が 90/270 なら `bbox` の
+    中心を中心に縦横を入れ替え、0/180 なら `bbox` をそのまま返す。"""
+    if rotation not in (90, 270):
+        return bbox
+    cx = bbox.x + bbox.w / 2
+    cy = bbox.y + bbox.h / 2
+    return Rect(cx - bbox.h / 2, cy - bbox.w / 2, bbox.h, bbox.w)
+
+
 @dataclass
 class DictMatch:
     """辞書による置換が当たったことを示す情報 (ハイライト/レビュー用)。"""
@@ -175,6 +185,9 @@ class TextElement(Element):
     # 利用者が手順 3 の「上書き」ツールで置いた要素。`invisible=True` + `dict_match` 付きで
     # 自動置換と同じ描画経路を通るが、辞書置換ではないので確認一覧と「戻す」の対象にしない。
     manual_cover: bool = False
+    # 表示上の文字の進む向き。SVG 座標で時計回りの 0/90/180/270 (90 = 上から下へ進む)。
+    # `bbox` は表示上の箱なので、90/270 の文字では縦長になる (`local_box` 参照)。
+    rotation: int = 0
 
     def __post_init__(self) -> None:
         if not self.original_text:

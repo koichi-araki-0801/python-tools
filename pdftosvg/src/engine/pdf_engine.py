@@ -89,6 +89,43 @@ def _invisible_seqnos(traces: List[dict]) -> "set[int]":
     return invisible - visible
 
 
+# 表示上の文字の進む向き (SVG 座標の単位ベクトル) と `TextElement.rotation` の対応。
+_DIR_ROTATIONS = (((1.0, 0.0), 0), ((0.0, 1.0), 90), ((-1.0, 0.0), 180), ((0.0, -1.0), 270))
+_DIR_TOL = 1e-3  # 向きの各成分の許容誤差
+
+
+def _text_rotation(direction, rot: "pymupdf.Matrix | None") -> int:
+    """行の `dir` を表示上へ写し、`TextElement.rotation` (0/90/180/270) を決める。
+
+    4 方向のどれにも当たらない斜めの文字は 0 とする。回転の無いページでも縦の軸ラベルを
+    90/270 にするため、`rot` が無くても `dir` から決める。
+    """
+    dx, dy = direction
+    if rot is not None:
+        # 平行移動を除いた線形部分だけを掛ける (向きはベクトルなので)
+        dx, dy = dx * rot.a + dy * rot.c, dx * rot.b + dy * rot.d
+    for (ex, ey), rotation in _DIR_ROTATIONS:
+        if abs(dx - ex) <= _DIR_TOL and abs(dy - ey) <= _DIR_TOL:
+            return rotation
+    return 0
+
+
+def _to_display(p, rot: "pymupdf.Matrix | None"):
+    """PyMuPDF の点・矩形・四辺形を表示上の空間へ写す (矩形は 4 隅を囲む箱になる)。
+
+    `rot` が無ければ `p` をそのまま返す (単位行列を掛けると `-0.0` が生まれ、回転の無い
+    ページの出力が変わるため掛けない)。
+    """
+    return p if rot is None else p * rot
+
+
+def _map_xyxy(box, rot: "pymupdf.Matrix | None") -> tuple:
+    """`(x0, y0, x1, y1)` を表示上へ写し、4 隅を囲む軸に揃った箱として返す。"""
+    if rot is None:
+        return tuple(box)
+    return tuple(pymupdf.Rect(box) * rot)
+
+
 def _fmt(v: float) -> str:
     return f"{v:.3f}".rstrip("0").rstrip(".")
 
@@ -274,7 +311,7 @@ def _extract_page(
 ) -> Page:
     """1 ページを Page へ抽出する。スキャン判定ならラスタ背景のみ、ベクターなら
     テキスト/画像/描画を PDF の実ペイント順 (seqno) を復元した z 付きで積む。"""
-    rect = page.rect
+    rect = page.rect  # 表示上 (回転後) の寸法
     scanned = classify.is_scanned(*_scan_inputs(page))
     p = Page(
         index=index,
@@ -320,6 +357,10 @@ def _extract_page(
     # 2 回呼ぶと 1 ページ数百件の走査が二重になるため、ここで 1 本にまとめる。
     drawings = page.get_drawings(extended=True)
     clip_index = _clip_index(drawings)
+    # PyMuPDF は文字・描画・画像・クリップを `/Rotate` を掛ける前の空間で返し、`page.rect`
+    # と背景のラスタだけが回転後になる。要素へ入れる座標だけを表示上へ写し、seqno・クリップの
+    # 照合は回転前の bbox どうしで行う (`get_texttrace` / `get_bboxlog` も回転前の空間)。
+    rot = page.rotation_matrix if page.rotation else None
     # 文字ごとの位置が要るので rawdict で取る (span の前後の空白を外して箱を縮めるため。
     # `_span_text_box` 参照)。
     text_dict = page.get_text("rawdict")
@@ -330,13 +371,16 @@ def _extract_page(
             bbox = Rect.from_xyxy(*block["bbox"])
             # 照合失敗時は -1 (背景扱い): 画像は下敷きであることが大半
             seqno = image_index.match(bbox, -1)
-            img = _image_element(block, seqno * _Z_TIER + seq, _clip_path_for(clip_index, bbox))
+            img = _image_element(
+                block, seqno * _Z_TIER + seq, _clip_path_for(clip_index, bbox, rot), rot
+            )
             if img is not None and sink.add(img):
                 seq += 1
         else:  # テキストブロック
             for line in block.get("lines", []):
                 if sink.full:
                     break
+                rotation = _text_rotation(line.get("dir", (1.0, 0.0)), rot)
                 for span in line.get("spans", []):
                     bbox = Rect.from_xyxy(*span["bbox"])
                     # 照合失敗は `None`。z は従来どおり直前の seqno へ倒すが、不可視の判定は
@@ -346,6 +390,7 @@ def _extract_page(
                     el = _text_element(
                         span, seqno * _Z_TIER + seq,
                         invisible=(matched is not None and matched in invisible_seqnos),
+                        rot=rot, rotation=rotation,
                     )
                     if el is not None:
                         prev_seqno = seqno
@@ -359,7 +404,7 @@ def _extract_page(
         if drawing.get("type") not in ("f", "s", "fs"):
             continue  # clip / group は要素ではない (クリップは画像へ紐づけ済み)
         seqno = int(drawing.get("seqno") or 0)
-        for el in _drawing_elements(drawing, seqno * _Z_TIER + seq):
+        for el in _drawing_elements(drawing, seqno * _Z_TIER + seq, rot):
             if not sink.add(el):
                 break
             seq += 1
@@ -512,11 +557,16 @@ def _render_background(
     return RasterBackground(png_bytes=png, rect=Rect(0, 0, r.width, r.height))
 
 
-def _text_element(span: dict, z: int, invisible: bool = False) -> Optional[TextElement]:
+def _text_element(
+    span: dict, z: int, invisible: bool = False,
+    rot: "pymupdf.Matrix | None" = None, rotation: int = 0,
+) -> Optional[TextElement]:
     """get_text("dict") の span 1 個を TextElement へ変換する。空白のみは None。
     フォントは同梱 2 書体へマッピングし、ウェイトは名前優先 + bold フラグで補正。
 
-    ``invisible`` は文字を描かない描画モード (3 / 7) で出力された span か。
+    ``invisible`` は文字を描かない描画モード (3 / 7) で出力された span か。``rot`` は
+    ページの回転行列 (回転の無いページは None)、``rotation`` は行ごとに決めた文字の向き
+    (`_text_rotation`)。
     """
     raw, bbox, origin = _span_text_box(span)
     text = sanitize_text(raw)
@@ -530,6 +580,9 @@ def _text_element(span: dict, z: int, invisible: bool = False) -> Optional[TextE
     weight = mapped.weight
     if (flags & _FLAG_BOLD) and weight < 600:
         weight = 700
+    bbox = _map_xyxy(bbox, rot)
+    if rot is not None:
+        origin = tuple(_to_display(pymupdf.Point(origin), rot))
     return TextElement(
         bbox=Rect.from_xyxy(*bbox),
         z=z,
@@ -542,6 +595,7 @@ def _text_element(span: dict, z: int, invisible: bool = False) -> Optional[TextE
         origin_x=origin[0],
         origin_y=origin[1],
         invisible=invisible,
+        rotation=rotation,
     )
 
 
@@ -586,15 +640,18 @@ def _clean_font(font: str) -> str:
     return font
 
 
-def _image_element(block: dict, z: int, clip_d: str = "") -> Optional[ImageElement]:
+def _image_element(
+    block: dict, z: int, clip_d: str = "", rot: "pymupdf.Matrix | None" = None
+) -> Optional[ImageElement]:
     """画像ブロックを ImageElement へ変換する。バイト列を持たないブロックは None。
 
-    ``clip_d`` は PDF のクリップパス由来の切り抜き形状 (無いときは空文字列)。
+    ``clip_d`` は PDF のクリップパス由来の切り抜き形状 (無いときは空文字列。表示上へ写し
+    済み)。``rot`` はページの回転行列。
     """
     data = block.get("image")
     if not data:
         return None
-    bbox = block["bbox"]
+    bbox = _map_xyxy(block["bbox"], rot)
     return ImageElement(
         bbox=Rect.from_xyxy(*bbox),
         z=z,
@@ -605,22 +662,27 @@ def _image_element(block: dict, z: int, clip_d: str = "") -> Optional[ImageEleme
     )
 
 
-def _drawing_elements(drawing: dict, z: int) -> List[Element]:
+def _drawing_elements(
+    drawing: dict, z: int, rot: "pymupdf.Matrix | None" = None
+) -> List[Element]:
     """get_drawings() の 1 描画を要素へ変換する。単一の線/矩形は編集しやすい
-    専用要素 (Line/Rect) に、それ以外は path d 文字列の PathElement に落とす。"""
+    専用要素 (Line/Rect) に、それ以外は path d 文字列の PathElement に落とす。
+    ``rot`` はページの回転行列で、座標はすべて表示上へ写す。"""
     dtype = drawing.get("type", "s")  # "s" stroke / "f" fill / "fs" both
     stroke = rgbf_to_hex(drawing.get("color")) if dtype in ("s", "fs") else None
     fill = rgbf_to_hex(drawing.get("fill")) if dtype in ("f", "fs") else None
     width = float(drawing.get("width", 1.0) or 1.0)
     items = drawing.get("items", [])
     rect_b = drawing.get("rect")
+    if rect_b:
+        rect_b = _to_display(rect_b, rot)
     bbox = Rect.from_xyxy(rect_b.x0, rect_b.y0, rect_b.x1, rect_b.y1) if rect_b else Rect(0, 0, 0, 0)
 
     # 単純形状は専用要素に (選択・編集しやすい)
     if len(items) == 1:
         it = items[0]
         if it[0] == "l":
-            p0, p1 = it[1], it[2]
+            p0, p1 = _to_display(it[1], rot), _to_display(it[2], rot)
             return [
                 LineElement(
                     bbox=bbox, z=z, x0=p0.x, y0=p0.y, x1=p1.x, y1=p1.y,
@@ -628,7 +690,7 @@ def _drawing_elements(drawing: dict, z: int) -> List[Element]:
                 )
             ]
         if it[0] == "re":
-            r = it[1]
+            r = _to_display(it[1], rot)
             return [
                 RectElement(
                     bbox=bbox, z=z,
@@ -637,7 +699,7 @@ def _drawing_elements(drawing: dict, z: int) -> List[Element]:
                 )
             ]
 
-    d = _items_to_path_d(items, bool(drawing.get("closePath")))
+    d = _items_to_path_d(items, bool(drawing.get("closePath")), rot)
     if not d:
         return []
     return [
@@ -647,15 +709,19 @@ def _drawing_elements(drawing: dict, z: int) -> List[Element]:
     ]
 
 
-def _items_to_path_d(items: list, close: bool) -> str:
+def _items_to_path_d(items: list, close: bool, rot: "pymupdf.Matrix | None" = None) -> str:
     """描画 items (l/c/re/qu) を SVG path の d 文字列へ直列化する。連続セグメントは
-    始点一致なら M を挟まず繋ぎ、re/qu は独立サブパスとして出力する。"""
+    始点一致なら M を挟まず繋ぎ、re/qu は独立サブパスとして出力する。
+
+    ``rot`` はページの回転行列で、出力する点だけを表示上へ写す (始点一致の判定は写す前の
+    点どうしで行う)。回転は 90 度単位なので、写した矩形も軸に揃い `H`/`V` で書ける。
+    """
     parts: List[str] = []
     last = None
 
     def moveto(p):
         nonlocal last
-        parts.append(f"M{_pt(p)}")
+        parts.append(f"M{_pt(_to_display(p, rot))}")
         last = p
 
     for it in items:
@@ -664,23 +730,24 @@ def _items_to_path_d(items: list, close: bool) -> str:
             p0, p1 = it[1], it[2]
             if last is None or (last.x, last.y) != (p0.x, p0.y):
                 moveto(p0)
-            parts.append(f"L{_pt(p1)}")
+            parts.append(f"L{_pt(_to_display(p1, rot))}")
             last = p1
         elif op == "c":
             p0, c1, c2, p1 = it[1], it[2], it[3], it[4]
             if last is None or (last.x, last.y) != (p0.x, p0.y):
                 moveto(p0)
-            parts.append(f"C{_pt(c1)} {_pt(c2)} {_pt(p1)}")
+            c1, c2, end = (_to_display(p, rot) for p in (c1, c2, p1))
+            parts.append(f"C{_pt(c1)} {_pt(c2)} {_pt(end)}")
             last = p1
         elif op == "re":
-            r = it[1]
+            r = _to_display(it[1], rot)
             parts.append(
                 f"M{_fmt(r.x0)},{_fmt(r.y0)}"
                 f"H{_fmt(r.x1)}V{_fmt(r.y1)}H{_fmt(r.x0)}Z"
             )
             last = None
         elif op == "qu":
-            q = it[1]
+            q = _to_display(it[1], rot)
             parts.append(
                 f"M{_pt(q.ul)}L{_pt(q.ur)}L{_pt(q.lr)}L{_pt(q.ll)}Z"
             )
@@ -725,8 +792,10 @@ def _clip_index(drawings: list) -> dict:
     return index
 
 
-def _clip_path_for(index: dict, bbox: Rect) -> str:
+def _clip_path_for(index: dict, bbox: Rect, rot: "pymupdf.Matrix | None" = None) -> str:
     """画像 bbox に一致するクリップの SVG path `d` を返す。無ければ空文字列。
+
+    ``bbox`` と索引は回転前の空間で引き当て、返す `d` だけを ``rot`` で表示上へ写す。
 
     候補は最も内側 (`level` が大きい) を優先する。SVG の `<clipPath>` はサブパスを
     足すと**和集合**になり、入れ子クリップの交差にはならないため、複数を 1 個へ畳むと
@@ -746,7 +815,7 @@ def _clip_path_for(index: dict, bbox: Rect) -> str:
         items = cand.get("items") or []
         if len(items) > MAX_CLIP_ITEMS:
             continue
-        d = _items_to_path_d(items, True)
+        d = _items_to_path_d(items, True, rot)
         if d:
             return d
     return ""
