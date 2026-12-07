@@ -96,7 +96,7 @@ title: PdfToSvg 仕様一覧（画面項目 / 入出力 / RPC・HTTP / テスト
 | 15 | RPC | `dictJson / dictImportJson` | 辞書JSONの文字列受け渡し（ファイル保存/読込はブラウザ側） |
 | 16 | RPC | `setSuggestJoin` | クリック取り込み連結フラグ更新 |
 | 17 | RPC | `applyDelete / deleteRegion / restoreElements / addBorder / borderList / updateBorder` | 削除 / 範囲削除 / 削除一覧の行ごとの戻し / 枠線の追加・一覧・変更（いずれも Undo へ push）。矩形を取る `deleteRegion`/`addBorder`/`updateBorder` は `_parse_rect_arg` の 1 本で検査し（数値 4 つの有限性・正の寸法は常に要求）、範囲削除だけはページ外の矩形も許す（`inside_page=False`。矩形自体は成果物に残らず、重なる要素を選ぶだけのため）。枠線はページ内を要求する。太さの範囲検査は `_border_width` を `addBorder` と `updateBorder` が共有する。一覧・変更の対象は `manual_border` の印が付いた未削除の枠線だけ |
-| 17.1 | RPC | `addCover` | 手動の上書きを 1 つ追加（引数 `fileIndex, pageInFile, rect, text`。不可視かつ置換済み扱いの `TextElement` を作り Undo へ push）。`rect` の検査は `_parse_rect_arg`（ページ内を要求） |
+| 17.1 | RPC | `addCover` | 手動の上書きを 1 つ追加（引数 `fileIndex, pageInFile, rect, text`。不可視かつ置換済み扱いの `TextElement` を作り Undo へ push）。文字の向き（`rotation`）は矩形と重なりの面積が最大の文字要素から継ぎ、重なる文字が無ければ横書き。`rect` の検査は `_parse_rect_arg`（ページ内を要求） |
 | 17.2 | RPC | `coverList` | 指定ページの手動の上書き一覧を取得（引数 `fileIndex, pageInFile`。返り値 `{covers: [{elId, rect, text}]}`） |
 | 17.3 | RPC | `updateCover` | 手動の上書きの矩形/置換語を変更（引数 `fileIndex, pageInFile, elId` + 任意で `rect, text`。`UpdateCoverCommand` で Undo へ push）。`rect` の検査は `addCover` と同じ `_parse_rect_arg` |
 | 17.4 | RPC | `selectRegion` | 矩形に完全に入る live 要素を返す（読み取りのみ。引数 `fileIndex, pageInFile, rect`。返り値 `{elIds, bbox}`、0 件なら `bbox` は null）。`rect` はページ外へはみ出してよい |
@@ -180,3 +180,7 @@ title: PdfToSvg 仕様一覧（画面項目 / 入出力 / RPC・HTTP / テスト
 | 66 | `test_build_bundle_guard.py` | exe の `_internal` に onnxruntime・numpy・pymupdf4llm・pymupdf_layout、PyMuPDF のデータ（`layout`・`mupdf-devel`）があるとき、PYZ に pymupdf4llm・pymupdf.layout があるとき、PYZ の一覧が無い・読めないときにビルドを失敗にすること | 配布物に使わない依存とデータが入らない | 未 |
 | 67 | `test_paste_command.py` | `TransferCommand` が別ページへ要素を移し Undo で元の添字へ戻すこと、折返し置換の後続行と「戻す」の復元元も移ること、`clone_for_paste` が新しい id を振り `dict_revert` を持たせず手動の上書きも複製すること、`PasteCopyCommand` の Undo、`fit_move` がページの中へ寄せ、ページより大きいときは左上へ置くこと | ページを跨ぐ貼り付けが Undo 可能で、元の要素と整合する | 未 |
 | 68 | `test_web_rpc.py::test_cut_paste_moves_to_other_page_and_clears` ほか、`test_pdftosvg_app_flow_e2e.py::test_move_tool_cut_paste_to_next_page_and_undo` ほか | 切り取り・コピー・貼り付けの RPC（別ページへの移動と同じページでの何もしない貼り付け、コピーの 10pt のずれ・同座標・ページの中への寄せ、写しが後の編集に影響されないこと、拒否の各場合、予算の消費、ファイルを外したあとの置き場）と、移動ツールでの切り取り→貼り付け→Undo、切り取りの印と Esc、「貼り付け」ボタンの可否（E2E） | 範囲をページを跨いで移す・複製する操作が画面で成立する | 未 |
+| 69 | `test_page_rotation.py` | `/Rotate` が 0・90・180・270 のページの抽出で、文字・図形の座標が表示上の空間へ写り、中身を逆に回した文字は `rotation` 0、回していない文字は表示上の向きになること。描画順の照合が保たれること、CropBox の原点がずれたページ、向きのある文字が折返し連結・見出しにならないこと、指紋が `rotation` を拾うこと | 回転ページの文字・図形が正しい位置と向きで描かれ、辞書の照合も崩れない | 未 |
+| 70 | `test_export_rotation.py` | 向きのある文字を「回転前の箱」で組んで `rotate` で回すこと（未編集は原点中心、置換後は bbox 中心）、複数行の上書きと背景矩形、全角約物の寄せ先、候補の幅の警告が回転前の箱で測られること、横書きの文字の出力が変わらないこと | 縦の軸ラベルや回転ページの文字が細く潰れず、置換しても向きが保たれる | 未 |
+| 71 | `test_image_orient.py` | 90° 単位で回して置かれた画像の `orient`、`<image>` の `transform` と外側の `<g>` のクリップ、覆い隠しの色を画像の向きを戻して採ること、既定の向きの画像の出力が変わらないこと | 回転ページのスキャン画像が正しい向きで描かれ、上書きの背景色が隠す場所の色になる | 未 |
+| 72 | `test_pdftosvg_rotation_e2e.py`、`test_web_rpc.py::test_add_cover_inherits_rotation` ほか | 回転ページの文字が潰れないこと、縦の軸ラベルへの辞書置換と上書きが同じ向きで描かれ、変更一覧の番号マーカーが表示上の左上に付くこと、移動後も `rotate` の中心が新しい原点に付くこと（E2E）。上書きが下の文字の向きを継ぎ、下に文字が無ければ横書き、`updateCover` でも向きを保つこと | 向きのある文字を画面で置換・上書き・移動できる | 未 |
