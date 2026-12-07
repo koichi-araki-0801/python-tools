@@ -31,7 +31,10 @@ from engine.pdf_engine import ElementBudget, RasterBudget
 from model.document import Document, Page
 from model.figure_detect import detect_stewardship_figure
 from model.text_wrap import cover_line_count, element_overflow, normalize_newlines
-from model.elements import DictMatch, Element, Rect, RectElement, TextElement, sanitize_color, sanitize_text
+from model.elements import (
+    DictMatch, Element, Rect, RectElement, TextElement, cover_origin, local_box, sanitize_color,
+    sanitize_text,
+)
 
 _log = logging.getLogger("pdftosvg")
 from web.commands import (
@@ -969,18 +972,39 @@ _BORDER_WIDTH_MIN = 0.5
 _BORDER_WIDTH_MAX = 20.0
 
 
-def _cover_font_size(rect: Rect, text: str) -> float:
+def _cover_font_size(rect: Rect, text: str, rotation: int = 0) -> float:
     """上書きの文字サイズ。1 行なら高さの 0.7 倍 (4〜200pt に丸める)。折り返す語は、
     行数 n に対して `rect.h * 0.7 / n` で n 行以内に収まる最初の n を採る。
 
-    改行で分けた段数が n の下限になる。4pt に張り付いたらそこで止める。
+    改行で分けた段数が n の下限になる。4pt に張り付いたらそこで止める。高さと幅は
+    `local_box(rect, rotation)` (横に戻した箱) のものを使う。
     """
+    box = local_box(rect, rotation)
     n = max(1, text.count("\n") + 1)
     while True:
-        size = min(200.0, max(4.0, rect.h * 0.7 / n))
-        if size <= 4.0 or cover_line_count(text, size, rect.w) <= n:
+        size = min(200.0, max(4.0, box.h * 0.7 / n))
+        if size <= 4.0 or cover_line_count(text, size, box.w) <= n:
             return size
         n += 1
+
+
+def _cover_rotation(pg: Page, rect: Rect) -> int:
+    """`rect` と重なる文字要素のうち重なり面積が最大のものの `rotation`。無ければ 0。
+
+    削除済みと手動の上書きは数えない。面積が同じならページの並びで先のものを採る。
+    """
+    best_area = 0.0
+    best = 0
+    for e in pg.elements:
+        if not isinstance(e, TextElement) or e.deleted or e.manual_cover:
+            continue
+        w = min(rect.x1, e.bbox.x1) - max(rect.x, e.bbox.x)
+        h = min(rect.y1, e.bbox.y1) - max(rect.y, e.bbox.y)
+        if w <= 0 or h <= 0 or w * h <= best_area:
+            continue
+        best_area = w * h
+        best = e.rotation
+    return best
 
 
 def _cover_text(args: dict) -> str:
@@ -1024,10 +1048,14 @@ def _rpc_addCover(s: WebSession, args: dict) -> dict:
     text = _cover_text(args)
     mapped = fonts.map_font("sans-serif", text)  # フォント名は無いので文字種の既定へ倒す
     z = max((e.z for e in pg.elements), default=0) + 1
+    rotation = _cover_rotation(pg, rect)  # 下の文字の向きを継ぐ
+    origin_x, origin_y = cover_origin(rect, rotation)
     el = TextElement(
-        bbox=rect, z=z, text=text, font_family=mapped.family, font_size=_cover_font_size(rect, text),
-        weight=mapped.weight, italic=mapped.italic, origin_x=rect.x, origin_y=rect.y1,
+        bbox=rect, z=z, text=text, font_family=mapped.family,
+        font_size=_cover_font_size(rect, text, rotation),
+        weight=mapped.weight, italic=mapped.italic, origin_x=origin_x, origin_y=origin_y,
         invisible=True, manual_cover=True, dict_match=DictMatch(source="", target=text),
+        rotation=rotation,
     )
     s.undo.push(AddElementCommand(pg, el))
     return {"elId": el.id}
@@ -1057,7 +1085,7 @@ def _rpc_updateCover(s: WebSession, args: dict) -> dict:
     text = _cover_text(args) if "text" in args else None
     if rect is None and text is None:
         raise ValueError("範囲か上書きの語のどちらかを指定してください。")
-    font_size = _cover_font_size(rect or el.bbox, el.text if text is None else text)
+    font_size = _cover_font_size(rect or el.bbox, el.text if text is None else text, el.rotation)
     s.undo.push(UpdateCoverCommand(el, rect, text, font_size))
     return {}
 

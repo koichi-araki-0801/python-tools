@@ -976,6 +976,53 @@ def test_update_cover_text_only_recomputes_font_size(session):
     assert el.text == "A" and el.font_size == pytest.approx(14.0)
 
 
+def _cover_by_id(session, el_id):
+    return next(e for e in session.docs[0].pages[0].elements if e.id == el_id)
+
+
+def _add_vertical_label(session):
+    session.docs[0].pages[0].elements.append(
+        TextElement(bbox=Rect(100, 100, 16, 100), text="縦ラベル", font_size=12, rotation=270)
+    )
+
+
+def test_add_cover_inherits_rotation(session):
+    _add_vertical_label(session)
+    res = rpc_methods.dispatch(
+        session, "addCover", _cover_args(rect={"x": 98, "y": 98, "w": 20, "h": 104}, text="置換")
+    )
+    el = _cover_by_id(session, res["elId"])
+    assert el.rotation == 270
+    assert el.font_size == pytest.approx(min(200.0, max(4.0, 20 * 0.7)))
+    # 270 は下から上へ読むので、ベースラインの始点は矩形の右下
+    assert (el.origin_x, el.origin_y) == pytest.approx((118, 202))
+
+
+def test_add_cover_without_text_below_is_horizontal(session):
+    res = rpc_methods.dispatch(
+        session, "addCover", _cover_args(rect={"x": 150, "y": 150, "w": 20, "h": 104}, text="置換")
+    )
+    assert _cover_by_id(session, res["elId"]).rotation == 0
+
+
+def test_update_cover_keeps_rotation(session):
+    """270 の上書きの矩形を変えても rotation は 270 のまま、文字サイズは新しい幅から。"""
+    _add_vertical_label(session)
+    el_id = rpc_methods.dispatch(
+        session, "addCover", _cover_args(rect={"x": 98, "y": 98, "w": 20, "h": 104}, text="置換")
+    )["elId"]
+    el = _cover_by_id(session, el_id)
+    old = (el.bbox, (el.origin_x, el.origin_y), el.font_size)
+    rpc_methods.dispatch(
+        session, "updateCover", _cover_args(elId=el_id, rect={"x": 98, "y": 98, "w": 30, "h": 104})
+    )
+    assert el.rotation == 270
+    assert el.font_size == pytest.approx(30 * 0.7)
+    assert (el.origin_x, el.origin_y) == pytest.approx((128, 202))
+    rpc_methods.dispatch(session, "undo", {})
+    assert (el.bbox, (el.origin_x, el.origin_y), el.font_size) == old
+
+
 # ---- 範囲選択と移動 ----
 
 def _args(**extra):

@@ -14,7 +14,7 @@ from typing import List, Optional, Sequence, Tuple
 from model.document import Page
 from model.elements import (
     DictMatch, DictRevertInfo, Element, ImageElement, LineElement, PathElement, Rect,
-    RectElement, TextElement,
+    RectElement, TextElement, cover_origin,
 )
 from model.geometry_ops import translate_path_d
 
@@ -202,8 +202,8 @@ class RevertDictMatchCommand:
 class UpdateCoverCommand:
     """手動の上書き (`TextElement.manual_cover`) の位置・大きさ・置換語を変える。
 
-    ``rect`` を渡すと bbox とベースライン原点 (左下) を据え直し、文字サイズを新しい高さから
-    計算し直す。``text`` を渡すと置換語と `dict_match.target` を変える。矩形色・文字色は
+    ``rect`` を渡すと bbox とベースライン原点 (`cover_origin`。回さないなら左下) を据え直し、
+    文字サイズを新しい高さから計算し直す。``text`` を渡すと置換語と `dict_match.target` を変える。矩形色・文字色は
     書き出し時に新しい bbox から採り直されるので、ここでは持たない。
     """
 
@@ -224,8 +224,7 @@ class UpdateCoverCommand:
     def redo(self) -> None:
         if self.new_bbox is not None:
             self.el.bbox = self.new_bbox
-            self.el.origin_x = self.new_bbox.x
-            self.el.origin_y = self.new_bbox.y1
+            self.el.origin_x, self.el.origin_y = cover_origin(self.new_bbox, self.el.rotation)
         if self.new_font_size is not None:
             self.el.font_size = self.new_font_size
         if self.new_text is not None:

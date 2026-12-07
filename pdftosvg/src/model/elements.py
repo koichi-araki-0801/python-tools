@@ -112,6 +112,29 @@ def local_box(bbox: Rect, rotation: int) -> Rect:
     return Rect(cx - bbox.h / 2, cy - bbox.w / 2, bbox.h, bbox.w)
 
 
+# SVG 座標 (y 下向き) で中心からの差 (dx, dy) を時計回りに回す。`svg_exporter._TURNS` と同じ向き。
+_CLOCKWISE_TURNS = {
+    90: lambda dx, dy: (-dy, dx),
+    180: lambda dx, dy: (-dx, -dy),
+    270: lambda dx, dy: (dy, -dx),
+}
+
+
+def cover_origin(rect: Rect, rotation: int) -> Tuple[float, float]:
+    """手動の上書きのベースライン原点。回さない (0) なら矩形の左下。
+
+    回すときは `local_box` (横に戻した箱) の左下を、矩形の中心を中心に `rotation` だけ
+    時計回りに回した点にする。例えば 270 (下から上へ読む) なら矩形の右下になる。
+    """
+    if rotation not in _CLOCKWISE_TURNS:
+        return (rect.x, rect.y1)
+    box = local_box(rect, rotation)
+    cx = rect.x + rect.w / 2
+    cy = rect.y + rect.h / 2
+    dx, dy = _CLOCKWISE_TURNS[rotation](box.x - cx, box.y1 - cy)
+    return (cx + dx, cy + dy)
+
+
 def image_local_rect(el: "ImageElement") -> Rect:
     """`orient` を掛ける前の、画素の縦横のままの箱。`orient` が縦横を入れ替えるなら `rect` の
     中心を中心に縦横を入れ替えた箱 (`local_box(rect, 90)` と同じ)、そうでなければ `rect`。"""
