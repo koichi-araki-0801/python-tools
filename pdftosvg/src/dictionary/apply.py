@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 
 from model.document import Page
-from model.elements import DictMatch, DictRevertInfo, Rect, TextElement
+from model.elements import DictMatch, DictRevertInfo, Rect, TextElement, local_box
 from model.text_wrap import target_overflow
 from dictionary.store import DictionaryStore
 
@@ -294,8 +294,10 @@ def _iter_replacements(page: Page, store: DictionaryStore):
         if target is not None and target != el.text:
             yield _Replacement(
                 el, el.text, target,
+                # 置換後の警告 (`element_overflow`) と同じく「回転前の箱」で測る。
                 warning=target_overflow(
-                    target, el.font_size, el.bbox, None, auto=False, max_lines=1
+                    target, el.font_size, local_box(el.bbox, el.rotation), None,
+                    auto=False, max_lines=1,
                 ),
             )
 
