@@ -149,6 +149,9 @@ def _wrap_groups(texts: List[TextElement]) -> List[List[TextElement]]:
         cur = ordered[i]
         group = [cur]
         used[i] = True
+        if cur.rotation != 0:
+            groups.append(group)  # 向きのある文字は縦に並んでも折返しではない
+            continue
         j = i + 1
         scanned = 0
         while j < n and scanned < MAX_WRAP_SCAN:
@@ -157,7 +160,7 @@ def _wrap_groups(texts: List[TextElement]) -> List[List[TextElement]]:
             if u.origin_y - cur.origin_y > limit + _GAP_SORT_EPS:
                 break  # 以降はさらに下 = どれも追随になりえない
             scanned += 1
-            if not used[j] and _is_wrap_follower(cur, u):
+            if not used[j] and u.rotation == 0 and _is_wrap_follower(cur, u):
                 group.append(u)
                 used[j] = True
                 cur = u
@@ -168,7 +171,12 @@ def _wrap_groups(texts: List[TextElement]) -> List[List[TextElement]]:
 
 def detect_headers(page: Page) -> None:
     """is_header を推定して各 TextElement に設定する。"""
-    texts = _text_elements(page)
+    all_texts = _text_elements(page)
+    # 見出しは横書きの行の概念。向きのある文字は候補に入れない。
+    for t in all_texts:
+        if t.rotation != 0:
+            t.is_header = False
+    texts = [t for t in all_texts if t.rotation == 0]
     if not texts:
         return
 

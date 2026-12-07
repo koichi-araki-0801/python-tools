@@ -207,13 +207,15 @@ def _page_fingerprint(page: Page) -> int:
 
     `dictionary/apply.py` の照合が見る値だけを入れる: 対象の絞り込み (`_text_elements` の
     deleted / manual_cover)、折返しの判定 (`_is_wrap_follower` の bbox / origin_y /
-    font_size)、行の中の並び (origin_x)、照合する文字 (text)、置換済みか (dict_match)。
+    font_size)、行の中の並び (origin_x)、照合する文字 (text)、置換済みか (dict_match)、
+    文字の向き (rotation。向きのある文字は折返し連結から外れる)。
     照合が新しい値を見るようになったら、ここにも足すこと (足し忘れると覚えた古い件数が返る)。
     """
     return hash(tuple(
         (
             e.id, e.text, e.deleted, e.manual_cover, e.dict_match is None,
             e.bbox.x, e.bbox.y, e.bbox.w, e.bbox.h, e.origin_x, e.origin_y, e.font_size,
+            e.rotation,
         )
         for e in page.elements
         if isinstance(e, TextElement)

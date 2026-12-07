@@ -11,7 +11,10 @@ import pytest
 
 from engine import pdf_engine
 from engine.pdf_engine import ElementBudget, RasterBudget
+from dictionary import apply
+from model.document import Page
 from model.elements import Rect, TextElement, local_box
+from web import rpc_methods
 
 from .rotation_pdfs import build_rotated_pdf
 
@@ -85,3 +88,25 @@ def test_local_box_swaps_for_quarter_turns():
     b = Rect(10, 20, 4, 30)
     assert local_box(b, 0) == b and local_box(b, 180) == b
     assert local_box(b, 90) == Rect(-3, 33, 30, 4)
+
+
+def test_rotated_lines_do_not_wrap_join():
+    # 縦に 2 行並んだ (折返しに見える) 要素でも、rotation=90 なら別グループ
+    a = TextElement(bbox=Rect(10, 10, 50, 12), text="上の行", font_size=12, origin_x=10, origin_y=20, rotation=90)
+    b = TextElement(bbox=Rect(10, 24, 50, 12), text="下の行", font_size=12, origin_x=10, origin_y=34, rotation=90)
+    assert apply._wrap_groups([a, b]) == [[a], [b]]
+
+
+def test_rotated_text_is_not_header():
+    page = Page(index=0, width_pt=600, height_pt=800, elements=[
+        TextElement(bbox=Rect(10, 5, 50, 12), text="縦ラベル", font_size=12, origin_x=10, origin_y=15, rotation=270)])
+    apply.detect_headers(page)
+    assert page.elements[0].is_header is False
+
+
+def test_fingerprint_sees_rotation():
+    el = TextElement(bbox=Rect(0, 0, 10, 10), text="a")
+    page = Page(index=0, width_pt=100, height_pt=100, elements=[el])
+    before = rpc_methods._page_fingerprint(page)
+    el.rotation = 90
+    assert rpc_methods._page_fingerprint(page) != before
