@@ -27,6 +27,17 @@ def _pdf_bytes(pages: int, word: str = "Alpha") -> bytes:
     return data
 
 
+@pytest.fixture(autouse=True)
+def _ample_parse_budget(monkeypatch):
+    """`parsePages` の時間の予算を、遅い端末でも 1 回で数ページ解析し終える大きさにする。
+
+    0.15 秒の予算のままだと、遅い端末 (ネットワークドライブ上で回す会社 PC など) では 1 回の
+    `parsePages` が途中で切り上げ、「1 回で全ページ解析した」前提の検査が時間次第で落ちる。
+    予算そのものを検査するテストは、自分でこの値を上書きする。
+    """
+    monkeypatch.setattr(rpc_methods, "_PARSE_BUDGET_SEC", 60.0)
+
+
 @pytest.fixture
 def session(tmp_path):
     store = DictionaryStore(tmp_path / "d.json")
