@@ -1,7 +1,6 @@
 """JS の if / for / while / do / else の本体が波括弧で囲まれているかの検査。
 
-``AGENTS.md`` の「コーディング規範」と ``.claude/rules/javascript.md`` の「1 行の ``if`` でも
-``{}``」を機械で守らせる。本リポは Node の lint 基盤を持たないので、構文木でなく字句で判定する。
+コーディング規範の「1 行の ``if`` でも ``{}``」を機械で守らせる。本リポは Node の lint 基盤を持たないので、構文木でなく字句で判定する。
 文字列・テンプレートリテラル・コメント・正規表現リテラルを読み飛ばしたうえで、制御構文の
 キーワードの後ろ(``(...)`` があればその後ろ)が ``{`` で始まらないものを違反とする。
 
@@ -298,7 +297,7 @@ def main(argv: list[str] | None = None, *, root: Path = _ROOT) -> int:
             print(f"{rel}:{v.line}: `{v.keyword}` の本体を波括弧で囲んでいない")
             total += 1
     if total:
-        print(f"[check_blocks] 違反 {total} 件。.claude/rules/javascript.md を参照。")
+        print(f"[check_blocks] 違反 {total} 件。制御構文の本体は 1 行でも {{}} で囲んでください。")
         return 1
     print("[check_blocks] OK")
     return 0

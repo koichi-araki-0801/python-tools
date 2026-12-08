@@ -126,9 +126,8 @@ gh release upload docs-vendor-v1 docs-vendor.tar.gz --clobber
 - **pre-push**: auto-push の `git push` を経由して**毎コミット同期的に**発火する。
   毎回次を順に実行し、1 つでも失敗すれば push を中止する:
   `scripts/check_comments.py`(フルツリーのコメント規約検査) →
-  `scripts/check_canon_summary.py`(`.claude/rules/design-canon-summary.md` が設計正典と
-  同期しているかの検査。`.claude/` は git 管理外で CI では検査できず、ここが唯一のゲート。
-  要約が無い環境ではスキップ) → `scripts/check_blocks.py` → `pytest scripts` → `pytest docs/_build` →
+  `local-only/hooks/` の手元だけの検査(git 管理外。置き場が無い端末では何もしない) →
+  `scripts/check_blocks.py` → `pytest scripts` → `pytest docs/_build` →
   `pytest pdftosvg` → `pytest graph-editor` → `pytest pdftosvg -m e2e` →
   `pytest graph-editor -m e2e`。
 

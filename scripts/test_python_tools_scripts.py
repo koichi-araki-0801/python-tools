@@ -37,7 +37,6 @@ import check_comments  # noqa: E402
 import build_venv  # noqa: E402
 import setup_dev  # noqa: E402
 import fetch_docs_vendor  # noqa: E402
-import check_canon_summary  # noqa: E402
 import check_blocks  # noqa: E402
 import dev_venv  # noqa: E402
 import dev_projects  # noqa: E402
@@ -1041,195 +1040,6 @@ def test_main_staged_passes_clean_tree(tmp_path, monkeypatch, capsys):
     assert code == 0
 
 
-# ═══════════════════════════════════════════════════════════════════════════
-# scripts/check_canon_summary.py(設計正典の要約の同期検査)
-# ═══════════════════════════════════════════════════════════════════════════
-
-_CANON = """# 設計正典
-
-## 却下済み設計
-
-- **案 A**: 理由。
-- **案 B**: 理由。
-
-## 触る前のチェックリスト
-
-1. テストを流す。
-"""
-
-
-def _canon_repo(tmp_path, monkeypatch, canon=_CANON, newline="\n"):
-    """tmp_path に正典と要約を置き、check_canon_summary の ROOT / SUMMARY を向け直す。
-    要約の sha は正典の現在値で埋める(=同期済みの状態)。"""
-    src = tmp_path / "docs" / "canon.md"
-    src.parent.mkdir(parents=True)
-    src.write_text(canon, encoding="utf-8", newline=newline)
-    monkeypatch.setattr(check_canon_summary, "ROOT", tmp_path)
-    summary = tmp_path / ".claude" / "rules" / "summary.md"
-    summary.parent.mkdir(parents=True)
-    monkeypatch.setattr(check_canon_summary, "SUMMARY", summary)
-    rej, _ = check_canon_summary.extract_section("docs/canon.md", "却下済み設計")
-    chk, _ = check_canon_summary.extract_section("docs/canon.md", "触る前のチェックリスト")
-    text = (
-        f'<!-- canon-sync src="docs/canon.md" section="却下済み設計" sha256="{check_canon_summary.digest(rej)}" -->\n'
-        "\n1. 案 A\n2. 案 B\n\n---\n\n"
-        f'<!-- canon-sync src="docs/canon.md" section="触る前のチェックリスト" sha256="{check_canon_summary.digest(chk)}" -->\n'
-        "\n1. テストを流す。\n"
-    )
-    summary.write_text(text, encoding="utf-8", newline=newline)
-    return src, summary
-
-
-def _run_canon(monkeypatch, *args):
-    monkeypatch.setattr(check_canon_summary.sys, "argv", ["check_canon_summary.py", *args])
-    return check_canon_summary.main()
-
-
-def test_canon_summary_in_sync_passes(tmp_path, monkeypatch, capsys):
-    _canon_repo(tmp_path, monkeypatch)
-    assert _run_canon(monkeypatch) == 0
-    assert capsys.readouterr().out.count("OK:") == 2
-
-
-def test_canon_summary_skips_when_summary_missing(tmp_path, monkeypatch):
-    monkeypatch.setattr(check_canon_summary, "ROOT", tmp_path)
-    monkeypatch.setattr(check_canon_summary, "SUMMARY", tmp_path / "none.md")
-    assert _run_canon(monkeypatch) == 0
-
-
-def test_canon_summary_without_markers_fails(tmp_path, monkeypatch):
-    _, summary = _canon_repo(tmp_path, monkeypatch)
-    summary.write_text("1. マーカーなし\n", encoding="utf-8")
-    assert _run_canon(monkeypatch) == 1
-
-
-def test_canon_summary_detects_changed_section(tmp_path, monkeypatch, capsys):
-    src, _ = _canon_repo(tmp_path, monkeypatch)
-    src.write_text(_CANON.replace("1. テストを流す。", "1. テストを 2 回流す。"), encoding="utf-8")
-    assert _run_canon(monkeypatch) == 1
-    assert "が変更されています" in capsys.readouterr().out
-
-
-def test_canon_summary_ignores_trailing_whitespace_and_blank_lines(tmp_path, monkeypatch):
-    src, _ = _canon_repo(tmp_path, monkeypatch)
-    src.write_text(_CANON.replace("1. テストを流す。", "1. テストを流す。   ") + "\n\n\n", encoding="utf-8")
-    assert _run_canon(monkeypatch) == 0
-
-
-def test_canon_summary_crlf_summary_and_source_match_lf(tmp_path, monkeypatch):
-    _canon_repo(tmp_path, monkeypatch, newline="\r\n")
-    assert _run_canon(monkeypatch) == 0
-
-
-def test_extract_section_runs_to_end_of_file(tmp_path, monkeypatch):
-    _canon_repo(tmp_path, monkeypatch)
-    body, err = check_canon_summary.extract_section("docs/canon.md", "触る前のチェックリスト")
-    assert err is None
-    assert "1. テストを流す。" in body
-
-
-def test_extract_section_reports_missing_heading_and_file(tmp_path, monkeypatch):
-    _canon_repo(tmp_path, monkeypatch)
-    assert check_canon_summary.extract_section("docs/canon.md", "無い節")[1].startswith("節が見つかりません")
-    assert check_canon_summary.extract_section("docs/none.md", "x")[1].startswith("抜粋元が見つかりません")
-
-
-def test_canon_summary_detects_added_rejected_item(tmp_path, monkeypatch, capsys):
-    src, _ = _canon_repo(tmp_path, monkeypatch)
-    src.write_text(_CANON.replace("- **案 B**: 理由。", "- **案 B**: 理由。\n- **案 C**: 理由。"), encoding="utf-8")
-    assert _run_canon(monkeypatch) == 1
-    assert "項目数が一致しません(正典 3 件 / 要約 2 件)" in capsys.readouterr().out
-
-
-def test_rejected_section_reports_count_and_sha_mismatch(tmp_path, monkeypatch, capsys):
-    src, _ = _canon_repo(tmp_path, monkeypatch)
-    src.write_text(_CANON.replace("- **案 B**: 理由。", "- **案 B**: 理由。\n- **案 C**: 理由。"), encoding="utf-8")
-    assert _run_canon(monkeypatch) == 1
-    out = capsys.readouterr().out
-    assert "項目数が一致しません" in out and "が変更されています" in out
-
-
-def test_update_rewrites_sha_and_then_passes(tmp_path, monkeypatch):
-    src, summary = _canon_repo(tmp_path, monkeypatch)
-    src.write_text(_CANON.replace("1. テストを流す。", "1. テストを 2 回流す。"), encoding="utf-8")
-    assert _run_canon(monkeypatch, "--update") == 0
-    assert _run_canon(monkeypatch) == 0
-    assert "\r\n" not in summary.read_bytes().decode("utf-8")
-
-
-def test_update_does_not_hide_missing_section(tmp_path, monkeypatch):
-    src, _ = _canon_repo(tmp_path, monkeypatch)
-    src.write_text(_CANON.replace("## 触る前のチェックリスト", "## 改名した節"), encoding="utf-8")
-    assert _run_canon(monkeypatch, "--update") == 1
-
-
-def test_extract_section_splits_only_on_newline(tmp_path, monkeypatch):
-    # monorepo の check-canon-summary.mjs は `/\r?\n/` で行を分ける。splitlines() は U+2028 や
-    # 改ページ (\x0c) でも分けるので、同じ正典から違う sha が出てしまう。
-    canon = _CANON.replace("1. テストを流す。", "1. テスト を\x0c流す。")
-    _canon_repo(tmp_path, monkeypatch, canon=canon)
-    body, err = check_canon_summary.extract_section("docs/canon.md", "触る前のチェックリスト")
-    assert err is None
-    assert "1. テスト を\x0c流す。" in body
-
-
-def test_malformed_marker_is_reported_even_when_another_marker_is_fine(tmp_path, monkeypatch, capsys):
-    # 書式が崩れたマーカーは読み飛ばされ、その節が黙って検査対象から外れる。1 つでも正しい
-    # マーカーが残っていると「マーカーが 1 つも無い」の判定にも掛からないので、別に見る。
-    _, summary = _canon_repo(tmp_path, monkeypatch)
-    text = summary.read_text(encoding="utf-8")
-    summary.write_text(text.replace('section="却下済み設計" sha256="', "section='却下済み設計' sha256=\""), encoding="utf-8")
-    assert _run_canon(monkeypatch) == 1
-    assert "マーカーの書式が崩れています" in capsys.readouterr().out
-
-
-def test_each_canon_needs_both_rejected_and_checklist_markers(tmp_path, monkeypatch, capsys):
-    # `docs/*/src/設計正典.md` ごとに 2 つの節のマーカーを求める。要約から節がマーカーごと
-    # 消えても、残ったマーカーだけ見ていては通ってしまう。
-    _canon_repo(tmp_path, monkeypatch)
-    canon = tmp_path / "docs" / "tool" / "src" / "設計正典.md"
-    canon.parent.mkdir(parents=True)
-    canon.write_text(_CANON, encoding="utf-8")
-    assert _run_canon(monkeypatch) == 1
-    out = capsys.readouterr().out
-    assert "docs/tool/src/設計正典.md の「却下」系の節" in out
-    assert "docs/tool/src/設計正典.md の「触る前のチェックリスト」" in out
-
-
-def test_duplicate_heading_in_canon_is_reported(tmp_path, monkeypatch, capsys):
-    src, _ = _canon_repo(tmp_path, monkeypatch)
-    src.write_text(_CANON + "\n## 触る前のチェックリスト\n\n1. 別の手順。\n", encoding="utf-8")
-    assert _run_canon(monkeypatch) == 1
-    assert "節の見出しが 2 個あります" in capsys.readouterr().out
-
-
-def test_numbered_lines_in_code_fence_are_not_counted_as_items(tmp_path, monkeypatch):
-    _, summary = _canon_repo(tmp_path, monkeypatch)
-    text = summary.read_text(encoding="utf-8")
-    summary.write_text(text.replace("1. 案 A\n2. 案 B\n", "1. 案 A\n2. 案 B\n\n```\n3. 例\n```\n"), encoding="utf-8")
-    assert _run_canon(monkeypatch) == 0
-
-
-def test_update_keeps_crlf_and_reports_only_when_it_rewrites(tmp_path, monkeypatch, capsys):
-    src, summary = _canon_repo(tmp_path, monkeypatch, newline="\r\n")
-    assert _run_canon(monkeypatch, "--update") == 0
-    assert "貼り直しました" not in capsys.readouterr().out  # 書き換えが無ければ警告も出さない
-    src.write_text(_CANON.replace("1. テストを流す。", "1. テストを 2 回流す。"), encoding="utf-8")
-    assert _run_canon(monkeypatch, "--update") == 0
-    assert "貼り直しました" in capsys.readouterr().out
-    raw = summary.read_bytes()
-    assert raw.count(b"\r\n") > 0 and raw.count(b"\n") == raw.count(b"\r\n")  # CRLF のまま
-
-
-def test_whitespace_rules_match_javascript(tmp_path, monkeypatch):
-    # 空白の扱いは JavaScript の `\s` / `trim` に揃える (monorepo の .mjs と同じ sha を出すため)。
-    # BOM (U+FEFF) は落とし、U+0085 は落とさない (Python の strip() と逆)。
-    assert check_canon_summary.digest(["a﻿"]) == check_canon_summary.digest(["a"])
-    assert check_canon_summary.digest(["a\u0085"]) != check_canon_summary.digest(["a"])
-    src, _ = _canon_repo(tmp_path, monkeypatch)
-    src.write_text("﻿## 触る前のチェックリスト\n\n1. x\n", encoding="utf-8")
-    body, err = check_canon_summary.extract_section("docs/canon.md", "触る前のチェックリスト")
-    assert err is None and "1. x" in body
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -1260,7 +1070,7 @@ def test_run_check_comments_returns_nonzero_on_failure(monkeypatch, tmp_path):
     assert pre_push.run_check_comments(cwd=tmp_path) == 1
 
 
-def _stub_pre_push_steps(monkeypatch, comments=0, canon=0, blocks=0, suite=0, stale=frozenset(), changed=None):
+def _stub_pre_push_steps(monkeypatch, comments=0, local=0, blocks=0, suite=0, stale=frozenset(), changed=None):
     """pre_push.main の外部作用を記録する偽物。`stale` のプロジェクトは venv が古い扱い。
 
     `changed` は push する範囲で変わったファイル (None は「不明」= 全プロジェクト)。
@@ -1272,7 +1082,7 @@ def _stub_pre_push_steps(monkeypatch, comments=0, canon=0, blocks=0, suite=0, st
     )
     monkeypatch.setattr(pre_push, "changed_files", lambda text: changed)
     monkeypatch.setattr(pre_push, "run_check_comments", lambda: calls.append("check_comments") or comments)
-    monkeypatch.setattr(pre_push, "run_check_canon_summary", lambda: calls.append("check_canon_summary") or canon)
+    monkeypatch.setattr(pre_push, "run_local_checks", lambda: calls.append("local_checks") or local)
     monkeypatch.setattr(pre_push, "run_check_blocks", lambda: calls.append("check_blocks") or blocks)
 
     def steps(planned):
@@ -1285,28 +1095,28 @@ def _stub_pre_push_steps(monkeypatch, comments=0, canon=0, blocks=0, suite=0, st
 
 
 def test_main_runs_check_comments_before_pytest_suite_and_stops_on_failure(monkeypatch):
-    # check_comments が失敗したら、後続(要約の検査・pytest 一式)は 1 つも走らせない。
+    # check_comments が失敗したら、後続(手元だけの検査・pytest 一式)は 1 つも走らせない。
     calls = _stub_pre_push_steps(monkeypatch, comments=1)
     assert pre_push.main("") == 1
     assert calls == ["check_comments"]
 
 
-def test_main_stops_before_pytest_when_canon_summary_fails(monkeypatch):
-    calls = _stub_pre_push_steps(monkeypatch, canon=1)
+def test_main_stops_before_pytest_when_local_checks_fail(monkeypatch):
+    calls = _stub_pre_push_steps(monkeypatch, local=1)
     assert pre_push.main("") == 1
-    assert calls == ["check_comments", "check_canon_summary"]
+    assert calls == ["check_comments", "local_checks"]
 
 
 def test_main_stops_before_pytest_when_check_blocks_fails(monkeypatch):
     calls = _stub_pre_push_steps(monkeypatch, blocks=1)
     assert pre_push.main("") == 1
-    assert calls == ["check_comments", "check_canon_summary", "check_blocks"]
+    assert calls == ["check_comments", "local_checks", "check_blocks"]
 
 
 def test_main_runs_all_steps_in_order_when_all_pass(monkeypatch):
     calls = _stub_pre_push_steps(monkeypatch)
     assert pre_push.main("") == 0
-    assert calls[:4] == ["check_comments", "check_canon_summary", "check_blocks", "pytest_suite"]
+    assert calls[:4] == ["check_comments", "local_checks", "check_blocks", "pytest_suite"]
 
 
 def test_run_check_blocks_invokes_script(monkeypatch, tmp_path):
@@ -1398,16 +1208,41 @@ def test_check_blocks_main_passes_on_clean_tree(tmp_path):
     assert check_blocks.main([], root=tmp_path) == 0
 
 
-def test_run_check_canon_summary_invokes_script(monkeypatch, tmp_path):
+def test_run_local_checks_does_nothing_without_dir(monkeypatch, tmp_path):
+    # 手元だけの検査の置き場が無い端末 (clone した人・CI) では何も走らせず通す。
+    monkeypatch.setattr(pre_push.subprocess, "run", lambda *a, **k: pytest.fail("走らせてはいけない"))
+    assert pre_push.run_local_checks(checks_dir=tmp_path / "none", cwd=tmp_path) == 0
+
+
+def test_run_local_checks_runs_scripts_in_name_order_except_tests(monkeypatch, tmp_path):
+    for name in ("b_check.py", "a_check.py", "test_a_check.py", "notes.txt"):
+        (tmp_path / name).write_text("", encoding="utf-8")
     calls: list[list[str]] = []
 
     def fake_run(cmd, cwd=None):
         calls.append(list(cmd))
-        return subprocess.CompletedProcess(args=cmd, returncode=1)
+        return subprocess.CompletedProcess(args=cmd, returncode=0)
 
     monkeypatch.setattr(pre_push.subprocess, "run", fake_run)
-    assert pre_push.run_check_canon_summary(cwd=tmp_path) == 1
-    assert calls == [[sys.executable, str(pre_push.CHECK_CANON_SUMMARY_SCRIPT)]]
+    assert pre_push.run_local_checks(checks_dir=tmp_path, cwd=tmp_path) == 0
+    assert calls == [
+        [sys.executable, str(tmp_path / "a_check.py")],
+        [sys.executable, str(tmp_path / "b_check.py")],
+    ]
+
+
+def test_run_local_checks_stops_at_first_failure(monkeypatch, tmp_path):
+    for name in ("a_check.py", "b_check.py"):
+        (tmp_path / name).write_text("", encoding="utf-8")
+    calls: list[list[str]] = []
+
+    def fake_run(cmd, cwd=None):
+        calls.append(list(cmd))
+        return subprocess.CompletedProcess(args=cmd, returncode=2)
+
+    monkeypatch.setattr(pre_push.subprocess, "run", fake_run)
+    assert pre_push.run_local_checks(checks_dir=tmp_path, cwd=tmp_path) == 2
+    assert calls == [[sys.executable, str(tmp_path / "a_check.py")]]
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -1545,19 +1380,6 @@ def test_run_best_effort_step_runs_step_when_no_exception():
     calls: list[str] = []
     post_commit._run_best_effort_step("ok-step", lambda: calls.append("ran"))
     assert calls == ["ran"]
-
-
-def test_repo_configs_workspace_has_all_required_fields():
-    # monorepo 側の複製は _ACTIVE_REPO を "workspace" へ切り替えるだけで動く契約。
-    # フィールド欠落は複製先で初回実行時の KeyError になるため、python-tools 側の
-    # テストで先に固定する(python-tools キーを必須フィールドの正とみなす)
-    required = set(check_comments.REPO_CONFIGS["python-tools"].keys())
-    workspace = check_comments.REPO_CONFIGS["workspace"]
-    assert required - set(workspace.keys()) == set()
-    # monorepo は .ps1 現役のため forbid ではなく check モードであること
-    assert workspace["ps1_mode"] == "check"
-    # .husky シムは monorepo 固有の必須設定
-    assert ".husky/" in workspace["shell_shim_prefixes"]
 
 
 # ═══════════════════════════════════════════════════════════════════════════

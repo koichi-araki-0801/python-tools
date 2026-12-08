@@ -21,8 +21,7 @@ venv が無い・古いときは、そのプロジェクトの setup-dev.bat を
      でステージ済みファイルだけを見るため、`--no-verify`・`core.hooksPath` 未設定 clone・
      非 ASCII パスの quotepath 問題(I-1)のいずれでも素通りしうる。push 前に全ツリーを
      検査し直し、失敗したら pytest 一式は走らせない)
-  0.5. `python scripts/check_canon_summary.py`(設計正典の要約の同期検査。`.claude/` は
-     git 管理外で CI が見られないため、ここが唯一のゲート)
+  0.5. `local-only/hooks/` の手元だけの検査 (git 管理外。置き場が無い端末では何もしない)
   0.7. `python scripts/check_blocks.py`(JS の if / for / while の本体を波括弧で囲む規範。
      Node の lint 基盤が無いので、構文木でなく字句で判定する)
   1. `pytest scripts` / `pytest docs/_build` (直下の `.venv`。常に走る)
@@ -44,7 +43,8 @@ import dev_venv  # noqa: E402
 
 _ROOT = Path(__file__).resolve().parent.parent.parent
 CHECK_COMMENTS_SCRIPT = _ROOT / "scripts" / "check_comments.py"
-CHECK_CANON_SUMMARY_SCRIPT = _ROOT / "scripts" / "check_canon_summary.py"
+# 手元だけで流す検査の置き場 (git 管理外)。`run_local_checks` の docstring を参照。
+_LOCAL_CHECKS_DIR = _ROOT / "local-only" / "hooks"
 CHECK_BLOCKS_SCRIPT = _ROOT / "scripts" / "check_blocks.py"
 
 
@@ -130,21 +130,26 @@ def run_check_comments(*, cwd: Path = _ROOT) -> int:
     return result.returncode
 
 
-def run_check_canon_summary(*, cwd: Path = _ROOT) -> int:
-    """`scripts/check_canon_summary.py` を実行する。
+def run_local_checks(*, checks_dir: Path = _LOCAL_CHECKS_DIR, cwd: Path = _ROOT) -> int:
+    """`checks_dir` 直下の `*.py` (`test_` で始まるものを除く) を名前順に 1 本ずつ実行する。
 
-    `.claude/rules/design-canon-summary.md` は `paths` を持たない常駐ルールで、設計正典の抜粋。
-    常駐するぶん、古くなったまま放置すると誤った前提で設計判断をすることになる。`.claude/` は
-    git 管理外なので CI では検査できず、ここが唯一のゲートになる(要約が無い環境では検査自体が
-    スキップされる)。
+    リポジトリに載せない、その端末の作業環境に紐づく検査の口。リポジトリ側は置き場の場所と
+    流し方だけを知り、中身は知らない。置き場が無ければ何もせず 0 を返す (clone した端末・CI)。
+    1 本でも失敗したら残りは走らせず、その終了コードを返す。
     """
-    cmd = [sys.executable, str(CHECK_CANON_SUMMARY_SCRIPT)]
-    print(f"[pre-push] $ {' '.join(cmd)}")
-    started = time.monotonic()
-    result = subprocess.run(cmd, cwd=cwd)
-    elapsed = time.monotonic() - started
-    print(f"[pre-push]   -> {elapsed:.1f}s (exit {result.returncode})")
-    return result.returncode
+    if not checks_dir.is_dir():
+        return 0
+    scripts = sorted(p for p in checks_dir.glob("*.py") if not p.name.startswith("test_"))
+    for script in scripts:
+        cmd = [sys.executable, str(script)]
+        print(f"[pre-push] $ {' '.join(cmd)}")
+        started = time.monotonic()
+        result = subprocess.run(cmd, cwd=cwd)
+        elapsed = time.monotonic() - started
+        print(f"[pre-push]   -> {elapsed:.1f}s (exit {result.returncode})")
+        if result.returncode != 0:
+            return result.returncode
+    return 0
 
 
 def run_check_blocks(*, cwd: Path = _ROOT) -> int:
@@ -197,7 +202,7 @@ def main(stdin_text: str | None = None) -> int:
     started = time.monotonic()
     code = run_check_comments()
     if code == 0:
-        code = run_check_canon_summary()
+        code = run_local_checks()
     if code == 0:
         code = run_check_blocks()
     if code == 0:

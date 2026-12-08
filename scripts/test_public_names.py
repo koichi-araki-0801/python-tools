@@ -33,8 +33,11 @@ _ALLOWED_NAMES = frozenset({"main"})
 
 # 個別に公開のまま残す (path, name)。
 # `render_markdown` は workspace 側の写しのテスト (`docs/_build/test_md2html.py`) が呼ぶ。
+# `REPO_CONFIGS` は monorepo の `scripts/check-comments.py` と共通の設定表の名前。
 # 対で保守するファイルは名前を両側でそろえるので、このリポジトリの中で参照が無くても公開に残す。
-_ALLOWED_PAIRS = frozenset({("docs/_build/md2html.py", "render_markdown")})
+_ALLOWED_PAIRS = frozenset(
+    {("docs/_build/md2html.py", "render_markdown"), ("scripts/check_comments.py", "REPO_CONFIGS")}
+)
 
 
 # ── ファイルの分類 ──
