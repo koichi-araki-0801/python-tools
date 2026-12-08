@@ -123,7 +123,7 @@ class _Repo:
 
     def tree(self, p):
         if p not in self._trees:
-            text = (self.root / p).read_text(encoding="utf-8", errors="replace")
+            text = (self.root / p).read_text(encoding="utf-8-sig", errors="replace")
             self._trees[p] = ast.parse(text)
         return self._trees[p]
 
@@ -309,3 +309,14 @@ class _Repo:
 
 def test_no_unreferenced_public_names():
     assert _Repo(_REPO_ROOT).unreferenced() == []
+
+
+def test_tree_parses_file_with_bom(tmp_path):
+    """BOM 付きの `.py` も読める。Python 自身は BOM 付きのソースを実行できるので、ここで落ちると
+    リポジトリに BOM 付きの `.py` が 1 つあるだけで検査全体が止まる (Windows のエディタは BOM を付けがち)。
+    """
+    (tmp_path / "bom.py").write_bytes(b"\xef\xbb\xbfdef f():\n    pass\n")
+    repo = _Repo.__new__(_Repo)
+    repo.root = tmp_path
+    repo._trees = {}
+    assert _defined_names(repo.tree(pathlib.Path("bom.py"))) == ["f"]
