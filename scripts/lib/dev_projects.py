@@ -20,7 +20,9 @@
 
 判定は「走らせすぎ」の側に倒す。共有パス (`_SHARED`) と、どの表にも載らないパスに触れたら全部を
 検査し、差分が分からないとき (`None`) も全部を検査する。root は常に検査する (軽く、直下の
-`.venv` はフックのために常にあるため)。
+`.venv` はフックのために常にあるため)。例外は python-tools の外のフォルダ (`OWN_DIRS` に無い
+最上位のフォルダ) で、会社の複製に同居する別のツールの置き場なので、そこだけの変更では root
+しか検査しない (python-tools のテストはそこを読まない)。
 
 例 (変更ファイル -> 対象):
 
@@ -29,7 +31,8 @@
     docs/_build/md2html.py                -> root, pdftosvg
     README.md                             -> root
     scripts/lib/build_venv.py             -> root, pdftosvg, graph-editor (共有)
-    newdir/x.py                           -> root, pdftosvg, graph-editor (表に無い)
+    LICENSE                               -> root, pdftosvg, graph-editor (表に無い)
+    Jinja2/create_report.py               -> root (python-tools の外のフォルダ)
 
 標準ライブラリだけで書く (CI の素の `python`、setup の venv の外の Python からも import するため)。
 
@@ -114,6 +117,12 @@ _SHARED: tuple[str, ...] = ("scripts/", ".github/", "setup-dev.bat", ".gitignore
 # 触れても root だけを検査する直下のファイル (どのプロジェクトのテストも読まない)。
 _ROOT_ONLY: tuple[str, ...] = ("README.md",)
 
+# python-tools が持つ最上位のフォルダ。会社の複製にはこの外のフォルダ (別のツール) が同居し、
+# リポジトリ全体を見る検査はこの一覧と直下のファイルだけを対象にする。最上位のフォルダを
+# 増やしたらここへ足す。`scripts/check_comments.py` の `own_dirs` は同じ値の書き写し
+# (あちらは monorepo と同じ実装を保つため import しない。一致はテストが見る)。
+OWN_DIRS: tuple[str, ...] = (".github", "docs", "graph-editor", "pdftosvg", "scripts")
+
 _ZERO_SHA = "0" * 40
 
 
@@ -145,6 +154,12 @@ def _normalize(path: str) -> str:
     return path
 
 
+def is_own_path(path: str) -> bool:
+    """`path` (リポジトリ直下からの相対) が python-tools のものか。直下のファイルは python-tools のもの。"""
+    parts = _normalize(path).split("/")
+    return len(parts) == 1 or parts[0] in OWN_DIRS
+
+
 def projects_for_changes(paths: Iterable[str] | None) -> list[str]:
     """変更ファイルから検査するプロジェクト名を表の順で返す。`None` (差分不明) は全部。"""
     every = [p.name for p in PROJECTS]
@@ -156,7 +171,7 @@ def projects_for_changes(paths: Iterable[str] | None) -> list[str]:
         path = _normalize(raw)
         if any(_matches(path, s) for s in _SHARED):
             return every
-        if path in _ROOT_ONLY:
+        if path in _ROOT_ONLY or not is_own_path(path):
             continue
         hit = {p.name for p in PROJECTS if any(_matches(path, t) for t in p.triggers)}
         if not hit:

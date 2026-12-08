@@ -3,7 +3,7 @@
 
 実行: `.venv/Scripts/python.exe -m pytest scripts -q`。
 
-`git ls-files` の `.py` (`local-only/` を除く) のうち本番モジュールで定義した公開名が、
+`git ls-files` の `.py` (`local-only/` と、python-tools の外のフォルダを除く) のうち本番モジュールで定義した公開名が、
 ほかの本番モジュール・テスト・`.spec`・`pyproject.toml` の `[project.scripts]` の
 どこからも参照されていなければ失敗する。外から使わない名前は `_` を付けて非公開にする。
 
@@ -22,9 +22,13 @@ import ast
 import pathlib
 import re
 import subprocess
+import sys
 import tomllib
 
 _REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+sys.path.insert(0, str(_REPO_ROOT / "scripts" / "lib"))
+import dev_projects  # noqa: E402
 
 _DOTTED_RE = re.compile(r"[A-Za-z_][\w.]*\.[A-Za-z_]\w*")
 
@@ -113,7 +117,8 @@ class _Repo:
         out = subprocess.run(
             ["git", "-C", str(root), "ls-files", "-z"], capture_output=True, check=True
         ).stdout
-        tracked = [f for f in out.decode("utf-8").split("\0") if f]
+        # 会社の複製に同居する別のツールのフォルダは検査しない (`dev_projects.OWN_DIRS`)。
+        tracked = [f for f in out.decode("utf-8").split("\0") if f and dev_projects.is_own_path(f)]
         self.files = [
             pathlib.Path(f) for f in tracked
             if f.endswith(".py") and not f.startswith("local-only")
@@ -323,3 +328,13 @@ def test_tree_parses_file_with_bom(tmp_path):
     repo.root = tmp_path
     repo._trees = {}
     assert _defined_names(repo.tree(pathlib.Path("bom.py"))) == ["f"]
+
+
+def test_repo_reads_only_folders_this_repo_owns(tmp_path):
+    """会社の複製に同居する python-tools の外のフォルダ (Jinja2/ など) は検査しない。"""
+    for rel in ("a.py", "scripts/b.py", "Jinja2/c.py"):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text("def f():\n    pass\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
+    assert sorted(p.as_posix() for p in _Repo(tmp_path).files) == ["a.py", "scripts/b.py"]

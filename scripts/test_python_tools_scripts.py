@@ -532,9 +532,16 @@ def test_post_commit_skips_auto_push_when_venv_is_stale(monkeypatch, capsys):
     assert "setup-dev.bat" in capsys.readouterr().err
 
 
+def _ci_text() -> str:
+    """CI の定義の中身。会社の複製は CI を持たない (それが正しい状態) ので、無ければ飛ばす。"""
+    path = REPO_ROOT / ".github" / "workflows" / "ci.yml"
+    if not path.is_file():
+        pytest.skip("CI の定義が無い複製 (会社の複製など)")
+    return path.read_text(encoding="utf-8")
+
+
 def _ci_run_lines() -> list[str]:
-    text = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    return [ln.strip() for ln in text.splitlines() if not ln.strip().startswith("#")]
+    return [ln.strip() for ln in _ci_text().splitlines() if not ln.strip().startswith("#")]
 
 
 def test_ci_workflow_sets_up_each_project_venv_with_setup_dev():
@@ -564,7 +571,7 @@ def test_ci_workflow_plan_fails_when_dev_projects_fails():
 
 
 def test_ci_workflow_plans_targets_with_dev_projects():
-    text = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    text = _ci_text()
     assert "python scripts/lib/dev_projects.py" in text
     assert "fetch-depth: 0" in text
     for name in ("pdftosvg", "graph-editor"):
@@ -632,18 +639,27 @@ def test_list_requirements_rejects_missing_file(tmp_path, monkeypatch):
         setup_dev.list_requirements()
 
 
+def _own_files_matching(pattern: str) -> set[str]:
+    """python-tools のフォルダ (`dev_projects.OWN_DIRS`) と直下にある `pattern` のファイル。
+
+    会社の複製に同居する別のツールのフォルダ (自前の requirements.txt を持ちうる) は見ない。
+    """
+    skip_dirs = {".git", "__pycache__", ".pytest_cache", "local-only", "node_modules"}
+    found = {p.name for p in REPO_ROOT.glob(pattern) if p.is_file()}
+    for top in dev_projects.OWN_DIRS:
+        for path in (REPO_ROOT / top).rglob(pattern):
+            rel = path.relative_to(REPO_ROOT)
+            if any(part in skip_dirs or part.startswith(".venv") for part in rel.parts[:-1]):
+                continue
+            found.add(rel.as_posix())
+    return found
+
+
 def test_requirements_constant_matches_files_in_repository():
     # 明示リストの更新漏れ検出。リポジトリ内に実在する `*requirements.txt` の集合と
     # `REQUIREMENTS` の一致を固定する (新設した requirements が setup から黙って
     # 落ちる / 撤去したものが残り続ける、の両方をここで落とす)。
-    skip_dirs = {".git", "__pycache__", ".pytest_cache", "local-only", "node_modules"}
-    found = set()
-    for path in REPO_ROOT.rglob("*requirements.txt"):
-        rel = path.relative_to(REPO_ROOT)
-        if any(part in skip_dirs or part.startswith(".venv") for part in rel.parts[:-1]):
-            continue
-        found.add(rel.as_posix())
-    assert found == set(setup_dev.REQUIREMENTS)
+    assert _own_files_matching("*requirements.txt") == set(setup_dev.REQUIREMENTS)
 
 
 def test_main_list_requirements_prints_one_path_per_line(capsys):
@@ -687,14 +703,7 @@ def test_no_requirements_file_lists_pymupdf():
 
 
 def test_pins_constant_matches_pin_files_in_repository():
-    skip_dirs = {".git", "__pycache__", ".pytest_cache", "local-only", "node_modules"}
-    found = set()
-    for path in REPO_ROOT.rglob("*-pin.txt"):
-        rel = path.relative_to(REPO_ROOT)
-        if any(part in skip_dirs or part.startswith(".venv") for part in rel.parts[:-1]):
-            continue
-        found.add(rel.as_posix())
-    assert found == set(setup_dev.PINS)
+    assert _own_files_matching("*-pin.txt") == set(setup_dev.PINS)
 
 
 def test_main_list_pins_prints_one_path_per_line(capsys):
@@ -996,8 +1005,30 @@ def test_repo_files_lists_only_repository_files(tmp_path, monkeypatch):
     (tmp_path / "out" / "gen.py").write_text("w = 4\n", encoding="utf-8")  # skip_dir_names
 
     monkeypatch.setattr(check_comments, "ROOT", tmp_path)
+    monkeypatch.setitem(check_comments._CFG, "own_dirs", None)
     files = check_comments._repo_files()
     assert sorted(f.relative_to(tmp_path).as_posix() for f in files) == [".gitignore", "a.py", "new.py"]
+
+
+def test_repo_files_skips_folders_this_repo_does_not_own(tmp_path, monkeypatch):
+    # `own_dirs` があれば、その外のフォルダ (会社の複製に同居するフォルダ) は読まない。
+    for rel in ("a.py", "scripts/b.py", "Jinja2/c.py"):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text("x = 1\n", encoding="utf-8")
+    _init_git_repo(tmp_path)
+
+    monkeypatch.setattr(check_comments, "ROOT", tmp_path)
+    monkeypatch.setitem(check_comments._CFG, "own_dirs", ("scripts",))
+    files = check_comments._repo_files()
+    assert sorted(f.relative_to(tmp_path).as_posix() for f in files) == ["a.py", "scripts/b.py"]
+    walked: list[pathlib.Path] = []
+    check_comments._walk(tmp_path, walked)  # git が使えないときの経路も同じ範囲
+    assert sorted(f.relative_to(tmp_path).as_posix() for f in walked) == ["a.py", "scripts/b.py"]
+
+
+def test_check_comments_own_dirs_match_dev_projects():
+    # check_comments は monorepo と同じ実装を保つため dev_projects を import しない。書き写した値がずれないこと。
+    assert check_comments.REPO_CONFIGS["python-tools"]["own_dirs"] == dev_projects.OWN_DIRS
 
 
 def test_repo_files_is_none_outside_git(tmp_path, monkeypatch):
@@ -1018,6 +1049,7 @@ def test_find_ps1_files_skips_ignored_folders(tmp_path, monkeypatch):
     (tmp_path / "build" / "c.ps1").write_text("", encoding="utf-8")
 
     monkeypatch.setattr(check_comments, "ROOT", tmp_path)
+    monkeypatch.setitem(check_comments._CFG, "own_dirs", None)
     found = check_comments._find_ps1_files()
     assert sorted(f.relative_to(tmp_path).as_posix() for f in found) == ["a.ps1", "build/c.ps1"]
 
@@ -1637,6 +1669,8 @@ def test_docs_do_not_tell_users_to_pip_install_dependencies():
         "docs/pdftosvg/src/デプロイ運用手順書.md",
         "docs/graph-editor/src/デプロイ運用手順書.md",
     ]:
+        if rel == "README.md" and not (REPO_ROOT / rel).is_file():
+            continue  # 会社の複製は直下の README を持たない (それが正しい状態)
         text = (REPO_ROOT / rel).read_text(encoding="utf-8")
         assert "pip install -e ." not in text and "pip install PyMuPDF" not in text, rel
         assert not re.search(r"python -m pip install (pyinstaller|pytest|-r requirements)", text), rel
@@ -1660,11 +1694,26 @@ def test_projects_for_changes_maps_paths():
 
 
 @pytest.mark.parametrize(
-    "path", ["scripts/lib/build_venv.py", ".github/workflows/ci.yml", "setup-dev.bat", ".gitignore", "LICENSE",
-             "newdir/x.py"]
+    "path", ["scripts/lib/build_venv.py", ".github/workflows/ci.yml", "setup-dev.bat", ".gitignore", "LICENSE"]
 )
 def test_projects_for_changes_runs_all_for_shared_or_unknown(path):
     assert dev_projects.projects_for_changes([path]) == _ALL_PROJECTS
+
+
+def test_projects_for_changes_ignores_folders_this_repo_does_not_own():
+    # 会社の複製には python-tools の外のフォルダ (Jinja2/ など) が同居する。python-tools の
+    # テストはそこを読まないので、そこだけの変更では軽い root の検査だけを回す。
+    assert dev_projects.projects_for_changes(["Jinja2/create_report.py"]) == ["root"]
+    assert dev_projects.projects_for_changes(["Jinja2/a.py", "pdftosvg/src/app.py"]) == ["root", "pdftosvg"]
+
+
+@pytest.mark.parametrize(
+    ("path", "own"),
+    [("README.md", True), ("scripts/x.py", True), (".github/workflows/ci.yml", True),
+     ("docs/a.md", True), ("Jinja2/x.py", False), ("./Jinja2\\x.py", False)],
+)
+def test_is_own_path(path, own):
+    assert dev_projects.is_own_path(path) is own
 
 
 def test_projects_for_changes_unknown_diff_runs_all():

@@ -43,6 +43,9 @@ ROOT = Path(__file__).resolve().parent.parent
 #                               (ディレクトリ自体は §4 等の走査対象に残る点が
 #                               `skip_dir_names` と違う)。現状はどちらのリポジトリも
 #                               該当ディレクトリが無いため空。
+#   own_dirs : このリポが持つ最上位のフォルダ。`None` はリポ全体。タプルなら、その外の
+#              最上位のフォルダ (同じ作業コピーに同居する別のツールの置き場) は読まない。
+#              直下のファイルは常に読む。
 REPO_CONFIGS: dict[str, dict] = {
     "python-tools": {
         "skip_dir_names": frozenset(
@@ -68,6 +71,9 @@ REPO_CONFIGS: dict[str, dict] = {
         "shell_shim_prefixes": ("scripts/hooks/",),
         "docs_src_pattern": re.compile(r"^docs/[^/]+/src/"),
         "finding_id_skip_prefixes": (),
+        # 会社の複製には python-tools の外のフォルダが同居する。値は
+        # `scripts/lib/dev_projects.py` の `OWN_DIRS` と同じ (一致はテストが見る)。
+        "own_dirs": (".github", "docs", "graph-editor", "pdftosvg", "scripts"),
     },
 }
 _ACTIVE_REPO = "python-tools"
@@ -88,11 +94,24 @@ def _is_skip_dir(name: str) -> bool:
     return any(name.startswith(p) for p in _CFG["skip_dir_prefixes"])
 
 
+def _is_own_rel(rel: str) -> bool:
+    """`ROOT` 基準の相対パス (`/` 区切り) が `own_dirs` の内側か。直下のファイルは常に内側。"""
+    own = _CFG["own_dirs"]
+    parts = rel.split("/")
+    return own is None or len(parts) == 1 or parts[0] in own
+
+
+def _is_own_dir(d: Path) -> bool:
+    """フォルダ `d` が `own_dirs` の内側か (最上位のフォルダ名で決める)。"""
+    own = _CFG["own_dirs"]
+    return own is None or _rel(d).split("/")[0] in own
+
+
 def _walk(directory: Path, acc: list[Path]) -> None:
-    """`directory` 配下のファイルを再帰収集する (`skip_dir_names` 等は降りない)。"""
+    """`directory` 配下のファイルを再帰収集する (`skip_dir_names` 等と `own_dirs` の外は降りない)。"""
     for entry in sorted(directory.iterdir(), key=lambda p: p.name):
         if entry.is_dir():
-            if _is_skip_dir(entry.name):
+            if _is_skip_dir(entry.name) or not _is_own_dir(entry):
                 continue
             _walk(entry, acc)
         else:
@@ -104,7 +123,8 @@ def _repo_files(is_skip=_is_skip_dir) -> list[Path] | None:
 
     フォルダを直接たどると、`.gitignore` で外した大きなフォルダ (ネットワークドライブ上の
     資料置き場など) まで 1 ファイルずつ開いて終わらなくなる。リポジトリに入りうるファイル
-    だけを見れば検査としては足りる。フォルダの除外は `is_skip` (既定は `skip_dir_names` 等) で掛ける。
+    だけを見れば検査としては足りる。フォルダの除外は `is_skip` (既定は `skip_dir_names` 等) と
+    `own_dirs` で掛ける。
     git の管理下でない (または git が無い) ときは None を返し、呼び出し側は `_walk` に戻る。
     `-z` を使う理由は `_staged_files` と同じ (日本語のパスをエスケープさせない)。
     """
@@ -123,7 +143,7 @@ def _repo_files(is_skip=_is_skip_dir) -> list[Path] | None:
         return None
     files: list[Path] = []
     for rel in sorted(set(out.stdout.split("\0"))):
-        if not rel:
+        if not rel or not _is_own_rel(rel):
             continue
         if any(is_skip(part) for part in rel.split("/")[:-1]):
             continue
@@ -152,7 +172,7 @@ def _find_ps1_files() -> list[Path]:
     def walk_ps1(directory: Path) -> None:
         for entry in sorted(directory.iterdir(), key=lambda p: p.name):
             if entry.is_dir():
-                if is_skip(entry.name):
+                if is_skip(entry.name) or not _is_own_dir(entry):
                     continue
                 walk_ps1(entry)
             elif entry.suffix == ".ps1":
@@ -451,7 +471,7 @@ def main() -> int:
 
     restrict: frozenset[str] | None = None
     if args.staged:
-        restrict = _staged_files()
+        restrict = frozenset(p for p in _staged_files() if _is_own_rel(p))
         all_files = [f for p in restrict if (f := ROOT / p).is_file()]
     else:
         all_files = _repo_files()
