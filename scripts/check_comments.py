@@ -99,6 +99,40 @@ def _walk(directory: Path, acc: list[Path]) -> None:
             acc.append(entry)
 
 
+def _repo_files(is_skip=_is_skip_dir) -> list[Path] | None:
+    """全ツリー検査で読むファイル。git が知っているもの (追跡中 + 無視されない未追跡) だけ。
+
+    フォルダを直接たどると、`.gitignore` で外した大きなフォルダ (ネットワークドライブ上の
+    資料置き場など) まで 1 ファイルずつ開いて終わらなくなる。リポジトリに入りうるファイル
+    だけを見れば検査としては足りる。フォルダの除外は `is_skip` (既定は `skip_dir_names` 等) で掛ける。
+    git の管理下でない (または git が無い) ときは None を返し、呼び出し側は `_walk` に戻る。
+    `-z` を使う理由は `_staged_files` と同じ (日本語のパスをエスケープさせない)。
+    """
+    try:
+        out = subprocess.run(
+            ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except OSError:
+        return None
+    if out.returncode != 0:
+        return None
+    files: list[Path] = []
+    for rel in sorted(set(out.stdout.split("\0"))):
+        if not rel:
+            continue
+        if any(is_skip(part) for part in rel.split("/")[:-1]):
+            continue
+        f = ROOT / rel
+        if f.is_file():  # 追跡中でも作業ツリーから消したものは読まない
+            files.append(f)
+    return files
+
+
 # ── 2. PowerShell 検査 (§3: forbid / check の 2 モード) ──
 def _find_ps1_files() -> list[Path]:
     skip_names = _CFG["ps1_skip_dir_names"]
@@ -108,6 +142,10 @@ def _find_ps1_files() -> list[Path]:
         if name in skip_names:
             return True
         return any(name.startswith(p) for p in skip_prefixes)
+
+    files = _repo_files(is_skip)
+    if files is not None:
+        return [f for f in files if f.suffix == ".ps1"]
 
     acc: list[Path] = []
 
@@ -416,8 +454,10 @@ def main() -> int:
         restrict = _staged_files()
         all_files = [f for p in restrict if (f := ROOT / p).is_file()]
     else:
-        all_files = []
-        _walk(ROOT, all_files)
+        all_files = _repo_files()
+        if all_files is None:
+            all_files = []
+            _walk(ROOT, all_files)
 
     errors: list[str] = []
     warnings: list[str] = []

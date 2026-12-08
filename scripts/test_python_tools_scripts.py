@@ -983,6 +983,45 @@ def test_staged_files_excludes_deleted_entries(tmp_path, monkeypatch):
     assert staged == frozenset({"b.py"})
 
 
+def test_repo_files_lists_only_repository_files(tmp_path, monkeypatch):
+    # 全ツリー検査は git が知っているファイル (追跡中 + 無視されない未追跡) だけを読む。
+    # 無視されたフォルダ (ネットワークドライブ上の大きな資料置き場など) は読まない。
+    (tmp_path / ".gitignore").write_text("big/\n", encoding="utf-8")
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+    _init_git_repo(tmp_path)
+    (tmp_path / "new.py").write_text("y = 2\n", encoding="utf-8")
+    (tmp_path / "big").mkdir()
+    (tmp_path / "big" / "huge.py").write_text("z = 3\n", encoding="utf-8")
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "gen.py").write_text("w = 4\n", encoding="utf-8")  # skip_dir_names
+
+    monkeypatch.setattr(check_comments, "ROOT", tmp_path)
+    files = check_comments._repo_files()
+    assert sorted(f.relative_to(tmp_path).as_posix() for f in files) == [".gitignore", "a.py", "new.py"]
+
+
+def test_repo_files_is_none_outside_git(tmp_path, monkeypatch):
+    # git の管理下でなければ None を返し、呼び出し側はフォルダを直接たどる。
+    monkeypatch.setattr(check_comments, "ROOT", tmp_path)
+    assert check_comments._repo_files() is None
+
+
+def test_find_ps1_files_skips_ignored_folders(tmp_path, monkeypatch):
+    # .ps1 の探索も git が知っているファイルだけを見る。生成物の置き場 (build/) は
+    # ps1 では除外しない設定なので、無視されていなければ見つける。
+    (tmp_path / ".gitignore").write_text("big/\n", encoding="utf-8")
+    (tmp_path / "a.ps1").write_text("", encoding="utf-8")
+    _init_git_repo(tmp_path)
+    (tmp_path / "big").mkdir()
+    (tmp_path / "big" / "b.ps1").write_text("", encoding="utf-8")
+    (tmp_path / "build").mkdir()
+    (tmp_path / "build" / "c.ps1").write_text("", encoding="utf-8")
+
+    monkeypatch.setattr(check_comments, "ROOT", tmp_path)
+    found = check_comments._find_ps1_files()
+    assert sorted(f.relative_to(tmp_path).as_posix() for f in found) == ["a.ps1", "build/c.ps1"]
+
+
 # ── _check_finding_ids: レビュー所見番号の検出 (§5) ──
 #
 # フィクスチャの所見番号文字列は連結で組み立てる (`"所見" + "3"` 等)。素の文字列リテラルで
