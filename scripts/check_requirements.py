@@ -166,6 +166,12 @@ _SCAN_SKIP_DIR_NAMES = frozenset(
 )
 _SCAN_SKIP_DIR_PREFIXES = (".venv",)
 
+# python-tools の直下のフォルダ。直下ではこれ以外のフォルダを歩かない（会社の複製に同居する別の
+# ツールや差分パッチの作業の置き場を、未検査の pip 入口として挙げない）。直下のファイルは見る。
+# .venv を作る前に標準ライブラリだけで動くので `dev_projects.OWN_DIRS` を import せず写しを持つ
+# （一致はテストが固定する）。
+_OWN_DIRS = (".github", "docs", "graph-editor", "pdftosvg", "scripts")
+
 # check_requirements の呼び出しを示す語。Python 側は識別子 `check_requirements`
 # (import / 関数名)、`.bat` 側は同ランチャのファイル名 `check-requirements`(ハイフン形。
 # `scripts/check-requirements.bat`)を呼ぶため、どちらの表記でも「検査を経由している」と
@@ -195,7 +201,7 @@ def find_pip_call_files(repo_root: Path) -> set[str]:
     走査はファイルシステムを直接歩く(git の管理対象は問わない)。git 列挙に頼ると、
     ガードの結果が「作業コピーが git repo か」「そのファイルが追跡済みか」に左右され、
     未追跡のまま置かれた無検査の pip 入口を素通しする。除外は `_SCAN_SKIP_DIR_NAMES` /
-    `_SCAN_SKIP_DIR_PREFIXES` のディレクトリ名だけで行う。
+    `_SCAN_SKIP_DIR_PREFIXES` のディレクトリ名と、直下の python-tools の外のフォルダ（`_OWN_DIRS`）で行う。
 
     走査対象の拡張子は `_PIP_SCAN_EXTENSIONS`(`.py` / `.yml` / `.yaml` / `.bat`)に絞る。
     ガード自身の定義ファイルとテストファイルは除外する(`_GUARD_SELF_EXCLUDE`)。
@@ -205,7 +211,8 @@ def find_pip_call_files(repo_root: Path) -> set[str]:
     def walk(directory: Path) -> None:
         for entry in sorted(directory.iterdir(), key=lambda p: p.name):
             if entry.is_dir():
-                if not _is_scan_skip_dir(entry.name):
+                foreign = directory == repo_root and entry.name not in _OWN_DIRS
+                if not foreign and not _is_scan_skip_dir(entry.name):
                     walk(entry)
                 continue
             if entry.suffix not in _PIP_SCAN_EXTENSIONS:

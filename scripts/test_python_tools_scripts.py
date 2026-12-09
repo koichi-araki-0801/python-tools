@@ -593,15 +593,32 @@ def test_find_pip_call_files_detects_non_ascii_named_file(tmp_path):
 def test_find_pip_call_files_scans_without_git(tmp_path, monkeypatch):
     # 走査は git 管理下かどうかに依存しない (git を持たない作業コピーでも同じ結果になる)。
     # git を呼んでいないことは `subprocess.run` を落とし穴に差し替えて機械的に固定する。
-    (tmp_path / "nested").mkdir()
-    (tmp_path / "nested" / "install.py").write_text('subprocess.run(["pip", "install", "x"])\n', encoding="utf-8")
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "install.py").write_text('subprocess.run(["pip", "install", "x"])\n', encoding="utf-8")
 
     def _no_subprocess(*args, **kwargs):  # pragma: no cover - 呼ばれたら失敗させるための番人
         raise AssertionError(f"find_pip_call_files が外部プロセスを起動した: {args}")
 
     monkeypatch.setattr(subprocess, "run", _no_subprocess)
     found = check_requirements.find_pip_call_files(tmp_path)
-    assert found == {"nested/install.py"}
+    assert found == {"scripts/install.py"}
+
+
+def test_find_pip_call_files_skips_folders_this_repo_does_not_own(tmp_path):
+    # 会社の複製には python-tools の外のツール (Jinja2/ など) と、差分パッチの作業の置き場 (bk/) が
+    # 同居する。直下のフォルダは python-tools のものだけを歩く。直下のファイルは見る。
+    for rel in ("scripts/a.bat", "Jinja2/setup.bat", "bk/patch-x/scripts/setup_dev.py", "root.bat"):
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("pip install -r requirements.txt\n", encoding="utf-8")
+
+    assert check_requirements.find_pip_call_files(tmp_path) == {"scripts/a.bat", "root.bat"}
+
+
+def test_check_requirements_own_dirs_match_dev_projects():
+    # check_requirements は .venv を作る前に標準ライブラリだけで動くので dev_projects を import しない。
+    # 自前に持つ一覧が dev_projects.OWN_DIRS とずれないことをここで固定する。
+    assert check_requirements._OWN_DIRS == dev_projects.OWN_DIRS
 
 
 def test_find_pip_call_files_skips_excluded_directories(tmp_path):
@@ -2021,8 +2038,9 @@ def test_project_test_cross_references_are_in_trigger_table(name):
     # test/ 配下の .py に、値がちょうどリポジトリのトップレベル名 (自分と共有パスを除く) に等しい
     # 文字列定数があれば、そのプロジェクトの triggers のどれかがその名前の下を指していること。
     # docstring は名前と完全一致しないので拾わない。動的に組み立てたパスは拾えない。
+    # 直下の名前は python-tools のフォルダだけ (会社の複製で同居する別のツールの名前を数えない)。
     shared = {t.rstrip("/") for t in dev_projects._SHARED}
-    top = {line.split("/", 1)[0] for line in _git_ls_files()} - {name} - shared
+    top = {line.split("/", 1)[0] for line in _git_ls_files() if dev_projects.is_own_path(line)} - {name} - shared
     found = _string_constants_in(REPO_ROOT / name / "test") & top
     triggers = dev_projects.get(name).triggers
     missing = [n for n in found if not any(t.startswith(n + "/") for t in triggers)]
