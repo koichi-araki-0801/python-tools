@@ -47,6 +47,22 @@ def _open(page, paths):
     fc_info.value.set_files(paths)
 
 
+# `window.rpc` を包み、`parsePages` を最初の `passThrough` 回だけ通して、残りは
+# `window.__releaseParse()` を呼ぶまで止める（app.js は呼ぶたびに `window.rpc` を引く）。
+# 解析の速さに頼らず「解析中」を保つため。
+_HOLD_PARSE_JS = """(passThrough) => {
+  const orig = window.rpc;
+  let calls = 0;
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  window.__releaseParse = release;
+  window.rpc = async (method, args) => {
+    if (method === "parsePages" && calls++ >= passThrough) { await gate; }
+    return orig(method, args);
+  };
+}"""
+
+
 def _fresh(page):
     page.goto(f"/?token={TOKEN}")
     reset_session(page)
@@ -67,8 +83,14 @@ def test_large_pdf_opens_immediately_and_parses_in_background(e2e_page, big_pdf)
 
 
 def test_export_all_waits_for_parsing(e2e_page, big_pdf):
+    """解析が終わっていないうちに全ページを書き出すと、解析待ちを出して終わるまで待つ。
+
+    裏の解析が書き出しを押す前に終わると待ちが出ない（画面の操作が遅い端末で実際に起きた）。
+    最初の `parsePages` だけを通して手順 2 へ進めるようにし、残りは待ちを確かめるまで止めておく。
+    """
     page = e2e_page
     _fresh(page)
+    page.evaluate(_HOLD_PARSE_JS, 1)
     _open(page, big_pdf)
     expect(page.locator("#file-cards")).to_contain_text(f"{_PAGES} ページ", timeout=3_000)
     page.click("#btn-next")
@@ -79,6 +101,7 @@ def test_export_all_waits_for_parsing(e2e_page, big_pdf):
     with page.expect_download(timeout=300_000) as dl_info:
         page.click("#btn-export")
         expect(page.locator("#parse-wait")).to_be_visible(timeout=5_000)
+        page.evaluate("() => window.__releaseParse()")
     with zipfile.ZipFile(dl_info.value.path()) as z:
         assert len([n for n in z.namelist() if n.endswith(".svg")]) == _PAGES
 
