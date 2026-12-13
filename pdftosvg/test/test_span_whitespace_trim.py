@@ -71,3 +71,51 @@ def test_padded_number_is_not_stretched_in_svg(padded_pdf):
     assert ">360,165</text>" in line
     width = float(line.split('textLength="')[1].split('"')[0])
     assert width < _SIZE * 0.6 * 7
+
+
+# 1 つの span の中で、列の間を連続した空白で埋めて揃えた行 (財務諸表の
+# 「5,624,978 - - 5,624,978」の行など)。SVG は連続した空白を 1 つに詰めて描くので、
+# 1 要素のままだと詰まった文字列が span の幅いっぱいに横へ引き伸ばされる。
+_COLUMNS = "5,624,978          -          -          5,624,978"
+
+
+@pytest.fixture
+def columns_pdf(tmp_path):
+    path = tmp_path / "columns.pdf"
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_text((300, 200), _COLUMNS, fontsize=_SIZE)
+    page.insert_text((60, 200), "Income from investments", fontsize=_SIZE)
+    doc.save(str(path))
+    doc.close()
+    return path
+
+
+def _char_lefts(path, ch: str) -> "list[float]":
+    with pymupdf.open(str(path)) as doc:
+        return [
+            c["bbox"][0]
+            for b in doc[0].get_text("rawdict")["blocks"]
+            for ln in b.get("lines", [])
+            for s in ln["spans"]
+            for c in s["chars"]
+            if c["c"] == ch
+        ]
+
+
+def test_span_is_split_at_space_runs(columns_pdf):
+    pg = load_document(str(columns_pdf)).pages[0]
+    els = sorted(
+        (e for e in pg.elements if isinstance(e, TextElement) and e.origin_x >= 300),
+        key=lambda e: e.origin_x,
+    )
+    assert [e.text for e in els] == ["5,624,978", "-", "-", "5,624,978"]
+    dashes = _char_lefts(columns_pdf, "-")
+    assert [e.origin_x for e in els[1:3]] == pytest.approx(dashes, abs=0.01)
+    for e in (els[0], els[3]):
+        assert e.bbox.w < _SIZE * 0.6 * 9
+
+
+def test_single_spaces_stay_in_one_element(columns_pdf):
+    texts = _texts(columns_pdf)
+    assert "Income from investments" in texts

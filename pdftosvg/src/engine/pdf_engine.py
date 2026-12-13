@@ -383,21 +383,24 @@ def _extract_page(
                     break
                 rotation = _text_rotation(line.get("dir", (1.0, 0.0)), rot)
                 for span in line.get("spans", []):
+                    if sink.full:
+                        break
                     bbox = Rect.from_xyxy(*span["bbox"])
                     # 照合失敗は `None`。z は従来どおり直前の seqno へ倒すが、不可視の判定は
                     # 照合できた span にだけ与える (失敗分を不可視にすると本物の文字が消える)。
                     matched = text_index.match(bbox, None)
                     seqno = matched if matched is not None else prev_seqno
-                    el = _text_element(
-                        span, seqno * _Z_TIER + seq,
-                        invisible=(matched is not None and matched in invisible_seqnos),
-                        rot=rot, rotation=rotation,
-                    )
-                    if el is not None:
-                        prev_seqno = seqno
-                        if not sink.add(el):
-                            break
-                        seq += 1
+                    for part in _split_span(span):
+                        el = _text_element(
+                            part, seqno * _Z_TIER + seq,
+                            invisible=(matched is not None and matched in invisible_seqnos),
+                            rot=rot, rotation=rotation,
+                        )
+                        if el is not None:
+                            prev_seqno = seqno
+                            if not sink.add(el):
+                                break
+                            seq += 1
 
     for drawing in drawings:
         if sink.full:
@@ -598,6 +601,56 @@ def _text_element(
         invisible=invisible,
         rotation=rotation,
     )
+
+
+# span を別の要素へ分ける、続けて並ぶ空白の文字数の下限。単語の間の空白 1 つでは分けない。
+_SPLIT_SPACE_RUN = 2
+
+
+def _split_span(span: dict) -> List[dict]:
+    """rawdict の span を、空白が `_SPLIT_SPACE_RUN` 個以上続く所で span の写しに分ける。
+
+    財務諸表などでは、1 つの span の中で列の間を空白で埋めて揃えた行がある:
+
+        span:   [5,624,978 _ _ _ _ - _ _ _ _ - _ _ _ _ 5,624,978]
+        parts:  [5,624,978]      [-]      [-]      [5,624,978]
+
+    SVG は連続した空白を 1 つに詰めて描くため、1 要素のままだと詰まった文字列が span の幅へ
+    `textLength` で横に引き伸ばされ、列の位置も失われる。写しの bbox と基準位置はその部分の
+    文字から取り直す (前後の空白は `_span_text_box` が外す)。分ける所の無い span は
+    そのまま返す (従来の出力と一致させる)。
+    """
+    chars = span.get("chars")
+    if not chars:
+        return [span]
+    groups: List[list] = []
+    current: list = []
+    blanks: list = []
+    for c in chars:
+        if c["c"].isspace():
+            blanks.append(c)
+            continue
+        if len(blanks) >= _SPLIT_SPACE_RUN and current:
+            groups.append(current)
+            current = []
+        current.extend(blanks)
+        blanks = []
+        current.append(c)
+    if len(groups) == 0:
+        return [span]
+    groups.append(current)
+    return [_sub_span(span, g) for g in groups]
+
+
+def _sub_span(span: dict, chars: list) -> dict:
+    """`chars` だけを持つ span の写し。bbox は文字の箱の和集合、基準位置は先頭の文字。"""
+    box = (
+        min(c["bbox"][0] for c in chars),
+        min(c["bbox"][1] for c in chars),
+        max(c["bbox"][2] for c in chars),
+        max(c["bbox"][3] for c in chars),
+    )
+    return {**span, "chars": chars, "bbox": box, "origin": tuple(chars[0]["origin"])}
 
 
 def _span_text_box(span: dict) -> Tuple[str, tuple, tuple]:
