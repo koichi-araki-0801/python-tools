@@ -139,6 +139,8 @@ _reg(["Helvetica", "Arial", "ArialMT", "ArialUnicodeMS", "Helv"], "Arial")
 _reg(["Courier", "CourierNew", "CourierNewPSMT", "CourierNewPS", "CourierStd"],
      "Courier New")
 _reg(["Symbol", "ZapfDingbats"], "Segoe UI Symbol")
+# ToUnicode の無い記号フォントから戻した記号 (Wingdings の値の多くは同梱フォントにも無い)。
+_reg(["Wingdings", "Wingdings-Regular", "CambriaMath"], "Segoe UI Symbol")
 
 # --- Windows 標準フォント (恒等) ---------------------------------------------
 for _f in ("Segoe UI", "Verdana", "Tahoma", "Georgia", "Calibri", "Cambria",

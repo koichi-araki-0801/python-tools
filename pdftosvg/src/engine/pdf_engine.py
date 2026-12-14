@@ -24,7 +24,7 @@ from model.elements import (
     TextElement,
     sanitize_text,
 )
-from engine import classify, sys_fonts
+from engine import classify, symbol_maps, sys_fonts
 from engine.colors import int_to_hex, rgbf_to_hex
 
 # span flags ビット
@@ -740,8 +740,15 @@ _TRUETYPE_CID = "/CIDFontType2"
 _IDENTITY_ORDERING = "Identity"
 _IDENTITY_CID_MAP = "/Identity"
 _WIDTH_TOL = 1.0  # PDF の幅とシステムのフォントの送り幅の許容差 (1000 単位)
-# `/W` に載る幅の種類がこれ未満だと、同名の別フォントでも幅が偶然そろいうる。
+# `/W` に載る幅の種類がこれ未満だと、同名の別フォントでも幅が偶然そろいうる。そのときは
+# 字形の輪郭まで一致することを確かめる (`sys_fonts.outlines_match`)。
 _MIN_DISTINCT_WIDTHS = 8
+# 記号フォントの文字コード (cmap (3,0) の値 - 0xF000) を Unicode へ直す表。システムのフォントの
+# PostScript 名で選ぶ。ここに無い記号フォントの文字は戻せない。
+_SYMBOL_CHARTS: Dict[str, Dict[int, int]] = {
+    "SymbolMT": symbol_maps.SYMBOL,
+    "Wingdings-Regular": symbol_maps.WINGDINGS,
+}
 _MAX_W_ENTRIES = 65_536  # `/W` が指す CID の件数の合計の上限
 _MAX_CID = 0xFFFF
 _DEFAULT_DW = 1000.0  # `/DW` が無いときの既定の幅 (PDF の仕様)
@@ -889,7 +896,8 @@ def _judge_font(doc: "pymupdf.Document", xref: int, font: tuple, gids: Set[int])
     if widths is None:
         return _UNRESTORABLE
 
-    embedded = sys_fonts.table_from_bytes(doc.extract_font(xref)[3])
+    font_bytes = doc.extract_font(xref)[3]
+    embedded = sys_fonts.table_from_bytes(font_bytes)
     if embedded is not None and embedded.to_unicode:
         return (True, embedded.to_unicode)  # 同じフォントなので幅を比べなくてよい
     for name in names:
@@ -898,16 +906,33 @@ def _judge_font(doc: "pymupdf.Document", xref: int, font: tuple, gids: Set[int])
             continue
         if not _widths_agree(widths, table, gids):
             return _UNRESTORABLE
-        return (True, table.to_unicode or None)
+        listed = {cid for cid in widths if cid is not None}
+        if not _many_widths(widths) and not sys_fonts.outlines_match(font_bytes, name, listed | gids):
+            return _UNRESTORABLE
+        return (True, _unicode_map(table))
     return _UNRESTORABLE
 
 
+def _many_widths(widths: Dict[Optional[int], float]) -> bool:
+    """`/W` の幅の種類が、幅だけで同じフォントとみなせるほど多いか。"""
+    return len({w for cid, w in widths.items() if cid is not None}) >= _MIN_DISTINCT_WIDTHS
+
+
+def _unicode_map(table: "sys_fonts.GlyphTable") -> Optional[Dict[int, int]]:
+    """システムのフォントの表から GID → Unicode の表を作る。記号フォントは文字コードを
+    PostScript 名で選んだ対応表で直して足す (Unicode の cmap に載る GID はそちらを優先)。"""
+    chart = _SYMBOL_CHARTS.get(table.ps_name)
+    if chart is None or not table.symbol_codes:
+        return table.to_unicode or None
+    merged = {gid: chart[code] for gid, code in table.symbol_codes.items() if code in chart}
+    merged.update(table.to_unicode)
+    return merged or None
+
+
 def _widths_agree(widths: Dict[Optional[int], float], table: "sys_fonts.GlyphTable", gids: Set[int]) -> bool:
-    """システムのフォントが PDF のフォントと同じものとみなせるか。`/W` の全項目と使った GID の
-    すべてで幅が許容差に収まり、`/W` の幅の種類が十分に多いこと。"""
+    """`/W` の全項目と使った GID のすべてで、PDF の幅とシステムのフォントの送り幅が許容差に
+    収まるか。"""
     listed = {cid: w for cid, w in widths.items() if cid is not None}
-    if len(set(listed.values())) < _MIN_DISTINCT_WIDTHS:
-        return False
     default = widths.get(None, _DEFAULT_DW)
     for cid in set(listed) | gids:
         advance = table.widths.get(cid)

@@ -13,9 +13,13 @@ import pymupdf
 import pytest
 from fontTools import subset
 from fontTools.ttLib import TTFont
+from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
 
-from engine import pdf_engine, sys_fonts
-from model.elements import TextElement
+from engine import pdf_engine, symbol_maps, sys_fonts
+from export.svg_exporter import page_to_svg
+from model import fonts as font_map
+from model.document import Page
+from model.elements import Rect, TextElement
 
 from .tounicode_pdfs import SAMPLE_TEXT, broken_pdf
 
@@ -53,10 +57,13 @@ def _restored(span: dict, table: dict) -> str:
     return "".join(chr(table.get(ord(c["c"]), ord(c["c"]))) for c in span["chars"])
 
 
-def _temp_font(path: Path, text: str, *, scale: float = 1.0, ps_name: str | None = None) -> Path:
+def _temp_font(
+    path: Path, text: str, *, scale: float = 1.0, ps_name: str | None = None, nudge: bool = False
+) -> Path:
     """同梱の BIZ UDPゴシックから `text` の字形だけを GID を保ったまま抜き出した一時フォント。
 
-    `scale` は送り幅を何倍にするか、`ps_name` は名前表を置き換える PostScript 名。
+    `scale` は送り幅を何倍にするか、`ps_name` は名前表を置き換える PostScript 名。`nudge` は
+    輪郭を持つ字形の先頭の点を 1 単位ずらす (送り幅はそのまま)。
     """
     font = TTFont(str(_BIZ))
     options = subset.Options()
@@ -69,6 +76,13 @@ def _temp_font(path: Path, text: str, *, scale: float = 1.0, ps_name: str | None
         metrics = font["hmtx"].metrics
         for name, (advance, lsb) in list(metrics.items()):
             metrics[name] = (round(advance * scale), lsb)
+    if nudge:
+        glyf = font["glyf"]
+        for name in font.getGlyphOrder():
+            glyph = glyf[name]
+            if glyph.numberOfContours > 0:
+                x, y = glyph.coordinates[0]
+                glyph.coordinates[0] = (x + 1, y)
     if ps_name:
         names = font["name"]
         names.names = []
@@ -106,10 +120,98 @@ def test_width_mismatch_is_rejected(tmp_path, monkeypatch):
     assert _repairs(page) == {_span(page)["font"]: None}
 
 
-def test_few_distinct_widths_rejected(monkeypatch):
-    _use_dirs(monkeypatch, _FONTS)
-    _, page = _open(broken_pdf("0123456789,.", font=_BIZ, subset=True))
+def test_few_distinct_widths_rejected(tmp_path, monkeypatch):
+    # 幅の種類が少ないフォントは、幅が全部そろっても輪郭が違えば戻さない。
+    text = "0123456789,."
+    fonts = tmp_path / "fonts"
+    fonts.mkdir()
+    _temp_font(fonts / "nudged.ttf", text, nudge=True)
+    _use_dirs(monkeypatch, fonts)
+    _, page = _open(broken_pdf(text, font=_BIZ, subset=True))
     assert _repairs(page) == {_span(page)["font"]: None}
+
+
+def test_outline_match_accepts_one_glyph_font(monkeypatch):
+    _use_dirs(monkeypatch, _FONTS)
+    _, page = _open(broken_pdf("A", font=_BIZ, subset=True))
+    span = _span(page)
+    table = _repairs(page)[span["font"]]
+    assert table is not None
+    assert _restored(span, table) == "A"
+
+
+def test_outline_mismatch_rejected(tmp_path, monkeypatch):
+    fonts = tmp_path / "fonts"
+    fonts.mkdir()
+    _temp_font(fonts / "nudged.ttf", "A", nudge=True)
+    _use_dirs(monkeypatch, fonts)
+    _, page = _open(broken_pdf("A", font=_BIZ, subset=True))
+    assert _repairs(page) == {_span(page)["font"]: None}
+
+
+_PRIVATE_BULLET = 0xF0B7  # 記号フォントの cmap (3,0) での Symbol の 0xB7 (箇条書きの黒丸)
+
+
+def _symbol_font(path: Path) -> int:
+    """BIZ の黒丸の字形を、cmap (3,0) の U+F0B7 にだけ置いた `SymbolMT` の一時フォント。GID を返す。"""
+    font = TTFont(str(_BIZ))
+    options = subset.Options()
+    options.retain_gids = True
+    options.name_IDs = ["*"]
+    subsetter = subset.Subsetter(options)
+    subsetter.populate(text="\N{BULLET}")
+    subsetter.subset(font)
+    glyph_name = font.getBestCmap()[0x2022]
+    table = CmapSubtable.newSubtable(4)
+    table.platformID, table.platEncID, table.language = 3, 0, 0
+    table.cmap = {_PRIVATE_BULLET: glyph_name}
+    font["cmap"].tables = [table]
+    names = font["name"]
+    names.names = []
+    for name_id, value in ((1, "Symbol"), (2, "Regular"), (4, "Symbol"), (6, "SymbolMT")):
+        names.setName(value, name_id, *_WIN_NAME)
+    font.save(str(path))
+    return font.getGlyphID(glyph_name)
+
+
+def test_symbol_bullet_restored(tmp_path, monkeypatch):
+    fonts = tmp_path / "fonts"
+    fonts.mkdir()
+    gid = _symbol_font(fonts / "symbol.ttf")
+    _use_dirs(monkeypatch, fonts)
+    data = broken_pdf("x", font=fonts / "symbol.ttf", subset=False, gid=gid, base_name="SymbolMT")
+    _, page = _open(data)
+    span = _span(page)
+    table = _repairs(page)[span["font"]]
+    assert table is not None
+    assert _restored(span, table) == "\N{BULLET}"
+    result = _extract(data)
+    assert _texts(result) == ["\N{BULLET}"]
+    assert result.unreadable_text is False
+
+
+def test_symbol_maps_have_no_pua():
+    for chart in (symbol_maps.SYMBOL, symbol_maps.WINGDINGS):
+        assert not [v for v in chart.values() if 0xE000 <= v <= 0xF8FF]
+    assert len(symbol_maps.SYMBOL) == 160
+    assert len(symbol_maps.WINGDINGS) == 223
+    assert symbol_maps.SYMBOL[0xB7] == 0x2022
+    assert symbol_maps.SYMBOL[0x6D] == 0x03BC
+    assert symbol_maps.WINGDINGS[0x9F] == 0x2022
+
+
+@pytest.mark.parametrize("name", ["Wingdings", "Wingdings-Regular", "CambriaMath"])
+def test_wingdings_drawn_with_segoe(name):
+    assert font_map.map_font(name, "\N{BULLET}").family == "Segoe UI Symbol"
+
+
+def test_export_non_bmp_symbol():
+    page = Page(index=0, width_pt=200, height_pt=100)
+    page.elements = [
+        TextElement(bbox=Rect(10, 10, 20, 12), text="\U0001F78E", font_family="Segoe UI Symbol",
+                    origin_x=10, origin_y=20, z=0),
+    ]
+    assert "\U0001F78E" in page_to_svg(page)
 
 
 @pytest.mark.parametrize("w", ["[3 [500 600", "[3 12 0 R]"])

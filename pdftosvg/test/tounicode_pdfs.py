@@ -58,6 +58,19 @@ def _spread_tj(doc: pymupdf.Document, page: pymupdf.Page, gap: int) -> None:
         doc.update_stream(xref, _TJ.sub(spread, doc.xref_stream(xref)))
 
 
+def _force_gid(doc: pymupdf.Document, page: pymupdf.Page, gid: int) -> None:
+    """`[<...>] TJ` の全文字を GID `gid` に差し替える (記号フォントは cmap (3,0) しか無く、
+    `insert_text` では目的の字形を選べないため)。"""
+    hexes = b"%04x" % gid
+
+    def replace(m: re.Match) -> bytes:
+        count = len(m.group(1)) // _GID_HEX
+        return b"[<" + hexes * count + b">] TJ"
+
+    for xref in page.get_contents():
+        doc.update_stream(xref, _TJ.sub(replace, doc.xref_stream(xref)))
+
+
 def _identity_cid_map(doc: pymupdf.Document, desc: int, gids: list) -> None:
     """CID と GID が同じ値の `/CIDToGIDMap` をストリームで持たせる (中身は恒等でも形がストリーム)。"""
     count = max(gids) + 1
@@ -99,6 +112,7 @@ def broken_pdf(
     tj_gap: int = 0,
     base_name: str | None = None,
     w_override: str | None = None,
+    gid: int | None = None,
 ) -> bytes:
     """`font` で `text` を 1 行書き、`/ToUnicode` を外した PDF のバイト列を返す。
 
@@ -107,10 +121,13 @@ def broken_pdf(
     `CIDSystemInfo` の `Ordering` を書き換える。`tj_gap > 0` は文字の間に字間を空ける。
     `base_name` は Type0・子孫・FontDescriptor の名前を置き換える (サブセットなら接頭辞は残す)。
     `w_override` は子孫の `/W` をその文字列 (形が崩れていてもよい) にする。
+    `gid` は書いた文字をすべてその GID の字形に差し替える (`/W` もその GID だけになる)。
     """
     doc = pymupdf.open()
     page = doc.new_page()
     page.insert_text(_TEXT_AT, text, fontname="bf", fontfile=str(font), fontsize=_FONT_SIZE)
+    if gid is not None:
+        _force_gid(doc, page, gid)
     if subset:
         doc.subset_fonts()
     xref = next(f[0] for f in page.get_fonts(full=True) if f[2] == "Type0")

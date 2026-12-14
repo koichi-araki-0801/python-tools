@@ -1,5 +1,6 @@
 """`engine.sys_fonts` (システムのフォントと GID の表) のテスト。フォントは fontTools で作る。"""
 import io
+import time
 from pathlib import Path
 
 import pytest
@@ -147,3 +148,63 @@ def test_truncated_name_ambiguous_gives_none(tmp_path, monkeypatch):
     monkeypatch.setattr(sys_fonts, "_font_dirs", lambda: [tmp_path])
     truncated = "ABCDEF+TimesNewRomanPS-BoldItalicMT"[:31]
     assert sys_fonts.find_system(truncated) is None
+
+
+_CHAIN_DEPTH = 20  # 部品の上限 (8 段) を大きく超える深さ
+
+
+def _chain_font(ps_name):
+    """`c0` が `c1` を 2 回、`c1` が `c2` を 2 回、... と部品を深く参照するフォント。
+
+    上限なしに展開すると 2 の 20 乗個の部品を辿ることになる。
+    """
+    names = [".notdef"] + [f"c{i}" for i in range(_CHAIN_DEPTH + 1)]
+    fb = FontBuilder(_UPEM, isTTF=True)
+    fb.setupGlyphOrder(names)
+    fb.setupCharacterMap({0x41: "c0"})
+    glyphs = {}
+    pen = TTGlyphPen(None)
+    pen.moveTo((0, 0))
+    pen.lineTo((0, 100))
+    pen.lineTo((100, 100))
+    pen.closePath()
+    glyphs[".notdef"] = pen.glyph()
+    glyphs[f"c{_CHAIN_DEPTH}"] = pen.glyph()
+    for i in range(_CHAIN_DEPTH):
+        pen = TTGlyphPen(set(names))  # 部品の名前が在るかだけを見る
+        pen.addComponent(f"c{i + 1}", (1, 0, 0, 1, 0, 0))
+        pen.addComponent(f"c{i + 1}", (1, 0, 0, 1, 10, 0))
+        glyphs[f"c{i}"] = pen.glyph()
+    # 外接矩形の計算も部品を全部辿るので、固定の値を置いて計算させない。
+    for glyph in glyphs.values():
+        glyph.xMin, glyph.yMin, glyph.xMax, glyph.yMax = 0, 0, 100, 100
+    fb.setupGlyf(glyphs, calcGlyphBounds=False)
+    fb.setupHorizontalMetrics({n: (1000, 0) for n in names})
+    fb.setupHorizontalHeader(ascent=800, descent=-200)
+    fb.setupNameTable({"familyName": "Test", "styleName": "Regular", "psName": ps_name})
+    fb.setupOS2()
+    fb.setupPost()
+    fb.font.recalcBBoxes = False
+    return fb.font
+
+
+def test_outlines_match_same_font(tmp_path, monkeypatch):
+    font = _build_font({0x41: "A"}, ps_name="OutlineFont")
+    font.save(str(tmp_path / "a.ttf"))
+    monkeypatch.setattr(sys_fonts, "_font_dirs", lambda: [tmp_path])
+    data = _to_bytes(font)
+    gid = font.getGlyphID("A")
+    assert sys_fonts.outlines_match(data, "OutlineFont", [gid])
+    assert not sys_fonts.outlines_match(data, "OutlineFont", [999])  # 比べる字形が無い
+    assert not sys_fonts.outlines_match(data, "NoSuchFont", [gid])
+    monkeypatch.setattr(sys_fonts, "_MAX_GLYPH_POINTS", 2)  # 3 点の字形が上限を超える
+    assert not sys_fonts.outlines_match(data, "OutlineFont", [gid])
+
+
+def test_outline_bomb_is_rejected(tmp_path, monkeypatch):
+    font = _chain_font("BombFont")
+    font.save(str(tmp_path / "bomb.ttf"))
+    monkeypatch.setattr(sys_fonts, "_font_dirs", lambda: [tmp_path])
+    started = time.perf_counter()
+    assert not sys_fonts.outlines_match(_to_bytes(font), "BombFont", [font.getGlyphID("c0")])
+    assert time.perf_counter() - started < 1.0
