@@ -5,7 +5,8 @@ fontTools と標準ライブラリだけに依存し、PyMuPDF には触れな�
 
 表の作り方:
 - `to_unicode`: Unicode の cmap を GID から逆に引いたもの。1 つの GID に複数の文字があるときは
-  印字可能な ASCII を優先し、無ければ U+00A0・U+00AD・制御文字・私用領域を除いた最小値を採る。
+  印字可能な ASCII を優先し、無ければ U+00A0・U+00AD・制御文字・私用領域・サロゲート・非文字を
+  除いた最小値を採る。
 - `symbol_codes`: 記号フォントの cmap (3,0) の値 (0xF020 から 0xF0FF) から 0xF000 を引いた文字コード。
   私用領域の値なので `to_unicode` には入れない。
 - `widths`: hmtx の送り幅を 1000 単位に換算したもの。
@@ -14,7 +15,7 @@ fontTools と標準ライブラリだけに依存し、PyMuPDF には触れな�
 `outlines_match` がその場で埋め込みフォントとシステムのフォントを開いて比べる。
 
 システムのフォントの一覧は初回に 1 回だけ作る。埋め込みフォントは信頼できない入力なので、
-バイト列の大きさと cmap の件数に上限を設け、fontTools の例外はすべて「表なし」にする。
+バイト列の大きさと cmap の件数 (fontTools に展開させる前に生のバイト列で数える) に上限を設け、fontTools の例外はすべて「表なし」にする。
 """
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ import hashlib
 import io
 import os
 import re
+import struct
 from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
@@ -48,6 +50,12 @@ _PUA_LAST = 0xF8FF
 _C0_LAST = 0x1F
 _C1_FIRST = 0x7F
 _C1_LAST = 0x9F
+_SURROGATE_FIRST = 0xD800  # サロゲートは単独では文字にならない
+_SURROGATE_LAST = 0xDFFF
+_NONCHAR_FIRST = 0xFDD0  # Unicode が非文字と定めた範囲
+_NONCHAR_LAST = 0xFDEF
+_NONCHAR_TAIL = 0xFFFE  # 各面の末尾 2 字 (下位 16 ビットが FFFE / FFFF) も非文字
+_MAX_CODE_POINT = 0x10FFFF
 _SYMBOL_FIRST = 0xF020  # 記号フォントの cmap (3,0) の値の範囲
 _SYMBOL_LAST = 0xF0FF
 _SYMBOL_BASE = 0xF000
@@ -57,6 +65,15 @@ _NAME_ID_PS = 6
 _NAME_ID_FULL = 4
 _NAME_ID_FAMILY = 1
 _NAME_ID_STYLE = 2
+_CMAP_DIR_HEAD = ">HH"  # cmap の版と副表の数
+_CMAP_RECORD = ">HHL"  # 副表の項目 (platformID, encodingID, offset)
+_FMT4_HEAD = ">HHHH"  # format, length, language, segCountX2
+_FMT4_ARRAYS_AT = 14  # format 4 の endCode の位置 (searchRange 等の 3 項目の後)
+_GROUPS_HEAD = ">HHLLL"  # format 12 / 13 の format, reserved, length, language, numGroups
+_GROUP = ">LLL"  # format 12 / 13 のグループ (先頭, 末尾, GID)
+_SEGMENT_FORMAT = 4  # 範囲をセグメントで持つ副表 (BMP)
+_GROUP_FORMATS = (12, 13)  # 範囲をグループで持つ副表 (全面)
+_VARIATION_FORMAT = 14  # 異体字の表。文字の割り当てを持たないので読まない
 _FONT_SUFFIXES = ("mt", "ps", "regular")
 _FONT_EXTS = (".ttf", ".otf", ".ttc")
 
@@ -102,13 +119,74 @@ def _pick_char(candidates: List[int]) -> Optional[int]:
         and c > _C0_LAST
         and not _C1_FIRST <= c <= _C1_LAST
         and not _PUA_FIRST <= c <= _PUA_LAST
+        and not _SURROGATE_FIRST <= c <= _SURROGATE_LAST
+        and not _NONCHAR_FIRST <= c <= _NONCHAR_LAST
+        and (c & _NONCHAR_TAIL) != _NONCHAR_TAIL
     ]
     return min(usable) if usable else None
 
 
+def _format4_size(raw: bytes, at: int) -> int:
+    """format 4 の副表が割り当てる文字の数の上限 (セグメントの幅の和。重なりも数える)。"""
+    seg_count = struct.unpack_from(_FMT4_HEAD, raw, at)[3] // 2
+    ends = struct.unpack_from(f">{seg_count}H", raw, at + _FMT4_ARRAYS_AT)
+    starts_at = at + _FMT4_ARRAYS_AT + 2 * seg_count + 2  # reservedPad の後
+    starts = struct.unpack_from(f">{seg_count}H", raw, starts_at)
+    return sum(max(1, end - start + 1) for start, end in zip(starts, ends))
+
+
+def _groups_size(raw: bytes, at: int) -> int:
+    """format 12 / 13 の副表が割り当てる文字の数の上限 (末尾は U+10FFFF で切る)。
+
+    上限を超えた時点で数えるのをやめる (グループの数もフォントが決めるため)。
+    """
+    count = struct.unpack_from(_GROUPS_HEAD, raw, at)[4]
+    total = 0
+    pos = at + struct.calcsize(_GROUPS_HEAD)
+    for _ in range(count):
+        start, end, _gid = struct.unpack_from(_GROUP, raw, pos)
+        pos += struct.calcsize(_GROUP)
+        total += max(1, min(end, _MAX_CODE_POINT) - start + 1)
+        if total > _MAX_CMAP_ENTRIES:
+            break
+    return total
+
+
+def _cmap_too_large(raw: bytes) -> bool:
+    """cmap の副表のどれかが `_MAX_CMAP_ENTRIES` を超える文字を割り当てるか。
+
+    fontTools は副表を読むときに範囲を 1 文字ずつ展開する。1 つのグループで U+0020 から
+    U+10FFFF までを指すだけの数十バイトの cmap でも、100 万件を超える辞書になる。そこで
+    展開させる前に生のバイト列で数える。形が崩れていて数えられないときも「大きすぎる」とする。
+    """
+    try:
+        count = struct.unpack_from(_CMAP_DIR_HEAD, raw, 0)[1]
+        record_size = struct.calcsize(_CMAP_RECORD)
+        offsets = {
+            struct.unpack_from(_CMAP_RECORD, raw, 4 + i * record_size)[2] for i in range(count)
+        }
+        for at in offsets:
+            fmt = struct.unpack_from(">H", raw, at)[0]
+            if fmt == _SEGMENT_FORMAT:
+                size = _format4_size(raw, at)
+            elif fmt in _GROUP_FORMATS:
+                size = _groups_size(raw, at)
+            else:
+                continue  # format 0 / 2 / 6 は形から 65,536 字以内に収まる
+            if size > _MAX_CMAP_ENTRIES:
+                return True
+    except struct.error:
+        return True
+    return False
+
+
 def _read_cmaps(font: TTFont) -> Tuple[Dict[int, int], Dict[int, int]]:
-    """cmap を GID から逆に引く。戻り値は (`to_unicode`, `symbol_codes`)。"""
-    if "cmap" not in font:
+    """cmap を GID から逆に引く。戻り値は (`to_unicode`, `symbol_codes`)。
+
+    副表のどれかが上限を超えるフォントは cmap を読まない (副表どうしが同じ位置を指せるので、
+    1 つだけ飛ばす形にはしない)。
+    """
+    if "cmap" not in font or _cmap_too_large(font.reader["cmap"]):
         return {}, {}
     reverse_map = font.getReverseGlyphMap()
     by_gid: Dict[int, List[int]] = {}
@@ -116,7 +194,7 @@ def _read_cmaps(font: TTFont) -> Tuple[Dict[int, int], Dict[int, int]]:
     seen = 0
     for sub in font["cmap"].tables:
         is_symbol = (sub.platformID, sub.platEncID) == (_SYMBOL_PLATFORM, _SYMBOL_ENCODING)
-        if not (sub.isUnicode() or is_symbol):
+        if sub.format == _VARIATION_FORMAT or not (sub.isUnicode() or is_symbol):
             continue
         for code, glyph_name in sub.cmap.items():
             seen += 1

@@ -1,12 +1,15 @@
 """`engine.sys_fonts` (システムのフォントと GID の表) のテスト。フォントは fontTools で作る。"""
 import io
+import struct
 import time
 from pathlib import Path
 
 import pytest
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
-from fontTools.ttLib import TTFont
+from fontTools.ttLib import TTCollection, TTFont
+from fontTools.ttLib.tables import _c_m_a_p
+from fontTools.ttLib.tables.DefaultTable import DefaultTable
 
 from engine import sys_fonts
 
@@ -211,3 +214,87 @@ def test_outline_bomb_is_rejected(tmp_path, monkeypatch):
     started = time.perf_counter()
     assert not sys_fonts.outlines_match(_to_bytes(font), "BombFont", [font.getGlyphID("c0")])
     assert time.perf_counter() - started < 1.0
+
+
+def test_pick_char_skips_noncharacters():
+    # サロゲート・U+FDD0 から U+FDEF・各面の末尾 2 字は文字ではないので選ばない。
+    for code in (0xD800, 0xDFFF, 0xFDD0, 0xFDEF, 0xFFFE, 0xFFFF, 0x1FFFE, 0x10FFFF):
+        assert sys_fonts._pick_char([code]) is None
+    assert sys_fonts._pick_char([0xD800, 0x3042]) == 0x3042
+
+
+def test_find_system_in_collection(tmp_path, monkeypatch):
+    first = _build_font({0x41: "A"}, ps_name="FirstFont")
+    second = _build_font({0x42: "B"}, ps_name="SecondFont")
+    collection = TTCollection()
+    collection.fonts = [first, second]
+    collection.save(str(tmp_path / "pair.ttc"))
+    monkeypatch.setattr(sys_fonts, "_font_dirs", lambda: [tmp_path])
+    table = sys_fonts.find_system("SecondFont")
+    assert table is not None
+    assert table.ps_name == "SecondFont"
+    assert list(table.to_unicode.values()) == [0x42]
+
+
+# ── cmap を展開させる前に件数を数える ──
+_CMAP_RECORD = (3, 10)  # Windows / Unicode 全面
+
+
+def _cmap_header(records: int) -> bytes:
+    return struct.pack(">HH", 0, records)
+
+
+def _group_subtable(fmt: int, groups: list) -> bytes:
+    """format 12 / 13 の副表。`groups` は (先頭, 末尾, GID) の並び。"""
+    body = b"".join(struct.pack(">LLL", *g) for g in groups)
+    return struct.pack(">HHLLL", fmt, 0, 16 + len(body), 0, len(groups)) + body
+
+
+def _format4_subtable(segments: list) -> bytes:
+    """format 4 の副表。`segments` は (先頭, 末尾) の並び (末尾に 0xFFFF の区切りを足す)。"""
+    segments = list(segments) + [(0xFFFF, 0xFFFF)]
+    count = len(segments)
+    ends = b"".join(struct.pack(">H", e) for _, e in segments)
+    starts = b"".join(struct.pack(">H", s) for s, _ in segments)
+    deltas = b"".join(struct.pack(">h", 1) for _ in segments)
+    offsets = b"\x00\x00" * count
+    body = ends + b"\x00\x00" + starts + deltas + offsets
+    head = struct.pack(">HHHHHHH", 4, 14 + len(body), 0, count * 2, 0, 0, 0)
+    return head + body
+
+
+def _raw_cmap(subtable: bytes, records: int = 1) -> bytes:
+    """`records` 個の項目が同じ 1 つの副表を指す cmap。"""
+    offset = 4 + 8 * records
+    directory = b"".join(struct.pack(">HHL", *_CMAP_RECORD, offset) for _ in range(records))
+    return _cmap_header(records) + directory + subtable
+
+
+def _font_with_raw_cmap(raw: bytes) -> bytes:
+    font = _build_font({0x41: "A"})
+    table = DefaultTable("cmap")
+    table.data = raw
+    font["cmap"] = table
+    return _to_bytes(font)
+
+
+@pytest.mark.parametrize("raw", [
+    _raw_cmap(_group_subtable(12, [(0x20, 0x10FFFF, 1)])),
+    _raw_cmap(_group_subtable(12, [(0x20, 0x10FFFF, 1)]), records=2),
+    _raw_cmap(_group_subtable(13, [(0x20, 0xFFFFFFFF, 1)])),
+    _raw_cmap(_format4_subtable([(0x0000, 0xFFFE), (0x0000, 0xFFFE)])),
+], ids=["format12", "shared", "format13", "format4"])
+def test_huge_cmap_not_expanded(monkeypatch, raw):
+    calls = []
+
+    def _refuse(self, data, ttFont):
+        calls.append(self.format)
+        raise AssertionError("cmap を展開した")
+
+    for cls in (_c_m_a_p.cmap_format_4, _c_m_a_p.cmap_format_12_or_13):
+        monkeypatch.setattr(cls, "decompile", _refuse)
+    table = sys_fonts.table_from_bytes(_font_with_raw_cmap(raw))
+    assert calls == []
+    assert table is not None
+    assert table.to_unicode == {} and table.symbol_codes == {}
+    assert table.widths
