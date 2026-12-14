@@ -15,6 +15,7 @@ from fontTools import subset
 from fontTools.ttLib import TTFont
 
 from engine import pdf_engine, sys_fonts
+from model.elements import TextElement
 
 from .tounicode_pdfs import SAMPLE_TEXT, broken_pdf
 
@@ -174,3 +175,73 @@ def test_font_with_tounicode_untouched():
     page.insert_text((50, 100), SAMPLE_TEXT, fontname="bf", fontfile=str(_BIZ), fontsize=11)
     _, page = _open(doc.tobytes())
     assert _repairs(page) == {}
+
+
+def _extract(data: bytes):
+    _, page = _open(data)
+    return pdf_engine._extract_page(page, 0)
+
+
+def _texts(page) -> list:
+    return [e.text for e in page.elements if isinstance(e, TextElement)]
+
+
+def test_extract_restores_text(monkeypatch):
+    _use_dirs(monkeypatch, _FONTS)
+    page = _extract(broken_pdf(SAMPLE_TEXT, font=_BIZ, subset=True))
+    assert "".join(_texts(page)) == SAMPLE_TEXT
+    assert page.unreadable_text is False
+
+
+def test_restored_spaces_split_columns():
+    text = "5,624,978          -          5,624,978"
+    page = _extract(broken_pdf(text, font=_BIZ, subset=False))
+    assert _texts(page) == ["5,624,978", "-", "5,624,978"]
+
+
+def test_mixed_fonts_only_broken_restored(monkeypatch):
+    _use_dirs(monkeypatch, _FONTS)
+    doc, page = _open(broken_pdf(SAMPLE_TEXT, font=_BIZ, subset=True))
+    page.insert_text((50, 200), "Plain Helvetica line", fontname="helv", fontsize=11)
+    result = pdf_engine._extract_page(_open(doc.tobytes())[1], 0)
+    assert sorted(_texts(result)) == sorted([SAMPLE_TEXT, "Plain Helvetica line"])
+    assert result.unreadable_text is False
+
+
+def test_unrestorable_sets_flag(monkeypatch):
+    _use_dirs(monkeypatch)
+    data = broken_pdf(SAMPLE_TEXT, font=_BIZ, subset=True)
+    raw = "".join(c["c"] for c in _span(_open(data)[1])["chars"])
+    page = _extract(data)
+    assert "".join(_texts(page)) == "".join(ch for ch in raw if not _dropped_by_sanitize(ch))
+    assert page.unreadable_text is True
+
+
+def _dropped_by_sanitize(ch: str) -> bool:
+    return not ch.isprintable() and not ch.isspace()
+
+
+def test_identity_v_is_handled():
+    page = _extract(broken_pdf(SAMPLE_TEXT, font=_BIZ, subset=False, vertical=True))
+    assert "".join(_texts(page)).replace(" ", "") == SAMPLE_TEXT.replace(" ", "")
+    assert page.unreadable_text is False
+
+
+def test_synthetic_space_kept():
+    page = _extract(broken_pdf(SAMPLE_TEXT, font=_BIZ, subset=False, tj_gap=300))
+    joined = "".join(_texts(page))
+    assert "=" not in joined
+    assert joined.replace(" ", "") == SAMPLE_TEXT.replace(" ", "")
+    assert page.unreadable_text is False
+
+
+def test_unknown_gid_left_as_is(monkeypatch):
+    _, probe = _open(broken_pdf(SAMPLE_TEXT, font=_BIZ, subset=False))
+    font = _span(probe)["font"]
+    table = dict(_repairs(probe)[font])
+    first_gid = ord(_span(probe)["chars"][0]["c"])
+    del table[first_gid]
+    monkeypatch.setattr(pdf_engine, "_page_repairs", lambda page, traces: {font: table})
+    page = _extract(broken_pdf(SAMPLE_TEXT, font=_BIZ, subset=False))
+    assert "".join(_texts(page)).endswith(SAMPLE_TEXT[1:])
+    assert page.unreadable_text is True

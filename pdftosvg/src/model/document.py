@@ -27,6 +27,11 @@ class Page:
     # `MAX_PAGE_ELEMENTS` / `_MAX_TOTAL_ELEMENTS`)。UI が「一部を読み飛ばした」と伝える
     # ための印で、無言で欠落させないために持つ。
     truncated: bool = False
+    # ToUnicode の無いフォントの文字を Unicode へ戻せなかったか (戻す元のフォントが見つからない・
+    # 幅が合わない・GID が表に無い)。化けた文字が残っている印で、`web/rpc_methods.py` の
+    # `_rpc_state` が `unreadableText` として数え `app.js` がトーストで伝える
+    # (`truncated` と同じ通知経路。無言で化けさせない)。
+    unreadable_text: bool = False
     # 解析済みか。大きな PDF は開くときに解析せず、未解析のページを index だけ持つ空の
     # `Page` として並べておき、使うときに解析した `Page` へ差し替える
     # (`web/rpc_methods.WebSession.ensure_parsed`)。

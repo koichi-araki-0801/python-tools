@@ -366,6 +366,7 @@ def _extract_page(
     # 文字ごとの位置が要るので rawdict で取る (span の前後の空白を外して箱を縮めるため。
     # `_span_text_box` 参照)。
     text_dict = page.get_text("rawdict")
+    repairs = _page_repairs(page, traces)
     for block in text_dict.get("blocks", []):
         if sink.full:
             break
@@ -386,6 +387,9 @@ def _extract_page(
                 for span in line.get("spans", []):
                     if sink.full:
                         break
+                    if span.get("font") in repairs:
+                        span, unreadable = _repair_span(span, repairs[span["font"]])
+                        p.unreadable_text = p.unreadable_text or unreadable
                     bbox = Rect.from_xyxy(*span["bbox"])
                     # 照合失敗は `None`。z は従来どおり直前の seqno へ倒すが、不可視の判定は
                     # 照合できた span にだけ与える (失敗分を不可視にすると本物の文字が消える)。
@@ -606,6 +610,37 @@ def _text_element(
 
 # span を別の要素へ分ける、続けて並ぶ空白の文字数の下限。単語の間の空白 1 つでは分けない。
 _SPLIT_SPACE_RUN = 2
+
+
+def _repair_span(span: dict, table: Optional[Dict[int, int]]) -> Tuple[dict, bool]:
+    """ToUnicode の無いフォントの span の文字を、GID の表 `table` で Unicode へ戻した写しにする。
+
+    返すのは (差し替えた span の写し, 戻せない文字があったか)。`table` が `None` (戻す元が無い)
+    なら span はそのままで真を返す。表に無い GID の文字は元のままにして真を返す。MuPDF が字間に
+    差し込む合成の空白 (`synthetic`) は GID ではないので触らず、戻せない文字にも数えない。
+    `table` は共有のキャッシュなので書き換えない。
+    """
+    chars = span.get("chars")
+    if table is None:
+        return span, True
+    if not chars:
+        return span, False
+    unreadable = False
+    fixed = []
+    for c in chars:
+        if c.get("synthetic"):
+            fixed.append(c)
+            continue
+        code = table.get(ord(c["c"]))
+        if code is None:
+            unreadable = True
+            fixed.append(c)
+            continue
+        fixed.append({**c, "c": chr(code)})
+    result = {**span, "chars": fixed}
+    if "text" in span:
+        result["text"] = "".join(c["c"] for c in fixed)
+    return result, unreadable
 
 
 def _split_span(span: dict) -> List[dict]:
