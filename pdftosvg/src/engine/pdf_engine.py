@@ -728,24 +728,26 @@ def _page_repairs(page: "pymupdf.Page", traces: List[dict]) -> Dict[str, Optiona
 
     鍵は texttrace のフォント名そのまま (rawdict の span の `font` と同じ文字列)。壊れていない
     フォントは入れない。名前から xref へ結び付けられないとき、同じ名前の xref どうしで判定が
-    食い違うときは、どれを戻すか決められないので `None` にする。
+    食い違うときは、どれを戻すか決められないので `None` にする。MuPDF はフォント名から
+    サブセット接頭辞を外して返すので、接頭辞だけが違う 2 つのフォントは名前では分けられない。
+    返す表はフォントの表のキャッシュと共有しているので、読むだけにする。
     """
     broken = _broken_gids(traces)
     if not broken:
         return {}
     doc = page.parent
-    fonts = _page_font_names(doc, page)
+    page_fonts = _page_font_names(doc, page)
     verdicts: Dict[int, _Verdict] = {}
     repairs: Dict[str, Optional[Dict[int, int]]] = {}
     for name, gids in broken.items():
-        xrefs = _bind_font(name, fonts)
+        xrefs = _bind_font(name, page_fonts)
         if not xrefs:
             repairs[name] = None
             continue
         found = []
         for xref in xrefs:
             if xref not in verdicts:
-                verdicts[xref] = _font_verdict(doc, xref, fonts[xref], gids)
+                verdicts[xref] = _font_verdict(doc, xref, page_fonts[xref], gids)
             found.append(verdicts[xref])
         if any(v != found[0] for v in found[1:]):
             repairs[name] = None
@@ -786,10 +788,10 @@ def _descendant(doc: "pymupdf.Document", xref: int) -> Optional[int]:
 def _page_font_names(doc: "pymupdf.Document", page: "pymupdf.Page") -> Dict[int, tuple]:
     """xref → (get_fonts の 1 行, 照合に使う名前の一覧)。子孫フォントの BaseFont も名前に入れる
     (MuPDF はどちらかの名前を texttrace に出す)。"""
-    fonts: Dict[int, tuple] = {}
+    found: Dict[int, tuple] = {}
     for entry in page.get_fonts(full=True):
         xref = entry[0]
-        if xref in fonts:
+        if xref in found:
             continue
         names = [entry[3]]
         try:
@@ -800,24 +802,24 @@ def _page_font_names(doc: "pymupdf.Document", page: "pymupdf.Page") -> Dict[int,
                     names.append(_pdf_name(value))
         except (RuntimeError, ValueError):
             pass  # 子孫を読めなくても Type0 の名前で結び付けられる
-        fonts[xref] = (entry, names)
-    return fonts
+        found[xref] = (entry, names)
+    return found
 
 
-def _bind_font(name: str, fonts: Dict[int, tuple]) -> List[int]:
+def _bind_font(name: str, page_fonts: Dict[int, tuple]) -> List[int]:
     """texttrace のフォント名に当たる xref。完全な鍵で無ければ、切られた名前に限り前方一致で引く。"""
     keys = sys_fonts._font_keys(name)
     if not keys:
         return []
     exact = [
-        xref for xref, (_, names) in fonts.items()
+        xref for xref, (_, names) in page_fonts.items()
         if any(keys & sys_fonts._font_keys(n) for n in names)
     ]
     if exact or len(name) < _TRUNCATED_LEN:
         return exact
     head = max(keys, key=len)
     return [
-        xref for xref, (_, names) in fonts.items()
+        xref for xref, (_, names) in page_fonts.items()
         if any(k.startswith(head) for n in names for k in sys_fonts._font_keys(n))
     ]
 
@@ -941,9 +943,13 @@ def _parse_w(text: str) -> Optional[Dict[int, float]]:
         if first is None or i + 1 >= len(tokens):
             return None
         if tokens[i + 1] == "[":
-            end = tokens.index("]", i + 2) if "]" in tokens[i + 2:] else -1
-            run = tokens[i + 2:end] if end > 0 else ["["]
-            budget -= len(run)
+            try:
+                end = tokens.index("]", i + 2)
+            except ValueError:
+                return None
+            run = tokens[i + 2:end]
+            # 空の配列も 1 件と数える (数えないと `0 []` の繰り返しが上限をすり抜ける)。
+            budget -= max(len(run), 1)
             if "[" in run or budget < 0:
                 return None
             for offset, width in enumerate(run):

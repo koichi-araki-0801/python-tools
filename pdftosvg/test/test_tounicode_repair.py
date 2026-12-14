@@ -151,6 +151,18 @@ def test_w_huge_range_is_rejected(monkeypatch):
     assert result == {_span(page)["font"]: None}
 
 
+@pytest.mark.parametrize("item, count, rejected", [
+    (" 0 []", pdf_engine._MAX_W_ENTRIES + 1, True),  # 空の配列も 1 件と数えて上限で止まる
+    (" 0 [1]", 40_000, False),  # 上限の内側の大きい明示配列は読み切る
+])
+def test_large_w_arrays_are_fast(item, count, rejected):
+    text = "[" + item * count + "]"
+    started = time.perf_counter()
+    result = pdf_engine._parse_w(text)
+    assert time.perf_counter() - started < 1.0
+    assert (result is None) == rejected
+
+
 def test_cid_to_gid_stream_rejected():
     _, page = _open(broken_pdf(SAMPLE_TEXT, font=_BIZ, subset=False, cid_map_stream=True))
     assert _repairs(page) == {_span(page)["font"]: None}
