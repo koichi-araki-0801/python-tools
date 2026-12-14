@@ -1,0 +1,164 @@
+"""ToUnicode の無い Type0 / Identity フォントを見分け、文字の戻し方 (GID → Unicode の表) を
+決める `pdf_engine._page_repairs` のテスト。
+
+PDF は `tounicode_pdfs.broken_pdf` で作り、システムのフォントの置き場は同梱フォントか一時
+フォルダへ差し替える (Windows のフォントに頼らない)。
+"""
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+import pymupdf
+import pytest
+from fontTools import subset
+from fontTools.ttLib import TTFont
+
+from engine import pdf_engine, sys_fonts
+
+from .tounicode_pdfs import SAMPLE_TEXT, broken_pdf
+
+_FONTS = Path(__file__).resolve().parent.parent / "fonts"
+_BIZ = _FONTS / "BIZUDPGothic-Regular.ttf"
+_LONG_NAME = "TimesNewRomanPS-BoldItalicMT"
+_WIN_NAME = (3, 1, 0x409)  # name 表の Windows / Unicode BMP / 英語
+
+
+@pytest.fixture(autouse=True)
+def _clean_cache():
+    sys_fonts._reset()
+    yield
+    sys_fonts._reset()
+
+
+def _use_dirs(monkeypatch, *dirs: Path) -> None:
+    monkeypatch.setattr(sys_fonts, "_font_dirs", lambda: list(dirs))
+
+
+def _open(data: bytes):
+    doc = pymupdf.open("pdf", data)
+    return doc, doc[0]
+
+
+def _repairs(page):
+    return pdf_engine._page_repairs(page, page.get_texttrace())
+
+
+def _span(page) -> dict:
+    return page.get_text("rawdict")["blocks"][0]["lines"][0]["spans"][0]
+
+
+def _restored(span: dict, table: dict) -> str:
+    return "".join(chr(table.get(ord(c["c"]), ord(c["c"]))) for c in span["chars"])
+
+
+def _temp_font(path: Path, text: str, *, scale: float = 1.0, ps_name: str | None = None) -> Path:
+    """同梱の BIZ UDPゴシックから `text` の字形だけを GID を保ったまま抜き出した一時フォント。
+
+    `scale` は送り幅を何倍にするか、`ps_name` は名前表を置き換える PostScript 名。
+    """
+    font = TTFont(str(_BIZ))
+    options = subset.Options()
+    options.retain_gids = True
+    options.name_IDs = ["*"]
+    subsetter = subset.Subsetter(options)
+    subsetter.populate(text=text)
+    subsetter.subset(font)
+    if scale != 1.0:
+        metrics = font["hmtx"].metrics
+        for name, (advance, lsb) in list(metrics.items()):
+            metrics[name] = (round(advance * scale), lsb)
+    if ps_name:
+        names = font["name"]
+        names.names = []
+        for name_id, value in ((1, "Times New Roman"), (2, "Bold Italic"),
+                               (4, "Times New Roman Bold Italic"), (6, ps_name)):
+            names.setName(value, name_id, *_WIN_NAME)
+    font.save(str(path))
+    return path
+
+
+def test_embedded_cmap_restores():
+    _, page = _open(broken_pdf(SAMPLE_TEXT, font=_BIZ, subset=False))
+    span = _span(page)
+    assert span["chars"][0]["c"] != "T"  # 壊れている (GID がそのまま文字になる)
+    table = _repairs(page)[span["font"]]
+    assert table is not None
+    assert _restored(span, table) == SAMPLE_TEXT
+
+
+def test_system_font_restores(monkeypatch):
+    _use_dirs(monkeypatch, _FONTS)
+    _, page = _open(broken_pdf(SAMPLE_TEXT, font=_BIZ, subset=True))
+    span = _span(page)
+    table = _repairs(page)[span["font"]]
+    assert table is not None
+    assert _restored(span, table) == SAMPLE_TEXT
+
+
+def test_width_mismatch_is_rejected(tmp_path, monkeypatch):
+    fonts = tmp_path / "fonts"
+    fonts.mkdir()
+    _temp_font(fonts / "wide.ttf", SAMPLE_TEXT, scale=1.1)
+    _use_dirs(monkeypatch, fonts)
+    _, page = _open(broken_pdf(SAMPLE_TEXT, font=_BIZ, subset=True))
+    assert _repairs(page) == {_span(page)["font"]: None}
+
+
+def test_few_distinct_widths_rejected(monkeypatch):
+    _use_dirs(monkeypatch, _FONTS)
+    _, page = _open(broken_pdf("0123456789,.", font=_BIZ, subset=True))
+    assert _repairs(page) == {_span(page)["font"]: None}
+
+
+@pytest.mark.parametrize("w", ["[3 [500 600", "[3 12 0 R]"])
+def test_w_malformed_is_rejected(monkeypatch, w):
+    _use_dirs(monkeypatch, _FONTS)
+    _, page = _open(broken_pdf(SAMPLE_TEXT, font=_BIZ, subset=True, w_override=w))
+    assert _repairs(page) == {_span(page)["font"]: None}
+
+
+def test_adobe_japan1_untouched():
+    _, page = _open(broken_pdf(SAMPLE_TEXT, font=_BIZ, subset=False, ordering="Japan1"))
+    assert _repairs(page) == {}
+
+
+def test_long_font_name_truncated(tmp_path, monkeypatch):
+    fonts = tmp_path / "fonts"
+    fonts.mkdir()
+    _temp_font(fonts / "times.ttf", SAMPLE_TEXT, ps_name=_LONG_NAME)
+    _use_dirs(monkeypatch, fonts)
+    _, page = _open(broken_pdf(SAMPLE_TEXT, font=_BIZ, subset=True, base_name=_LONG_NAME))
+    span = _span(page)
+    assert _LONG_NAME.startswith(span["font"]) and span["font"] != _LONG_NAME  # 切られている
+    table = _repairs(page)[span["font"]]
+    assert table is not None
+    assert _restored(span, table) == SAMPLE_TEXT
+
+    # どのフォントにも結び付けられない名前は、戻さずに `None` (印を立てる側) にする。
+    traces = [dict(t, font="NoSuchFont-Regular") for t in page.get_texttrace()]
+    assert pdf_engine._page_repairs(page, traces) == {"NoSuchFont-Regular": None}
+
+
+def test_w_huge_range_is_rejected(monkeypatch):
+    _use_dirs(monkeypatch, _FONTS)
+    _, page = _open(
+        broken_pdf(SAMPLE_TEXT, font=_BIZ, subset=True, w_override="[0 2147483647 500]")
+    )
+    started = time.perf_counter()
+    result = _repairs(page)
+    assert time.perf_counter() - started < 1.0
+    assert result == {_span(page)["font"]: None}
+
+
+def test_cid_to_gid_stream_rejected():
+    _, page = _open(broken_pdf(SAMPLE_TEXT, font=_BIZ, subset=False, cid_map_stream=True))
+    assert _repairs(page) == {_span(page)["font"]: None}
+
+
+def test_font_with_tounicode_untouched():
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text((50, 100), SAMPLE_TEXT, fontname="bf", fontfile=str(_BIZ), fontsize=11)
+    _, page = _open(doc.tobytes())
+    assert _repairs(page) == {}

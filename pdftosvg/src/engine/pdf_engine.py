@@ -6,7 +6,8 @@
 from __future__ import annotations
 
 import math
-from typing import Dict, Iterator, List, Optional, Sequence, Tuple
+import re
+from typing import Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
 import pymupdf  # PyMuPDF
 
@@ -23,7 +24,7 @@ from model.elements import (
     TextElement,
     sanitize_text,
 )
-from engine import classify
+from engine import classify, sys_fonts
 from engine.colors import int_to_hex, rgbf_to_hex
 
 # span flags ビット
@@ -692,6 +693,276 @@ def _clean_font(font: str) -> str:
     if "+" in font and len(font.split("+", 1)[0]) == 6:
         font = font.split("+", 1)[1]
     return font
+
+
+# ── ToUnicode の無いフォントの文字の戻し方 ──
+# ToUnicode を持たない Type0 / Identity の TrueType フォントでは、MuPDF は文字を引けず、
+# texttrace の ucs が U+FFFD になり、rawdict の文字 `c` は `chr(GID)` になる。CID と GID が
+# 同じ (CIDToGIDMap が無いか /Identity) なら、GID → Unicode の表で本当の文字へ戻せる。
+_UNREADABLE_UCS = 0xFFFD  # MuPDF が文字を引けなかったときの ucs
+_IDENTITY_ENCODINGS = frozenset({"Identity-H", "Identity-V"})
+_TRUETYPE_CID = "/CIDFontType2"
+_IDENTITY_ORDERING = "Identity"
+_IDENTITY_CID_MAP = "/Identity"
+_WIDTH_TOL = 1.0  # PDF の幅とシステムのフォントの送り幅の許容差 (1000 単位)
+# `/W` に載る幅の種類がこれ未満だと、同名の別フォントでも幅が偶然そろいうる。
+_MIN_DISTINCT_WIDTHS = 8
+_MAX_W_ENTRIES = 65_536  # `/W` が指す CID の件数の合計の上限
+_MAX_CID = 0xFFFF
+_DEFAULT_DW = 1000.0  # `/DW` が無いときの既定の幅 (PDF の仕様)
+_W_TOKEN = re.compile(r"\s*(\[|\]|-?\d+(?:\.\d+)?)")
+_REF = re.compile(r"(\d+)\s+\d+\s+R")
+_NAME_ESCAPE = re.compile(r"#([0-9A-Fa-f]{2})")
+# MuPDF のフォント名は接頭辞 `ABCDEF+` 込みで 31 文字に切られ、接頭辞を外して返る。
+# この長さ以上の名前は切られている可能性があるので、前方一致でも結び付ける。
+_TRUNCATED_LEN = sys_fonts._MAX_NAME_LEN - len("ABCDEF+")
+
+# 1 つのフォント (xref) の判定。(対象か, GID → Unicode の表)。対象外は戻さず印も立てない。
+_Verdict = Tuple[bool, Optional[Dict[int, int]]]
+_UNTOUCHED: _Verdict = (False, None)
+_UNRESTORABLE: _Verdict = (True, None)
+
+
+def _page_repairs(page: "pymupdf.Page", traces: List[dict]) -> Dict[str, Optional[Dict[int, int]]]:
+    """ページで文字が壊れているフォントごとの GID → Unicode の表。戻せないフォントは `None`。
+
+    鍵は texttrace のフォント名そのまま (rawdict の span の `font` と同じ文字列)。壊れていない
+    フォントは入れない。名前から xref へ結び付けられないとき、同じ名前の xref どうしで判定が
+    食い違うときは、どれを戻すか決められないので `None` にする。
+    """
+    broken = _broken_gids(traces)
+    if not broken:
+        return {}
+    doc = page.parent
+    fonts = _page_font_names(doc, page)
+    verdicts: Dict[int, _Verdict] = {}
+    repairs: Dict[str, Optional[Dict[int, int]]] = {}
+    for name, gids in broken.items():
+        xrefs = _bind_font(name, fonts)
+        if not xrefs:
+            repairs[name] = None
+            continue
+        found = []
+        for xref in xrefs:
+            if xref not in verdicts:
+                verdicts[xref] = _font_verdict(doc, xref, fonts[xref], gids)
+            found.append(verdicts[xref])
+        if any(v != found[0] for v in found[1:]):
+            repairs[name] = None
+        elif found[0][0]:
+            repairs[name] = found[0][1]
+    return repairs
+
+
+def _broken_gids(traces: List[dict]) -> Dict[str, Set[int]]:
+    """文字を引けなかったフォント名 → そのフォント名で使われた GID の集合。"""
+    used: Dict[str, Set[int]] = {}
+    broken: Set[str] = set()
+    for trace in traces:
+        name = trace.get("font") or ""
+        gids = used.setdefault(name, set())
+        for ch in trace.get("chars", ()):
+            ucs, gid = ch[0], ch[1]
+            if 0 <= gid <= _MAX_CID:
+                gids.add(gid)
+            if ucs == _UNREADABLE_UCS and gid != _UNREADABLE_UCS:
+                broken.add(name)
+    return {name: used[name] for name in broken}
+
+
+def _pdf_name(value: str) -> str:
+    """`/ABC#20Def` の形の名前を `ABC Def` に戻す。"""
+    return _NAME_ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), value.lstrip("/"))
+
+
+def _descendant(doc: "pymupdf.Document", xref: int) -> Optional[int]:
+    kind, value = doc.xref_get_key(xref, "DescendantFonts")
+    if kind == "xref":
+        value = doc.xref_object(int(value.split()[0]), compressed=True)
+    m = _REF.search(value) if kind in ("array", "xref") else None
+    return int(m.group(1)) if m else None
+
+
+def _page_font_names(doc: "pymupdf.Document", page: "pymupdf.Page") -> Dict[int, tuple]:
+    """xref → (get_fonts の 1 行, 照合に使う名前の一覧)。子孫フォントの BaseFont も名前に入れる
+    (MuPDF はどちらかの名前を texttrace に出す)。"""
+    fonts: Dict[int, tuple] = {}
+    for entry in page.get_fonts(full=True):
+        xref = entry[0]
+        if xref in fonts:
+            continue
+        names = [entry[3]]
+        try:
+            desc = _descendant(doc, xref)
+            if desc is not None:
+                kind, value = doc.xref_get_key(desc, "BaseFont")
+                if kind == "name":
+                    names.append(_pdf_name(value))
+        except (RuntimeError, ValueError):
+            pass  # 子孫を読めなくても Type0 の名前で結び付けられる
+        fonts[xref] = (entry, names)
+    return fonts
+
+
+def _bind_font(name: str, fonts: Dict[int, tuple]) -> List[int]:
+    """texttrace のフォント名に当たる xref。完全な鍵で無ければ、切られた名前に限り前方一致で引く。"""
+    keys = sys_fonts._font_keys(name)
+    if not keys:
+        return []
+    exact = [
+        xref for xref, (_, names) in fonts.items()
+        if any(keys & sys_fonts._font_keys(n) for n in names)
+    ]
+    if exact or len(name) < _TRUNCATED_LEN:
+        return exact
+    head = max(keys, key=len)
+    return [
+        xref for xref, (_, names) in fonts.items()
+        if any(k.startswith(head) for n in names for k in sys_fonts._font_keys(n))
+    ]
+
+
+def _font_verdict(doc: "pymupdf.Document", xref: int, font: tuple, gids: Set[int]) -> _Verdict:
+    try:
+        return _judge_font(doc, xref, font, gids)
+    except (RuntimeError, ValueError):
+        return _UNRESTORABLE  # 辞書を読めないフォントは戻さず印を立てる
+
+
+def _judge_font(doc: "pymupdf.Document", xref: int, font: tuple, gids: Set[int]) -> _Verdict:
+    """1 つのフォントが戻す対象か、戻すならどの表で戻すかを決める。"""
+    entry, names = font
+    if entry[2] != "Type0" or entry[5] not in _IDENTITY_ENCODINGS:
+        return _UNTOUCHED
+    if doc.xref_get_key(xref, "ToUnicode")[0] != "null":
+        return _UNTOUCHED
+    desc = _descendant(doc, xref)
+    if desc is None:
+        return _UNRESTORABLE
+    # CFF の子孫は CID → GID が charset 経由になり、Identity 以外の Ordering は MuPDF が
+    # 自分で文字を引く。どちらも GID からは戻さない。
+    if doc.xref_get_key(desc, "Subtype")[1] != _TRUETYPE_CID:
+        return _UNTOUCHED
+    if doc.xref_get_key(desc, "CIDSystemInfo/Ordering")[1] != _IDENTITY_ORDERING:
+        return _UNTOUCHED
+    kind, value = doc.xref_get_key(desc, "CIDToGIDMap")
+    if kind != "null" and value != _IDENTITY_CID_MAP:
+        return _UNRESTORABLE  # CID と GID が食い違いうる
+    widths = _pdf_widths(doc, xref)
+    if widths is None:
+        return _UNRESTORABLE
+
+    embedded = sys_fonts.table_from_bytes(doc.extract_font(xref)[3])
+    if embedded is not None and embedded.to_unicode:
+        return (True, embedded.to_unicode)  # 同じフォントなので幅を比べなくてよい
+    for name in names:
+        table = sys_fonts.find_system(name)
+        if table is None:
+            continue
+        if not _widths_agree(widths, table, gids):
+            return _UNRESTORABLE
+        return (True, table.to_unicode or None)
+    return _UNRESTORABLE
+
+
+def _widths_agree(widths: Dict[Optional[int], float], table: "sys_fonts.GlyphTable", gids: Set[int]) -> bool:
+    """システムのフォントが PDF のフォントと同じものとみなせるか。`/W` の全項目と使った GID の
+    すべてで幅が許容差に収まり、`/W` の幅の種類が十分に多いこと。"""
+    listed = {cid: w for cid, w in widths.items() if cid is not None}
+    if len(set(listed.values())) < _MIN_DISTINCT_WIDTHS:
+        return False
+    default = widths.get(None, _DEFAULT_DW)
+    for cid in set(listed) | gids:
+        advance = table.widths.get(cid)
+        if advance is None or abs(listed.get(cid, default) - advance) > _WIDTH_TOL:
+            return False
+    return True
+
+
+def _pdf_widths(doc: "pymupdf.Document", xref: int) -> Optional[Dict[Optional[int], float]]:
+    """Type0 フォントの子孫の `/W` → {CID: 幅}。`/DW` は鍵 `None` に入れる。
+
+    `/W` は信頼できない入力なので、形が崩れているか件数が上限を超えるときは `None` を返す。
+    """
+    desc = _descendant(doc, xref)
+    if desc is None:
+        return None
+    kind, value = doc.xref_get_key(desc, "DW")
+    widths: Dict[Optional[int], float] = {None: float(value) if kind in ("int", "float") else _DEFAULT_DW}
+    kind, value = doc.xref_get_key(desc, "W")
+    if kind == "null":
+        return widths
+    if kind == "xref":
+        value = doc.xref_object(int(value.split()[0]), compressed=True)
+    elif kind != "array":
+        return None
+    listed = _parse_w(value)
+    if listed is None:
+        return None
+    widths.update(listed)
+    return widths
+
+
+def _w_tokens(text: str) -> Optional[List[str]]:
+    tokens = []
+    pos = 0
+    text = text.strip()
+    while pos < len(text):
+        m = _W_TOKEN.match(text, pos)
+        if m is None:
+            return None
+        tokens.append(m.group(1))
+        pos = m.end()
+    return tokens
+
+
+def _cid_token(token: str) -> Optional[int]:
+    if token in ("[", "]") or "." in token or token.startswith("-"):
+        return None
+    return int(token)
+
+
+def _parse_w(text: str) -> Optional[Dict[int, float]]:
+    """`/W` の配列を読む。形は `c [w1 w2 ...]` (c から順に) と `c_first c_last w` の並び。
+
+        [ 3 [500 600]  10 20 1000 ]  ->  {3: 500, 4: 600, 10..20: 1000}
+
+    入れ子の配列・参照・末尾の欠けは `None`。CID 0 から 0xFFFF の外は読み飛ばす。
+    """
+    tokens = _w_tokens(text)
+    if not tokens or tokens[0] != "[" or tokens[-1] != "]":
+        return None
+    tokens = tokens[1:-1]
+    widths: Dict[int, float] = {}
+    budget = _MAX_W_ENTRIES
+    i = 0
+    while i < len(tokens):
+        first = _cid_token(tokens[i])
+        if first is None or i + 1 >= len(tokens):
+            return None
+        if tokens[i + 1] == "[":
+            end = tokens.index("]", i + 2) if "]" in tokens[i + 2:] else -1
+            run = tokens[i + 2:end] if end > 0 else ["["]
+            budget -= len(run)
+            if "[" in run or budget < 0:
+                return None
+            for offset, width in enumerate(run):
+                if first + offset <= _MAX_CID:
+                    widths[first + offset] = float(width)
+            i = end + 1
+            continue
+        if i + 2 >= len(tokens) or tokens[i + 2] in ("[", "]"):
+            return None
+        last = _cid_token(tokens[i + 1])
+        if last is None or last < first:
+            return None
+        budget -= last - first + 1
+        if budget < 0:
+            return None
+        for cid in range(first, min(last, _MAX_CID) + 1):
+            widths[cid] = float(tokens[i + 2])
+        i += 3
+    return widths
 
 
 def _image_element(
