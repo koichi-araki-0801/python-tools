@@ -5,9 +5,10 @@
 """
 from __future__ import annotations
 
+import logging
 import math
 import re
-from typing import Dict, Iterator, List, Optional, Sequence, Set, Tuple
+from typing import Dict, Iterator, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 import pymupdf  # PyMuPDF
 
@@ -26,6 +27,8 @@ from model.elements import (
 )
 from engine import classify, symbol_maps, sys_fonts
 from engine.colors import int_to_hex, rgbf_to_hex
+
+_log = logging.getLogger("pdftosvg")
 
 # span flags ビット
 _FLAG_ITALIC = 1 << 1
@@ -366,7 +369,12 @@ def _extract_page(
     # 文字ごとの位置が要るので rawdict で取る (span の前後の空白を外して箱を縮めるため。
     # `_span_text_box` 参照)。
     text_dict = page.get_text("rawdict")
-    repairs = _page_repairs(page, traces)
+    try:
+        repairs = _page_repairs(page, traces)
+    except Exception:  # noqa: BLE001 - 壊れたフォント名を集められなくてもページは出す
+        _log.warning("ページ %d: 読み取れない文字を探せなかった", index + 1, exc_info=True)
+        repairs = {}
+        p.unreadable_text = True
     for block in text_dict.get("blocks", []):
         if sink.full:
             break
@@ -584,6 +592,8 @@ def _text_element(
     flags = span.get("flags", 0)
     raw_font = _clean_font(span.get("font", "sans-serif"))
     mapped = fonts.map_font(raw_font, text)
+    # 戻した文字は、記号のフォントなら書体だけ差し替える (`_symbol_family`)。
+    family = span.get(_FAMILY_KEY) or mapped.family
     # ウェイトはフォント名由来 (Light/Regular/Medium/Bold) を尊重し、名前に重み指定が
     # 無く PyMuPDF の bold フラグだけ立つ場合に限り太字へ持ち上げる。
     weight = mapped.weight
@@ -596,7 +606,7 @@ def _text_element(
         bbox=Rect.from_xyxy(*bbox),
         z=z,
         text=text,
-        font_family=mapped.family,
+        font_family=family,
         font_size=float(span.get("size", 12.0)),
         weight=weight,
         italic=bool(flags & _FLAG_ITALIC) or mapped.italic,
@@ -612,34 +622,43 @@ def _text_element(
 _SPLIT_SPACE_RUN = 2
 
 
-def _repair_span(span: dict, table: Optional[Dict[int, int]]) -> Tuple[dict, bool]:
-    """ToUnicode の無いフォントの span の文字を、GID の表 `table` で Unicode へ戻した写しにする。
+# 戻した文字を描く書体を、span の写しに持たせる鍵 (rawdict には無い名前)。
+_FAMILY_KEY = "_restored_family"
 
-    返すのは (差し替えた span の写し, 戻せない文字があったか)。`table` が `None` (戻す元が無い)
+
+def _repair_span(span: dict, repair: Optional["_Repair"]) -> Tuple[dict, bool]:
+    """ToUnicode の無いフォントの span の文字を、`repair` の GID の表で Unicode へ戻した写しにする。
+
+    返すのは (差し替えた span の写し, 戻せない文字があったか)。`repair` が `None` (戻す元が無い)
     なら span はそのままで真を返す。表に無い GID の文字は元のままにして真を返す。MuPDF が字間に
     差し込む合成の空白 (`synthetic`) は GID ではないので触らず、戻せない文字にも数えない。
-    `table` は共有のキャッシュなので書き換えない。
+    1 文字でも戻し、`repair.family` があれば、写しの `_FAMILY_KEY` にその書体を入れる
+    (`_split_span` で分けた写しにも残る)。表は共有のキャッシュなので書き換えない。
     """
     chars = span.get("chars")
-    if table is None:
+    if repair is None:
         return span, True
     if not chars:
         return span, False
     unreadable = False
+    restored = False
     fixed = []
     for c in chars:
         if c.get("synthetic"):
             fixed.append(c)
             continue
-        code = table.get(ord(c["c"]))
+        code = repair.table.get(ord(c["c"]))
         if code is None:
             unreadable = True
             fixed.append(c)
             continue
+        restored = True
         fixed.append({**c, "c": chr(code)})
     result = {**span, "chars": fixed}
     if "text" in span:
         result["text"] = "".join(c["c"] for c in fixed)
+    if restored and repair.family:
+        result[_FAMILY_KEY] = repair.family
     return result, unreadable
 
 
@@ -759,28 +778,50 @@ _NAME_ESCAPE = re.compile(r"#([0-9A-Fa-f]{2})")
 # この長さ以上の名前は切られている可能性があるので、前方一致でも結び付ける。
 _TRUNCATED_LEN = sys_fonts._MAX_NAME_LEN - len("ABCDEF+")
 
-# 1 つのフォント (xref) の判定。(対象か, GID → Unicode の表)。対象外は戻さず印も立てない。
-_Verdict = Tuple[bool, Optional[Dict[int, int]]]
+# 記号のフォントの文字を戻したときに描く書体。名前の照合 (`model/fonts.py`) では替えず、
+# 戻した文字にだけ使う (ToUnicode を持つ普通の PDF の出力は変えない)。
+_SYMBOL_FAMILY = "Segoe UI Symbol"
+_MATH_FONT_KEY = "cambriamath"  # 名前の正規形がこれで始まるフォント (`CambriaMath,Bold` も)
+
+
+class _Repair(NamedTuple):
+    """1 つのフォントの文字の戻し方。"""
+
+    table: Dict[int, int]  # GID → Unicode (フォントの表のキャッシュと共有。読むだけにする)
+    family: Optional[str]  # 戻した文字を描く書体。`None` は名前で選んだ書体のまま
+
+
+# 1 つのフォント (xref) の判定。(対象か, 戻し方)。対象外は戻さず印も立てない。
+_Verdict = Tuple[bool, Optional[_Repair]]
 _UNTOUCHED: _Verdict = (False, None)
 _UNRESTORABLE: _Verdict = (True, None)
 
 
-def _page_repairs(page: "pymupdf.Page", traces: List[dict]) -> Dict[str, Optional[Dict[int, int]]]:
-    """ページで文字が壊れているフォントごとの GID → Unicode の表。戻せないフォントは `None`。
+def _page_repairs(page: "pymupdf.Page", traces: List[dict]) -> Dict[str, Optional[_Repair]]:
+    """ページで文字が壊れているフォントごとの戻し方。戻せないフォントは `None`。
 
     鍵は texttrace のフォント名そのまま (rawdict の span の `font` と同じ文字列)。壊れていない
     フォントは入れない。名前から xref へ結び付けられないとき、同じ名前の xref どうしで判定が
     食い違うときは、どれを戻すか決められないので `None` にする。MuPDF はフォント名から
     サブセット接頭辞を外して返すので、接頭辞だけが違う 2 つのフォントは名前では分けられない。
-    返す表はフォントの表のキャッシュと共有しているので、読むだけにする。
+    判定の途中で例外が出たら、壊れたフォントをすべて `None` (戻さず印を立てる) にする。
+    壊れたフォント名を集める `_broken_gids` の例外は呼び出し元へそのまま返す。
     """
     broken = _broken_gids(traces)
     if not broken:
         return {}
+    try:
+        return _repairs_for(page, broken)
+    except Exception:  # noqa: BLE001 - 判定の失敗でページを白紙にしない
+        _log.warning("読み取れない文字の戻し方を決められなかった", exc_info=True)
+        return dict.fromkeys(broken)
+
+
+def _repairs_for(page: "pymupdf.Page", broken: Dict[str, Set[int]]) -> Dict[str, Optional[_Repair]]:
     doc = page.parent
     page_fonts = _page_font_names(doc, page)
     verdicts: Dict[int, _Verdict] = {}
-    repairs: Dict[str, Optional[Dict[int, int]]] = {}
+    repairs: Dict[str, Optional[_Repair]] = {}
     for name, gids in broken.items():
         xrefs = _bind_font(name, page_fonts)
         if not xrefs:
@@ -899,7 +940,8 @@ def _judge_font(doc: "pymupdf.Document", xref: int, font: tuple, gids: Set[int])
     font_bytes = doc.extract_font(xref)[3]
     embedded = sys_fonts.table_from_bytes(font_bytes)
     if embedded is not None and embedded.to_unicode:
-        return (True, embedded.to_unicode)  # 同じフォントなので幅を比べなくてよい
+        # 同じフォントなので幅を比べなくてよい
+        return _restorable(embedded.to_unicode, _symbol_family(names, ""))
     for name in names:
         table = sys_fonts.find_system(name)
         if table is None:
@@ -909,8 +951,22 @@ def _judge_font(doc: "pymupdf.Document", xref: int, font: tuple, gids: Set[int])
         listed = {cid for cid in widths if cid is not None}
         if not _many_widths(widths) and not sys_fonts.outlines_match(font_bytes, name, listed | gids):
             return _UNRESTORABLE
-        return (True, _unicode_map(table))
+        return _restorable(_unicode_map(table), _symbol_family(names, table.ps_name))
     return _UNRESTORABLE
+
+
+def _restorable(table: Optional[Dict[int, int]], family: Optional[str]) -> _Verdict:
+    return (True, _Repair(table, family) if table else None)
+
+
+def _symbol_family(names: List[str], ps_name: str) -> Optional[str]:
+    """戻した文字を描く書体。記号の対応表で戻したシステムのフォント (`ps_name` で選ぶ) と、
+    名前が CambriaMath のフォントは `_SYMBOL_FAMILY`、ほかは `None` (名前で選んだ書体のまま)。"""
+    if ps_name in _SYMBOL_CHARTS:
+        return _SYMBOL_FAMILY
+    if any(sys_fonts._normalize(n).startswith(_MATH_FONT_KEY) for n in names):
+        return _SYMBOL_FAMILY
+    return None
 
 
 def _many_widths(widths: Dict[Optional[int], float]) -> bool:
