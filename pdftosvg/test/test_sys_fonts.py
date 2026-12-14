@@ -298,3 +298,38 @@ def test_huge_cmap_not_expanded(monkeypatch, raw):
     assert table is not None
     assert table.to_unicode == {} and table.symbol_codes == {}
     assert table.widths
+
+
+def _stacked_cmap(subtable: bytes, count: int) -> bytes:
+    """同じ中身の副表を、別々の位置に `count` 個並べた cmap。"""
+    offset = 4 + 8 * count
+    directory = b"".join(
+        struct.pack(">HHL", *_CMAP_RECORD, offset + i * len(subtable)) for i in range(count)
+    )
+    return _cmap_header(count) + directory + subtable * count
+
+
+_ONE_CHAR_GROUPS = [(0x4E00 + i, 0x4E00 + i, 1) for i in range(sys_fonts._MAX_CMAP_ENTRIES)]
+
+
+@pytest.mark.parametrize("raw", [
+    # 副表の数が上限を超える (1 つずつは小さい)。
+    _stacked_cmap(_group_subtable(12, [(0x41, 0x41, 1)]), sys_fonts._MAX_CMAP_SUBTABLES + 1),
+    # 1 つずつは上限ちょうどで、数えた字数の合計が予算を超える。
+    _stacked_cmap(_group_subtable(12, _ONE_CHAR_GROUPS), 5),
+], ids=["subtables", "scan_budget"])
+def test_stacked_cmap_rejected_fast(monkeypatch, raw):
+    calls = []
+
+    def _refuse(self, data, ttFont):
+        calls.append(self.format)
+        raise AssertionError("cmap を展開した")
+
+    for cls in (_c_m_a_p.cmap_format_4, _c_m_a_p.cmap_format_12_or_13):
+        monkeypatch.setattr(cls, "decompile", _refuse)
+    data = _font_with_raw_cmap(raw)
+    started = time.perf_counter()
+    table = sys_fonts.table_from_bytes(data)
+    assert time.perf_counter() - started < 1.0
+    assert calls == []
+    assert table is not None and table.to_unicode == {}

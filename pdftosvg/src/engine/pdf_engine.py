@@ -813,7 +813,8 @@ def _page_repairs(page: "pymupdf.Page", traces: List[dict]) -> Dict[str, Optiona
     try:
         return _repairs_for(page, broken)
     except Exception:  # noqa: BLE001 - 判定の失敗でページを白紙にしない
-        _log.warning("読み取れない文字の戻し方を決められなかった", exc_info=True)
+        _log.warning("ページ %d: 読み取れない文字の戻し方を決められなかった", page.number + 1,
+                     exc_info=True)
         return dict.fromkeys(broken)
 
 

@@ -33,6 +33,9 @@ from fontTools.ttLib import TTCollection, TTFont
 
 _MAX_FONT_BYTES = 32 * 1024 * 1024  # 埋め込みフォントのバイト列の上限
 _MAX_CMAP_ENTRIES = 65_536  # 1 フォントで読む cmap の件数の上限
+_MAX_CMAP_SUBTABLES = 32  # 位置の異なる cmap の副表の数の上限 (Windows のフォントは多くて 4)
+# 全副表で数える字数の合計の上限。Windows の和文・中文フォントは多くて 6 万字台 (2026-12-14 実測)。
+_MAX_CMAP_SCAN = 4 * _MAX_CMAP_ENTRIES
 _MAX_TABLE_CACHE = 64  # 埋め込みフォントの表のキャッシュ件数 (SHA-1 ごと)
 _MAX_NAME_LEN = 31  # 接頭辞込みで切られる PDF のフォント名の長さ
 _MAX_GLYPH_POINTS = 10_000  # 輪郭を比べる 1 字形の点数 (部品の数を含む) の上限
@@ -135,10 +138,10 @@ def _format4_size(raw: bytes, at: int) -> int:
     return sum(max(1, end - start + 1) for start, end in zip(starts, ends))
 
 
-def _groups_size(raw: bytes, at: int) -> int:
+def _groups_size(raw: bytes, at: int, limit: int) -> int:
     """format 12 / 13 の副表が割り当てる文字の数の上限 (末尾は U+10FFFF で切る)。
 
-    上限を超えた時点で数えるのをやめる (グループの数もフォントが決めるため)。
+    `limit` を超えた時点で数えるのをやめる (グループの数もフォントが決めるため)。
     """
     count = struct.unpack_from(_GROUPS_HEAD, raw, at)[4]
     total = 0
@@ -147,17 +150,21 @@ def _groups_size(raw: bytes, at: int) -> int:
         start, end, _gid = struct.unpack_from(_GROUP, raw, pos)
         pos += struct.calcsize(_GROUP)
         total += max(1, min(end, _MAX_CODE_POINT) - start + 1)
-        if total > _MAX_CMAP_ENTRIES:
+        if total > limit:
             break
     return total
 
 
 def _cmap_too_large(raw: bytes) -> bool:
-    """cmap の副表のどれかが `_MAX_CMAP_ENTRIES` を超える文字を割り当てるか。
+    """cmap が大きすぎるか。位置の異なる副表が `_MAX_CMAP_SUBTABLES` を超える、副表のどれかが
+    `_MAX_CMAP_ENTRIES` を超える文字を割り当てる、数えた字数の合計が `_MAX_CMAP_SCAN` を
+    超える、のどれかなら真。
 
     fontTools は副表を読むときに範囲を 1 文字ずつ展開する。1 つのグループで U+0020 から
     U+10FFFF までを指すだけの数十バイトの cmap でも、100 万件を超える辞書になる。そこで
-    展開させる前に生のバイト列で数える。形が崩れていて数えられないときも「大きすぎる」とする。
+    展開させる前に生のバイト列で数える。副表は位置をずらして重ねられるので、数と合計にも
+    上限を置かないと、数えること自体が副表の数 x 上限の回数まわる。形が崩れていて数えられない
+    ときも「大きすぎる」とする。
     """
     try:
         count = struct.unpack_from(_CMAP_DIR_HEAD, raw, 0)[1]
@@ -165,16 +172,21 @@ def _cmap_too_large(raw: bytes) -> bool:
         offsets = {
             struct.unpack_from(_CMAP_RECORD, raw, 4 + i * record_size)[2] for i in range(count)
         }
+        if len(offsets) > _MAX_CMAP_SUBTABLES:
+            return True
+        budget = _MAX_CMAP_SCAN
         for at in offsets:
+            limit = min(_MAX_CMAP_ENTRIES, budget)
             fmt = struct.unpack_from(">H", raw, at)[0]
             if fmt == _SEGMENT_FORMAT:
                 size = _format4_size(raw, at)
             elif fmt in _GROUP_FORMATS:
-                size = _groups_size(raw, at)
+                size = _groups_size(raw, at, limit)
             else:
                 continue  # format 0 / 2 / 6 は形から 65,536 字以内に収まる
-            if size > _MAX_CMAP_ENTRIES:
+            if size > limit:
                 return True
+            budget -= size
     except struct.error:
         return True
     return False
