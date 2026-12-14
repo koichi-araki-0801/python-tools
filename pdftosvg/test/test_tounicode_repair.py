@@ -152,8 +152,8 @@ def test_outline_mismatch_rejected(tmp_path, monkeypatch):
 _PRIVATE_BULLET = 0xF0B7  # 記号フォントの cmap (3,0) での Symbol の 0xB7 (箇条書きの黒丸)
 
 
-def _symbol_font(path: Path) -> int:
-    """BIZ の黒丸の字形を、cmap (3,0) の U+F0B7 にだけ置いた `SymbolMT` の一時フォント。GID を返す。"""
+def _symbol_font(path: Path, code: int = _PRIVATE_BULLET) -> int:
+    """BIZ の黒丸の字形を、cmap (3,0) の `code` にだけ置いた `SymbolMT` の一時フォント。GID を返す。"""
     font = TTFont(str(_BIZ))
     options = subset.Options()
     options.retain_gids = True
@@ -164,7 +164,7 @@ def _symbol_font(path: Path) -> int:
     glyph_name = font.getBestCmap()[0x2022]
     table = CmapSubtable.newSubtable(4)
     table.platformID, table.platEncID, table.language = 3, 0, 0
-    table.cmap = {_PRIVATE_BULLET: glyph_name}
+    table.cmap = {code: glyph_name}
     font["cmap"].tables = [table]
     names = font["name"]
     names.names = []
@@ -190,11 +190,24 @@ def test_symbol_bullet_restored(tmp_path, monkeypatch):
     assert result.unreadable_text is False
 
 
+def test_symbol_code_not_in_chart_flagged(tmp_path, monkeypatch):
+    # Symbol の 0x60 は値が私用領域なので対応表から外してある。戻さずに印を立てる。
+    fonts = tmp_path / "fonts"
+    fonts.mkdir()
+    gid = _symbol_font(fonts / "symbol.ttf", code=0xF060)
+    _use_dirs(monkeypatch, fonts)
+    data = broken_pdf("x", font=fonts / "symbol.ttf", subset=False, gid=gid, base_name="SymbolMT")
+    result = _extract(data)
+    assert _texts(result) == [chr(gid)]
+    assert result.unreadable_text is True
+
+
 def test_symbol_maps_have_no_pua():
     for chart in (symbol_maps.SYMBOL, symbol_maps.WINGDINGS):
         assert not [v for v in chart.values() if 0xE000 <= v <= 0xF8FF]
     assert len(symbol_maps.SYMBOL) == 160
-    assert len(symbol_maps.WINGDINGS) == 223
+    assert len(symbol_maps.WINGDINGS) == 222
+    assert 0xFF not in symbol_maps.WINGDINGS  # Windows のロゴは Unicode に無い
     assert symbol_maps.SYMBOL[0xB7] == 0x2022
     assert symbol_maps.SYMBOL[0x6D] == 0x03BC
     assert symbol_maps.WINGDINGS[0x9F] == 0x2022

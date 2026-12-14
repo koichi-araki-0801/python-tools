@@ -10,10 +10,10 @@
   値が私用領域 (U+E000 から U+F8FF) の 29 件は外して 160 件。1 つの文字コードに 2 つの値が
   あるときはギリシャ文字 (U+0370 から U+03FF) を採り (0x6D は U+00B5 でなく U+03BC)、
   ほかは表の先頭の値を採る (0x20 は U+00A0 でなく U+0020)。
-- `WINGDINGS`: Wikipedia「Wingdings」の Wingdings の文字表 (223 件)
+- `WINGDINGS`: Wikipedia「Wingdings」の Wingdings の文字表 (222 件)
   https://en.wikipedia.org/w/index.php?title=Wingdings&oldid=1389778479 (2026-12-14 取得)
-  0xFF (Windows のロゴ) は Unicode に無いので、同じ表の注が似た文字として挙げる
-  U+1FA9F (WINDOW) にする。値の 117 件は BMP の外。
+  0xFF (Windows のロゴ) は Unicode に無いので外す (似た文字に置き換えると意味が変わる)。
+  値の 116 件は BMP の外。
 """
 from typing import Dict
 
@@ -116,5 +116,5 @@ WINGDINGS: Dict[int, int] = {
     0xF1: 0x21E7, 0xF2: 0x21E9, 0xF3: 0x2B04, 0xF4: 0x21F3,
     0xF5: 0x2B01, 0xF6: 0x2B00, 0xF7: 0x2B03, 0xF8: 0x2B02,
     0xF9: 0x1F8AC, 0xFA: 0x1F8AD, 0xFB: 0x1F5F6, 0xFC: 0x2713,
-    0xFD: 0x1F5F7, 0xFE: 0x1F5F9, 0xFF: 0x1FA9F,
+    0xFD: 0x1F5F7, 0xFE: 0x1F5F9,
 }

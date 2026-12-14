@@ -168,8 +168,11 @@ def _chain_font(ps_name):
     pen.lineTo((0, 100))
     pen.lineTo((100, 100))
     pen.closePath()
-    glyphs[".notdef"] = pen.glyph()
-    glyphs[f"c{_CHAIN_DEPTH}"] = pen.glyph()
+    # `glyph()` はペンを空に戻すので、1 回で受けた字形を両方に使う (末端が空だと比べる字形が
+    # 無くなり、上限が無くても偽になってしまう)。
+    leaf = pen.glyph()
+    glyphs[".notdef"] = leaf
+    glyphs[f"c{_CHAIN_DEPTH}"] = leaf
     for i in range(_CHAIN_DEPTH):
         pen = TTGlyphPen(set(names))  # 部品の名前が在るかだけを見る
         pen.addComponent(f"c{i + 1}", (1, 0, 0, 1, 0, 0))
