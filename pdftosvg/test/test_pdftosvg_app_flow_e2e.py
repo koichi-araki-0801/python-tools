@@ -1806,3 +1806,31 @@ def test_paste_button_disabled_without_clipboard(e2e_page, vector_pdf):
     expect(page.locator("#btn-cut")).to_be_enabled()
     expect(page.locator("#btn-copy")).to_be_enabled()
     expect(page.locator("#btn-paste")).to_be_disabled()
+
+
+_ZOOM_IN_CLICKS = 6  # 1.25^6 ≈ 3.8 倍。ページが画面より大きくなる
+
+
+def _zoom_in_and_measure(page, screen, host_sel):
+    """手順 `screen` で拡大ボタンを押し、白い土台とページ SVG の大きさ (px) を返す。"""
+    for _ in range(_ZOOM_IN_CLICKS):
+        page.click(f'[data-screen="{screen}"] .zoom-ctrl [data-zoomact="in"]')
+    host = page.locator(host_sel).evaluate("(h) => { const r = h.getBoundingClientRect(); return [r.width, r.height]; }")
+    svg = page.locator(f"{host_sel} svg").evaluate("(s) => { const r = s.getBoundingClientRect(); return [r.width, r.height]; }")
+    return host, svg
+
+
+def test_zoomed_page_keeps_white_ground_under_the_whole_svg(e2e_page, vector_pdf):
+    """拡大してページが画面より大きくなっても、白い土台がページ全体の下に敷かれる (手順 2・3)。
+
+    土台が画面の高さで止まると、はみ出した所で灰色のキャンバスが透け、PDF の白い矩形だけが浮いて見える。
+    """
+    page = e2e_page
+    _goto_step3(page, vector_pdf)
+    host, svg = _zoom_in_and_measure(page, 3, "#trim-stage")
+    assert host[0] >= svg[0] - 1 and host[1] >= svg[1] - 1
+
+    page.click("#btn-back")
+    expect(page.locator('[data-screen="2"]')).to_have_class(re.compile("on"))
+    host, svg = _zoom_in_and_measure(page, 2, "#doc-master")
+    assert host[0] >= svg[0] - 1 and host[1] >= svg[1] - 1
