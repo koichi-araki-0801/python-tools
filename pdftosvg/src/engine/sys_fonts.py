@@ -253,10 +253,33 @@ def _system_index() -> Dict[str, Tuple[str, int]]:
     return _SYS_INDEX
 
 
+def _exact_keys(name: str) -> List[str]:
+    """完全一致で試す鍵。完全名の正規形を先にし、末尾を落とした形を後にする。"""
+    base = _normalize(name)
+    keys = [base] if base else []
+    for suffix in _FONT_SUFFIXES:
+        if base.endswith(suffix) and len(base) > len(suffix):
+            keys.append(base[: -len(suffix)])
+    return keys
+
+
+def _lookup(name: str) -> Optional[Tuple[str, int]]:
+    index = _system_index()
+    for key in _exact_keys(name):
+        if key in index:
+            return index[key]
+    # PDF 側の名前は接頭辞込みで 31 文字に切られるので、切られた名前は前方一致で引く。
+    # 指すフォントが 1 つに決まらなければ曖昧として引かない。
+    base = _normalize(name)
+    if len(name) < _MAX_NAME_LEN or not base:
+        return None
+    hits = {value for key, value in index.items() if key.startswith(base)}
+    return hits.pop() if len(hits) == 1 else None
+
+
 def find_system(name: str) -> Optional[GlyphTable]:
     """名前 (サブセット接頭辞つきでもよい) からシステムのフォントの表を引く。無ければ `None`。"""
-    index = _system_index()
-    hit = next((index[key] for key in sorted(_font_keys(name)) if key in index), None)
+    hit = _lookup(name)
     if hit is None:
         return None
     if hit not in _SYS_TABLES:

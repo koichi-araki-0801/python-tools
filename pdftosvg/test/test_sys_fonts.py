@@ -125,4 +125,25 @@ def test_ps_name_and_keys():
     keys = sys_fonts._font_keys("ABCDEF+TimesNewRomanPS-BoldItalicMT")
     assert "timesnewromanps-bolditalicmt".replace("-", "") in keys
     assert "timesnewromanpsbolditalic" in keys  # 末尾 mt を落とした形
-    assert sys_fonts._font_keys("ABCDEF+TimesNewRomanPS-BoldItal") & keys  # 31 文字で切った形
+
+
+
+def _write_font(directory, file_name, ps_name):
+    font = _build_font({0x41: "A"}, ps_name=ps_name)
+    font.save(str(directory / file_name))
+
+
+def test_find_system_truncated_name(tmp_path, monkeypatch):
+    _write_font(tmp_path, "a.ttf", "TimesNewRomanPS-BoldItalicMT")
+    monkeypatch.setattr(sys_fonts, "_font_dirs", lambda: [tmp_path])
+    truncated = "ABCDEF+TimesNewRomanPS-BoldItalicMT"[:31]
+    assert len(truncated) == 31
+    assert sys_fonts.find_system(truncated) is not None
+
+
+def test_truncated_name_ambiguous_gives_none(tmp_path, monkeypatch):
+    _write_font(tmp_path, "a.ttf", "TimesNewRomanPS-BoldItalicMT")
+    _write_font(tmp_path, "b.ttf", "TimesNewRomanPS-BoldItalicXX")
+    monkeypatch.setattr(sys_fonts, "_font_dirs", lambda: [tmp_path])
+    truncated = "ABCDEF+TimesNewRomanPS-BoldItalicMT"[:31]
+    assert sys_fonts.find_system(truncated) is None
