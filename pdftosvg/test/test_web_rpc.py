@@ -151,6 +151,15 @@ def test_state_counts_scanned_pages_that_lost_their_background(session):
     assert st["truncated"] == 0
 
 
+def test_state_counts_unreadable_text(session):
+    """文字を戻せなかったフォントのあるページ数を `unreadableText` で返す。"""
+    doc = session.docs[0]
+    doc.pages.append(Page(index=1, width_pt=200.0, height_pt=300.0, unreadable_text=True))
+    doc.pages.append(Page(index=2, width_pt=200.0, height_pt=300.0))
+    st = rpc_methods.dispatch(session, "state", {})
+    assert st["unreadableText"] == 1
+
+
 def test_state_counts_pages_with_invisible_ocr_text(session):
     """不可視の OCR 文字を持つページ数を `ocrPages` で返す。手動の上書きは数えない。"""
     doc = session.docs[0]

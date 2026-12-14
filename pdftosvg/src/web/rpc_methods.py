@@ -374,6 +374,9 @@ def _rpc_state(s: WebSession, _args: dict) -> dict:
             for pg in d.pages
             if _has_ocr_layer(pg)
         ),
+        # ToUnicode の無いフォントの文字を戻せなかったページ数 (`Page.unreadable_text`)。
+        # 化けた文字が残るので、`truncated` と同じ通知経路で必ず伝える。
+        "unreadableText": sum(1 for d in s.docs for pg in d.pages if pg.unreadable_text),
     }
 
 

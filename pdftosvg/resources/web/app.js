@@ -139,7 +139,7 @@ import {
 
   // ── 4. 読み込み ──
   // 資源上限による劣化の直前値 (要素の切り捨て / 背景の欠落)。同じ状態で何度も通知しない。
-  var degradedNoticed = { truncated: 0, noBackground: 0, ocrPages: 0 };
+  var degradedNoticed = { truncated: 0, noBackground: 0, ocrPages: 0, unreadableText: 0 };
   async function reloadState() {
     var st = await rpc("state");
     applyState(st);
@@ -160,9 +160,13 @@ import {
     if (st.ocrPages && st.ocrPages !== degradedNoticed.ocrPages) {
       msgs.push("画像 + OCR 文字のページを " + st.ocrPages + " ページ検出しました。置換箇所は画像の上に矩形で上書きします");
     }
+    if (st.unreadableText && st.unreadableText !== degradedNoticed.unreadableText) {
+      msgs.push(st.unreadableText + " ページに、文字を読み取れないフォントがあります（PDF に文字の対応表がありません）。元の PDF と見比べてください");
+    }
     degradedNoticed.truncated = st.truncated || 0;
     degradedNoticed.noBackground = st.noBackground || 0;
     degradedNoticed.ocrPages = st.ocrPages || 0;
+    degradedNoticed.unreadableText = st.unreadableText || 0;
     if (msgs.length) { toast(msgs.join(" / ")); }
   }
 
