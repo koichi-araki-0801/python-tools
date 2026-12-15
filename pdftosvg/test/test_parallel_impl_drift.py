@@ -28,7 +28,6 @@ import sys
 from pathlib import Path
 
 import pytest
-
 from web import origin_guard, server
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]

@@ -8,7 +8,6 @@ from __future__ import annotations
 import re
 
 import pytest
-
 from dictionary.store import DictionaryStore
 from model.document import Document, Page, RasterBackground
 from model.elements import DictMatch, LineElement, Rect, TextElement

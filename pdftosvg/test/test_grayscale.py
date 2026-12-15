@@ -8,10 +8,9 @@ from __future__ import annotations
 import io
 
 import pytest
-from PIL import Image
-
 from export import grayscale
 from export.grayscale import to_gray_color, to_gray_image
+from PIL import Image
 
 
 def test_hex6_uses_pillow_luma():

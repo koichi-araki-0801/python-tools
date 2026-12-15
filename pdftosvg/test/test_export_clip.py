@@ -9,11 +9,17 @@ import io
 import re
 
 import pytest
-from PIL import Image
-
 from export.svg_exporter import CLIP_MARGIN, page_to_svg
 from model.document import Page, RasterBackground
-from model.elements import ImageElement, LineElement, PathElement, Rect, RectElement, TextElement
+from model.elements import (
+    ImageElement,
+    LineElement,
+    PathElement,
+    Rect,
+    RectElement,
+    TextElement,
+)
+from PIL import Image
 
 # "#rrggbb" のうち r・g・b が揃っていないもの = 有彩色
 _CHROMATIC = re.compile(r"#(?!([0-9a-f]{2})\1\1(?:[0-9a-f]{2})?[\"\s])[0-9a-f]{6}")

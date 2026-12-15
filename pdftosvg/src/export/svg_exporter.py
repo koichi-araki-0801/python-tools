@@ -13,8 +13,6 @@ from dataclasses import dataclass, replace
 from typing import Callable, Dict, List, Optional, Tuple
 from xml.sax.saxutils import escape, quoteattr
 
-from export import cover, font_embed
-from export.grayscale import to_gray_color, to_gray_image
 from model import fonts
 from model.document import Page, RasterBackground
 from model.elements import (
@@ -34,6 +32,8 @@ from model.elements import (
 )
 from model.text_wrap import LINE_PITCH_RATIO, element_lines
 
+from export import cover, font_embed
+from export.grayscale import to_gray_color, to_gray_image
 
 # 切り出し (clip) の四辺へ均等に置く余白 (pt)。実 PDF では図の外枠の罫線が図の最下端と
 # ちょうど同じ座標にあり、余白なしで切り出すと `<clipPath>` が線幅の外半分を落として枠が

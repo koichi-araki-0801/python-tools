@@ -8,7 +8,6 @@ from __future__ import annotations
 import re
 
 import pytest
-
 from dictionary import apply as dict_apply
 from dictionary.store import DictionaryStore
 from export import cover, svg_exporter

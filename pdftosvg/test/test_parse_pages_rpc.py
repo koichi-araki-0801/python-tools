@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import pymupdf
 import pytest
-
 from dictionary.store import DictionaryStore
 from engine.pdf_engine import load_document
 from web import loader, rpc_methods

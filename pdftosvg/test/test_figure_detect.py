@@ -8,7 +8,14 @@
 from __future__ import annotations
 
 from model.document import Page
-from model.elements import ImageElement, LineElement, PathElement, Rect, RectElement, TextElement
+from model.elements import (
+    ImageElement,
+    LineElement,
+    PathElement,
+    Rect,
+    RectElement,
+    TextElement,
+)
 from model.figure_detect import (
     MIN_LABEL_HITS,
     STEWARDSHIP_LABELS,

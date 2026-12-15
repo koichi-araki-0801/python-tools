@@ -5,13 +5,12 @@ import time
 from pathlib import Path
 
 import pytest
+from engine import sys_fonts
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
-from fontTools.ttLib import TTCollection, TTFont
+from fontTools.ttLib import TTCollection
 from fontTools.ttLib.tables import _c_m_a_p
 from fontTools.ttLib.tables.DefaultTable import DefaultTable
-
-from engine import sys_fonts
 
 _BUNDLED = Path(__file__).resolve().parent.parent / "fonts"
 _UPEM = 2000

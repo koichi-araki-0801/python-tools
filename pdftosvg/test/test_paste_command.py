@@ -2,7 +2,11 @@
 from model.document import Page
 from model.elements import DictMatch, Rect, TextElement
 from web.commands import (
-    PasteCopyCommand, ReplaceTextCommand, TransferCommand, clone_for_paste, fit_move,
+    PasteCopyCommand,
+    ReplaceTextCommand,
+    TransferCommand,
+    clone_for_paste,
+    fit_move,
 )
 
 

@@ -10,9 +10,21 @@ import re
 import pytest
 from playwright.sync_api import expect
 
-# e2e_page / e2e_server はフィクスチャとして名前で引かれる (ここで import して共有する)。
-from .rotation_pdfs import PAGE_H, PAGE_W, VERTICAL_LABEL, VISIBLE_TEXT, build_rotated_and_label_pdf
-from .test_pdftosvg_app_flow_e2e import TOKEN, e2e_page, e2e_server, reset_session
+from . import test_pdftosvg_app_flow_e2e as _app_flow
+from .rotation_pdfs import (
+    PAGE_H,
+    PAGE_W,
+    VERTICAL_LABEL,
+    VISIBLE_TEXT,
+    build_rotated_and_label_pdf,
+)
+from .test_pdftosvg_app_flow_e2e import TOKEN, reset_session
+
+# e2e_page / e2e_server はフィクスチャとして名前で引かれる。import で持ち込むと ruff が
+# 未使用の import・引数での再定義と見て、--fix が消してしまうので、代入でこのモジュールへ
+# 登録して共有する。
+e2e_server = _app_flow.e2e_server
+e2e_page = _app_flow.e2e_page
 
 pytestmark = [pytest.mark.browser, pytest.mark.e2e]
 

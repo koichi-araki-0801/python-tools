@@ -7,7 +7,6 @@
 from types import ModuleType
 
 import pytest
-
 from engine import classify
 
 

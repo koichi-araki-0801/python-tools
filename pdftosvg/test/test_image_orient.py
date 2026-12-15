@@ -11,12 +11,11 @@ import re
 
 import pymupdf
 import pytest
-from PIL import Image
-
 from engine import pdf_engine
 from engine.pdf_engine import ElementBudget, RasterBudget
 from export import cover, svg_exporter
 from model.elements import DictMatch, ImageElement, Rect, TextElement, image_local_rect
+from PIL import Image
 
 from .rotation_pdfs import build_rotated_clipped_image_pdf, build_rotated_ocr_pdf
 

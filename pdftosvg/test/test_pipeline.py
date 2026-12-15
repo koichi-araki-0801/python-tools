@@ -2,13 +2,12 @@
 import xml.etree.ElementTree as ET
 from io import BytesIO
 
-from fontTools.ttLib import TTFont
-
 from dictionary import apply as dict_apply
 from dictionary.store import DictionaryStore
 from engine.pdf_engine import load_document
 from export import font_embed
 from export.svg_exporter import _fmt, page_to_svg
+from fontTools.ttLib import TTFont
 from model.elements import TextElement
 
 

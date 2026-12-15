@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import pymupdf
 import pytest
-
 from engine.pdf_engine import load_document
 from export.svg_exporter import page_to_svg
 from model.elements import TextElement

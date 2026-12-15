@@ -33,7 +33,6 @@ sys.path.insert(0, str(_ROOT / "src"))
 sys.path.insert(0, str(_REPO / "docs" / "_build"))
 
 import pymupdf  # noqa: E402
-
 import shot as shot_helper  # noqa: E402
 from dictionary.store import DictionaryStore  # noqa: E402
 from web.rpc_methods import WebSession  # noqa: E402

@@ -13,7 +13,6 @@
 # 関数を持ちシリアライズ不能なため)。
 
 import pytest
-
 from grapheditor_js_harness import js
 
 pytestmark = pytest.mark.browser

@@ -24,12 +24,12 @@ from __future__ import annotations
 
 import http.client
 import http.server
+import socket
 import threading
 import time
 
 import app
 import pytest
-import socket
 
 # 「Host ヘッダを省略する」を `None` と区別するための番兵。
 _DEFAULT = object()
@@ -109,7 +109,6 @@ def test_localhost_host_and_case_and_padding_pass(server):
 
 def test_quit_beacon_with_origin_sets_quit_event(server):
     """`main.js` の `navigator.sendBeacon('/quit')` がそのまま通ること (無改修の裏取り)。"""
-    port = server.server_address[1]
     status, _, _ = _beacon(server, "/quit")
     assert status == 204
     # `quit_event.set()` は 204 送信の**後**なので、応答受信直後はまだ立っていないことがある。
@@ -119,7 +118,6 @@ def test_quit_beacon_with_origin_sets_quit_event(server):
 
 def test_ping_beacon_with_origin_refreshes_last_seen(server):
     """`main.js` の 10 秒毎 `fetch('/ping', {method:'POST', keepalive:true})` が通ること。"""
-    port = server.server_address[1]
     server.last_seen = -1.0
     status, _, _ = _beacon(server, "/ping")
     assert status == 204
@@ -137,7 +135,6 @@ def test_ping_beacon_with_origin_refreshes_last_seen(server):
 ])
 def test_quit_rejected_without_valid_origin(server, origin):
     """「実行してから 403」ではないこと。ここが緩むとアプリを外部ページから落とせる。"""
-    port = server.server_address[1]
     status, body, _ = _beacon(server, "/quit", origin=origin)
     assert status == 403 and body == b"forbidden"
     assert server.quit_event.is_set() is False
@@ -162,7 +159,6 @@ def test_quit_rejects_duplicate_origin_headers(server):
 
 def test_ping_from_foreign_origin_does_not_refresh_last_seen(server):
     """外部から `/ping` を打ち続けて idle watchdog を無効化し、ゾンビサーバを維持できないこと。"""
-    port = server.server_address[1]
     server.last_seen = -1.0
     status, _, _ = _beacon(server, "/ping", origin="https://evil.example")
     assert status == 403
@@ -378,7 +374,6 @@ def test_unread_body_does_not_reset_the_connection(server):
 
 
 def test_duplicate_content_length_is_rejected(server):
-    port = server.server_address[1]
     status, _, _ = _beacon(server, "/ping", extra=[("Content-Length", "0"),
                                                    ("Content-Length", "0")])
     assert status == 403

@@ -23,6 +23,7 @@ import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from engine.pdf_engine import PdfOpenError
+
 from web import loader, origin_guard, rpc_methods
 from web.rpc_methods import WebSession
 

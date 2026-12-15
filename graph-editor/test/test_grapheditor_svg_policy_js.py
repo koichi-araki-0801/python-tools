@@ -10,7 +10,6 @@
 from pathlib import Path
 
 import pytest
-
 from grapheditor_js_harness import js
 
 pytestmark = pytest.mark.browser

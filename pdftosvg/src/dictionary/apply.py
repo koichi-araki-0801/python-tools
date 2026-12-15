@@ -13,6 +13,7 @@ from typing import List, Optional, Tuple
 from model.document import Page
 from model.elements import DictMatch, DictRevertInfo, Rect, TextElement, local_box
 from model.text_wrap import target_overflow
+
 from dictionary.store import DictionaryStore
 
 _TOP_BAND_RATIO = 0.25  # ページ上端からこの割合内の最初の行をヘッダ候補とする

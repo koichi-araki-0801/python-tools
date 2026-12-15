@@ -24,19 +24,25 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from dictionary import apply as dict_apply
 from dictionary.store import DictionaryStore
-from export.svg_exporter import ExportReport, page_to_svg
-from model import fonts
 from engine import pdf_engine
 from engine.pdf_engine import ElementBudget, RasterBudget
+from export.svg_exporter import ExportReport, page_to_svg
+from model import fonts
 from model.document import Document, Page
-from model.figure_detect import detect_stewardship_figure
-from model.text_wrap import cover_line_count, element_overflow, normalize_newlines
 from model.elements import (
-    DictMatch, Element, Rect, RectElement, TextElement, cover_origin, local_box, sanitize_color,
+    DictMatch,
+    Element,
+    Rect,
+    RectElement,
+    TextElement,
+    cover_origin,
+    local_box,
+    sanitize_color,
     sanitize_text,
 )
+from model.figure_detect import detect_stewardship_figure
+from model.text_wrap import cover_line_count, element_overflow, normalize_newlines
 
-_log = logging.getLogger("pdftosvg")
 from web.commands import (
     AddElementCommand,
     DeleteCommand,
@@ -51,6 +57,8 @@ from web.commands import (
     clone_for_paste,
     fit_move,
 )
+
+_log = logging.getLogger("pdftosvg")
 
 
 @dataclasses.dataclass

@@ -1,9 +1,14 @@
 """`MoveCommand`: 選んだ要素を座標ごと平行移動する (Undo 可)。"""
 import pytest
-
 from model.document import Page
 from model.elements import (
-    DictMatch, ImageElement, LineElement, PathElement, Rect, RectElement, TextElement,
+    DictMatch,
+    ImageElement,
+    LineElement,
+    PathElement,
+    Rect,
+    RectElement,
+    TextElement,
 )
 from web.commands import MoveCommand, ReplaceTextCommand, RevertDictMatchCommand
 from web.undo_stack import UndoStack

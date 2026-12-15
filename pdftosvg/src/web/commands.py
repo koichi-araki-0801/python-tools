@@ -13,8 +13,16 @@ from typing import List, Optional, Sequence, Tuple
 
 from model.document import Page
 from model.elements import (
-    DictMatch, DictRevertInfo, Element, ImageElement, LineElement, PathElement, Rect,
-    RectElement, TextElement, cover_origin,
+    DictMatch,
+    DictRevertInfo,
+    Element,
+    ImageElement,
+    LineElement,
+    PathElement,
+    Rect,
+    RectElement,
+    TextElement,
+    cover_origin,
 )
 from model.geometry_ops import translate_path_d
 

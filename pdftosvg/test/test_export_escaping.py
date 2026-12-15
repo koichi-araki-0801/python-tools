@@ -14,7 +14,6 @@ import re
 from pathlib import Path
 
 import pytest
-
 from export.svg_exporter import _mime, page_to_svg
 from model.document import Page
 from model.elements import (

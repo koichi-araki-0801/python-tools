@@ -17,9 +17,8 @@ import io
 import re
 from typing import Optional, Tuple
 
-from PIL import Image, ImageChops, ImageColor
-
 from model.elements import sanitize_color
+from PIL import Image, ImageChops, ImageColor
 
 _HEX = re.compile(r"^#([0-9a-fA-F]{3,8})$")
 

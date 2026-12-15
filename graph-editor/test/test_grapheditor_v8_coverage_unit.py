@@ -6,7 +6,6 @@
 2 関数）の単体テストも本ファイルに同居させる。
 """
 import pytest
-
 from grapheditor_v8_coverage import (
     assert_bmp_only,
     assert_no_block_comment_in_literals,

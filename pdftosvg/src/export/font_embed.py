@@ -17,13 +17,11 @@ from functools import lru_cache
 from io import BytesIO
 from typing import Dict, Iterable, Set, Tuple
 
+import config
 from fontTools import subset
 from fontTools.ttLib import TTFont
-
-import config
 from model import fonts
 from model.elements import TextElement
-
 
 
 def font_face_css(elements: Iterable[TextElement]) -> str:

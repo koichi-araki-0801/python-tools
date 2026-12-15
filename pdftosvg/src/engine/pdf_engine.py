@@ -11,7 +11,6 @@ import re
 from typing import Dict, Iterator, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 import pymupdf  # PyMuPDF
-
 from model import fonts
 from model.document import Document, Page, RasterBackground
 from model.elements import (
@@ -25,6 +24,7 @@ from model.elements import (
     TextElement,
     sanitize_text,
 )
+
 from engine import classify, symbol_maps, sys_fonts
 from engine.colors import int_to_hex, rgbf_to_hex
 

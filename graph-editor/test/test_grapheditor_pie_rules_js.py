@@ -4,7 +4,6 @@
 # 旧 editor_pie_rules.test.ts (vitest) の describe 6 本・it 14 件と 1:1。
 # 期待値・入力は旧テストから逐語で写す。
 import pytest
-
 from grapheditor_js_harness import js
 
 pytestmark = pytest.mark.browser

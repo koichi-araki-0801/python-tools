@@ -8,9 +8,9 @@ import re
 from dictionary import apply as dict_apply
 from dictionary.store import DictionaryStore
 from export.svg_exporter import _fmt, page_to_svg
-from model.text_wrap import LINE_PITCH_RATIO
 from model.document import Page
 from model.elements import DictMatch, Rect, TextElement
+from model.text_wrap import LINE_PITCH_RATIO
 
 
 def _text(s, x, oy, size=12.0, w=20.0):

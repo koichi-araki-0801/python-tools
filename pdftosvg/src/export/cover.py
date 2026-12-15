@@ -15,10 +15,10 @@ import math
 from dataclasses import dataclass
 from typing import List, Optional, Tuple
 
+from model.elements import UPRIGHT_ORIENT, Rect, local_box
 from PIL import Image, ImageChops, ImageStat
 
 from export.grayscale import has_alpha_channel
-from model.elements import UPRIGHT_ORIENT, Rect, local_box
 
 # 画像 1 枚あたりのデコード上限画素数。`grayscale.MAX_GRAY_IMAGE_PIXELS` と同値 (片方を変えたら両方)。
 MAX_COVER_IMAGE_PIXELS = 16_000_000

@@ -9,8 +9,6 @@ from __future__ import annotations
 import io
 import re
 
-from PIL import Image
-
 from dictionary import apply as dict_apply
 from dictionary.store import DictionaryStore
 from engine.pdf_engine import load_document
@@ -18,6 +16,7 @@ from export import cover
 from export.svg_exporter import ExportReport, page_to_svg
 from model.document import Page, RasterBackground
 from model.elements import DictMatch, Rect, TextElement
+from PIL import Image
 
 
 def _texts(page):

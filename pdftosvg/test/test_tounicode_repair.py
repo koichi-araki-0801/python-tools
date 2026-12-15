@@ -11,12 +11,11 @@ from pathlib import Path
 
 import pymupdf
 import pytest
+from engine import pdf_engine, symbol_maps, sys_fonts
+from export.svg_exporter import page_to_svg
 from fontTools import subset
 from fontTools.ttLib import TTFont
 from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
-
-from engine import pdf_engine, symbol_maps, sys_fonts
-from export.svg_exporter import page_to_svg
 from model import fonts as font_map
 from model.document import Page
 from model.elements import Rect, TextElement

@@ -19,7 +19,15 @@ import unicodedata
 from typing import List, Optional, Tuple
 
 from model.document import Page
-from model.elements import Element, ImageElement, LineElement, PathElement, Rect, RectElement, TextElement
+from model.elements import (
+    Element,
+    ImageElement,
+    LineElement,
+    PathElement,
+    Rect,
+    RectElement,
+    TextElement,
+)
 
 # 見出し (NFKC 正規化 + 空白除去した文字列に含まれれば一致)
 _STEWARDSHIP_HEADING = "当社のスチュワードシップ活動"

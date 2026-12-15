@@ -1,5 +1,4 @@
 import pytest
-
 from model.geometry_ops import translate_path_d
 
 

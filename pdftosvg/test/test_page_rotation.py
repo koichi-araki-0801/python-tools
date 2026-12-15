@@ -10,17 +10,27 @@ import re
 
 import pymupdf
 import pytest
-
+from dictionary import apply
 from engine import pdf_engine
 from engine.pdf_engine import ElementBudget, RasterBudget
-from dictionary import apply
 from model.document import Page
 from model.elements import (
-    LineElement, PathElement, Rect, RectElement, TextElement, local_box,
+    LineElement,
+    PathElement,
+    Rect,
+    RectElement,
+    TextElement,
+    local_box,
 )
 from web import rpc_methods
 
-from .rotation_pdfs import FILL_RECT, LINE_FROM, LINE_TO, PAGE_H, POLYLINE, build_rotated_pdf
+from .rotation_pdfs import (
+    FILL_RECT,
+    LINE_FROM,
+    LINE_TO,
+    PAGE_H,
+    build_rotated_pdf,
+)
 
 _TOL = 0.5  # 箱がページ内かを見る許容 (pt)
 

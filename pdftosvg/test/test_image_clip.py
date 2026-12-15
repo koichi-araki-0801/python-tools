@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import pymupdf
-
 from engine.pdf_engine import _clip_index, load_document
 from export.svg_exporter import page_to_svg
 from model.elements import ImageElement

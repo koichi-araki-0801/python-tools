@@ -21,10 +21,8 @@ from __future__ import annotations
 import logging
 import os
 
-import pytest
-
 import app
-
+import pytest
 
 URL = "http://127.0.0.1:5180/?token=SECRET-TOKEN"
 

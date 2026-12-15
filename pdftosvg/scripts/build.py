@@ -34,7 +34,6 @@ _PIN = PROJECT_DIR / "pymupdf-pin.txt"
 sys.path.insert(0, str(_WORKSPACE / "scripts" / "lib"))
 from build_venv import build_venv  # noqa: E402
 
-
 # exe に入れない依存。PyMuPDF フル版の依存 (レイアウト解析の一式) で、`--no-deps` で入れていれば
 # `.venv-build` に無いはずのもの。配布物の名前で見る (`pymupdf/layout` は wheel 本体の下位
 # ディレクトリで、配布物の pymupdf_layout とは別物なので、ここでは禁じない)。

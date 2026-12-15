@@ -1,7 +1,7 @@
 """フォントのウェイト粒度: マッピング・埋め込み・SVG 出力の検証。"""
 import config
-from export.svg_exporter import page_to_svg
 from export import font_embed
+from export.svg_exporter import page_to_svg
 from model import fonts
 from model.document import Page
 from model.elements import Rect, TextElement

@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import pytest
-
 from export.svg_exporter import page_to_svg
 from model.document import Page
 from model.elements import Rect, TextElement

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import pymupdf
 import pytest
-
 from dictionary import apply as dict_apply
 from dictionary.store import DictionaryStore
 from web import loader, rpc_methods

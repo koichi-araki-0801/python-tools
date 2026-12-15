@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import pymupdf
 import pytest
-
 from engine import pdf_engine
 from engine.pdf_engine import (
     ElementBudget,

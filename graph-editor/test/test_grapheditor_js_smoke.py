@@ -4,7 +4,6 @@
 # ES module（svg-policy.js）と UMD classic script（leader_geom.cjs → global LeaderGeom）の
 # 両読込経路が成立することを固定する。後続の 75 件はこの 2 経路の上に建つ。
 import pytest
-
 from grapheditor_js_harness import js, load_classic
 
 pytestmark = pytest.mark.browser

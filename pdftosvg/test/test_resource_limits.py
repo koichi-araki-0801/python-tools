@@ -16,8 +16,10 @@ import time
 import urllib.error
 import urllib.request
 
+# importorskip にしない。.venv には必ず PyMuPDF が入るので、import できなければ収集エラーで
+# 落とす (スキップで黙るほうが危ない)。
+import pymupdf  # noqa: E402
 import pytest
-
 from engine import pdf_engine
 from engine.pdf_engine import (
     MAX_RASTER_PIXELS,
@@ -34,10 +36,6 @@ from model.elements import Rect, TextElement
 from web import origin_guard
 from web import server as server_mod
 from web.server import MAX_RPC_BYTES, MAX_UPLOAD_BYTES
-
-# importorskip にしない。.venv には必ず PyMuPDF が入るので、import できなければ収集エラーで
-# 落とす (スキップで黙るほうが危ない)。
-import pymupdf  # noqa: E402
 
 
 def _page_of(width_pt: float, height_pt: float):

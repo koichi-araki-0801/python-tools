@@ -8,10 +8,9 @@ from __future__ import annotations
 import io
 import math
 
-from PIL import Image
-
 from export import cover, grayscale
 from model.elements import Rect
+from PIL import Image
 
 
 def _png(im: Image.Image) -> bytes:

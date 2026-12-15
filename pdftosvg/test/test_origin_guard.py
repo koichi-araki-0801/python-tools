@@ -20,6 +20,7 @@ from __future__ import annotations
 import http.client
 import http.server
 import json
+import socket
 import threading
 import time
 
@@ -30,7 +31,6 @@ from web import origin_guard
 from web.rpc_methods import WebSession
 from web.server import _Handler, create_server
 from web.undo_stack import UndoStack
-import socket
 
 # 「Host ヘッダを省略する」を `None` と区別するための番兵。
 _DEFAULT = object()

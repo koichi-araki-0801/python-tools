@@ -1,6 +1,12 @@
 """行分割の純粋関数 (model.text_wrap) のユニットテスト。Qt 不要。"""
 from model.elements import Rect, TextElement
-from model.text_wrap import element_lines, normalize_newlines, overflow_kind, target_overflow, wrap_lines
+from model.text_wrap import (
+    element_lines,
+    normalize_newlines,
+    overflow_kind,
+    target_overflow,
+    wrap_lines,
+)
 
 
 def test_normalize_crlf_and_blank_lines():
