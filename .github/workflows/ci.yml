@@ -104,6 +104,11 @@ jobs:
       - name: Set up .venv
         run: python scripts/setup_dev.py --ci --project root
 
+      # 会社の複製で流している ruff と同じ規則の lint。ruff は直下 .venv に入る (checks ジョブには
+      # 依存が無いのでここで流す)。
+      - name: Lint (ruff)
+        run: .venv/bin/python scripts/check_ruff.py
+
       # 既定収集のため addopts の `-m "not e2e"` により e2e は走らない。ディレクトリは 1 回の
       # `pytest` 呼び出しへまとめない(同名モジュールの import file mismatch。ローカルと同じ)。
       - name: Test (pytest)

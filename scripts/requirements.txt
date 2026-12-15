@@ -2,3 +2,5 @@
 # 直下の .venv は scripts と docs/_build の開発用 venv (docs/_build/requirements.txt と一緒に入る)。
 # pytest の版は全プロジェクトの requirements で揃える (scripts のテストが固定する)。
 pytest==9.1.1
+# scripts/check_ruff.py の lint。版は会社 PC の ruff と揃える (判定と import の並べ替えがずれないように)。
+ruff==0.17.6

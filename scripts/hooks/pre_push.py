@@ -24,6 +24,8 @@ venv が無い・古いときは、そのプロジェクトの setup-dev.bat を
   0.5. `local-only/hooks/` の手元だけの検査 (git 管理外。置き場が無い端末では何もしない)
   0.7. `python scripts/check_blocks.py`(JS の if / for / while の本体を波括弧で囲む規範。
      Node の lint 基盤が無いので、構文木でなく字句で判定する)
+  0.8. `python scripts/check_ruff.py`(会社の複製と同じ規則の ruff lint。会社で初めて
+     E402 や import の並び順の違反が見つかるのを防ぐ)
   1. `pytest scripts` / `pytest docs/_build` (直下の `.venv`。常に走る)
   2. `pytest pdftosvg` / `pytest graph-editor` (対象のときだけ)
   3. `pytest pdftosvg -m e2e` / `pytest graph-editor -m e2e` (対象のときだけ)
@@ -46,6 +48,7 @@ CHECK_COMMENTS_SCRIPT = _ROOT / "scripts" / "check_comments.py"
 # 手元だけで流す検査の置き場 (git 管理外)。`run_local_checks` の docstring を参照。
 _LOCAL_CHECKS_DIR = _ROOT / "local-only" / "hooks"
 CHECK_BLOCKS_SCRIPT = _ROOT / "scripts" / "check_blocks.py"
+CHECK_RUFF_SCRIPT = _ROOT / "scripts" / "check_ruff.py"
 
 
 _ZERO_SHA = "0" * 40
@@ -167,6 +170,17 @@ def run_check_blocks(*, cwd: Path = _ROOT) -> int:
     return result.returncode
 
 
+def run_check_ruff(*, cwd: Path = _ROOT) -> int:
+    """`scripts/check_ruff.py` を実行する (会社の複製と同じ規則の ruff lint)。"""
+    cmd = [sys.executable, str(CHECK_RUFF_SCRIPT)]
+    print(f"[pre-push] $ {' '.join(cmd)}")
+    started = time.monotonic()
+    result = subprocess.run(cmd, cwd=cwd)
+    elapsed = time.monotonic() - started
+    print(f"[pre-push]   -> {elapsed:.1f}s (exit {result.returncode})")
+    return result.returncode
+
+
 def _target_venvs_ready(projects: list[str]) -> bool:
     for name in projects:
         reason = dev_venv.check(_ROOT, name)
@@ -205,6 +219,8 @@ def main(stdin_text: str | None = None) -> int:
         code = run_local_checks()
     if code == 0:
         code = run_check_blocks()
+    if code == 0:
+        code = run_check_ruff()
     if code == 0:
         code = run_pytest_steps(plan_steps(projects))
     elapsed = time.monotonic() - started

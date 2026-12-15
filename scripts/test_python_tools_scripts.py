@@ -24,26 +24,25 @@ import subprocess
 import sys
 import tarfile
 import tomllib
-import urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "lib"))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "hooks"))
 
-import pytest  # noqa: E402
-
-import check_requirements  # noqa: E402
-import check_comments  # noqa: E402
 import build_venv  # noqa: E402
-import setup_dev  # noqa: E402
-import fetch_docs_vendor  # noqa: E402
 import check_blocks  # noqa: E402
-import dev_venv  # noqa: E402
+import check_comments  # noqa: E402
+import check_requirements  # noqa: E402
+import check_ruff  # noqa: E402
 import dev_projects  # noqa: E402
-import venv_isolation  # noqa: E402
-import pre_push  # noqa: E402
+import dev_venv  # noqa: E402
+import fetch_docs_vendor  # noqa: E402
 import post_commit  # noqa: E402
 import pre_commit  # noqa: E402
+import pre_push  # noqa: E402
+import pytest  # noqa: E402
+import setup_dev  # noqa: E402
+import venv_isolation  # noqa: E402
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -1158,7 +1157,7 @@ def test_run_check_comments_returns_nonzero_on_failure(monkeypatch, tmp_path):
     assert pre_push.run_check_comments(cwd=tmp_path) == 1
 
 
-def _stub_pre_push_steps(monkeypatch, comments=0, local=0, blocks=0, suite=0, stale=frozenset(), changed=None):
+def _stub_pre_push_steps(monkeypatch, comments=0, local=0, blocks=0, ruff=0, suite=0, stale=frozenset(), changed=None):
     """pre_push.main の外部作用を記録する偽物。`stale` のプロジェクトは venv が古い扱い。
 
     `changed` は push する範囲で変わったファイル (None は「不明」= 全プロジェクト)。
@@ -1172,6 +1171,7 @@ def _stub_pre_push_steps(monkeypatch, comments=0, local=0, blocks=0, suite=0, st
     monkeypatch.setattr(pre_push, "run_check_comments", lambda: calls.append("check_comments") or comments)
     monkeypatch.setattr(pre_push, "run_local_checks", lambda: calls.append("local_checks") or local)
     monkeypatch.setattr(pre_push, "run_check_blocks", lambda: calls.append("check_blocks") or blocks)
+    monkeypatch.setattr(pre_push, "run_check_ruff", lambda: calls.append("check_ruff") or ruff)
 
     def steps(planned):
         calls.append("pytest_suite")
@@ -1204,7 +1204,13 @@ def test_main_stops_before_pytest_when_check_blocks_fails(monkeypatch):
 def test_main_runs_all_steps_in_order_when_all_pass(monkeypatch):
     calls = _stub_pre_push_steps(monkeypatch)
     assert pre_push.main("") == 0
-    assert calls[:4] == ["check_comments", "local_checks", "check_blocks", "pytest_suite"]
+    assert calls[:5] == ["check_comments", "local_checks", "check_blocks", "check_ruff", "pytest_suite"]
+
+
+def test_main_stops_before_pytest_when_check_ruff_fails(monkeypatch):
+    calls = _stub_pre_push_steps(monkeypatch, ruff=1)
+    assert pre_push.main("") == 1
+    assert calls == ["check_comments", "local_checks", "check_blocks", "check_ruff"]
 
 
 def test_run_check_blocks_invokes_script(monkeypatch, tmp_path):
@@ -1217,6 +1223,43 @@ def test_run_check_blocks_invokes_script(monkeypatch, tmp_path):
     monkeypatch.setattr(pre_push.subprocess, "run", fake_run)
     assert pre_push.run_check_blocks(cwd=tmp_path) == 1
     assert calls == [[sys.executable, str(pre_push.CHECK_BLOCKS_SCRIPT)]]
+
+
+def test_run_check_ruff_invokes_script(monkeypatch, tmp_path):
+    calls: list[list[str]] = []
+
+    def fake_run(cmd, cwd=None):
+        calls.append(list(cmd))
+        return subprocess.CompletedProcess(args=cmd, returncode=1)
+
+    monkeypatch.setattr(pre_push.subprocess, "run", fake_run)
+    assert pre_push.run_check_ruff(cwd=tmp_path) == 1
+    assert calls == [[sys.executable, str(pre_push.CHECK_RUFF_SCRIPT)]]
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# scripts/check_ruff.py(会社の複製と同じ規則の ruff lint)
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+def test_check_ruff_command_is_isolated_and_skips_missing_dirs(tmp_path):
+    # 会社の複製には .github が無い。無いフォルダを渡すと ruff がエラーにする。
+    (tmp_path / "scripts").mkdir()
+    cmd = check_ruff.build_command(tmp_path)
+    assert cmd[:4] == [sys.executable, "-m", "ruff", "check"]
+    assert "--isolated" in cmd
+    assert cmd[cmd.index("--select") + 1] == "E4,E7,E9,F,I"
+    assert cmd[cmd.index("--line-length") + 1] == "88"
+    assert cmd[-1:] == ["scripts"]
+    assert "--fix" not in cmd
+    assert "--fix" in check_ruff.build_command(tmp_path, fix=True)
+
+
+def test_check_ruff_passes_on_repository():
+    # 本物の ruff で今のツリーを検査する (会社の複製で ruff check が落ちないこと)。
+    cmd = check_ruff.build_command(check_ruff._ROOT)
+    result = subprocess.run(cmd, cwd=check_ruff._ROOT, capture_output=True, text=True, encoding="utf-8")
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 # ═══════════════════════════════════════════════════════════════════════════
