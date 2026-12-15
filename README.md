@@ -128,7 +128,8 @@ gh release upload docs-vendor-v1 docs-vendor.tar.gz --clobber
   `scripts/check_comments.py`(フルツリーのコメント規約検査) →
   `local-only/hooks/` の手元だけの検査(git 管理外。置き場が無い端末では何もしない) →
   `scripts/check_blocks.py` →
-  `scripts/check_ruff.py`(会社の複製で流している ruff と同じ規則の lint) →
+  `scripts/check_ruff.py`(会社の複製で流している ruff と同じ規則の lint と format の検査。
+  `--fix` を付けて手で流すと直す) →
   `pytest scripts` → `pytest docs/_build` →
   `pytest pdftosvg` → `pytest graph-editor` → `pytest pdftosvg -m e2e` →
   `pytest graph-editor -m e2e`。
@@ -163,7 +164,7 @@ gh release upload docs-vendor-v1 docs-vendor.tar.gz --clobber
   検査も流れる)、そのプロジェクトのテストをその venv で流す(既定収集。`browser` マーカーは
   含み、`e2e` は addopts で除外)。pdftosvg・graph-editor では先に
   `<名前>/.venv/bin/python -m playwright install --with-deps msedge` で Edge を入れる。
-  `root` では pytest の前に `scripts/check_ruff.py`(ruff の lint)を流す(ruff は直下 `.venv` に
+  `root` では pytest の前に `scripts/check_ruff.py`(ruff の lint と format の検査)を流す(ruff は直下 `.venv` に
   入るため、依存を使わない `checks` ではなくここに置く)。
 
 ## コメント規約

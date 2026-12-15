@@ -1450,30 +1450,56 @@ def test_run_check_ruff_invokes_script(monkeypatch, tmp_path):
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# scripts/check_ruff.py(会社の複製と同じ規則の ruff lint)
+# scripts/check_ruff.py(会社の複製と同じ規則の ruff lint と format の検査)
 # ═══════════════════════════════════════════════════════════════════════════
 
 
-def test_check_ruff_command_is_isolated_and_skips_missing_dirs(tmp_path):
+def test_check_ruff_commands_are_isolated_and_skip_missing_dirs(tmp_path):
     # 会社の複製には .github が無い。無いフォルダを渡すと ruff がエラーにする。
     (tmp_path / "scripts").mkdir()
-    cmd = check_ruff.build_command(tmp_path)
-    assert cmd[:4] == [sys.executable, "-m", "ruff", "check"]
-    assert "--isolated" in cmd
-    assert cmd[cmd.index("--select") + 1] == "E4,E7,E9,F,I"
-    assert cmd[cmd.index("--line-length") + 1] == "88"
-    assert cmd[-1:] == ["scripts"]
-    assert "--fix" not in cmd
-    assert "--fix" in check_ruff.build_command(tmp_path, fix=True)
+    lint, fmt = check_ruff.build_commands(tmp_path)
+    assert lint[:4] == [sys.executable, "-m", "ruff", "check"]
+    assert fmt[:4] == [sys.executable, "-m", "ruff", "format"]
+    for cmd in (lint, fmt):
+        assert "--isolated" in cmd
+        assert cmd[cmd.index("--line-length") + 1] == "88"
+        assert cmd[-1:] == ["scripts"]
+    assert lint[lint.index("--select") + 1] == "E4,E7,E9,F,I"
+    assert "--fix" not in lint
+    assert "--check" in fmt
+    # line-ending を lf に固定すると、CRLF で取り出した Windows の作業ツリーが常に落ちる。
+    assert not any("line-ending" in arg for arg in fmt)
+
+
+def test_check_ruff_fix_lints_then_formats(tmp_path):
+    (tmp_path / "scripts").mkdir()
+    lint, fmt = check_ruff.build_commands(tmp_path, fix=True)
+    assert "--fix" in lint
+    assert "--check" not in fmt
+
+
+def test_check_ruff_main_runs_both_and_reports_failure(monkeypatch):
+    calls: list[str] = []
+
+    def fake_run(cmd, cwd=None):
+        calls.append(cmd[3])
+        return subprocess.CompletedProcess(
+            args=cmd, returncode=1 if cmd[3] == "check" else 0
+        )
+
+    monkeypatch.setattr(check_ruff.subprocess, "run", fake_run)
+    # lint が落ちても format の検査まで流して、両方の違反を一度に見せる。
+    assert check_ruff.main([]) == 1
+    assert calls == ["check", "format"]
 
 
 def test_check_ruff_passes_on_repository():
-    # 本物の ruff で今のツリーを検査する (会社の複製で ruff check が落ちないこと)。
-    cmd = check_ruff.build_command(check_ruff._ROOT)
-    result = subprocess.run(
-        cmd, cwd=check_ruff._ROOT, capture_output=True, text=True, encoding="utf-8"
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
+    # 本物の ruff で今のツリーを検査する (会社の複製で ruff check / format が差分を出さないこと)。
+    for cmd in check_ruff.build_commands(check_ruff._ROOT):
+        result = subprocess.run(
+            cmd, cwd=check_ruff._ROOT, capture_output=True, text=True, encoding="utf-8"
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
 
 
 # ═══════════════════════════════════════════════════════════════════════════

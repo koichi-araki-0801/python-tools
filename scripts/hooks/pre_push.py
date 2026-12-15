@@ -24,8 +24,8 @@ venv が無い・古いときは、そのプロジェクトの setup-dev.bat を
   0.5. `local-only/hooks/` の手元だけの検査 (git 管理外。置き場が無い端末では何もしない)
   0.7. `python scripts/check_blocks.py`(JS の if / for / while の本体を波括弧で囲む規範。
      Node の lint 基盤が無いので、構文木でなく字句で判定する)
-  0.8. `python scripts/check_ruff.py`(会社の複製と同じ規則の ruff lint。会社で初めて
-     E402 や import の並び順の違反が見つかるのを防ぐ)
+  0.8. `python scripts/check_ruff.py`(会社の複製と同じ規則の ruff lint と format の検査。
+     会社で初めて E402 や import の並び順の違反・未整形が見つかるのを防ぐ)
   1. `pytest scripts` / `pytest docs/_build` (直下の `.venv`。常に走る)
   2. `pytest pdftosvg` / `pytest graph-editor` (対象のときだけ)
   3. `pytest pdftosvg -m e2e` / `pytest graph-editor -m e2e` (対象のときだけ)
@@ -180,7 +180,7 @@ def run_check_blocks(*, cwd: Path = _ROOT) -> int:
 
 
 def run_check_ruff(*, cwd: Path = _ROOT) -> int:
-    """`scripts/check_ruff.py` を実行する (会社の複製と同じ規則の ruff lint)。"""
+    """`scripts/check_ruff.py` を実行する (会社の複製と同じ規則の ruff lint と format の検査)。"""
     cmd = [sys.executable, str(CHECK_RUFF_SCRIPT)]
     print(f"[pre-push] $ {' '.join(cmd)}")
     started = time.monotonic()

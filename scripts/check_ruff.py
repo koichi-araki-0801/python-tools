@@ -1,8 +1,13 @@
-"""ruff の lint を、会社 PC の複製で流している設定と同じ規則で掛ける検査。
+"""ruff の lint と format の検査を、会社 PC の複製で流している設定と同じ規則で掛ける。
 
-会社の複製では python-tools の親フォルダに ruff.toml があり、親フォルダで ``ruff check .`` を
-流している。手元にその検査が無いと、E402 や import の並び順 (I001) の違反が会社で初めて
-見つかる。同じ規則をここで掛けて、push の前に止める。
+会社の複製では python-tools の親フォルダに ruff.toml があり、手で ``ruff check`` と
+``ruff format`` を掛けている。手元にその検査が無いと、E402 や import の並び順 (I001) の違反が
+会社で初めて見つかり、未整形のコードは複製のたびに大きな差分になる。同じ規則をここで掛けて、
+push の前に止める。
+
+format の検査には line-ending を渡さない (既定の auto)。会社の設定は lf だが、Windows の
+作業ツリーは core.autocrlf で CRLF に取り出されるので、lf を渡すと常に「未整形」と判定される。
+リポジトリには LF で入るので、会社の整形結果と中身は同じになる。
 
 設定はリポジトリにファイルとして置かず、コマンドラインで渡して ``--isolated`` で流す。ruff は
 対象のファイルにいちばん近い設定ファイルを使うので、リポジトリに ruff.toml を置くと、会社の
@@ -11,8 +16,8 @@
 first-party の判定 (import の区分け) は実行したフォルダを基準にするので、リポジトリ直下で流す。
 
 対象は ``dev_projects.OWN_DIRS`` のうち存在するフォルダ (会社の複製には ``.github`` が無い)。
-違反があれば ruff の終了コード (1) をそのまま返す。pre-push(``scripts/hooks/pre_push.py``)と
-CI が呼ぶ。``--fix`` を付けると、自動で直せる違反を直す。
+lint と format の検査を両方流し、どちらかが落ちれば 1 を返す。pre-push
+(``scripts/hooks/pre_push.py``)と CI が呼ぶ。``--fix`` を付けると、lint の自動修正の後に整形する。
 
 実行: ``.venv/Scripts/python.exe scripts/check_ruff.py [--fix]``
 """
@@ -48,17 +53,9 @@ _EXCLUDE = (
 )
 
 
-def build_command(root: Path, *, fix: bool = False) -> list[str]:
-    """ruff を起動するコマンドを組み立てる。``root`` に無いフォルダは渡さない。"""
-    targets = [d for d in dev_projects.OWN_DIRS if (root / d).is_dir()]
-    cmd = [
-        sys.executable,
-        "-m",
-        "ruff",
-        "check",
+def _common_options() -> list[str]:
+    return [
         "--isolated",
-        "--select",
-        _SELECT,
         "--target-version",
         _TARGET_VERSION,
         "--line-length",
@@ -66,15 +63,29 @@ def build_command(root: Path, *, fix: bool = False) -> list[str]:
         "--exclude",
         ",".join(_EXCLUDE),
     ]
+
+
+def build_commands(root: Path, *, fix: bool = False) -> list[list[str]]:
+    """lint と format の 2 本のコマンドを、流す順に返す。``root`` に無いフォルダは渡さない。"""
+    targets = [d for d in dev_projects.OWN_DIRS if (root / d).is_dir()]
+    ruff = [sys.executable, "-m", "ruff"]
+    lint = [*ruff, "check", *_common_options(), "--select", _SELECT]
+    fmt = [*ruff, "format", *_common_options()]
     if fix:
-        cmd.append("--fix")
-    return [*cmd, *targets]
+        lint.append("--fix")
+    else:
+        fmt.append("--check")
+    return [[*lint, *targets], [*fmt, *targets]]
 
 
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
-    cmd = build_command(_ROOT, fix="--fix" in args)
-    return subprocess.run(cmd, cwd=_ROOT).returncode
+    # lint が落ちても format まで流して、両方の違反を一度に見せる。
+    codes = [
+        subprocess.run(cmd, cwd=_ROOT).returncode
+        for cmd in build_commands(_ROOT, fix="--fix" in args)
+    ]
+    return 1 if any(codes) else 0
 
 
 if __name__ == "__main__":

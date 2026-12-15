@@ -4,3 +4,5 @@
 
 # if / for / while の本体を常に波括弧で囲む (2026-11-02)
 fcfd6418f354b9f1c599a1bcd1a520c3b09c7c24
+# 会社と同じ設定で ruff format を掛ける (2026-12-15)
+4f914cf878c405aa282f459274db01e47b39b7ad

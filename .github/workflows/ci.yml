@@ -104,7 +104,7 @@ jobs:
       - name: Set up .venv
         run: python scripts/setup_dev.py --ci --project root
 
-      # 会社の複製で流している ruff と同じ規則の lint。ruff は直下 .venv に入る (checks ジョブには
+      # 会社の複製で流している ruff と同じ規則の lint と format の検査。ruff は直下 .venv に入る (checks ジョブには
       # 依存が無いのでここで流す)。
       - name: Lint (ruff)
         run: .venv/bin/python scripts/check_ruff.py
