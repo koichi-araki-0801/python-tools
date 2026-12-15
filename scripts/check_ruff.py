@@ -52,11 +52,19 @@ def build_command(root: Path, *, fix: bool = False) -> list[str]:
     """ruff を起動するコマンドを組み立てる。``root`` に無いフォルダは渡さない。"""
     targets = [d for d in dev_projects.OWN_DIRS if (root / d).is_dir()]
     cmd = [
-        sys.executable, "-m", "ruff", "check", "--isolated",
-        "--select", _SELECT,
-        "--target-version", _TARGET_VERSION,
-        "--line-length", _LINE_LENGTH,
-        "--exclude", ",".join(_EXCLUDE),
+        sys.executable,
+        "-m",
+        "ruff",
+        "check",
+        "--isolated",
+        "--select",
+        _SELECT,
+        "--target-version",
+        _TARGET_VERSION,
+        "--line-length",
+        _LINE_LENGTH,
+        "--exclude",
+        ",".join(_EXCLUDE),
     ]
     if fix:
         cmd.append("--fix")

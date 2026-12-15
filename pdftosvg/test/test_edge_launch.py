@@ -16,6 +16,7 @@
 graph-editor の同名テストと**同一仕様の複製**である (並行実装。片方を変えたら両方)。
 2 実装の値が揃っていること自体は `test_parallel_impl_drift.py` が別途機械検証する。
 """
+
 from __future__ import annotations
 
 import logging
@@ -64,13 +65,20 @@ def _is_within(path, folder) -> bool:
 
 def test_default_launch_args_have_no_logging_flags():
     args = app._edge_launch_args("msedge.exe", URL)
-    assert args == ["msedge.exe", f"--app={URL}", "--no-first-run", "--no-default-browser-check"]
+    assert args == [
+        "msedge.exe",
+        f"--app={URL}",
+        "--no-first-run",
+        "--no-default-browser-check",
+    ]
     joined = " ".join(args)
     for flag in ("--enable-logging", "--log-file", "--v="):
         assert flag not in joined
 
 
-@pytest.mark.parametrize("value", [None, "", "0", "false", "FALSE", "no", "off", "  off  "])
+@pytest.mark.parametrize(
+    "value", [None, "", "0", "false", "FALSE", "no", "off", "  off  "]
+)
 def test_edge_log_is_off_unless_explicitly_enabled(monkeypatch, log, user_area, value):
     if value is None:
         monkeypatch.delenv(app._EDGE_LOG_ENV, raising=False)
@@ -83,7 +91,9 @@ def test_edge_log_is_off_unless_explicitly_enabled(monkeypatch, log, user_area, 
 
 def test_launch_args_never_include_flags_that_crashed_vdi(monkeypatch, log, user_area):
     monkeypatch.setenv(app._EDGE_LOG_ENV, "1")
-    joined = " ".join(app._edge_launch_args("msedge.exe", URL, app._prepare_edge_log(log)))
+    joined = " ".join(
+        app._edge_launch_args("msedge.exe", URL, app._prepare_edge_log(log))
+    )
     assert "--user-data-dir" not in joined
     assert "--disable-gpu" not in joined
 
@@ -91,7 +101,9 @@ def test_launch_args_never_include_flags_that_crashed_vdi(monkeypatch, log, user
 # ── opt-in: 出力先はユーザー専用領域 / 起動ごとに作り直す ──
 
 
-def test_opt_in_log_lives_in_the_user_profile_not_next_to_the_exe(monkeypatch, log, user_area):
+def test_opt_in_log_lives_in_the_user_profile_not_next_to_the_exe(
+    monkeypatch, log, user_area
+):
     import config
 
     monkeypatch.setenv(app._EDGE_LOG_ENV, "1")
@@ -136,7 +148,7 @@ def test_cleanup_truncates_an_oversized_log_to_the_tail(monkeypatch, log, user_a
     with open(path, "rb") as f:
         kept = f.read()
     assert kept.endswith(b"TAIL-MARKER")  # 直前の行が調査対象なので末尾を残す
-    assert kept == body[-app._EDGE_LOG_MAX_BYTES:]
+    assert kept == body[-app._EDGE_LOG_MAX_BYTES :]
 
 
 def test_cleanup_leaves_a_small_log_untouched(monkeypatch, log, user_area):
@@ -165,9 +177,19 @@ def test_cleanup_survives_a_missing_file(log, user_area):
 
 @pytest.mark.parametrize(
     ("value", "expected"),
-    [("1", True), ("true", True), ("yes", True), ("on", True),
-     ("0", False), ("false", False), ("no", False), ("off", False), ("diag", False),
-     ("", False), ("   ", False)],
+    [
+        ("1", True),
+        ("true", True),
+        ("yes", True),
+        ("on", True),
+        ("0", False),
+        ("false", False),
+        ("no", False),
+        ("off", False),
+        ("diag", False),
+        ("", False),
+        ("   ", False),
+    ],
 )
 def test_env_flag_truthiness(monkeypatch, value, expected):
     monkeypatch.setenv("PDFTOSVG_TEST_FLAG", value)
@@ -178,9 +200,14 @@ def test_env_flag_truthiness(monkeypatch, value, expected):
     ("value", "expected"),
     [
         # 許可集合外・空文字は無効 (fail-close)。末尾空白は畳まない (小文字化のみ)。
-        ("disabled", False), ("2", False), ("TRUE ", False), ("", False),
+        ("disabled", False),
+        ("2", False),
+        ("TRUE ", False),
+        ("", False),
         # 許可集合は小文字畳み後の完全一致。
-        ("1", True), ("true", True), ("ON", True),
+        ("1", True),
+        ("true", True),
+        ("ON", True),
     ],
 )
 def test_env_flag_unknown_value_is_off(monkeypatch, value, expected):
@@ -191,7 +218,9 @@ def test_env_flag_unknown_value_is_off(monkeypatch, value, expected):
 # Windows でだけ流す。ドライブ文字と UNC は Windows のパスの規則 (`ntpath`) でしか意味を持たず、
 # CI の Linux では `os.path` が `posixpath` になって `C:\a` を 1 つのファイル名として扱うため、
 # このテストは成り立たない。exe も開発機も Windows なので、確かめるべきは Windows での挙動だけ。
-@pytest.mark.skipif(os.name != "nt", reason="ドライブ文字・UNC は Windows のパスでだけ意味を持つ")
+@pytest.mark.skipif(
+    os.name != "nt", reason="ドライブ文字・UNC は Windows のパスでだけ意味を持つ"
+)
 def test_is_within_treats_other_drives_and_unc_as_outside():
     # リポジトリや配布物を UNC パス (`\\server\share\...`) に置いて実行すると、ログの置き場
     # (`LOCALAPPDATA` = C:) と配布物の隣 (UNC) のドライブが違う。`os.path.commonpath` は

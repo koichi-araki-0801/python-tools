@@ -57,7 +57,9 @@ def venv_python_path(venv_dir: Path, *, windows: bool | None = None) -> Path:
     """venv の Python の場所。Windows は `Scripts/python.exe`、それ以外 (CI の Linux) は `bin/python`。"""
     if windows is None:
         windows = os.name == "nt"
-    return venv_dir / "Scripts" / "python.exe" if windows else venv_dir / "bin" / "python"
+    return (
+        venv_dir / "Scripts" / "python.exe" if windows else venv_dir / "bin" / "python"
+    )
 
 
 def ensure_venv(venv_dir: Path, launcher: list[str], *, clean: bool) -> Path:
@@ -77,7 +79,9 @@ def ensure_venv(venv_dir: Path, launcher: list[str], *, clean: bool) -> Path:
         venv_ok = probe.returncode == 0
     if not venv_ok:
         if venv_dir.is_dir():
-            print(f"[setup] 既存の venv ({venv_dir.name}) が不完全なため作り直します...")
+            print(
+                f"[setup] 既存の venv ({venv_dir.name}) が不完全なため作り直します..."
+            )
             shutil.rmtree(venv_dir)
         print(f"[setup] 隔離 venv ({venv_dir.name}) を作成中...")
         result = subprocess.run([*launcher, "-m", "venv", str(venv_dir)])
@@ -104,7 +108,9 @@ def install_pins(venv_python: Path, pins: Sequence[Path]) -> None:
     """各 pin ファイルを `assert_pin_file` に通し、ファイルごとに `pip install --no-deps -r` で入れる。"""
     for pin in pins:
         assert_pin_file(pin)
-        result = subprocess.run([str(venv_python), "-m", "pip", "install", "--no-deps", "-r", str(pin)])
+        result = subprocess.run(
+            [str(venv_python), "-m", "pip", "install", "--no-deps", "-r", str(pin)]
+        )
         if result.returncode != 0:
             raise RuntimeError(f"pin の導入に失敗しました: {pin}")
 
@@ -125,7 +131,9 @@ def build_venv(
     """
     launcher = resolve_python_launcher()
     if launcher is None:
-        raise RuntimeError("Python が見つかりません。Python を導入し PATH を通して再実行してください。")
+        raise RuntimeError(
+            "Python が見つかりません。Python を導入し PATH を通して再実行してください。"
+        )
 
     venv_python = ensure_venv(project_dir / ".venv-build", launcher, clean=clean)
 

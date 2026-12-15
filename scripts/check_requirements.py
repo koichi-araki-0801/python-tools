@@ -38,7 +38,9 @@ _LINE_RE = re.compile(rf"^{_NAME}(?:\s*{_SPEC})*$")
 # pip が**拡張子でアーカイブと判定**する綴りの全集合 (pip の `is_archive_file` と対になる
 # 集合。ここが漏れると pip が別解釈で解決してしまう)。tar 系の別綴り (tbz / tlz /
 # tar.lz = 末尾 lz / tar.lzma = 末尾 lzma) まで含めて網羅する。
-_ARCHIVE_EXT_RE = re.compile(r"(?i)\.(?:whl|zip|tar|tgz|tbz2|tbz|txz|tlz|egg|gz|bz2|xz|lz|lzma)$")
+_ARCHIVE_EXT_RE = re.compile(
+    r"(?i)\.(?:whl|zip|tar|tgz|tbz2|tbz|txz|tlz|egg|gz|bz2|xz|lz|lzma)$"
+)
 
 
 def is_offline_requirement_line(line: str) -> bool:
@@ -67,7 +69,9 @@ def check_requirements_file(path: Path) -> list[str]:
         if not t or t.startswith("#"):
             continue
         if not is_offline_requirement_line(line):
-            violations.append(f"{path}:{lineno}: 名前とバージョン指定子だけを書けます: {t}")
+            violations.append(
+                f"{path}:{lineno}: 名前とバージョン指定子だけを書けます: {t}"
+            )
     return violations
 
 
@@ -115,13 +119,19 @@ def assert_pin_file(path: Path) -> None:
         if line.strip() and not line.strip().startswith("#")
     ]
     if len(lines) != 1:
-        raise RuntimeError(f"pin ファイルには 1 行だけを書けます ({len(lines)} 行): {path}")
+        raise RuntimeError(
+            f"pin ファイルには 1 行だけを書けます ({len(lines)} 行): {path}"
+        )
     m = re.match(rf"^({_NAME})\s*(.*)$", lines[0])
     name, spec = (m.group(1), m.group(2)) if m else ("", "")
     if normalize_name(name) != _PIN_NAME:
-        raise RuntimeError(f"pin ファイルに書けるのは PyMuPDF だけです: {path}: {lines[0]}")
+        raise RuntimeError(
+            f"pin ファイルに書けるのは PyMuPDF だけです: {path}: {lines[0]}"
+        )
     if not re.fullmatch(r"==\s*[A-Za-z0-9][A-Za-z0-9.+!-]*", spec):
-        raise RuntimeError(f"pin ファイルの版は == で 1 つに固定してください: {path}: {lines[0]}")
+        raise RuntimeError(
+            f"pin ファイルの版は == で 1 つに固定してください: {path}: {lines[0]}"
+        )
 
 
 # ── pip 入口列挙ガード ──
@@ -140,7 +150,9 @@ KNOWN_PIP_ENTRYPOINTS = frozenset(
 # 「pip install」という語を含む説明コメントを持つため、自己参照的に誤検知する)。
 # 個々の pip 呼び出しファイルを見つけてから除外リストへ足す、という運用はしない
 # (それは `KNOWN_PIP_ENTRYPOINTS` へ登録する形で行う)。
-_GUARD_SELF_EXCLUDE = frozenset({"scripts/check_requirements.py", "scripts/test_python_tools_scripts.py"})
+_GUARD_SELF_EXCLUDE = frozenset(
+    {"scripts/check_requirements.py", "scripts/test_python_tools_scripts.py"}
+)
 
 _PIP_SCAN_EXTENSIONS = (".py", ".yml", ".yaml", ".bat")
 
@@ -188,7 +200,9 @@ def has_check_requirements_marker(text: str) -> bool:
 # シェル形式(`pip install ...`)の両方を捉える一方、`pip は requirements ...` のような
 # 日本語散文中の「pip」への言及(その後に install/download が来ない、または全角文字を挟む)は
 # 拾わない拒否リストの逆(許可する形だけを書く)にしてある。
-_PIP_CALL_RE = re.compile(r"(?<![A-Za-z0-9_])pip3?[\s\"'`,\-]{0,20}(install|download)\b")
+_PIP_CALL_RE = re.compile(
+    r"(?<![A-Za-z0-9_])pip3?[\s\"'`,\-]{0,20}(install|download)\b"
+)
 
 
 def _is_scan_skip_dir(name: str) -> bool:
@@ -243,7 +257,9 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         help="検査対象 requirements.txt (monorepo の build_all.bat と同じ -Path 付きの呼び出し形)",
     )
     parser.add_argument(
-        "paths", nargs="*", help="検査対象 requirements.txt (複数可。-Path 未指定時に使う)"
+        "paths",
+        nargs="*",
+        help="検査対象 requirements.txt (複数可。-Path 未指定時に使う)",
     )
     parser.add_argument(
         "--pin",

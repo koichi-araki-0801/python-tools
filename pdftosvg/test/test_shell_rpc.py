@@ -5,6 +5,7 @@
 - `reapplyDict` + `UndoStack`: マクロが 1 回の undo で戻る (実 `UndoStack` で end-to-end)
 - HTTP smoke: ローカルサーバを立て /、/rpc、/upload を `urllib` で叩く
 """
+
 from __future__ import annotations
 
 import json
@@ -40,7 +41,9 @@ def test_export_svg_returns_string_and_name(tmp_path):
     s.docs = [_doc_two_body()]
     res = rpc_methods.dispatch(s, "exportSvg", {"fileIndex": 0, "pageInFile": 0})
     assert res["svg"].startswith("<?xml") or "<svg" in res["svg"]
-    assert "data-el=" not in res["svg"]  # 書き出しは annotate なし (編集用の data-el を残さない)
+    assert (
+        "data-el=" not in res["svg"]
+    )  # 書き出しは annotate なし (編集用の data-el を残さない)
     assert res["name"] == "部品表_p1.svg"
 
 
@@ -85,9 +88,11 @@ def _post(url: str, data: bytes, ctype: str, origin: str | None = None):
     """`origin` 既定は URL から組んだ正規オリジン。同一オリジン検査 (`web/origin_guard.py`)
     が非安全メソッドに Origin とセッショントークンを要求するため、ブラウザと同じ形で付ける。"""
     parts = urlsplit(url)
-    headers = {"Content-Type": ctype,
-               "X-Session-Token": _TOKEN,
-               "Origin": origin if origin is not None else f"{parts.scheme}://{parts.netloc}"}
+    headers = {
+        "Content-Type": ctype,
+        "X-Session-Token": _TOKEN,
+        "Origin": origin if origin is not None else f"{parts.scheme}://{parts.netloc}",
+    }
     req = urllib.request.Request(url, data=data, headers=headers, method="POST")
     with urllib.request.urlopen(req) as r:
         return r.status, r.read()
@@ -105,24 +110,33 @@ def test_http_shell_smoke(tmp_path, vector_pdf):
             assert r.status == 200
             assert b"<html" in r.read().lower()
         # POST /rpc {state} → ok, total 0
-        _, body = _post(base + "/rpc",
-                        json.dumps({"method": "state", "args": {}}).encode(),
-                        "application/json")
+        _, body = _post(
+            base + "/rpc",
+            json.dumps({"method": "state", "args": {}}).encode(),
+            "application/json",
+        )
         assert json.loads(body)["data"]["total"] == 0
         # POST /upload (実 PDF バイト) → 取り込み
         pdf = Path(vector_pdf).read_bytes()
-        _, body = _post(base + "/upload?name=sample.pdf", pdf, "application/octet-stream")
+        _, body = _post(
+            base + "/upload?name=sample.pdf", pdf, "application/octet-stream"
+        )
         assert json.loads(body)["ok"] is True
         # state が total>0 に
-        _, body = _post(base + "/rpc",
-                        json.dumps({"method": "state", "args": {}}).encode(),
-                        "application/json")
+        _, body = _post(
+            base + "/rpc",
+            json.dumps({"method": "state", "args": {}}).encode(),
+            "application/json",
+        )
         assert json.loads(body)["data"]["total"] >= 1
         # exportSvg → SVG 文字列 + 推奨名
-        _, body = _post(base + "/rpc",
-                        json.dumps({"method": "exportSvg",
-                                    "args": {"fileIndex": 0, "pageInFile": 0}}).encode(),
-                        "application/json")
+        _, body = _post(
+            base + "/rpc",
+            json.dumps(
+                {"method": "exportSvg", "args": {"fileIndex": 0, "pageInFile": 0}}
+            ).encode(),
+            "application/json",
+        )
         data = json.loads(body)["data"]
         assert "<svg" in data["svg"] and data["name"] == "sample_p1.svg"
     finally:
@@ -142,7 +156,9 @@ def test_upload_does_not_auto_apply(tmp_path, vector_pdf):
         # アップロード前に一致するはずの語を登録しておく
         rpc_methods.dispatch(s, "dictAdd", {"source": "Header A", "target": "見出し"})
         pdf = Path(vector_pdf).read_bytes()
-        _, body = _post(base + "/upload?name=sample.pdf", pdf, "application/octet-stream")
+        _, body = _post(
+            base + "/upload?name=sample.pdf", pdf, "application/octet-stream"
+        )
         assert json.loads(body)["ok"] is True
         # アップロードはページを解析しない。画面と同じく解析を頼んでから件数を見る。
         rpc_methods.dispatch(s, "parsePages", {"fileId": s.docs[0].file_id})
@@ -150,12 +166,16 @@ def test_upload_does_not_auto_apply(tmp_path, vector_pdf):
         # (箇所単位で戻した後もページが一覧から消えないのと同じ理由)。
         st = rpc_methods.dispatch(s, "state", {})
         assert st["matches2"] == [[0, 1]]
-        svg = rpc_methods.dispatch(s, "exportSvg", {"fileIndex": 0, "pageInFile": 0})["svg"]
+        svg = rpc_methods.dispatch(s, "exportSvg", {"fileIndex": 0, "pageInFile": 0})[
+            "svg"
+        ]
         assert "Header A" in svg and "見出し" not in svg
         # 明示の再適用では従来どおり置換される
         r = rpc_methods.dispatch(s, "reapplyDict", {})
         assert r["count"] >= 1
-        svg = rpc_methods.dispatch(s, "exportSvg", {"fileIndex": 0, "pageInFile": 0})["svg"]
+        svg = rpc_methods.dispatch(s, "exportSvg", {"fileIndex": 0, "pageInFile": 0})[
+            "svg"
+        ]
         assert "見出し" in svg
     finally:
         server.shutdown()
@@ -184,8 +204,11 @@ def test_upload_opens_pdf_under_session_lock(tmp_path, vector_pdf, monkeypatch):
     port = server.server_address[1]
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        _, body = _post(f"http://127.0.0.1:{port}/upload?name=sample.pdf",
-                        Path(vector_pdf).read_bytes(), "application/octet-stream")
+        _, body = _post(
+            f"http://127.0.0.1:{port}/upload?name=sample.pdf",
+            Path(vector_pdf).read_bytes(),
+            "application/octet-stream",
+        )
         assert json.loads(body)["ok"] is True
         assert held == [True]
     finally:

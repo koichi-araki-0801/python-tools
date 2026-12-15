@@ -3,6 +3,7 @@
 同名の PDF を複数選ぶと推奨ファイル名 (``<元ファイル名>_pN.svg``) が丸ごと重なる。
 ZIP は同名エントリを許してしまうため、そのまま詰めると展開時に片方が失われる。
 """
+
 import base64
 import io
 import zipfile

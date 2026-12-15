@@ -20,6 +20,7 @@
 `import app` に副作用は無く Edge も起動しない (同梱資産の読み込みは `main()`/初回 GET の
 遅延読込。`main()` を呼ばない)。
 """
+
 from __future__ import annotations
 
 import http.client
@@ -47,8 +48,17 @@ def server():
         srv.server_close()
 
 
-def _request(port, method, target, *, host=_DEFAULT, headers=(), body=None, raw_tail=None,
-             token=None):
+def _request(
+    port,
+    method,
+    target,
+    *,
+    host=_DEFAULT,
+    headers=(),
+    body=None,
+    raw_tail=None,
+    token=None,
+):
     """リクエスト行とヘッダを手組みして 1 往復する。`(status, body, headers)` を返す。
     `token` を渡すと `X-Session-Token` ヘッダを載せる (`None` は無しで送る)。"""
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
@@ -62,7 +72,9 @@ def _request(port, method, target, *, host=_DEFAULT, headers=(), body=None, raw_
             conn.putheader("X-Session-Token", token)
         for name, value in headers:
             conn.putheader(name, value)
-        if body is not None and not any(n.lower() == "transfer-encoding" for n, _ in headers):
+        if body is not None and not any(
+            n.lower() == "transfer-encoding" for n, _ in headers
+        ):
             conn.putheader("Content-Length", str(len(body)))
         conn.endheaders()
         if body is not None:
@@ -75,7 +87,9 @@ def _request(port, method, target, *, host=_DEFAULT, headers=(), body=None, raw_
         conn.close()
 
 
-def _beacon(server, target, *, origin=_DEFAULT, host=_DEFAULT, extra=(), token=_DEFAULT):
+def _beacon(
+    server, target, *, origin=_DEFAULT, host=_DEFAULT, extra=(), token=_DEFAULT
+):
     """`navigator.sendBeacon(target)` / `fetch(target, {method:'POST'})` 相当
     (本文なし・Content-Type なし) を送る。既定では**正しいトークン**を添えるので、
     403 になったならヘッダ検査のどれかが効いたことを意味する。"""
@@ -127,12 +141,15 @@ def test_ping_beacon_with_origin_refreshes_last_seen(server):
 # ── 迂回入力: Origin ──
 
 
-@pytest.mark.parametrize("origin", [
-    None,                                   # Origin ヘッダ無し (非ブラウザ / 素の curl)
-    "https://evil.example",                 # 別オリジン
-    "http://127.0.0.1:65535",               # 同ホスト別ポート
-    "null",                                 # sandbox iframe / file:// / data:
-])
+@pytest.mark.parametrize(
+    "origin",
+    [
+        None,  # Origin ヘッダ無し (非ブラウザ / 素の curl)
+        "https://evil.example",  # 別オリジン
+        "http://127.0.0.1:65535",  # 同ホスト別ポート
+        "null",  # sandbox iframe / file:// / data:
+    ],
+)
 def test_quit_rejected_without_valid_origin(server, origin):
     """「実行してから 403」ではないこと。ここが緩むとアプリを外部ページから落とせる。"""
     status, body, _ = _beacon(server, "/quit", origin=origin)
@@ -151,8 +168,12 @@ def test_quit_rejects_prefix_match_origin(server):
 def test_quit_rejects_duplicate_origin_headers(server):
     """正規 Origin を 2 本目に潜ませる。`get()` は先頭しか返さないので個数を見る必要がある。"""
     port = server.server_address[1]
-    status, _, _ = _beacon(server, "/quit", origin="https://evil.example",
-                           extra=[("Origin", f"http://127.0.0.1:{port}")])
+    status, _, _ = _beacon(
+        server,
+        "/quit",
+        origin="https://evil.example",
+        extra=[("Origin", f"http://127.0.0.1:{port}")],
+    )
     assert status == 403
     assert server.quit_event.is_set() is False
 
@@ -165,7 +186,9 @@ def test_ping_from_foreign_origin_does_not_refresh_last_seen(server):
     assert server.last_seen == -1.0
 
 
-@pytest.mark.parametrize("target", ["/", "/favicon.ico", "/styles.css", "/does-not-exist"])
+@pytest.mark.parametrize(
+    "target", ["/", "/favicon.ico", "/styles.css", "/does-not-exist"]
+)
 def test_get_without_origin_does_not_refresh_last_seen(server, target):
     """Origin 無しの GET (`<img src>` / no-cors fetch) は 200/204/404 を返すが延命はしない。
 
@@ -184,19 +207,26 @@ def test_get_without_origin_does_not_refresh_last_seen(server, target):
 # ── 迂回入力: Content-Type (プリフライトを起こさない simple request) ──
 
 
-@pytest.mark.parametrize("ctype", [
-    "text/plain;charset=UTF-8",             # `fetch(..., {mode:'no-cors'})` の抜け道
-    "application/x-www-form-urlencoded",    # <form> 送信
-    "multipart/form-data; boundary=x",      # <form enctype>
-    "application/json+evil",                # 許可値の前方一致狙い
-    "x/application/json",                   # 許可値の部分一致狙い
-])
+@pytest.mark.parametrize(
+    "ctype",
+    [
+        "text/plain;charset=UTF-8",  # `fetch(..., {mode:'no-cors'})` の抜け道
+        "application/x-www-form-urlencoded",  # <form> 送信
+        "multipart/form-data; boundary=x",  # <form enctype>
+        "application/json+evil",  # 許可値の前方一致狙い
+        "x/application/json",  # 許可値の部分一致狙い
+    ],
+)
 def test_quit_rejects_simple_request_content_types(server, ctype):
     port = server.server_address[1]
-    status, _, _ = _request(port, "POST", "/quit", token=server.guard_token,
-                            headers=[("Origin", f"http://127.0.0.1:{port}"),
-                                     ("Content-Type", ctype)],
-                            body=b"x")
+    status, _, _ = _request(
+        port,
+        "POST",
+        "/quit",
+        token=server.guard_token,
+        headers=[("Origin", f"http://127.0.0.1:{port}"), ("Content-Type", ctype)],
+        body=b"x",
+    )
     assert status == 403
     assert server.quit_event.is_set() is False
 
@@ -204,9 +234,14 @@ def test_quit_rejects_simple_request_content_types(server, ctype):
 def test_post_without_content_type_but_with_body_is_rejected(server):
     """Content-Type 無しで通してよいのは本文の無いビーコンだけ。"""
     port = server.server_address[1]
-    status, _, _ = _request(port, "POST", "/quit", token=server.guard_token,
-                            headers=[("Origin", f"http://127.0.0.1:{port}")],
-                            body=b"{}")
+    status, _, _ = _request(
+        port,
+        "POST",
+        "/quit",
+        token=server.guard_token,
+        headers=[("Origin", f"http://127.0.0.1:{port}")],
+        body=b"{}",
+    )
     assert status == 403
     assert server.quit_event.is_set() is False
 
@@ -219,11 +254,14 @@ def test_post_without_content_type_but_with_body_is_rejected(server):
 # トークンだけが拒否理由になっている。
 
 
-@pytest.mark.parametrize("token", [
-    None,                                   # トークン無し (ヘッダもクエリも付けない)
-    "",                                     # 空文字
-    "wrong-token",                          # 別の値
-])
+@pytest.mark.parametrize(
+    "token",
+    [
+        None,  # トークン無し (ヘッダもクエリも付けない)
+        "",  # 空文字
+        "wrong-token",  # 別の値
+    ],
+)
 def test_quit_without_valid_token_does_not_set_quit_event(server, token):
     """frame に埋め込まれた本アプリの `pagehide` ビーコンを止める。Origin は完全一致するので
     同一オリジン検査だけでは通ってしまう経路で、ここが最後の関所になる。"""
@@ -256,7 +294,9 @@ def test_token_is_accepted_from_query_for_sendbeacon(server):
 
 def test_duplicate_token_query_values_are_rejected(server):
     """正解を 2 本目に潜ませる (どちらが真か決められない値は通さない)。"""
-    status, _, _ = _beacon(server, f"/quit?token=wrong&token={server.guard_token}", token=None)
+    status, _, _ = _beacon(
+        server, f"/quit?token=wrong&token={server.guard_token}", token=None
+    )
     assert status == 403
     assert server.quit_event.is_set() is False
 
@@ -277,7 +317,13 @@ def test_token_is_never_served_to_unauthorized_clients(server):
     受け渡しは `--app=` の URL クエリ 1 本だけ (`main()`)。"""
     port = server.server_address[1]
     token = server.guard_token.encode()
-    for target in ("/", "/ui.html", "/js/main.js", "/styles.css", "/lib/leader_geom.cjs"):
+    for target in (
+        "/",
+        "/ui.html",
+        "/js/main.js",
+        "/styles.css",
+        "/lib/leader_geom.cjs",
+    ):
         status, body, headers = _request(port, "GET", target)
         assert status == 200, target
         assert token not in body, target
@@ -287,25 +333,30 @@ def test_token_is_never_served_to_unauthorized_clients(server):
 # ── 迂回入力: Host (DNS リバインディング) ──
 
 
-@pytest.mark.parametrize("host", [
-    "evil.example",                         # リバインディング時に実際に届く値
-    "127.0.0.1.evil.com:{port}",            # 前方一致狙い
-    "evil.com:{port}",                      # 部分一致狙い
-    "127.0.0.1.:{port}",                    # 末尾ドット付き FQDN
-    "[::1]:{port}",                         # 別ループバック表記
-    None,                                   # Host ヘッダ無し
-])
+@pytest.mark.parametrize(
+    "host",
+    [
+        "evil.example",  # リバインディング時に実際に届く値
+        "127.0.0.1.evil.com:{port}",  # 前方一致狙い
+        "evil.com:{port}",  # 部分一致狙い
+        "127.0.0.1.:{port}",  # 末尾ドット付き FQDN
+        "[::1]:{port}",  # 別ループバック表記
+        None,  # Host ヘッダ無し
+    ],
+)
 def test_get_rejected_on_host_mismatch(server, host):
     port = server.server_address[1]
-    status, _, _ = _request(port, "GET", "/",
-                            host=None if host is None else host.format(port=port))
+    status, _, _ = _request(
+        port, "GET", "/", host=None if host is None else host.format(port=port)
+    )
     assert status == 403
 
 
 def test_rejects_duplicate_host_headers(server):
     port = server.server_address[1]
-    status, _, _ = _request(port, "GET", "/", host="evil.example",
-                            headers=[("Host", f"127.0.0.1:{port}")])
+    status, _, _ = _request(
+        port, "GET", "/", host="evil.example", headers=[("Host", f"127.0.0.1:{port}")]
+    )
     assert status == 403
 
 
@@ -337,10 +388,17 @@ def test_absolute_form_request_target_is_rejected(server):
 def test_transfer_encoding_is_rejected(server):
     """チャンク本文が未読のまま keep-alive 接続に残る食い違い (デシンク) を封じる。"""
     port = server.server_address[1]
-    status, _, _ = _request(port, "POST", "/quit", token=server.guard_token,
-                            headers=[("Origin", f"http://127.0.0.1:{port}"),
-                                     ("Transfer-Encoding", "chunked")],
-                            raw_tail=b"0\r\n\r\n")
+    status, _, _ = _request(
+        port,
+        "POST",
+        "/quit",
+        token=server.guard_token,
+        headers=[
+            ("Origin", f"http://127.0.0.1:{port}"),
+            ("Transfer-Encoding", "chunked"),
+        ],
+        raw_tail=b"0\r\n\r\n",
+    )
     assert status == 403
     assert server.quit_event.is_set() is False
 
@@ -374,8 +432,9 @@ def test_unread_body_does_not_reset_the_connection(server):
 
 
 def test_duplicate_content_length_is_rejected(server):
-    status, _, _ = _beacon(server, "/ping", extra=[("Content-Length", "0"),
-                                                   ("Content-Length", "0")])
+    status, _, _ = _beacon(
+        server, "/ping", extra=[("Content-Length", "0"), ("Content-Length", "0")]
+    )
     assert status == 403
 
 
@@ -406,10 +465,14 @@ def test_no_cors_headers_are_ever_emitted(server):
         _request(port, "GET", "/", host="evil.example"),
         _beacon(server, "/ping"),
         _beacon(server, "/ping", origin="https://evil.example"),
-        _request(port, "OPTIONS", "/quit", headers=[("Origin", f"http://127.0.0.1:{port}")]),
+        _request(
+            port, "OPTIONS", "/quit", headers=[("Origin", f"http://127.0.0.1:{port}")]
+        ),
     ]
     for _, _, headers in responses:
-        assert not [k for k in headers.keys() if k.lower().startswith("access-control-")]
+        assert not [
+            k for k in headers.keys() if k.lower().startswith("access-control-")
+        ]
 
 
 def test_security_headers_are_sent_on_every_response(server):
@@ -421,10 +484,10 @@ def test_security_headers_are_sent_on_every_response(server):
     """
     port = server.server_address[1]
     responses = [
-        _request(port, "GET", "/"),                              # 200 (成功 `_send`)
-        _request(port, "GET", "/does-not-exist"),                # 404 (成功経路の別コード)
-        _request(port, "GET", "/", host="evil.example"),         # 403 (`_reject`)
-        _beacon(server, "/ping"),                                # 204 (本文なし)
+        _request(port, "GET", "/"),  # 200 (成功 `_send`)
+        _request(port, "GET", "/does-not-exist"),  # 404 (成功経路の別コード)
+        _request(port, "GET", "/", host="evil.example"),  # 403 (`_reject`)
+        _beacon(server, "/ping"),  # 204 (本文なし)
     ]
     for status, _, headers in responses:
         assert headers.get("X-Frame-Options") == "DENY", status
@@ -440,7 +503,7 @@ def test_csp_opens_only_the_exceptions_the_ui_actually_needs(server):
     `<style>` に入る `@font-face`)、`data:` は画像とフォントのみ。**script へは一切開けない**
     ことをここで固定する。**pdftosvg の同名テストと逐語で揃えること** (並行実装)。"""
     port = server.server_address[1]
-    csp = (_request(port, "GET", "/")[2].get("Content-Security-Policy") or "")
+    csp = _request(port, "GET", "/")[2].get("Content-Security-Policy") or ""
     directives = {}
     for part in csp.split(";"):
         tokens = part.split()
@@ -448,7 +511,9 @@ def test_csp_opens_only_the_exceptions_the_ui_actually_needs(server):
             directives[tokens[0]] = tokens[1:]
     assert "'unsafe-inline'" not in directives.get("default-src", [])
     assert "'unsafe-eval'" not in directives.get("default-src", [])
-    assert "script-src" not in directives  # default-src 'self' へ落ちる = inline script 不可
+    assert (
+        "script-src" not in directives
+    )  # default-src 'self' へ落ちる = inline script 不可
     assert directives["style-src"] == ["'self'", "'unsafe-inline'"]
     assert directives["img-src"] == ["'self'", "data:"]
     assert directives["font-src"] == ["'self'", "data:"]
@@ -470,6 +535,7 @@ def test_reject_logging_is_capped_per_reason(server, caplog):
     assert len(lines) == app._REJECT_LOG_LIMIT
     # 攻撃者の入れた値をそのままログへ出さない (制御文字での行偽装を防ぐ整形が効いている)。
     assert all("\n" not in r.getMessage() for r in lines)
+
 
 def _raw_head(port, request_bytes):
     """生ソケットで 1 往復し、応答ヘッダ部だけを小文字で返す。

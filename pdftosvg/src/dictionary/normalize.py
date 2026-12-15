@@ -3,6 +3,7 @@
 非エンジニアにも予測可能なよう、「trim + 連続空白圧縮 + NFKC(全角半角統一)」に固定する。
 (大文字小文字無視・かな統一のオプションは持たない — 利用箇所が無い。)
 """
+
 from __future__ import annotations
 
 import re

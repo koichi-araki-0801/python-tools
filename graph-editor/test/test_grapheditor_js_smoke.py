@@ -10,9 +10,15 @@ pytestmark = pytest.mark.browser
 
 
 def test_module_and_classic_script_loading(edge_page, web_root_url):
-    assert edge_page.evaluate(
-        "import('/js/svg-policy.js').then(m => { window.__smoke = m; return typeof m.isAllowedElement; })"
-    ) == "function"
+    assert (
+        edge_page.evaluate(
+            "import('/js/svg-policy.js').then(m => { window.__smoke = m; return typeof m.isAllowedElement; })"
+        )
+        == "function"
+    )
     load_classic(edge_page, web_root_url + "/lib/leader_geom.cjs")
     assert js(edge_page, "typeof window.LeaderGeom.clampPointToBox") == "function"
-    assert js(edge_page, "window.LeaderGeom.clampPointToBox({x:-5,y:2},{left:0,top:0,right:10,bottom:4})") == {"x": 0, "y": 2}
+    assert js(
+        edge_page,
+        "window.LeaderGeom.clampPointToBox({x:-5,y:2},{left:0,top:0,right:10,bottom:4})",
+    ) == {"x": 0, "y": 2}

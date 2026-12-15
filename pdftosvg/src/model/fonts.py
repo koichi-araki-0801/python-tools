@@ -14,6 +14,7 @@ Windows のフォントファミリ名と一致しないことが多い。本モ
 
 純 Python (Qt / PyMuPDF 非依存) — model 層に置き engine / export / editor で共有する。
 """
+
 from __future__ import annotations
 
 import unicodedata
@@ -127,22 +128,38 @@ def _norm(name: str) -> str:
 _EXACT: Dict[str, MappedFont] = {}
 
 
-def _reg(names: List[str], family: str, weight: int = 400, italic: bool = False) -> None:
+def _reg(
+    names: List[str], family: str, weight: int = 400, italic: bool = False
+) -> None:
     for n in names:
         _EXACT[_norm(n)] = MappedFont(family, weight, italic)
 
 
 # --- PDF 標準 14 フォント + 欧文エイリアス -----------------------------------
-_reg(["Times-Roman", "Times", "TimesNewRoman", "TimesNewRomanPSMT", "TimesNewRomanPS"],
-     "Times New Roman")
+_reg(
+    ["Times-Roman", "Times", "TimesNewRoman", "TimesNewRomanPSMT", "TimesNewRomanPS"],
+    "Times New Roman",
+)
 _reg(["Helvetica", "Arial", "ArialMT", "ArialUnicodeMS", "Helv"], "Arial")
-_reg(["Courier", "CourierNew", "CourierNewPSMT", "CourierNewPS", "CourierStd"],
-     "Courier New")
+_reg(
+    ["Courier", "CourierNew", "CourierNewPSMT", "CourierNewPS", "CourierStd"],
+    "Courier New",
+)
 _reg(["Symbol", "ZapfDingbats"], "Segoe UI Symbol")
 
 # --- Windows 標準フォント (恒等) ---------------------------------------------
-for _f in ("Segoe UI", "Verdana", "Tahoma", "Georgia", "Calibri", "Cambria",
-           "Consolas", "Times New Roman", "Courier New", "Segoe UI Symbol"):
+for _f in (
+    "Segoe UI",
+    "Verdana",
+    "Tahoma",
+    "Georgia",
+    "Calibri",
+    "Cambria",
+    "Consolas",
+    "Times New Roman",
+    "Courier New",
+    "Segoe UI Symbol",
+):
     _reg([_f], _f)
 
 # --- Windows 標準和文フォント (そのまま維持・埋め込み不要) --------------------
@@ -158,24 +175,75 @@ _reg(["Meiryo", "MeiryoUI", "Meiryo UI", "メイリオ"], "Meiryo")
 
 # --- 有料・Windows 非搭載の和文フォント → 同梱 BIZ UD へ代替 ------------------
 # ヒラギノ (Apple/有料)
-_reg(["HiraMinProN", "HiraMinPro", "HiraMinStdN", "ヒラギノ明朝 ProN", "ヒラギノ明朝 Pro"],
-     "Noto Serif JP")
-_reg(["HiraKakuProN", "HiraKakuPro", "HiraKakuStdN", "HiraginoSans", "Hiragino Sans",
-      "ヒラギノ角ゴ ProN", "ヒラギノ角ゴ Pro"], "BIZ UDPGothic")
+_reg(
+    [
+        "HiraMinProN",
+        "HiraMinPro",
+        "HiraMinStdN",
+        "ヒラギノ明朝 ProN",
+        "ヒラギノ明朝 Pro",
+    ],
+    "Noto Serif JP",
+)
+_reg(
+    [
+        "HiraKakuProN",
+        "HiraKakuPro",
+        "HiraKakuStdN",
+        "HiraginoSans",
+        "Hiragino Sans",
+        "ヒラギノ角ゴ ProN",
+        "ヒラギノ角ゴ Pro",
+    ],
+    "BIZ UDPGothic",
+)
 _reg(["HiraMaruProN", "HiraMaruPro", "ヒラギノ丸ゴ ProN"], "BIZ UDPGothic")
 # 小塚 (Adobe 製品同梱)
-_reg(["KozMinPr6N", "KozMinProVI", "KozMinPro", "KozMinStd", "小塚明朝"], "Noto Serif JP")
-_reg(["KozGoPr6N", "KozGoProVI", "KozGoPro", "KozGoStd", "小塚ゴシック"], "BIZ UDPGothic")
+_reg(
+    ["KozMinPr6N", "KozMinProVI", "KozMinPro", "KozMinStd", "小塚明朝"], "Noto Serif JP"
+)
+_reg(
+    ["KozGoPr6N", "KozGoProVI", "KozGoPro", "KozGoStd", "小塚ゴシック"], "BIZ UDPGothic"
+)
 # Noto / 源ノ (無料だが Windows 非搭載 → 同梱フォントで代替)
-_reg(["NotoSerifJP", "NotoSerifCJKjp", "NotoSerifCJKJP", "SourceHanSerif", "SourceHanSerifJP",
-      "源ノ明朝"], "Noto Serif JP")
-_reg(["NotoSansJP", "NotoSansCJKjp", "NotoSansCJKJP", "SourceHanSans", "SourceHanSansJP",
-      "源ノ角ゴシック"], "BIZ UDPGothic")
+_reg(
+    [
+        "NotoSerifJP",
+        "NotoSerifCJKjp",
+        "NotoSerifCJKJP",
+        "SourceHanSerif",
+        "SourceHanSerifJP",
+        "源ノ明朝",
+    ],
+    "Noto Serif JP",
+)
+_reg(
+    [
+        "NotoSansJP",
+        "NotoSansCJKjp",
+        "NotoSansCJKJP",
+        "SourceHanSans",
+        "SourceHanSansJP",
+        "源ノ角ゴシック",
+    ],
+    "BIZ UDPGothic",
+)
 # IPA フォント
-_reg(["IPAMincho", "IPAexMincho", "IPAPMincho", "IPA明朝", "IPAex明朝", "IPAP明朝"],
-     "Noto Serif JP")
-_reg(["IPAGothic", "IPAexGothic", "IPAPGothic", "IPAゴシック", "IPAexゴシック", "IPAPゴシック"],
-     "BIZ UDPGothic")
+_reg(
+    ["IPAMincho", "IPAexMincho", "IPAPMincho", "IPA明朝", "IPAex明朝", "IPAP明朝"],
+    "Noto Serif JP",
+)
+_reg(
+    [
+        "IPAGothic",
+        "IPAexGothic",
+        "IPAPGothic",
+        "IPAゴシック",
+        "IPAexゴシック",
+        "IPAPゴシック",
+    ],
+    "BIZ UDPGothic",
+)
 # BIZ UD 自身。同梱は pie-chart と共有の BIZ UDPGothic (プロポーショナル) に一本化したため、
 # 等幅 UDGothic 由来も UDPGothic へ寄せる。明朝は Noto Serif JP へ一本化。
 _reg(["BIZUDGothic", "BIZ UDGothic", "BIZUDPGothic", "BIZ UDPGothic"], "BIZ UDPGothic")
@@ -186,13 +254,13 @@ _reg(["BIZUDMincho", "BIZ UDMincho", "BIZUDPMincho", "BIZ UDPMincho"], "Noto Ser
 _STYLE_TOKENS: List[Tuple[str, Optional[int], bool]] = [
     ("bolditalic", 700, True),
     ("boldoblique", 700, True),
-    ("debold", 600, False),   # モリサワ DeBold ≒ DemiBold
+    ("debold", 600, False),  # モリサワ DeBold ≒ DemiBold
     ("exbold", 800, False),
     ("demibold", 600, False),
     ("semibold", 600, False),
     ("bold", 700, False),
-    ("db", 600, False),       # DemiBold 略号
-    ("eb", 800, False),       # ExtraBold 略号
+    ("db", 600, False),  # DemiBold 略号
+    ("eb", 800, False),  # ExtraBold 略号
     ("heavy", 800, False),
     ("black", 900, False),
     ("bd", 700, False),
@@ -245,10 +313,10 @@ def contains_japanese(text: str) -> bool:
     for ch in text:
         o = ord(ch)
         if (
-            0x3000 <= o <= 0x30FF      # CJK 記号・ひらがな・カタカナ
-            or 0x3400 <= o <= 0x9FFF   # CJK 統合漢字 (拡張 A 含む)
-            or 0xF900 <= o <= 0xFAFF   # CJK 互換漢字
-            or 0xFF00 <= o <= 0xFFEF   # 全角英数・半角カナ
+            0x3000 <= o <= 0x30FF  # CJK 記号・ひらがな・カタカナ
+            or 0x3400 <= o <= 0x9FFF  # CJK 統合漢字 (拡張 A 含む)
+            or 0xF900 <= o <= 0xFAFF  # CJK 互換漢字
+            or 0xFF00 <= o <= 0xFFEF  # 全角英数・半角カナ
         ):
             return True
     return False
@@ -260,7 +328,13 @@ def _classify(name: str) -> Tuple[str, bool]:
     if "mincho" in n or "明朝" in n or "ming" in n or "song" in n:
         return "serif", True
     # モリサワ系明朝 (UD黎ミン・リュウミン・太ミン等)
-    if "reimin" in n or "ryumin" in n or "futomin" in n or "黎ミン" in n or "リュウミン" in n:
+    if (
+        "reimin" in n
+        or "ryumin" in n
+        or "futomin" in n
+        or "黎ミン" in n
+        or "リュウミン" in n
+    ):
         return "serif", True
     # モリサワ系ゴシック (UD新ゴ・太ゴ・見出ゴ等)
     if "shingo" in n or "futogo" in n or "midashigo" in n or "新ゴ" in n:
@@ -356,4 +430,6 @@ def estimate_text_width(text: str, font_size: float) -> float:
 
 def is_width_overflow(text: str, font_size: float, box_w: float) -> bool:
     """`text` の推定幅が収め先の箱幅 `box_w` を許容倍率超えるか (置換の幅超過警告)。"""
-    return box_w > 0 and estimate_text_width(text, font_size) > box_w * WIDTH_OVERFLOW_TOL
+    return (
+        box_w > 0 and estimate_text_width(text, font_size) > box_w * WIDTH_OVERFLOW_TOL
+    )

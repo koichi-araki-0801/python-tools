@@ -49,19 +49,31 @@ def _default_runner(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
     # `UnicodeDecodeError` が読み取りスレッド内で発生し、出力が欠落したまま呼び出し元へ
     # 戻ってしまう (実機で auto-push のメッセージが空文字になる形で再現)。
     return subprocess.run(
-        cmd, cwd=_ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", **kwargs
+        cmd,
+        cwd=_ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        **kwargs,
     )
 
 
 # ── 1. auto-push ──
 def has_upstream(*, runner: _Runner = _default_runner) -> bool:
-    result = runner(["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
+    result = runner(
+        ["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]
+    )
     return result.returncode == 0
 
 
 def build_push_command(*, upstream_configured: bool) -> list[str]:
     """upstream の有無から push コマンドを組み立てる(判定と組み立てを分離してテストしやすくする)。"""
-    return ["git", "push"] if upstream_configured else ["git", "push", "-u", "origin", "HEAD"]
+    return (
+        ["git", "push"]
+        if upstream_configured
+        else ["git", "push", "-u", "origin", "HEAD"]
+    )
 
 
 def auto_push(*, runner: _Runner = _default_runner) -> None:
@@ -79,7 +91,10 @@ def auto_push(*, runner: _Runner = _default_runner) -> None:
         tail = "\n".join(stdout.splitlines()[-STDOUT_TAIL_LINES:])
         output += f"\n--- stdout (末尾 {STDOUT_TAIL_LINES} 行) ---\n{tail}"
     print(output, file=sys.stderr)
-    if any(k in (stderr + stdout).lower() for k in ("non-fast-forward", "rejected", "fetch first")):
+    if any(
+        k in (stderr + stdout).lower()
+        for k in ("non-fast-forward", "rejected", "fetch first")
+    ):
         print(
             "[post-commit] リモートと分岐しています。amend 直後などツリーの一致を確認のうえ "
             "`git push --force-with-lease` を手動で実行してください。",
@@ -96,7 +111,10 @@ def _run_best_effort_step(name: str, step: Callable[[], None]) -> None:
     try:
         step()
     except Exception as exc:  # noqa: BLE001 - ベストエフォートの最終防波堤として意図的に広く捕捉する
-        print(f"[post-commit] {name} で未想定の例外が発生しました(ベストエフォート): {exc!r}", file=sys.stderr)
+        print(
+            f"[post-commit] {name} で未想定の例外が発生しました(ベストエフォート): {exc!r}",
+            file=sys.stderr,
+        )
 
 
 def main() -> int:
@@ -110,7 +128,10 @@ def main() -> int:
     reason = dev_venv.check(_ROOT)
     if reason is not None:
         print(f"[post-commit] {reason}", file=sys.stderr)
-        print(f"[post-commit] {dev_venv.setup_hint("root")} auto-push は行いません。", file=sys.stderr)
+        print(
+            f"[post-commit] {dev_venv.setup_hint('root')} auto-push は行いません。",
+            file=sys.stderr,
+        )
         return 0
 
     _run_best_effort_step("auto-push", auto_push)

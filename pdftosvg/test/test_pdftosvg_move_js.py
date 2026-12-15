@@ -20,23 +20,38 @@ def mv(edge_page):
 
 
 def test_clampdelta_passes_a_move_that_stays_inside(mv):
-    assert js(mv, f"window.__mv.clampDelta({_BBOX}, 5, -5, 300, 200)") == {"dx": 5, "dy": -5}
+    assert js(mv, f"window.__mv.clampDelta({_BBOX}, 5, -5, 300, 200)") == {
+        "dx": 5,
+        "dy": -5,
+    }
 
 
 def test_clampdelta_stops_at_the_right_edge(mv):
-    assert js(mv, f"window.__mv.clampDelta({_BBOX}, 1000, 0, 300, 200)") == {"dx": 240, "dy": 0}
+    assert js(mv, f"window.__mv.clampDelta({_BBOX}, 1000, 0, 300, 200)") == {
+        "dx": 240,
+        "dy": 0,
+    }
 
 
 def test_clampdelta_stops_at_the_bottom_edge(mv):
-    assert js(mv, f"window.__mv.clampDelta({_BBOX}, 0, 1000, 300, 200)") == {"dx": 0, "dy": 150}
+    assert js(mv, f"window.__mv.clampDelta({_BBOX}, 0, 1000, 300, 200)") == {
+        "dx": 0,
+        "dy": 150,
+    }
 
 
 def test_clampdelta_stops_at_the_left_edge(mv):
-    assert js(mv, f"window.__mv.clampDelta({_BBOX}, -1000, 0, 300, 200)") == {"dx": -10, "dy": 0}
+    assert js(mv, f"window.__mv.clampDelta({_BBOX}, -1000, 0, 300, 200)") == {
+        "dx": -10,
+        "dy": 0,
+    }
 
 
 def test_clampdelta_stops_at_the_top_edge(mv):
-    assert js(mv, f"window.__mv.clampDelta({_BBOX}, 0, -1000, 300, 200)") == {"dx": 0, "dy": -20}
+    assert js(mv, f"window.__mv.clampDelta({_BBOX}, 0, -1000, 300, 200)") == {
+        "dx": 0,
+        "dy": -20,
+    }
 
 
 def test_arrowdelta_left_is_one_point(mv):
@@ -59,4 +74,7 @@ def test_arrowdelta_other_keys_are_null(mv):
 
 
 def test_move_step_constants(mv):
-    assert js(mv, "[window.__mv.MOVE_STEP_PT, window.__mv.MOVE_STEP_SHIFT_PT]") == [1, 10]
+    assert js(mv, "[window.__mv.MOVE_STEP_PT, window.__mv.MOVE_STEP_SHIFT_PT]") == [
+        1,
+        10,
+    ]

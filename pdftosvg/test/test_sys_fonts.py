@@ -1,4 +1,5 @@
 """`engine.sys_fonts` (システムのフォントと GID の表) のテスト。フォントは fontTools で作る。"""
+
 import io
 import struct
 import time
@@ -130,7 +131,6 @@ def test_ps_name_and_keys():
     assert "timesnewromanpsbolditalic" in keys  # 末尾 mt を落とした形
 
 
-
 def _write_font(directory, file_name, ps_name):
     font = _build_font({0x41: "A"}, ps_name=ps_name)
     font.save(str(directory / file_name))
@@ -211,7 +211,9 @@ def test_outline_bomb_is_rejected(tmp_path, monkeypatch):
     font.save(str(tmp_path / "bomb.ttf"))
     monkeypatch.setattr(sys_fonts, "_font_dirs", lambda: [tmp_path])
     started = time.perf_counter()
-    assert not sys_fonts.outlines_match(_to_bytes(font), "BombFont", [font.getGlyphID("c0")])
+    assert not sys_fonts.outlines_match(
+        _to_bytes(font), "BombFont", [font.getGlyphID("c0")]
+    )
     assert time.perf_counter() - started < 1.0
 
 
@@ -265,7 +267,9 @@ def _format4_subtable(segments: list) -> bytes:
 def _raw_cmap(subtable: bytes, records: int = 1) -> bytes:
     """`records` 個の項目が同じ 1 つの副表を指す cmap。"""
     offset = 4 + 8 * records
-    directory = b"".join(struct.pack(">HHL", *_CMAP_RECORD, offset) for _ in range(records))
+    directory = b"".join(
+        struct.pack(">HHL", *_CMAP_RECORD, offset) for _ in range(records)
+    )
     return _cmap_header(records) + directory + subtable
 
 
@@ -277,12 +281,16 @@ def _font_with_raw_cmap(raw: bytes) -> bytes:
     return _to_bytes(font)
 
 
-@pytest.mark.parametrize("raw", [
-    _raw_cmap(_group_subtable(12, [(0x20, 0x10FFFF, 1)])),
-    _raw_cmap(_group_subtable(12, [(0x20, 0x10FFFF, 1)]), records=2),
-    _raw_cmap(_group_subtable(13, [(0x20, 0xFFFFFFFF, 1)])),
-    _raw_cmap(_format4_subtable([(0x0000, 0xFFFE), (0x0000, 0xFFFE)])),
-], ids=["format12", "shared", "format13", "format4"])
+@pytest.mark.parametrize(
+    "raw",
+    [
+        _raw_cmap(_group_subtable(12, [(0x20, 0x10FFFF, 1)])),
+        _raw_cmap(_group_subtable(12, [(0x20, 0x10FFFF, 1)]), records=2),
+        _raw_cmap(_group_subtable(13, [(0x20, 0xFFFFFFFF, 1)])),
+        _raw_cmap(_format4_subtable([(0x0000, 0xFFFE), (0x0000, 0xFFFE)])),
+    ],
+    ids=["format12", "shared", "format13", "format4"],
+)
 def test_huge_cmap_not_expanded(monkeypatch, raw):
     calls = []
 
@@ -303,20 +311,29 @@ def _stacked_cmap(subtable: bytes, count: int) -> bytes:
     """同じ中身の副表を、別々の位置に `count` 個並べた cmap。"""
     offset = 4 + 8 * count
     directory = b"".join(
-        struct.pack(">HHL", *_CMAP_RECORD, offset + i * len(subtable)) for i in range(count)
+        struct.pack(">HHL", *_CMAP_RECORD, offset + i * len(subtable))
+        for i in range(count)
     )
     return _cmap_header(count) + directory + subtable * count
 
 
-_ONE_CHAR_GROUPS = [(0x4E00 + i, 0x4E00 + i, 1) for i in range(sys_fonts._MAX_CMAP_ENTRIES)]
+_ONE_CHAR_GROUPS = [
+    (0x4E00 + i, 0x4E00 + i, 1) for i in range(sys_fonts._MAX_CMAP_ENTRIES)
+]
 
 
-@pytest.mark.parametrize("raw", [
-    # 副表の数が上限を超える (1 つずつは小さい)。
-    _stacked_cmap(_group_subtable(12, [(0x41, 0x41, 1)]), sys_fonts._MAX_CMAP_SUBTABLES + 1),
-    # 1 つずつは上限ちょうどで、数えた字数の合計が予算を超える。
-    _stacked_cmap(_group_subtable(12, _ONE_CHAR_GROUPS), 5),
-], ids=["subtables", "scan_budget"])
+@pytest.mark.parametrize(
+    "raw",
+    [
+        # 副表の数が上限を超える (1 つずつは小さい)。
+        _stacked_cmap(
+            _group_subtable(12, [(0x41, 0x41, 1)]), sys_fonts._MAX_CMAP_SUBTABLES + 1
+        ),
+        # 1 つずつは上限ちょうどで、数えた字数の合計が予算を超える。
+        _stacked_cmap(_group_subtable(12, _ONE_CHAR_GROUPS), 5),
+    ],
+    ids=["subtables", "scan_budget"],
+)
 def test_stacked_cmap_rejected_fast(monkeypatch, raw):
     calls = []
 

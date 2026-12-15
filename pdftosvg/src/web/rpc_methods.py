@@ -6,6 +6,7 @@
 扱い、ここには「純粋に状態を読む / モデルを更新する」メソッドだけを置く
 (→ Qt を起動せずユニットテスト可能)。
 """
+
 from __future__ import annotations
 
 import base64
@@ -113,7 +114,9 @@ class WebSession:
         pg = doc.pages[page_in_file]
         if pg.parsed:
             return pg
-        self._unparsed.setdefault(doc.file_id, sum(1 for p in doc.pages if not p.parsed))
+        self._unparsed.setdefault(
+            doc.file_id, sum(1 for p in doc.pages if not p.parsed)
+        )
         before = (self.element_budget.remaining, self.raster_budget.remaining)
         try:
             pg = doc.lazy.parse(page_in_file, self.raster_budget, self.element_budget)
@@ -121,7 +124,11 @@ class WebSession:
             # 1 ページが解析できなくても、ファイル全体を止めない。中身なしの劣化ページ
             # (`truncated`) に差し替えて先へ進む。例外のままにすると `parsePages` が毎回
             # 同じページで失敗し、後ろのページがいつまでも解析されない。
-            _log.exception("ページを解析できませんでした: %s p%d", doc.source_path, page_in_file + 1)
+            _log.exception(
+                "ページを解析できませんでした: %s p%d",
+                doc.source_path,
+                page_in_file + 1,
+            )
             pg = Page(index=page_in_file, width_pt=0.0, height_pt=0.0, truncated=True)
         taken = self._taken.setdefault(doc.file_id, [0, 0])
         taken[0] += before[0] - self.element_budget.remaining
@@ -191,14 +198,18 @@ class WebSession:
 
 # ---- 状態のスナップショット ----
 
+
 def _page_match_counts(page: Page, store: DictionaryStore) -> Tuple[int, int]:
     """手順 2 のページ件数 `[置換済み, 未置換]`。`_rpc_planPage` が返す行と同じ述語で数える
     (置換済み = `dict_match` を持つ文字要素、未置換 = 辞書に一致するが未適用の候補)。
     レールのタグ・件数カード・手順 4 のまとめはこの数から描くため、`planPage` の行数と
     ここの数が食い違うと画面の中で件数が合わなくなる。"""
     applied = sum(
-        1 for e in page.elements
-        if isinstance(e, TextElement) and not e.deleted and not e.manual_cover
+        1
+        for e in page.elements
+        if isinstance(e, TextElement)
+        and not e.deleted
+        and not e.manual_cover
         and e.dict_match is not None
     )
     if not store.all():
@@ -207,8 +218,11 @@ def _page_match_counts(page: Page, store: DictionaryStore) -> Tuple[int, int]:
     # 「`dict_match` が無い文字要素」の側からも絞るが、`_iter_replacements` が返す要素は
     # その条件を満たすものだけなので、再走査せずに数えても行数は一致する。
     pending = sum(
-        1 for rep in dict_apply.plan_replacements(page, store)
-        if rep.element.dict_match is None and not rep.element.deleted and not rep.element.manual_cover
+        1
+        for rep in dict_apply.plan_replacements(page, store)
+        if rep.element.dict_match is None
+        and not rep.element.deleted
+        and not rep.element.manual_cover
     )
     return applied, pending
 
@@ -222,15 +236,27 @@ def _page_fingerprint(page: Page) -> int:
     文字の向き (rotation。向きのある文字は折返し連結から外れる)。
     照合が新しい値を見るようになったら、ここにも足すこと (足し忘れると覚えた古い件数が返る)。
     """
-    return hash(tuple(
-        (
-            e.id, e.text, e.deleted, e.manual_cover, e.dict_match is None,
-            e.bbox.x, e.bbox.y, e.bbox.w, e.bbox.h, e.origin_x, e.origin_y, e.font_size,
-            e.rotation,
+    return hash(
+        tuple(
+            (
+                e.id,
+                e.text,
+                e.deleted,
+                e.manual_cover,
+                e.dict_match is None,
+                e.bbox.x,
+                e.bbox.y,
+                e.bbox.w,
+                e.bbox.h,
+                e.origin_x,
+                e.origin_y,
+                e.font_size,
+                e.rotation,
+            )
+            for e in page.elements
+            if isinstance(e, TextElement)
         )
-        for e in page.elements
-        if isinstance(e, TextElement)
-    ))
+    )
 
 
 def _folded_ids(page: Page) -> set:
@@ -238,7 +264,11 @@ def _folded_ids(page: Page) -> set:
     「削除した要素」から除く (`_rpc_removedList` と `_page_edit_counts` が共有する)。"""
     folded = set()
     for el in page.elements:
-        if isinstance(el, TextElement) and not el.deleted and el.dict_revert is not None:
+        if (
+            isinstance(el, TextElement)
+            and not el.deleted
+            and el.dict_revert is not None
+        ):
             folded.update(el.dict_revert.extra_ids)
     return folded
 
@@ -249,11 +279,13 @@ def _page_edit_counts(page: Page) -> Tuple[int, int, int]:
     folded = _folded_ids(page)
     removed = sum(1 for el in page.elements if el.deleted and el.id not in folded)
     borders = sum(
-        1 for e in page.elements
+        1
+        for e in page.elements
         if isinstance(e, RectElement) and e.manual_border and not e.deleted
     )
     covers = sum(
-        1 for e in page.elements
+        1
+        for e in page.elements
         if isinstance(e, TextElement) and e.manual_cover and not e.deleted
     )
     return removed, borders, covers
@@ -371,20 +403,20 @@ def _rpc_state(s: WebSession, _args: dict) -> dict:
         # このページは白紙同然で書き出されるので、`truncated` と同じ経路で必ず伝える。
         # モデルに印を持たせず導出するのは、状態が 2 か所へ分かれて食い違うのを避けるため。
         "noBackground": sum(
-            1 for d in s.docs for pg in d.pages if pg.is_scanned and pg.background is None
+            1
+            for d in s.docs
+            for pg in d.pages
+            if pg.is_scanned and pg.background is None
         ),
         # 不可視の OCR 文字層 (画像 + 透明な文字) を持つページ数。置換箇所が画像の上に矩形で
         # 上書きされることを利用者へ伝えるための通知経路 (`truncated` と同じ)。手動の上書き
         # (`manual_cover`) も `invisible` だが利用者が置いたものなので数えない。
-        "ocrPages": sum(
-            1
-            for d in s.docs
-            for pg in d.pages
-            if _has_ocr_layer(pg)
-        ),
+        "ocrPages": sum(1 for d in s.docs for pg in d.pages if _has_ocr_layer(pg)),
         # ToUnicode の無いフォントの文字を戻せなかったページ数 (`Page.unreadable_text`)。
         # 化けた文字が残るので、`truncated` と同じ通知経路で必ず伝える。
-        "unreadableText": sum(1 for d in s.docs for pg in d.pages if pg.unreadable_text),
+        "unreadableText": sum(
+            1 for d in s.docs for pg in d.pages if pg.unreadable_text
+        ),
     }
 
 
@@ -400,7 +432,9 @@ def _id_set_arg(args: dict) -> set:
     """``args["elIds"]`` を要素 id の集合にする。配列以外 (文字列など) は ``ValueError``。"""
     raw = args.get("elIds", [])
     if not isinstance(raw, (list, tuple)):
-        raise ValueError("要素の指定が正しくありません（elIds は配列で指定してください）。")
+        raise ValueError(
+            "要素の指定が正しくありません（elIds は配列で指定してください）。"
+        )
     return {_int_arg(i) for i in raw}
 
 
@@ -418,20 +452,32 @@ def _parse_rect_arg(
     if c is None:
         return None
     if not isinstance(c, dict):
-        raise ValueError(f"範囲の指定が正しくありません（{key}）。x・y・w・h を持つ値が必要です。")
+        raise ValueError(
+            f"範囲の指定が正しくありません（{key}）。x・y・w・h を持つ値が必要です。"
+        )
     try:
         x, y, w, h = (float(c[k]) for k in ("x", "y", "w", "h"))
     except (KeyError, TypeError, ValueError) as exc:
-        raise ValueError(f"範囲の指定が正しくありません（{key}）。x・y・w・h は数値で指定してください。") from exc
+        raise ValueError(
+            f"範囲の指定が正しくありません（{key}）。x・y・w・h は数値で指定してください。"
+        ) from exc
     if any(not math.isfinite(v) for v in (x, y, w, h)):
-        raise ValueError(f"範囲の指定が正しくありません（{key}）。有限の数値で指定してください。")
+        raise ValueError(
+            f"範囲の指定が正しくありません（{key}）。有限の数値で指定してください。"
+        )
     if w <= 0 or h <= 0:
-        raise ValueError(f"範囲の指定が正しくありません（{key}）。幅と高さは正の値にしてください。")
+        raise ValueError(
+            f"範囲の指定が正しくありません（{key}）。幅と高さは正の値にしてください。"
+        )
     if inside_page:
         if x < 0 or y < 0:
-            raise ValueError(f"範囲の指定が正しくありません（{key}）。ページの内側で指定してください。")
+            raise ValueError(
+                f"範囲の指定が正しくありません（{key}）。ページの内側で指定してください。"
+            )
         if x + w > pg.width_pt + 0.5 or y + h > pg.height_pt + 0.5:
-            raise ValueError(f"範囲の指定が正しくありません（{key}）。ページの内側で指定してください。")
+            raise ValueError(
+                f"範囲の指定が正しくありません（{key}）。ページの内側で指定してください。"
+            )
     return Rect(x, y, w, h)
 
 
@@ -458,7 +504,10 @@ def _rpc_pageSvg(s: WebSession, args: dict) -> dict:
     pg = s.page(args["fileIndex"], args["pageInFile"])
     report = ExportReport()
     svg = page_to_svg(
-        pg, annotate=True, grayscale=bool(args.get("grayscale")), clip=_parse_clip(args, pg),
+        pg,
+        annotate=True,
+        grayscale=bool(args.get("grayscale")),
+        clip=_parse_clip(args, pg),
         report=report,
     )
     return {
@@ -540,11 +589,17 @@ def _rpc_removedList(s: WebSession, args: dict) -> dict:
 
 # ---- 辞書 ----
 
+
 def _dict_payload(s: WebSession) -> dict:
     return {
         "entries": [
-            {"id": m.id, "source": m.source_raw, "target": m.target,
-             "enabled": m.enabled, "joined": m.joined}
+            {
+                "id": m.id,
+                "source": m.source_raw,
+                "target": m.target,
+                "enabled": m.enabled,
+                "joined": m.joined,
+            }
             for m in s.store.all()
         ],
         "suggestJoin": s.suggest_join,
@@ -597,8 +652,6 @@ def _rpc_setSuggestJoin(s: WebSession, args: dict) -> dict:
     return {"suggestJoin": s.suggest_join}
 
 
-
-
 def _apply_plans(s: WebSession, plans) -> dict:
     """plans を 1 Undo マクロで適用し {count, warnings} を返す (全ファイル/1ページ共有)。"""
     if not plans:
@@ -608,7 +661,8 @@ def _apply_plans(s: WebSession, plans) -> dict:
     for rep in plans:
         s.undo.push(
             ReplaceTextCommand(
-                rep.element, rep.target,
+                rep.element,
+                rep.target,
                 DictMatch(source=rep.source, target=rep.target),
                 new_bbox=rep.new_bbox,
                 wrap_align=rep.align,
@@ -623,7 +677,9 @@ def _apply_plans(s: WebSession, plans) -> dict:
             s.undo.push(DeleteCommand(rep.extras))
         if rep.warning:  # 置換語が元の枠 (幅・高さ) を超える恐れ
             warnings += 1
-            _log.warning("辞書置換 枠超過 (%s): %r → %r", rep.warning, rep.source, rep.target)
+            _log.warning(
+                "辞書置換 枠超過 (%s): %r → %r", rep.warning, rep.source, rep.target
+            )
     s.undo.endMacro()
     return {"count": len(plans), "warnings": warnings}
 
@@ -647,7 +703,11 @@ def _rpc_reapplyDictPage(s: WebSession, args: dict) -> dict:
 
 def _find_text_element(pg: Page, el_id: int) -> Optional[TextElement]:
     return next(
-        (e for e in pg.elements if e.id == el_id and isinstance(e, TextElement) and not e.deleted),
+        (
+            e
+            for e in pg.elements
+            if e.id == el_id and isinstance(e, TextElement) and not e.deleted
+        ),
         None,
     )
 
@@ -669,11 +729,16 @@ def _rpc_applyDictMatch(s: WebSession, args: dict) -> dict:
     """指定要素 1 件だけ辞書を当てる (Undo 可・1 マクロ)。候補でなければ no-op。"""
     pg = s.page(_int_arg(args["fileIndex"]), _int_arg(args["pageInFile"]))
     el_id = _int_arg(args["elId"])
-    plans = [rep for rep in dict_apply.plan_replacements(pg, s.store) if rep.element.id == el_id]
+    plans = [
+        rep
+        for rep in dict_apply.plan_replacements(pg, s.store)
+        if rep.element.id == el_id
+    ]
     return _apply_plans(s, plans)
 
 
 # ---- 編集 ----
+
 
 def _rpc_applyDelete(s: WebSession, args: dict) -> dict:
     pg = s.page(args["fileIndex"], args["pageInFile"])
@@ -720,8 +785,10 @@ def _rpc_deleteRegion(s: WebSession, args: dict) -> dict:
 def _bbox_inside(bbox: Rect, rect: Rect) -> bool:
     """要素 bbox が矩形 rect に完全に収まるか (かすめるだけの要素は含めない)。"""
     return (
-        rect.x <= bbox.x and rect.y <= bbox.y
-        and bbox.x + bbox.w <= rect.x1 and bbox.y + bbox.h <= rect.y1
+        rect.x <= bbox.x
+        and rect.y <= bbox.y
+        and bbox.x + bbox.w <= rect.x1
+        and bbox.y + bbox.h <= rect.y1
     )
 
 
@@ -751,7 +818,11 @@ def _rpc_selectRegion(s: WebSession, args: dict) -> dict:
 
 def _num_arg(value) -> float:
     """移動量を有限の数値にする。bool と非数は日本語の ``ValueError``。"""
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+    ):
         raise ValueError(f"移動量の指定が正しくありません: {value!r}")
     return float(value)
 
@@ -786,7 +857,9 @@ def _rpc_moveElements(s: WebSession, args: dict) -> dict:
 _PASTE_OFFSET_PT = 10.0  # 同じページへコピーを貼るときの右下へのずらし
 
 
-def _page_location(s: WebSession, file_id: int, page: Page) -> Optional[Tuple[int, int]]:
+def _page_location(
+    s: WebSession, file_id: int, page: Page
+) -> Optional[Tuple[int, int]]:
     """``file_id`` の文書の中で ``page`` が今どの位置にあるか (fileIndex, pageInFile)。"""
     for fi, d in enumerate(s.docs):
         if d.file_id != file_id:
@@ -810,7 +883,9 @@ def _set_clipboard(s: WebSession, kind: str, args: dict) -> dict:
     els = sorted((live[i] for i in ids), key=lambda e: e.z)
     # copy はこの時点の写しを持つ (あとで元を編集しても貼る中身は変わらない)。
     snapshot = [copy.deepcopy(e) for e in els] if kind == "copy" else []
-    s.clipboard = _Clipboard(kind, s.docs[fi].file_id, pg, [e.id for e in els], snapshot)
+    s.clipboard = _Clipboard(
+        kind, s.docs[fi].file_id, pg, [e.id for e in els], snapshot
+    )
     return {}
 
 
@@ -901,7 +976,9 @@ def _border_width(args: dict) -> float:
         width = float(raw) if raw is not None else 1.0
     except (TypeError, ValueError):
         width = math.nan
-    if not math.isfinite(width) or not (_BORDER_WIDTH_MIN <= width <= _BORDER_WIDTH_MAX):
+    if not math.isfinite(width) or not (
+        _BORDER_WIDTH_MIN <= width <= _BORDER_WIDTH_MAX
+    ):
         raise ValueError(
             f"枠線の太さは {_BORDER_WIDTH_MIN}〜{_BORDER_WIDTH_MAX} の数値で指定してください: {raw!r}"
         )
@@ -920,7 +997,12 @@ def _rpc_addBorder(s: WebSession, args: dict) -> dict:
     width = _border_width(args)
     z = max((e.z for e in pg.elements), default=0) + 1
     el = RectElement(
-        bbox=rect, z=z, rect=rect, stroke=color, fill=None, stroke_width=width,
+        bbox=rect,
+        z=z,
+        rect=rect,
+        stroke=color,
+        fill=None,
+        stroke_width=width,
         manual_border=True,
     )
     s.undo.push(AddElementCommand(pg, el))
@@ -934,7 +1016,12 @@ def _manual_border(pg: Page, el_id) -> RectElement:
     except (TypeError, ValueError):
         raise ValueError(f"対象の要素が見つかりません（{el_id!r}）。") from None
     for e in pg.elements:
-        if e.id == eid and isinstance(e, RectElement) and e.manual_border and not e.deleted:
+        if (
+            e.id == eid
+            and isinstance(e, RectElement)
+            and e.manual_border
+            and not e.deleted
+        ):
             return e
     raise ValueError(f"対象の要素が見つかりません（{el_id!r}）。")
 
@@ -1032,7 +1119,9 @@ def _cover_text(args: dict) -> str:
     elif not isinstance(text, str):
         raise ValueError("上書きの語が文字列ではありません。")
     # 切り詰めた末尾が改行や空白で終わると空の末尾行が残るので、切った後にも strip する。
-    return normalize_newlines(sanitize_text(text)).strip()[:MAX_COVER_TEXT_CHARS].strip()
+    return (
+        normalize_newlines(sanitize_text(text)).strip()[:MAX_COVER_TEXT_CHARS].strip()
+    )
 
 
 def _manual_cover(pg: Page, el_id) -> TextElement:
@@ -1041,7 +1130,12 @@ def _manual_cover(pg: Page, el_id) -> TextElement:
     except (TypeError, ValueError):
         raise ValueError(f"対象の要素が見つかりません（{el_id!r}）。") from None
     for e in pg.elements:
-        if e.id == eid and isinstance(e, TextElement) and e.manual_cover and not e.deleted:
+        if (
+            e.id == eid
+            and isinstance(e, TextElement)
+            and e.manual_cover
+            and not e.deleted
+        ):
             return e
     raise ValueError(f"対象の要素が見つかりません（{el_id!r}）。")
 
@@ -1057,15 +1151,25 @@ def _rpc_addCover(s: WebSession, args: dict) -> dict:
     if rect is None:
         raise ValueError("範囲を指定してください。")
     text = _cover_text(args)
-    mapped = fonts.map_font("sans-serif", text)  # フォント名は無いので文字種の既定へ倒す
+    mapped = fonts.map_font(
+        "sans-serif", text
+    )  # フォント名は無いので文字種の既定へ倒す
     z = max((e.z for e in pg.elements), default=0) + 1
     rotation = _cover_rotation(pg, rect)  # 下の文字の向きを継ぐ
     origin_x, origin_y = cover_origin(rect, rotation)
     el = TextElement(
-        bbox=rect, z=z, text=text, font_family=mapped.family,
+        bbox=rect,
+        z=z,
+        text=text,
+        font_family=mapped.family,
         font_size=_cover_font_size(rect, text, rotation),
-        weight=mapped.weight, italic=mapped.italic, origin_x=origin_x, origin_y=origin_y,
-        invisible=True, manual_cover=True, dict_match=DictMatch(source="", target=text),
+        weight=mapped.weight,
+        italic=mapped.italic,
+        origin_x=origin_x,
+        origin_y=origin_y,
+        invisible=True,
+        manual_cover=True,
+        dict_match=DictMatch(source="", target=text),
         rotation=rotation,
     )
     s.undo.push(AddElementCommand(pg, el))
@@ -1096,7 +1200,9 @@ def _rpc_updateCover(s: WebSession, args: dict) -> dict:
     text = _cover_text(args) if "text" in args else None
     if rect is None and text is None:
         raise ValueError("範囲か上書きの語のどちらかを指定してください。")
-    font_size = _cover_font_size(rect or el.bbox, el.text if text is None else text, el.rotation)
+    font_size = _cover_font_size(
+        rect or el.bbox, el.text if text is None else text, el.rotation
+    )
     s.undo.push(UpdateCoverCommand(el, rect, text, font_size))
     return {}
 
@@ -1124,6 +1230,7 @@ def _rpc_redo(s: WebSession, _args: dict) -> dict:
 
 # ---- 書き出し (SVG 文字列を返す。ファイル保存はブラウザの FSA が行う) ----
 
+
 def _rpc_exportSvg(s: WebSession, args: dict) -> dict:
     """指定ページの SVG 文字列と推奨ファイル名を返す (annotate なし=書き出し用。``page_to_svg`` の docstring 参照)。
 
@@ -1148,6 +1255,7 @@ def _rpc_exportSvg(s: WebSession, args: dict) -> dict:
 
 
 # ---- ZIP 集約 (複数 SVG の一括保存) ----
+
 
 def _unique_entry_name(name: str, used: set[str]) -> str:
     """ZIP 内で一意なエントリ名を返し、``used`` へ登録する。
@@ -1193,11 +1301,16 @@ def _rpc_zipEntries(_s: WebSession, args: dict) -> dict:
 
 # ---- 辞書 JSON (文字列ベース。ファイル保存/読込はブラウザの FSA が行う) ----
 
+
 def _rpc_dictJson(s: WebSession, _args: dict) -> dict:
     """現在の辞書を共有用 JSON 文字列 (実体ファイルと同形式) で返す。"""
     data = [
-        {"source": m.source_raw, "target": m.target, "enabled": m.enabled,
-         "joined": m.joined}
+        {
+            "source": m.source_raw,
+            "target": m.target,
+            "enabled": m.enabled,
+            "joined": m.joined,
+        }
         for m in s.store.all()
     ]
     return {"json": json.dumps(data, ensure_ascii=False, indent=2), "count": len(data)}
@@ -1268,7 +1381,8 @@ def _rpc_parsePages(s: WebSession, args: dict) -> dict:
         if pg.parsed:
             continue
         if infos and (
-            len(infos) >= _PARSE_MAX_PAGES or time.perf_counter() - start >= _PARSE_BUDGET_SEC
+            len(infos) >= _PARSE_MAX_PAGES
+            or time.perf_counter() - start >= _PARSE_BUDGET_SEC
         ):
             break
         infos.append(_parsed_page_info(s, pi, s.ensure_parsed(d, pi)))

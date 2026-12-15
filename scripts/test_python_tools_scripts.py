@@ -93,9 +93,13 @@ def test_local_path_references_are_rejected():
 
 def test_url_and_option_lines_are_rejected():
     assert (
-        check_requirements.is_offline_requirement_line("pkg @ https://evil/pkg.tar.gz") is False
+        check_requirements.is_offline_requirement_line("pkg @ https://evil/pkg.tar.gz")
+        is False
     )
-    assert check_requirements.is_offline_requirement_line("--find-links https://evil/") is False
+    assert (
+        check_requirements.is_offline_requirement_line("--find-links https://evil/")
+        is False
+    )
     assert check_requirements.is_offline_requirement_line("-e .") is False
 
 
@@ -286,7 +290,9 @@ def test_build_venv_checks_requirements_before_pip_install(monkeypatch, tmp_path
 
     monkeypatch.setattr(build_venv.subprocess, "run", fake_run)
     monkeypatch.setattr(
-        build_venv, "assert_requirements_file", lambda path: calls.append("assert_requirements_file")
+        build_venv,
+        "assert_requirements_file",
+        lambda path: calls.append("assert_requirements_file"),
     )
 
     result = build_venv.build_venv(project_dir, requirements_path)
@@ -300,17 +306,25 @@ def test_build_venv_checks_requirements_before_pip_install(monkeypatch, tmp_path
 
 
 def test_venv_python_path_uses_scripts_on_windows(tmp_path):
-    assert build_venv.venv_python_path(tmp_path, windows=True) == tmp_path / "Scripts" / "python.exe"
+    assert (
+        build_venv.venv_python_path(tmp_path, windows=True)
+        == tmp_path / "Scripts" / "python.exe"
+    )
 
 
 def test_venv_python_path_uses_bin_on_posix(tmp_path):
-    assert build_venv.venv_python_path(tmp_path, windows=False) == tmp_path / "bin" / "python"
+    assert (
+        build_venv.venv_python_path(tmp_path, windows=False)
+        == tmp_path / "bin" / "python"
+    )
 
 
 def test_resolve_python_launcher_prefers_py_313(monkeypatch):
     monkeypatch.setattr(build_venv.shutil, "which", lambda exe: f"/x/{exe}")
     monkeypatch.setattr(
-        build_venv.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0)
+        build_venv.subprocess,
+        "run",
+        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0),
     )
     assert build_venv.resolve_python_launcher() == ["/x/py", "-3.13"]
 
@@ -319,15 +333,27 @@ def test_install_pins_uses_no_deps_after_format_check(monkeypatch, tmp_path):
     calls = []
     pin = tmp_path / "pymupdf-pin.txt"
     pin.write_text("PyMuPDF==1.28.2\n", encoding="utf-8")
-    monkeypatch.setattr(build_venv, "assert_pin_file", lambda p: calls.append(("check", p)))
+    monkeypatch.setattr(
+        build_venv, "assert_pin_file", lambda p: calls.append(("check", p))
+    )
     monkeypatch.setattr(
         build_venv.subprocess,
         "run",
-        lambda cmd, **kw: calls.append(("run", list(cmd))) or subprocess.CompletedProcess(cmd, 0),
+        lambda cmd, **kw: (
+            calls.append(("run", list(cmd))) or subprocess.CompletedProcess(cmd, 0)
+        ),
     )
     build_venv.install_pins(tmp_path / "py.exe", [pin])
     assert calls[0] == ("check", pin)
-    assert calls[1][1] == [str(tmp_path / "py.exe"), "-m", "pip", "install", "--no-deps", "-r", str(pin)]
+    assert calls[1][1] == [
+        str(tmp_path / "py.exe"),
+        "-m",
+        "pip",
+        "install",
+        "--no-deps",
+        "-r",
+        str(pin),
+    ]
 
 
 def _fake_healthy_build_venv(monkeypatch, tmp_path):
@@ -344,9 +370,17 @@ def _fake_healthy_build_venv(monkeypatch, tmp_path):
         return subprocess.CompletedProcess(args=cmd, returncode=0)
 
     monkeypatch.setattr(build_venv.subprocess, "run", fake_run)
-    monkeypatch.setattr(build_venv, "assert_requirements_file", lambda p: calls.append(("req", p)))
-    monkeypatch.setattr(build_venv, "assert_pin_file", lambda p: calls.append(("pin", p)))
-    monkeypatch.setattr(build_venv, "venv_python_path", lambda d, windows=None: d / "Scripts" / "python.exe")
+    monkeypatch.setattr(
+        build_venv, "assert_requirements_file", lambda p: calls.append(("req", p))
+    )
+    monkeypatch.setattr(
+        build_venv, "assert_pin_file", lambda p: calls.append(("pin", p))
+    )
+    monkeypatch.setattr(
+        build_venv,
+        "venv_python_path",
+        lambda d, windows=None: d / "Scripts" / "python.exe",
+    )
     return project_dir, calls
 
 
@@ -382,14 +416,18 @@ def test_pdf_to_svg_build_passes_pin_path(monkeypatch, tmp_path):
         return pathlib.Path("py.exe")
 
     monkeypatch.setattr(mod, "build_venv", fake_build_venv)
-    monkeypatch.setattr(mod.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0))
+    monkeypatch.setattr(
+        mod.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0)
+    )
     # ビルド後の同梱検査は `PROJECT_DIR/dist/PdfToSvg/_internal` と `PROJECT_DIR/build/pdftosvg/PYZ-00.toc`
     # を見る。実リポの成果物の有無に結果を左右させない (CI と fresh clone には dist も build も無い)。
     monkeypatch.setattr(mod, "PROJECT_DIR", tmp_path)
     (tmp_path / "dist" / "PdfToSvg" / "_internal").mkdir(parents=True)
     toc = tmp_path / "build" / "pdftosvg" / "PYZ-00.toc"
     toc.parent.mkdir(parents=True)
-    toc.write_text(repr(("PYZ-00.pyz", [("pymupdf", "pymupdf.py", "PYMODULE")])), encoding="utf-8")
+    toc.write_text(
+        repr(("PYZ-00.pyz", [("pymupdf", "pymupdf.py", "PYMODULE")])), encoding="utf-8"
+    )
     assert mod.main(["--no-pause"]) == 0
     assert seen["pin_path"] == REPO_ROOT / "pdftosvg" / "pymupdf-pin.txt"
 
@@ -403,7 +441,17 @@ def _init_git_repo(repo: pathlib.Path) -> None:
         check=True,
     )
     subprocess.run(
-        ["git", "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "-m", "init"],
+        [
+            "git",
+            "-c",
+            "user.email=t@example.com",
+            "-c",
+            "user.name=t",
+            "commit",
+            "-q",
+            "-m",
+            "init",
+        ],
         cwd=repo,
         check=True,
     )
@@ -424,14 +472,18 @@ class _FakeRunner:
 
 
 def _completed(returncode=0, stdout="", stderr=""):
-    return subprocess.CompletedProcess(args=[], returncode=returncode, stdout=stdout, stderr=stderr)
+    return subprocess.CompletedProcess(
+        args=[], returncode=returncode, stdout=stdout, stderr=stderr
+    )
 
 
 # ── pip 入口列挙ガード ──
 def test_pip_entrypoint_guard_matches_known_set_and_requires_check_requirements():
     found = check_requirements.find_pip_call_files(REPO_ROOT)
     unknown = found - check_requirements.KNOWN_PIP_ENTRYPOINTS
-    assert not unknown, f"未知の pip 呼び出し箇所 (KNOWN_PIP_ENTRYPOINTS へ追加するか実装を見直す): {unknown}"
+    assert not unknown, (
+        f"未知の pip 呼び出し箇所 (KNOWN_PIP_ENTRYPOINTS へ追加するか実装を見直す): {unknown}"
+    )
     # 実在するファイルはすべて check_requirements の検査を経由すること
     # (.py は識別子 check_requirements、.bat はランチャ名 check-requirements のどちらか)。
     for rel in found:
@@ -447,7 +499,11 @@ def test_pip_entrypoint_guard_finds_all_existing_known_entrypoints():
     # 既知集合のうち実在するファイルは必ず found に入ることも固定する
     # (ci.yml は Task 6 で新設予定のため path.exists() で絞る)。
     found = check_requirements.find_pip_call_files(REPO_ROOT)
-    existing_known = {rel for rel in check_requirements.KNOWN_PIP_ENTRYPOINTS if (REPO_ROOT / rel).exists()}
+    existing_known = {
+        rel
+        for rel in check_requirements.KNOWN_PIP_ENTRYPOINTS
+        if (REPO_ROOT / rel).exists()
+    }
     missing = existing_known - found
     assert not missing, f"検出漏れ (走査ロジックの劣化の疑い): {missing}"
 
@@ -469,7 +525,11 @@ def test_find_pip_call_files_detects_bat_launcher(tmp_path):
 # フック・bat ランチャ・CI を .venv で起動する
 # ═══════════════════════════════════════════════════════════════════════════
 
-HOOK_SHIMS = {"pre-commit": "pre_commit.py", "pre-push": "pre_push.py", "post-commit": "post_commit.py"}
+HOOK_SHIMS = {
+    "pre-commit": "pre_commit.py",
+    "pre-push": "pre_push.py",
+    "post-commit": "post_commit.py",
+}
 
 
 @pytest.mark.parametrize("shim,body", HOOK_SHIMS.items())
@@ -499,7 +559,9 @@ def test_bat_launcher_resolves_project_venv_and_checks_stamp(rel, project):
     assert m, rel
     venv = (path.parent / m.group(1).replace("\\", "/")).resolve()
     assert venv == (REPO_ROOT / dev_projects.get(project).venv).resolve(), rel
-    check = 'dev_venv.py" --check' + ("" if project == "root" else f" --project {project}")
+    check = 'dev_venv.py" --check' + (
+        "" if project == "root" else f" --project {project}"
+    )
     assert check in text, rel
     assert "py -3.13" not in text
     assert b"\x0d\x0a" in path.read_bytes()
@@ -510,9 +572,15 @@ def test_build_all_bat_no_longer_calls_pip():
     assert check_requirements._PIP_CALL_RE.search(text) is None
 
 
-def test_pre_commit_main_stops_with_setup_dev_hint_when_venv_is_stale(monkeypatch, capsys):
+def test_pre_commit_main_stops_with_setup_dev_hint_when_venv_is_stale(
+    monkeypatch, capsys
+):
     monkeypatch.setattr(pre_commit.dev_venv, "check", lambda root: "stamp が古い")
-    monkeypatch.setattr(pre_commit.subprocess, "run", lambda *a, **k: pytest.fail("check_comments を起動しない"))
+    monkeypatch.setattr(
+        pre_commit.subprocess,
+        "run",
+        lambda *a, **k: pytest.fail("check_comments を起動しない"),
+    )
     assert pre_commit.main() == 1
     assert "setup-dev.bat" in capsys.readouterr().err
 
@@ -526,7 +594,9 @@ def test_pre_push_main_stops_before_any_step_when_venv_is_stale(monkeypatch, cap
 
 def test_post_commit_skips_auto_push_when_venv_is_stale(monkeypatch, capsys):
     monkeypatch.setattr(post_commit.dev_venv, "check", lambda root: "stamp が古い")
-    monkeypatch.setattr(post_commit, "auto_push", lambda: pytest.fail("auto_push を呼ばない"))
+    monkeypatch.setattr(
+        post_commit, "auto_push", lambda: pytest.fail("auto_push を呼ばない")
+    )
     assert post_commit.main() == 0
     assert "setup-dev.bat" in capsys.readouterr().err
 
@@ -540,7 +610,9 @@ def _ci_text() -> str:
 
 
 def _ci_run_lines() -> list[str]:
-    return [ln.strip() for ln in _ci_text().splitlines() if not ln.strip().startswith("#")]
+    return [
+        ln.strip() for ln in _ci_text().splitlines() if not ln.strip().startswith("#")
+    ]
 
 
 def test_ci_workflow_sets_up_each_project_venv_with_setup_dev():
@@ -554,9 +626,15 @@ def test_ci_workflow_runs_tests_with_project_venv_python():
     lines = _ci_run_lines()
     for p in dev_projects.PROJECTS:
         for step in p.unit_steps:
-            assert any(ln.endswith(f"{p.venv}/bin/python -m pytest {' '.join(step)}") for ln in lines), (p.name, step)
+            assert any(
+                ln.endswith(f"{p.venv}/bin/python -m pytest {' '.join(step)}")
+                for ln in lines
+            ), (p.name, step)
     for name in ("pdftosvg", "graph-editor"):
-        assert f"run: {name}/.venv/bin/python -m playwright install --with-deps msedge" in lines
+        assert (
+            f"run: {name}/.venv/bin/python -m playwright install --with-deps msedge"
+            in lines
+        )
     assert not any(".venv/Scripts" in ln for ln in lines)
 
 
@@ -564,7 +642,10 @@ def test_ci_workflow_plan_fails_when_dev_projects_fails():
     # echo の中の $(...) は中のコマンドが落ちても echo の終了コードになり、段が成功してしまう。
     # 代入を独立した行にすると bash -e が失敗で段を止める
     lines = _ci_run_lines()
-    assert 'projects=$(python scripts/lib/dev_projects.py --base "$BASE" --head "$HEAD_SHA")' in lines
+    assert (
+        'projects=$(python scripts/lib/dev_projects.py --base "$BASE" --head "$HEAD_SHA")'
+        in lines
+    )
     assert 'echo "projects=$projects" >> "$GITHUB_OUTPUT"' in lines
     assert not any(ln.startswith("run: echo") and "$(python" in ln for ln in lines)
 
@@ -593,9 +674,13 @@ def test_find_pip_call_files_scans_without_git(tmp_path, monkeypatch):
     # 走査は git 管理下かどうかに依存しない (git を持たない作業コピーでも同じ結果になる)。
     # git を呼んでいないことは `subprocess.run` を落とし穴に差し替えて機械的に固定する。
     (tmp_path / "scripts").mkdir()
-    (tmp_path / "scripts" / "install.py").write_text('subprocess.run(["pip", "install", "x"])\n', encoding="utf-8")
+    (tmp_path / "scripts" / "install.py").write_text(
+        'subprocess.run(["pip", "install", "x"])\n', encoding="utf-8"
+    )
 
-    def _no_subprocess(*args, **kwargs):  # pragma: no cover - 呼ばれたら失敗させるための番人
+    def _no_subprocess(
+        *args, **kwargs
+    ):  # pragma: no cover - 呼ばれたら失敗させるための番人
         raise AssertionError(f"find_pip_call_files が外部プロセスを起動した: {args}")
 
     monkeypatch.setattr(subprocess, "run", _no_subprocess)
@@ -606,12 +691,20 @@ def test_find_pip_call_files_scans_without_git(tmp_path, monkeypatch):
 def test_find_pip_call_files_skips_folders_this_repo_does_not_own(tmp_path):
     # 会社の複製には python-tools の外のツール (Jinja2/ など) と、差分パッチの作業の置き場 (bk/) が
     # 同居する。直下のフォルダは python-tools のものだけを歩く。直下のファイルは見る。
-    for rel in ("scripts/a.bat", "Jinja2/setup.bat", "bk/patch-x/scripts/setup_dev.py", "root.bat"):
+    for rel in (
+        "scripts/a.bat",
+        "Jinja2/setup.bat",
+        "bk/patch-x/scripts/setup_dev.py",
+        "root.bat",
+    ):
         path = tmp_path / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("pip install -r requirements.txt\n", encoding="utf-8")
 
-    assert check_requirements.find_pip_call_files(tmp_path) == {"scripts/a.bat", "root.bat"}
+    assert check_requirements.find_pip_call_files(tmp_path) == {
+        "scripts/a.bat",
+        "root.bat",
+    }
 
 
 def test_check_requirements_own_dirs_match_dev_projects():
@@ -626,7 +719,9 @@ def test_find_pip_call_files_skips_excluded_directories(tmp_path):
     for name in ("local-only", "node_modules", ".venv-build", "__pycache__"):
         d = tmp_path / name
         d.mkdir()
-        (d / "x.py").write_text('subprocess.run(["pip", "install", "x"])\n', encoding="utf-8")
+        (d / "x.py").write_text(
+            'subprocess.run(["pip", "install", "x"])\n', encoding="utf-8"
+        )
 
     assert check_requirements.find_pip_call_files(tmp_path) == set()
 
@@ -638,7 +733,9 @@ def test_find_pip_call_files_skips_excluded_directories(tmp_path):
 
 def test_list_requirements_returns_the_explicit_constant(monkeypatch):
     # 列挙は明示リスト (`REQUIREMENTS`) が正。git 等の外部コマンドには一切依存しない。
-    def _no_subprocess(*args, **kwargs):  # pragma: no cover - 呼ばれたら失敗させるための番人
+    def _no_subprocess(
+        *args, **kwargs
+    ):  # pragma: no cover - 呼ばれたら失敗させるための番人
         raise AssertionError(f"list_requirements が外部プロセスを起動した: {args}")
 
     monkeypatch.setattr(subprocess, "run", _no_subprocess)
@@ -665,7 +762,9 @@ def _own_files_matching(pattern: str) -> set[str]:
     for top in dev_projects.OWN_DIRS:
         for path in (REPO_ROOT / top).rglob(pattern):
             rel = path.relative_to(REPO_ROOT)
-            if any(part in skip_dirs or part.startswith(".venv") for part in rel.parts[:-1]):
+            if any(
+                part in skip_dirs or part.startswith(".venv") for part in rel.parts[:-1]
+            ):
                 continue
             found.add(rel.as_posix())
     return found
@@ -730,7 +829,10 @@ def test_main_list_pins_prints_one_path_per_line(capsys):
 def test_pyproject_does_not_declare_pymupdf():
     text = (REPO_ROOT / "pdftosvg" / "pyproject.toml").read_text(encoding="utf-8")
     deps = tomllib.loads(text)["project"]["dependencies"]
-    names = [check_requirements.normalize_name(re.split(r"[<>=!~\s]", d, maxsplit=1)[0]) for d in deps]
+    names = [
+        check_requirements.normalize_name(re.split(r"[<>=!~\s]", d, maxsplit=1)[0])
+        for d in deps
+    ]
     assert not any(n.startswith("pymupdf") for n in names)
 
 
@@ -768,7 +870,9 @@ def test_dev_venv_check_passes_after_write_stamp(tmp_path):
 def test_dev_venv_check_names_changed_file(tmp_path):
     root = _fake_root(tmp_path)
     dev_venv.write_stamp(root)
-    (root / "docs/_build/requirements.txt").write_text("markdown-it-py==9\n", encoding="utf-8")
+    (root / "docs/_build/requirements.txt").write_text(
+        "markdown-it-py==9\n", encoding="utf-8"
+    )
     assert "docs/_build/requirements.txt" in dev_venv.check(root)
 
 
@@ -783,7 +887,11 @@ def test_requirements_digest_ignores_comments(tmp_path):
     rel = "pdftosvg/requirements.txt"
     (root / rel).write_text("# 依存\nPillow==12.3.0\n", encoding="utf-8")
     before = dev_venv.requirements_digest(root)[rel]
-    (root / rel).write_bytes("# 依存（説明を直した）\n\n# もう 1 行\nPillow==12.3.0  # 画像\r\n".encode("utf-8"))
+    (root / rel).write_bytes(
+        "# 依存（説明を直した）\n\n# もう 1 行\nPillow==12.3.0  # 画像\r\n".encode(
+            "utf-8"
+        )
+    )
     # コメント・空行・行内コメント・CRLF だけの変更では変わらない
     assert dev_venv.requirements_digest(root)[rel] == before
     (root / rel).write_text("# 依存\nPillow==13.0.0\n", encoding="utf-8")
@@ -857,40 +965,72 @@ def _fake_setup(monkeypatch, tmp_path, *, check_result):
     monkeypatch.setattr(setup_dev, "ROOT", root)
     monkeypatch.setattr(setup_dev, "resolve_base_python", lambda: ["py", "-3.13"])
     monkeypatch.setattr(setup_dev, "check_edge", lambda: calls.append("check_edge"))
-    monkeypatch.setattr(setup_dev, "assert_pin_file", lambda p: calls.append("assert_pin_file"))
-    monkeypatch.setattr(setup_dev.dev_venv, "check", lambda r, *a: calls.append("check") or check_result)
-    monkeypatch.setattr(setup_dev.dev_venv, "write_stamp", lambda r, *a, **k: calls.append("write_stamp"))
-    monkeypatch.setattr(setup_dev.dev_venv, "clear_stamp", lambda r, *a: calls.append("clear_stamp"))
+    monkeypatch.setattr(
+        setup_dev, "assert_pin_file", lambda p: calls.append("assert_pin_file")
+    )
+    monkeypatch.setattr(
+        setup_dev.dev_venv, "check", lambda r, *a: calls.append("check") or check_result
+    )
+    monkeypatch.setattr(
+        setup_dev.dev_venv,
+        "write_stamp",
+        lambda r, *a, **k: calls.append("write_stamp"),
+    )
+    monkeypatch.setattr(
+        setup_dev.dev_venv, "clear_stamp", lambda r, *a: calls.append("clear_stamp")
+    )
     monkeypatch.setattr(
         setup_dev.build_venv,
         "ensure_venv",
-        lambda d, launcher, *, clean: calls.extend([f"venv_dir:{d}", f"ensure_venv(clean={clean})"]) or d / "py.exe",
+        lambda d, launcher, *, clean: (
+            calls.extend([f"venv_dir:{d}", f"ensure_venv(clean={clean})"])
+            or d / "py.exe"
+        ),
     )
     monkeypatch.setattr(
-        setup_dev.build_venv, "install_requirements", lambda py, reqs: calls.append("install_requirements")
+        setup_dev.build_venv,
+        "install_requirements",
+        lambda py, reqs: calls.append("install_requirements"),
     )
     monkeypatch.setattr(
         setup_dev.build_venv,
         "install_pins",
-        lambda py, pins: calls.extend(["install_pins", "pins:" + ",".join(p.name for p in pins)]),
+        lambda py, pins: calls.extend(
+            ["install_pins", "pins:" + ",".join(p.name for p in pins)]
+        ),
     )
-    monkeypatch.setattr(setup_dev, "run_isolation_check", lambda py, project: calls.append("isolation"))
-    monkeypatch.setattr(setup_dev.fetch_docs_vendor, "fetch", lambda: calls.append("fetch") or True)
-    monkeypatch.setattr(setup_dev, "_run", lambda cmd, **kw: calls.append("run:" + " ".join(cmd)))
+    monkeypatch.setattr(
+        setup_dev, "run_isolation_check", lambda py, project: calls.append("isolation")
+    )
+    monkeypatch.setattr(
+        setup_dev.fetch_docs_vendor, "fetch", lambda: calls.append("fetch") or True
+    )
+    monkeypatch.setattr(
+        setup_dev, "_run", lambda cmd, **kw: calls.append("run:" + " ".join(cmd))
+    )
     return calls
 
 
 def test_setup_dev_skips_install_when_stamp_matches(monkeypatch, tmp_path):
     calls = _fake_setup(monkeypatch, tmp_path, check_result=None)
     assert setup_dev.main([]) == 0
-    assert not any(c.startswith(("ensure_venv", "install_", "write_stamp")) for c in calls)
+    assert not any(
+        c.startswith(("ensure_venv", "install_", "write_stamp")) for c in calls
+    )
 
 
 def test_setup_dev_rebuilds_venv_when_stamp_differs(monkeypatch, tmp_path):
     calls = _fake_setup(monkeypatch, tmp_path, check_result="stamp が古い")
     assert setup_dev.main([]) == 0
-    order = [c for c in calls if c.startswith(("ensure_venv", "install_", "write_stamp"))]
-    assert order == ["ensure_venv(clean=True)", "install_requirements", "install_pins", "write_stamp"]
+    order = [
+        c for c in calls if c.startswith(("ensure_venv", "install_", "write_stamp"))
+    ]
+    assert order == [
+        "ensure_venv(clean=True)",
+        "install_requirements",
+        "install_pins",
+        "write_stamp",
+    ]
     # 作り直しを始める前に stamp を消す (rmtree が途中で止まっても stamp が残らない)。
     assert calls.index("clear_stamp") < calls.index("ensure_venv(clean=True)")
 
@@ -921,10 +1061,14 @@ def test_setup_dev_refuses_to_run_from_inside_venv(monkeypatch, tmp_path, capsys
     assert "リポジトリ直下で setup-dev.bat" in capsys.readouterr().err
 
 
-def test_setup_dev_inside_project_venv_names_that_project(monkeypatch, tmp_path, capsys):
+def test_setup_dev_inside_project_venv_names_that_project(
+    monkeypatch, tmp_path, capsys
+):
     # プロジェクトの venv の Python から起動したら、直下ではなくそのプロジェクトの venv と bat を案内する
     _fake_setup(monkeypatch, tmp_path, check_result="stamp が古い")
-    monkeypatch.setattr(setup_dev.sys, "prefix", str(setup_dev.ROOT / "pdftosvg" / ".venv"))
+    monkeypatch.setattr(
+        setup_dev.sys, "prefix", str(setup_dev.ROOT / "pdftosvg" / ".venv")
+    )
     assert setup_dev.main(["--project", "pdftosvg"]) == 1
     err = capsys.readouterr().err
     assert "pdftosvg/.venv" in err
@@ -941,11 +1085,15 @@ def test_setup_dev_ci_skips_edge_vendor_and_hooks(monkeypatch, tmp_path):
 
 
 def test_resolve_base_python_rejects_non_313(monkeypatch):
-    monkeypatch.setattr(setup_dev.build_venv, "resolve_python_launcher", lambda: ["python"])
+    monkeypatch.setattr(
+        setup_dev.build_venv, "resolve_python_launcher", lambda: ["python"]
+    )
     monkeypatch.setattr(
         setup_dev.subprocess,
         "run",
-        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, stdout="Python 3.12.9\n", stderr=""),
+        lambda cmd, **kw: subprocess.CompletedProcess(
+            cmd, 0, stdout="Python 3.12.9\n", stderr=""
+        ),
     )
     with pytest.raises(RuntimeError):
         setup_dev.resolve_base_python()
@@ -985,7 +1133,15 @@ def test_staged_files_returns_non_ascii_path_name(tmp_path, monkeypatch):
     jp_file.write_text("# ダミー\n", encoding="utf-8")
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     subprocess.run(
-        ["git", "-c", "user.email=t@example.com", "-c", "user.name=t", "add", "docs/設計書.md"],
+        [
+            "git",
+            "-c",
+            "user.email=t@example.com",
+            "-c",
+            "user.name=t",
+            "add",
+            "docs/設計書.md",
+        ],
         cwd=tmp_path,
         check=True,
     )
@@ -1001,7 +1157,9 @@ def test_staged_files_excludes_deleted_entries(tmp_path, monkeypatch):
     (tmp_path / "b.py").write_text("y = 2\n", encoding="utf-8")
     subprocess.run(["git", "add", "b.py"], cwd=tmp_path, check=True)
     (tmp_path / "a.py").unlink()
-    subprocess.run(["git", "add", "a.py"], cwd=tmp_path, check=True)  # ステージ済みの削除
+    subprocess.run(
+        ["git", "add", "a.py"], cwd=tmp_path, check=True
+    )  # ステージ済みの削除
 
     monkeypatch.setattr(check_comments, "ROOT", tmp_path)
     staged = check_comments._staged_files()
@@ -1018,12 +1176,18 @@ def test_repo_files_lists_only_repository_files(tmp_path, monkeypatch):
     (tmp_path / "big").mkdir()
     (tmp_path / "big" / "huge.py").write_text("z = 3\n", encoding="utf-8")
     (tmp_path / "out").mkdir()
-    (tmp_path / "out" / "gen.py").write_text("w = 4\n", encoding="utf-8")  # skip_dir_names
+    (tmp_path / "out" / "gen.py").write_text(
+        "w = 4\n", encoding="utf-8"
+    )  # skip_dir_names
 
     monkeypatch.setattr(check_comments, "ROOT", tmp_path)
     monkeypatch.setitem(check_comments._CFG, "own_dirs", None)
     files = check_comments._repo_files()
-    assert sorted(f.relative_to(tmp_path).as_posix() for f in files) == [".gitignore", "a.py", "new.py"]
+    assert sorted(f.relative_to(tmp_path).as_posix() for f in files) == [
+        ".gitignore",
+        "a.py",
+        "new.py",
+    ]
 
 
 def test_repo_files_skips_folders_this_repo_does_not_own(tmp_path, monkeypatch):
@@ -1036,15 +1200,23 @@ def test_repo_files_skips_folders_this_repo_does_not_own(tmp_path, monkeypatch):
     monkeypatch.setattr(check_comments, "ROOT", tmp_path)
     monkeypatch.setitem(check_comments._CFG, "own_dirs", ("scripts",))
     files = check_comments._repo_files()
-    assert sorted(f.relative_to(tmp_path).as_posix() for f in files) == ["a.py", "scripts/b.py"]
+    assert sorted(f.relative_to(tmp_path).as_posix() for f in files) == [
+        "a.py",
+        "scripts/b.py",
+    ]
     walked: list[pathlib.Path] = []
     check_comments._walk(tmp_path, walked)  # git が使えないときの経路も同じ範囲
-    assert sorted(f.relative_to(tmp_path).as_posix() for f in walked) == ["a.py", "scripts/b.py"]
+    assert sorted(f.relative_to(tmp_path).as_posix() for f in walked) == [
+        "a.py",
+        "scripts/b.py",
+    ]
 
 
 def test_check_comments_own_dirs_match_dev_projects():
     # check_comments は monorepo と同じ実装を保つため dev_projects を import しない。書き写した値がずれないこと。
-    assert check_comments.REPO_CONFIGS["python-tools"]["own_dirs"] == dev_projects.OWN_DIRS
+    assert (
+        check_comments.REPO_CONFIGS["python-tools"]["own_dirs"] == dev_projects.OWN_DIRS
+    )
 
 
 def test_repo_files_is_none_outside_git(tmp_path, monkeypatch):
@@ -1067,7 +1239,10 @@ def test_find_ps1_files_skips_ignored_folders(tmp_path, monkeypatch):
     monkeypatch.setattr(check_comments, "ROOT", tmp_path)
     monkeypatch.setitem(check_comments._CFG, "own_dirs", None)
     found = check_comments._find_ps1_files()
-    assert sorted(f.relative_to(tmp_path).as_posix() for f in found) == ["a.ps1", "build/c.ps1"]
+    assert sorted(f.relative_to(tmp_path).as_posix() for f in found) == [
+        "a.ps1",
+        "build/c.ps1",
+    ]
 
 
 # ── _check_finding_ids: レビュー所見番号の検出 (§5) ──
@@ -1081,7 +1256,9 @@ _SAMPLE_FINDING_REF = "所見" + "3"
 def test_check_finding_ids_flags_finding_reference_in_python_comment():
     errors: list[str] = []
     text = f"x = 1  # {_SAMPLE_FINDING_REF} は解消済み\n"
-    check_comments._check_finding_ids(errors, "scripts/example.py", text, "py", check_comments.FINDING_ID_CODE)
+    check_comments._check_finding_ids(
+        errors, "scripts/example.py", text, "py", check_comments.FINDING_ID_CODE
+    )
     assert len(errors) == 1
     assert "scripts/example.py:1" in errors[0]
 
@@ -1089,7 +1266,9 @@ def test_check_finding_ids_flags_finding_reference_in_python_comment():
 def test_check_finding_ids_allows_ordinary_comment():
     errors: list[str] = []
     text = "# ここは現在形の理由を書く\n"
-    check_comments._check_finding_ids(errors, "scripts/example.py", text, "py", check_comments.FINDING_ID_CODE)
+    check_comments._check_finding_ids(
+        errors, "scripts/example.py", text, "py", check_comments.FINDING_ID_CODE
+    )
     assert errors == []
 
 
@@ -1104,9 +1283,13 @@ def test_check_finding_ids_flags_test_name_with_finding_number():
 
 # ── main --staged: 一時 git repo で ERROR が出ることを確認する自己検知テスト (I-5) ──
 def test_main_staged_detects_finding_id_violation(tmp_path, monkeypatch, capsys):
-    (tmp_path / "a.py").write_text(f"x = 1  # {_SAMPLE_FINDING_REF} の対応\n", encoding="utf-8")
+    (tmp_path / "a.py").write_text(
+        f"x = 1  # {_SAMPLE_FINDING_REF} の対応\n", encoding="utf-8"
+    )
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
-    subprocess.run(["git", "add", "a.py"], cwd=tmp_path, check=True)  # commit しない (ステージのみ)
+    subprocess.run(
+        ["git", "add", "a.py"], cwd=tmp_path, check=True
+    )  # commit しない (ステージのみ)
 
     monkeypatch.setattr(check_comments, "ROOT", tmp_path)
     monkeypatch.setattr(sys, "argv", ["check_comments.py", "--staged"])
@@ -1119,14 +1302,14 @@ def test_main_staged_detects_finding_id_violation(tmp_path, monkeypatch, capsys)
 def test_main_staged_passes_clean_tree(tmp_path, monkeypatch, capsys):
     (tmp_path / "a.py").write_text("x = 1  # 現在形の理由\n", encoding="utf-8")
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
-    subprocess.run(["git", "add", "a.py"], cwd=tmp_path, check=True)  # commit しない (ステージのみ)
+    subprocess.run(
+        ["git", "add", "a.py"], cwd=tmp_path, check=True
+    )  # commit しない (ステージのみ)
 
     monkeypatch.setattr(check_comments, "ROOT", tmp_path)
     monkeypatch.setattr(sys, "argv", ["check_comments.py", "--staged"])
     code = check_comments.main()
     assert code == 0
-
-
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -1152,12 +1335,23 @@ def test_run_check_comments_invokes_script_without_staged_flag(monkeypatch, tmp_
 
 def test_run_check_comments_returns_nonzero_on_failure(monkeypatch, tmp_path):
     monkeypatch.setattr(
-        pre_push.subprocess, "run", lambda cmd, cwd=None: subprocess.CompletedProcess(args=cmd, returncode=1)
+        pre_push.subprocess,
+        "run",
+        lambda cmd, cwd=None: subprocess.CompletedProcess(args=cmd, returncode=1),
     )
     assert pre_push.run_check_comments(cwd=tmp_path) == 1
 
 
-def _stub_pre_push_steps(monkeypatch, comments=0, local=0, blocks=0, ruff=0, suite=0, stale=frozenset(), changed=None):
+def _stub_pre_push_steps(
+    monkeypatch,
+    comments=0,
+    local=0,
+    blocks=0,
+    ruff=0,
+    suite=0,
+    stale=frozenset(),
+    changed=None,
+):
     """pre_push.main の外部作用を記録する偽物。`stale` のプロジェクトは venv が古い扱い。
 
     `changed` は push する範囲で変わったファイル (None は「不明」= 全プロジェクト)。
@@ -1165,13 +1359,25 @@ def _stub_pre_push_steps(monkeypatch, comments=0, local=0, blocks=0, ruff=0, sui
     """
     calls: list[str] = []
     monkeypatch.setattr(
-        pre_push.dev_venv, "check", lambda root, project="root": "stamp が古い" if project in stale else None
+        pre_push.dev_venv,
+        "check",
+        lambda root, project="root": "stamp が古い" if project in stale else None,
     )
     monkeypatch.setattr(pre_push, "changed_files", lambda text: changed)
-    monkeypatch.setattr(pre_push, "run_check_comments", lambda: calls.append("check_comments") or comments)
-    monkeypatch.setattr(pre_push, "run_local_checks", lambda: calls.append("local_checks") or local)
-    monkeypatch.setattr(pre_push, "run_check_blocks", lambda: calls.append("check_blocks") or blocks)
-    monkeypatch.setattr(pre_push, "run_check_ruff", lambda: calls.append("check_ruff") or ruff)
+    monkeypatch.setattr(
+        pre_push,
+        "run_check_comments",
+        lambda: calls.append("check_comments") or comments,
+    )
+    monkeypatch.setattr(
+        pre_push, "run_local_checks", lambda: calls.append("local_checks") or local
+    )
+    monkeypatch.setattr(
+        pre_push, "run_check_blocks", lambda: calls.append("check_blocks") or blocks
+    )
+    monkeypatch.setattr(
+        pre_push, "run_check_ruff", lambda: calls.append("check_ruff") or ruff
+    )
 
     def steps(planned):
         calls.append("pytest_suite")
@@ -1204,7 +1410,13 @@ def test_main_stops_before_pytest_when_check_blocks_fails(monkeypatch):
 def test_main_runs_all_steps_in_order_when_all_pass(monkeypatch):
     calls = _stub_pre_push_steps(monkeypatch)
     assert pre_push.main("") == 0
-    assert calls[:5] == ["check_comments", "local_checks", "check_blocks", "check_ruff", "pytest_suite"]
+    assert calls[:5] == [
+        "check_comments",
+        "local_checks",
+        "check_blocks",
+        "check_ruff",
+        "pytest_suite",
+    ]
 
 
 def test_main_stops_before_pytest_when_check_ruff_fails(monkeypatch):
@@ -1258,7 +1470,9 @@ def test_check_ruff_command_is_isolated_and_skips_missing_dirs(tmp_path):
 def test_check_ruff_passes_on_repository():
     # 本物の ruff で今のツリーを検査する (会社の複製で ruff check が落ちないこと)。
     cmd = check_ruff.build_command(check_ruff._ROOT)
-    result = subprocess.run(cmd, cwd=check_ruff._ROOT, capture_output=True, text=True, encoding="utf-8")
+    result = subprocess.run(
+        cmd, cwd=check_ruff._ROOT, capture_output=True, text=True, encoding="utf-8"
+    )
     assert result.returncode == 0, result.stdout + result.stderr
 
 
@@ -1341,11 +1555,15 @@ def test_check_blocks_main_passes_on_clean_tree(tmp_path):
 
 def test_run_local_checks_does_nothing_without_dir(monkeypatch, tmp_path):
     # 手元だけの検査の置き場が無い端末 (clone した人・CI) では何も走らせず通す。
-    monkeypatch.setattr(pre_push.subprocess, "run", lambda *a, **k: pytest.fail("走らせてはいけない"))
+    monkeypatch.setattr(
+        pre_push.subprocess, "run", lambda *a, **k: pytest.fail("走らせてはいけない")
+    )
     assert pre_push.run_local_checks(checks_dir=tmp_path / "none", cwd=tmp_path) == 0
 
 
-def test_run_local_checks_runs_scripts_in_name_order_except_tests(monkeypatch, tmp_path):
+def test_run_local_checks_runs_scripts_in_name_order_except_tests(
+    monkeypatch, tmp_path
+):
     for name in ("b_check.py", "a_check.py", "test_a_check.py", "notes.txt"):
         (tmp_path / name).write_text("", encoding="utf-8")
     calls: list[list[str]] = []
@@ -1382,7 +1600,9 @@ def test_run_local_checks_stops_at_first_failure(monkeypatch, tmp_path):
 
 
 def _post_commit_completed(returncode=0, stdout="", stderr=""):
-    return subprocess.CompletedProcess(args=[], returncode=returncode, stdout=stdout, stderr=stderr)
+    return subprocess.CompletedProcess(
+        args=[], returncode=returncode, stdout=stdout, stderr=stderr
+    )
 
 
 # ── build_push_command: upstream 有無で push コマンドを出し分ける ──
@@ -1391,7 +1611,13 @@ def test_build_push_command_uses_plain_push_when_upstream_configured():
 
 
 def test_build_push_command_sets_upstream_when_not_configured():
-    assert post_commit.build_push_command(upstream_configured=False) == ["git", "push", "-u", "origin", "HEAD"]
+    assert post_commit.build_push_command(upstream_configured=False) == [
+        "git",
+        "push",
+        "-u",
+        "origin",
+        "HEAD",
+    ]
 
 
 # ── has_upstream ──
@@ -1407,14 +1633,21 @@ def test_has_upstream_false_on_nonzero_exit():
 
 # ── auto_push: force しない(non-fast-forward 等は警告のみで例外を投げない) ──
 def test_auto_push_runs_plain_push_when_upstream_exists(capsys):
-    runner = _FakeRunner([_post_commit_completed(returncode=0), _post_commit_completed(returncode=0, stdout="ok")])
+    runner = _FakeRunner(
+        [
+            _post_commit_completed(returncode=0),
+            _post_commit_completed(returncode=0, stdout="ok"),
+        ]
+    )
     post_commit.auto_push(runner=runner)
     assert runner.calls[1] == ["git", "push"]
     assert "auto-push" in capsys.readouterr().out
 
 
 def test_auto_push_sets_upstream_when_missing():
-    runner = _FakeRunner([_post_commit_completed(returncode=1), _post_commit_completed(returncode=0)])
+    runner = _FakeRunner(
+        [_post_commit_completed(returncode=1), _post_commit_completed(returncode=0)]
+    )
     post_commit.auto_push(runner=runner)
     assert runner.calls[1] == ["git", "push", "-u", "origin", "HEAD"]
 
@@ -1425,7 +1658,9 @@ def test_auto_push_does_not_raise_on_non_fast_forward(capsys):
     runner = _FakeRunner(
         [
             _post_commit_completed(returncode=0),
-            _post_commit_completed(returncode=1, stderr="! [rejected] main -> main (non-fast-forward)"),
+            _post_commit_completed(
+                returncode=1, stderr="! [rejected] main -> main (non-fast-forward)"
+            ),
         ]
     )
     post_commit.auto_push(runner=runner)  # 例外を送出しないことを確認
@@ -1441,7 +1676,9 @@ def test_auto_push_includes_stdout_tail_on_failure(capsys):
     runner = _FakeRunner(
         [
             _post_commit_completed(returncode=0),
-            _post_commit_completed(returncode=1, stderr="fatal: エラー", stdout="line1\nline2\n"),
+            _post_commit_completed(
+                returncode=1, stderr="fatal: エラー", stdout="line1\nline2\n"
+            ),
         ]
     )
     post_commit.auto_push(runner=runner)
@@ -1457,7 +1694,9 @@ def test_auto_push_stdout_tail_keeps_only_last_n_lines(capsys):
     runner = _FakeRunner(
         [
             _post_commit_completed(returncode=0),
-            _post_commit_completed(returncode=1, stderr="fatal", stdout="\n".join(lines) + "\n"),
+            _post_commit_completed(
+                returncode=1, stderr="fatal", stdout="\n".join(lines) + "\n"
+            ),
         ]
     )
     post_commit.auto_push(runner=runner)
@@ -1550,7 +1789,9 @@ def test_parse_manifest_reads_name_and_sha256():
         "# 説明行\n"
         "\n"
         "mermaid.min.js             version=11.12.2  sha256=" + "a" * 64 + "\n"
-        "mermaid-layout-elk.min.js  source=@mermaid-js/layout-elk@0.2.2  sha256=" + "b" * 64 + "\n"
+        "mermaid-layout-elk.min.js  source=@mermaid-js/layout-elk@0.2.2  sha256="
+        + "b" * 64
+        + "\n"
     )
     assert fetch_docs_vendor.parse_manifest(text) == {
         "mermaid.min.js": "a" * 64,
@@ -1687,7 +1928,10 @@ def test_fetch_returns_false_when_download_raises(tmp_path):
 def test_fetch_returns_false_when_manifest_missing(tmp_path):
     vendor = tmp_path / "vendor"
     vendor.mkdir()
-    assert fetch_docs_vendor.fetch(vendor, vendor / "manifest.txt", downloader=None) is False
+    assert (
+        fetch_docs_vendor.fetch(vendor, vendor / "manifest.txt", downloader=None)
+        is False
+    )
 
 
 def test_asset_url_points_at_release_download():
@@ -1700,11 +1944,12 @@ def test_asset_url_points_at_release_download():
 
 def test_repo_manifest_lists_both_runtime_files():
     # 実リポの manifest が 2 件を持つこと (書式変更でパーサが空を返す退行の検出)。
-    text = (REPO_ROOT / "docs" / "_build" / "vendor" / "manifest.txt").read_text(encoding="utf-8")
+    text = (REPO_ROOT / "docs" / "_build" / "vendor" / "manifest.txt").read_text(
+        encoding="utf-8"
+    )
     entries = fetch_docs_vendor.parse_manifest(text)
     assert set(entries) == {"mermaid.min.js", "mermaid-layout-elk.min.js"}
     assert all(len(v) == 64 for v in entries.values())
-
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -1733,7 +1978,9 @@ def test_docs_do_not_tell_users_to_pip_install_dependencies():
             continue  # 会社の複製は直下の README を持たない (それが正しい状態)
         text = (REPO_ROOT / rel).read_text(encoding="utf-8")
         assert "pip install -e ." not in text and "pip install PyMuPDF" not in text, rel
-        assert not re.search(r"python -m pip install (pyinstaller|pytest|-r requirements)", text), rel
+        assert not re.search(
+            r"python -m pip install (pyinstaller|pytest|-r requirements)", text
+        ), rel
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -1745,7 +1992,10 @@ _ALL_PROJECTS = ["root", "pdftosvg", "graph-editor"]
 
 def test_projects_for_changes_maps_paths():
     f = dev_projects.projects_for_changes
-    assert f(["graph-editor/resources/web/lib/pie-rules.js"]) == ["root", "graph-editor"]
+    assert f(["graph-editor/resources/web/lib/pie-rules.js"]) == [
+        "root",
+        "graph-editor",
+    ]
     assert f(["graph-editor/app.py"]) == _ALL_PROJECTS
     assert f(["docs/_build/md2html.py"]) == ["root", "pdftosvg"]
     assert f(["pdftosvg/src/app.py"]) == ["root", "pdftosvg"]
@@ -1754,7 +2004,14 @@ def test_projects_for_changes_maps_paths():
 
 
 @pytest.mark.parametrize(
-    "path", ["scripts/lib/build_venv.py", ".github/workflows/ci.yml", "setup-dev.bat", ".gitignore", "LICENSE"]
+    "path",
+    [
+        "scripts/lib/build_venv.py",
+        ".github/workflows/ci.yml",
+        "setup-dev.bat",
+        ".gitignore",
+        "LICENSE",
+    ],
 )
 def test_projects_for_changes_runs_all_for_shared_or_unknown(path):
     assert dev_projects.projects_for_changes([path]) == _ALL_PROJECTS
@@ -1764,13 +2021,21 @@ def test_projects_for_changes_ignores_folders_this_repo_does_not_own():
     # 会社の複製には python-tools の外のフォルダ (Jinja2/ など) が同居する。python-tools の
     # テストはそこを読まないので、そこだけの変更では軽い root の検査だけを回す。
     assert dev_projects.projects_for_changes(["Jinja2/create_report.py"]) == ["root"]
-    assert dev_projects.projects_for_changes(["Jinja2/a.py", "pdftosvg/src/app.py"]) == ["root", "pdftosvg"]
+    assert dev_projects.projects_for_changes(
+        ["Jinja2/a.py", "pdftosvg/src/app.py"]
+    ) == ["root", "pdftosvg"]
 
 
 @pytest.mark.parametrize(
     ("path", "own"),
-    [("README.md", True), ("scripts/x.py", True), (".github/workflows/ci.yml", True),
-     ("docs/a.md", True), ("Jinja2/x.py", False), ("./Jinja2\\x.py", False)],
+    [
+        ("README.md", True),
+        ("scripts/x.py", True),
+        (".github/workflows/ci.yml", True),
+        ("docs/a.md", True),
+        ("Jinja2/x.py", False),
+        ("./Jinja2\\x.py", False),
+    ],
 )
 def test_is_own_path(path, own):
     assert dev_projects.is_own_path(path) is own
@@ -1781,17 +2046,28 @@ def test_projects_for_changes_unknown_diff_runs_all():
 
 
 def test_projects_for_changes_normalizes_separators():
-    assert dev_projects.projects_for_changes(["graph-editor\\test\\x.py"]) == ["root", "graph-editor"]
-    assert dev_projects.projects_for_changes(["./pdftosvg/run.py"]) == ["root", "pdftosvg"]
+    assert dev_projects.projects_for_changes(["graph-editor\\test\\x.py"]) == [
+        "root",
+        "graph-editor",
+    ]
+    assert dev_projects.projects_for_changes(["./pdftosvg/run.py"]) == [
+        "root",
+        "pdftosvg",
+    ]
 
 
 def test_file_trigger_is_exact_not_prefix():
     # graph-editor/app.py は完全一致。app.py.bak では pdftosvg を走らせない
-    assert dev_projects.projects_for_changes(["graph-editor/app.py.bak"]) == ["root", "graph-editor"]
+    assert dev_projects.projects_for_changes(["graph-editor/app.py.bak"]) == [
+        "root",
+        "graph-editor",
+    ]
 
 
 def test_all_requirements_and_pins_cover_every_project():
-    assert set(dev_projects.all_requirements()) == {r for p in dev_projects.PROJECTS for r in p.requirements}
+    assert set(dev_projects.all_requirements()) == {
+        r for p in dev_projects.PROJECTS for r in p.requirements
+    }
     assert dev_projects.all_pins() == ("pdftosvg/pymupdf-pin.txt",)
 
 
@@ -1813,14 +2089,18 @@ def test_dev_venv_check_is_per_project(tmp_path):
     assert dev_venv.check(root, "graph-editor") is None
     (root / "pdftosvg/pymupdf-pin.txt").write_text("PyMuPDF==2.0\n", encoding="utf-8")
     assert dev_venv.check(root, "graph-editor") is None  # 他プロジェクトの変更は見ない
-    (root / "graph-editor/dev-requirements.txt").write_text("pytest==9.9\n", encoding="utf-8")
+    (root / "graph-editor/dev-requirements.txt").write_text(
+        "pytest==9.9\n", encoding="utf-8"
+    )
     assert "graph-editor/dev-requirements.txt" in dev_venv.check(root, "graph-editor")
 
 
 def test_dev_venv_check_ignores_extra_keys_in_old_stamp(tmp_path):
     # 全部入りの .venv の stamp (全ファイルのキー) でも、root は自分のファイルだけを比べる
     root = _fake_root(tmp_path, project="root")
-    dev_venv.write_stamp(root, "root", files=dev_projects.all_requirements() + dev_projects.all_pins())
+    dev_venv.write_stamp(
+        root, "root", files=dev_projects.all_requirements() + dev_projects.all_pins()
+    )
     assert dev_venv.check(root, "root") is None
 
 
@@ -1831,7 +2111,9 @@ def test_dev_venv_stamp_lives_inside_project_venv(tmp_path):
 
 
 def test_dev_venv_cli_check_names_project_bat(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(dev_venv, "ROOT", _fake_root(tmp_path, project="pdftosvg", with_python=False))
+    monkeypatch.setattr(
+        dev_venv, "ROOT", _fake_root(tmp_path, project="pdftosvg", with_python=False)
+    )
     assert dev_venv.main(["--check", "--project", "pdftosvg"]) == 1
     assert "pdftosvg\\setup-dev.bat" in capsys.readouterr().err
 
@@ -1846,7 +2128,9 @@ def test_setup_dev_project_builds_only_that_venv(monkeypatch, tmp_path):
     assert setup_dev.main(["--project", "graph-editor"]) == 0
     assert f"venv_dir:{tmp_path / 'graph-editor' / '.venv'}" in calls
     assert "pins:" in calls and "check_edge" in calls
-    assert "fetch" not in calls and not any(c.startswith("run:git config") for c in calls)
+    assert "fetch" not in calls and not any(
+        c.startswith("run:git config") for c in calls
+    )
     assert calls.index("isolation") < calls.index("write_stamp")
 
 
@@ -1886,12 +2170,16 @@ def test_setup_dev_refuses_only_its_own_venv(monkeypatch, tmp_path):
 
 def test_setup_dev_list_requirements_for_one_project(capsys):
     assert setup_dev.main(["--list-requirements", "--project", "graph-editor"]) == 0
-    assert capsys.readouterr().out.split() == list(dev_projects.get("graph-editor").requirements)
+    assert capsys.readouterr().out.split() == list(
+        dev_projects.get("graph-editor").requirements
+    )
 
 
 def test_isolation_reports_distributions_outside_allowed():
     allowed = {"pytest", "pluggy"}
-    assert venv_isolation.extra_distributions(allowed, {"pytest", "pluggy", "pip", "numpy"}) == ["numpy"]
+    assert venv_isolation.extra_distributions(
+        allowed, {"pytest", "pluggy", "pip", "numpy"}
+    ) == ["numpy"]
 
 
 def test_isolation_pip_check_ignores_pinned_lines():
@@ -1912,12 +2200,18 @@ def test_isolation_closure_follows_requires_dist():
 
 def test_isolation_declared_names_normalizes(tmp_path):
     req = tmp_path / "requirements.txt"
-    req.write_text("# c\nMarkdown_It.Py==4.2.0  # x\n\npytest==9.1.1\n", encoding="utf-8")
+    req.write_text(
+        "# c\nMarkdown_It.Py==4.2.0  # x\n\npytest==9.1.1\n", encoding="utf-8"
+    )
     assert venv_isolation.declared_names([req]) == {"markdown-it-py", "pytest"}
 
 
 @pytest.mark.parametrize(
-    "rel,project", [("pdftosvg/setup-dev.bat", "pdftosvg"), ("graph-editor/setup-dev.bat", "graph-editor")]
+    "rel,project",
+    [
+        ("pdftosvg/setup-dev.bat", "pdftosvg"),
+        ("graph-editor/setup-dev.bat", "graph-editor"),
+    ],
 )
 def test_project_setup_bat_passes_its_name(rel, project):
     path = REPO_ROOT / rel
@@ -1927,26 +2221,41 @@ def test_project_setup_bat_passes_its_name(rel, project):
     assert b"\x0d\x0a" in path.read_bytes()
 
 
-_BASE_PY_LINES = ('set "BASE_PY=python"', 'py -3.13 --version >nul 2>&1 && set "BASE_PY=py -3.13"')
+_BASE_PY_LINES = (
+    'set "BASE_PY=python"',
+    'py -3.13 --version >nul 2>&1 && set "BASE_PY=py -3.13"',
+)
 
 
 @pytest.mark.parametrize(
     "rel,call",
     [
         ("setup-dev.bat", '%BASE_PY% "%~dp0scripts\\setup_dev.py" %*'),
-        ("pdftosvg/setup-dev.bat", '%BASE_PY% "%~dp0..\\scripts\\setup_dev.py" --project pdftosvg %*'),
-        ("graph-editor/setup-dev.bat", '%BASE_PY% "%~dp0..\\scripts\\setup_dev.py" --project graph-editor %*'),
+        (
+            "pdftosvg/setup-dev.bat",
+            '%BASE_PY% "%~dp0..\\scripts\\setup_dev.py" --project pdftosvg %*',
+        ),
+        (
+            "graph-editor/setup-dev.bat",
+            '%BASE_PY% "%~dp0..\\scripts\\setup_dev.py" --project graph-editor %*',
+        ),
         ("scripts/check-requirements.bat", '%BASE_PY% "%~dp0check_requirements.py" %*'),
     ],
 )
 def test_base_python_bat_falls_back_to_python_without_py(rel, call):
     # py ランチャが無い端末でも動くよう、py -3.13 が起動できなければ PATH の python で起動する
     # (版の確認は setup_dev.resolve_base_python が行う)
-    lines = [ln.strip() for ln in (REPO_ROOT / rel).read_text(encoding="utf-8").splitlines()]
+    lines = [
+        ln.strip() for ln in (REPO_ROOT / rel).read_text(encoding="utf-8").splitlines()
+    ]
     assert "setlocal" in lines
     for expected in (*_BASE_PY_LINES, call):
         assert expected in lines, (rel, expected)
-    assert lines.index(_BASE_PY_LINES[0]) < lines.index(_BASE_PY_LINES[1]) < lines.index(call)
+    assert (
+        lines.index(_BASE_PY_LINES[0])
+        < lines.index(_BASE_PY_LINES[1])
+        < lines.index(call)
+    )
 
 
 # ── pre-push: push する範囲から検査の対象を決める ──
@@ -1958,10 +2267,14 @@ def _fake_git(diffs, merge_base=None):
 
     def run(args):
         if args[0] == "merge-base":
-            return subprocess.CompletedProcess(args, 0 if merge_base else 1, (merge_base or "") + "\n", "")
+            return subprocess.CompletedProcess(
+                args, 0 if merge_base else 1, (merge_base or "") + "\n", ""
+            )
         key = (args[-2], args[-1])
         if key in diffs:
-            return subprocess.CompletedProcess(args, 0, "".join(name + "\0" for name in diffs[key]), "")
+            return subprocess.CompletedProcess(
+                args, 0, "".join(name + "\0" for name in diffs[key]), ""
+            )
         return subprocess.CompletedProcess(args, 128, "", "bad object")
 
     return run
@@ -1981,11 +2294,19 @@ def test_changed_files_new_branch_uses_merge_base_or_all():
 
 
 def test_changed_files_delete_push_has_no_changes():
-    assert pre_push.changed_files(f"(delete) {_Z} refs/heads/x ccc\n", git=_fake_git({})) == []
+    assert (
+        pre_push.changed_files(f"(delete) {_Z} refs/heads/x ccc\n", git=_fake_git({}))
+        == []
+    )
 
 
 def test_changed_files_unknown_remote_sha_runs_all():
-    assert pre_push.changed_files("refs/heads/main aaa refs/heads/main zzz\n", git=_fake_git({})) is None
+    assert (
+        pre_push.changed_files(
+            "refs/heads/main aaa refs/heads/main zzz\n", git=_fake_git({})
+        )
+        is None
+    )
 
 
 def test_changed_files_empty_stdin_runs_all():
@@ -2012,16 +2333,30 @@ def test_plan_steps_orders_unit_before_e2e():
 def test_run_pytest_steps_uses_each_project_venv(monkeypatch, tmp_path):
     seen = []
     monkeypatch.setattr(
-        pre_push.subprocess, "run", lambda cmd, cwd: seen.append(cmd) or subprocess.CompletedProcess(cmd, 0)
+        pre_push.subprocess,
+        "run",
+        lambda cmd, cwd: seen.append(cmd) or subprocess.CompletedProcess(cmd, 0),
     )
-    assert pre_push.run_pytest_steps([("graph-editor", ("graph-editor",))], root=tmp_path) == 0
-    assert seen == [[str(dev_venv.venv_python(tmp_path, "graph-editor")), "-m", "pytest", "graph-editor"]]
+    assert (
+        pre_push.run_pytest_steps([("graph-editor", ("graph-editor",))], root=tmp_path)
+        == 0
+    )
+    assert seen == [
+        [
+            str(dev_venv.venv_python(tmp_path, "graph-editor")),
+            "-m",
+            "pytest",
+            "graph-editor",
+        ]
+    ]
 
 
 def test_run_pytest_steps_stops_at_first_failure(monkeypatch, tmp_path):
     seen = []
     monkeypatch.setattr(
-        pre_push.subprocess, "run", lambda cmd, cwd: seen.append(cmd) or subprocess.CompletedProcess(cmd, 3)
+        pre_push.subprocess,
+        "run",
+        lambda cmd, cwd: seen.append(cmd) or subprocess.CompletedProcess(cmd, 3),
     )
     steps = [("root", ("scripts",)), ("root", ("docs/_build",))]
     assert pre_push.run_pytest_steps(steps, root=tmp_path) == 3
@@ -2037,7 +2372,9 @@ def test_pre_push_runs_only_target_projects(monkeypatch, capsys):
 
 
 def test_pre_push_stops_when_target_venv_is_stale(monkeypatch, capsys):
-    calls = _stub_pre_push_steps(monkeypatch, stale={"pdftosvg"}, changed=["pdftosvg/src/app.py"])
+    calls = _stub_pre_push_steps(
+        monkeypatch, stale={"pdftosvg"}, changed=["pdftosvg/src/app.py"]
+    )
     assert pre_push.main("x") == 1
     assert "pytest_suite" not in calls
     err = capsys.readouterr().err
@@ -2045,14 +2382,21 @@ def test_pre_push_stops_when_target_venv_is_stale(monkeypatch, capsys):
 
 
 def test_pre_push_ignores_stale_untouched_venv(monkeypatch):
-    calls = _stub_pre_push_steps(monkeypatch, stale={"pdftosvg"}, changed=["graph-editor/test/x.py"])
+    calls = _stub_pre_push_steps(
+        monkeypatch, stale={"pdftosvg"}, changed=["graph-editor/test/x.py"]
+    )
     assert pre_push.main("x") == 0
     assert "pytest_suite" in calls
 
 
 def _git_ls_files() -> list[str]:
     out = subprocess.run(
-        ["git", "ls-files"], cwd=REPO_ROOT, capture_output=True, text=True, encoding="utf-8", check=True
+        ["git", "ls-files"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
     ).stdout
     return [line for line in out.splitlines() if line]
 
@@ -2063,15 +2407,26 @@ def _string_constants_in(directory: pathlib.Path) -> set[str]:
         if "__pycache__" in path.parts:
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
-        found |= {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+        found |= {
+            n.value
+            for n in ast.walk(tree)
+            if isinstance(n, ast.Constant) and isinstance(n.value, str)
+        }
     return found
 
 
 def _tuple_constant(path: pathlib.Path, name: str) -> tuple[str, ...]:
     tree = ast.parse(path.read_text(encoding="utf-8"))
     for node in tree.body:
-        targets = node.targets if isinstance(node, ast.Assign) else [getattr(node, "target", None)]
-        if any(isinstance(t, ast.Name) and t.id == name for t in targets) and node.value is not None:
+        targets = (
+            node.targets
+            if isinstance(node, ast.Assign)
+            else [getattr(node, "target", None)]
+        )
+        if (
+            any(isinstance(t, ast.Name) and t.id == name for t in targets)
+            and node.value is not None
+        ):
             return tuple(ast.literal_eval(node.value))
     return ()
 
@@ -2083,7 +2438,15 @@ def test_project_test_cross_references_are_in_trigger_table(name):
     # docstring は名前と完全一致しないので拾わない。動的に組み立てたパスは拾えない。
     # 直下の名前は python-tools のフォルダだけ (会社の複製で同居する別のツールの名前を数えない)。
     shared = {t.rstrip("/") for t in dev_projects._SHARED}
-    top = {line.split("/", 1)[0] for line in _git_ls_files() if dev_projects.is_own_path(line)} - {name} - shared
+    top = (
+        {
+            line.split("/", 1)[0]
+            for line in _git_ls_files()
+            if dev_projects.is_own_path(line)
+        }
+        - {name}
+        - shared
+    )
     found = _string_constants_in(REPO_ROOT / name / "test") & top
     triggers = dev_projects.get(name).triggers
     missing = [n for n in found if not any(t.startswith(n + "/") for t in triggers)]
@@ -2099,12 +2462,19 @@ def test_drift_files_read_are_pdf_to_svg_triggers():
 
 def test_graph_editor_has_no_drift_copy():
     # drift の検査は pdftosvg 側 1 本に寄せた (graph-editor の venv は PyMuPDF を持たない)
-    assert not (REPO_ROOT / "graph-editor" / "test" / "test_parallel_impl_drift.py").exists()
+    assert not (
+        REPO_ROOT / "graph-editor" / "test" / "test_parallel_impl_drift.py"
+    ).exists()
 
 
 def test_isolation_pip_check_success_message_is_not_a_problem():
     # pip check は問題が無いとき「No broken requirements found.」を出す。これを不足と数えない
-    assert venv_isolation.unexpected_pip_check_lines("No broken requirements found.\n", set()) == []
+    assert (
+        venv_isolation.unexpected_pip_check_lines(
+            "No broken requirements found.\n", set()
+        )
+        == []
+    )
     out = "foo 1.0 has requirement bar>=2, but you have bar 1.0.\n"
     assert venv_isolation.unexpected_pip_check_lines(out, set()) == [out.strip()]
 
@@ -2153,8 +2523,16 @@ def test_requirements_pin_same_pytest_and_playwright_versions():
 
 
 def test_root_venv_requirements_declare_what_docs_build_imports():
-    names = venv_isolation.declared_names([REPO_ROOT / r for r in dev_projects.get("root").requirements])
-    assert {"pytest", "pyyaml", "markdown-it-py", "python-frontmatter", "playwright"} <= names
+    names = venv_isolation.declared_names(
+        [REPO_ROOT / r for r in dev_projects.get("root").requirements]
+    )
+    assert {
+        "pytest",
+        "pyyaml",
+        "markdown-it-py",
+        "python-frontmatter",
+        "playwright",
+    } <= names
 
 
 def _git_repo_with_move_and_japanese_doc(tmp_path):
@@ -2162,15 +2540,24 @@ def _git_repo_with_move_and_japanese_doc(tmp_path):
 
     def git(*args):
         return subprocess.run(
-            ["git", *args], cwd=tmp_path, capture_output=True, text=True, encoding="utf-8", check=True
+            ["git", *args],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
         ).stdout.strip()
 
     git("init", "-q")
     git("config", "user.email", "t@example.invalid")
     git("config", "user.name", "t")
-    git("config", "core.quotepath", "true")  # 既定の quote を明示し、端末の設定に左右されない
+    git(
+        "config", "core.quotepath", "true"
+    )  # 既定の quote を明示し、端末の設定に左右されない
     (tmp_path / "pdftosvg" / "src").mkdir(parents=True)
-    (tmp_path / "pdftosvg" / "src" / "x.py").write_text("x = 1\n" * 20, encoding="utf-8")
+    (tmp_path / "pdftosvg" / "src" / "x.py").write_text(
+        "x = 1\n" * 20, encoding="utf-8"
+    )
     doc = tmp_path / "docs" / "graph-editor" / "src" / "設計正典.md"
     doc.parent.mkdir(parents=True)
     doc.write_text("a\n", encoding="utf-8")
@@ -2187,7 +2574,12 @@ def _git_repo_with_move_and_japanese_doc(tmp_path):
 def _git_runner_in(cwd):
     def run(args):
         return subprocess.run(
-            ["git", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace"
+            ["git", *args],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
         )
 
     return run
@@ -2196,11 +2588,18 @@ def _git_runner_in(cwd):
 def test_diff_names_keeps_japanese_paths_and_both_sides_of_a_move(tmp_path):
     base, head = _git_repo_with_move_and_japanese_doc(tmp_path)
     names = dev_projects.diff_names(base, head, git=_git_runner_in(tmp_path))
-    assert set(names) == {"docs/graph-editor/src/設計正典.md", "pdftosvg/src/x.py", "graph-editor/x.py"}
+    assert set(names) == {
+        "docs/graph-editor/src/設計正典.md",
+        "pdftosvg/src/x.py",
+        "graph-editor/x.py",
+    }
 
 
 def test_japanese_doc_change_targets_only_its_project():
-    assert dev_projects.projects_for_changes(["docs/graph-editor/src/設計正典.md"]) == ["root", "graph-editor"]
+    assert dev_projects.projects_for_changes(["docs/graph-editor/src/設計正典.md"]) == [
+        "root",
+        "graph-editor",
+    ]
 
 
 def test_pre_push_changed_files_uses_shared_diff(tmp_path):

@@ -6,6 +6,7 @@
 `rpc_methods.WebSession.ensure_parsed` が解析した `Page` へ差し替える。開いた PDF は
 `Document.lazy` に持たせ、ファイルを一覧から外すときに閉じる。
 """
+
 from __future__ import annotations
 
 from engine.pdf_engine import open_lazy

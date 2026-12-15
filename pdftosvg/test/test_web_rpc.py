@@ -3,6 +3,7 @@
 QUndoStack の代わりに FakeUndo (push で redo を即実行) を使うことで、
 GUI なしで「状態の読み出し」「編集の反映」を確認できる。
 """
+
 from __future__ import annotations
 
 import re
@@ -37,7 +38,7 @@ class FakeUndo:
         pass
 
     def push(self, cmd):
-        del self._stack[self._pos:]
+        del self._stack[self._pos :]
         cmd.redo()
         self._stack.append(cmd)
         self._pos += 1
@@ -67,11 +68,17 @@ class FakeUndo:
 def _make_doc(path="部品表.pdf") -> Document:
     page = Page(index=0, width_pt=200.0, height_pt=300.0)
     hdr = TextElement(
-        bbox=Rect(10, 10, 40, 12), text="品番", original_text="Item No.",
-        origin_x=10, origin_y=20, is_header=True,
+        bbox=Rect(10, 10, 40, 12),
+        text="品番",
+        original_text="Item No.",
+        origin_x=10,
+        origin_y=20,
+        is_header=True,
         dict_match=DictMatch(source="Item No.", target="品番"),
     )
-    body = TextElement(bbox=Rect(10, 40, 60, 12), text="A-1042", origin_x=10, origin_y=50)
+    body = TextElement(
+        bbox=Rect(10, 40, 60, 12), text="A-1042", origin_x=10, origin_y=50
+    )
     rule = LineElement(bbox=Rect(10, 30, 180, 0), x0=10, y0=30, x1=190, y1=30)
     page.elements = [hdr, body, rule]
     return Document(source_path=path, pages=[page])
@@ -90,7 +97,7 @@ def test_state(session):
     assert st["total"] == 1
     assert st["files"][0]["pages"] == 1
     # ページごとの件数だけを返す (確認状態は持たない)。changed2 / changed3 は廃止
-    assert st["matches2"] == [[1, 0]]   # dict_match のある要素 1 つ、未適用の候補 0
+    assert st["matches2"] == [[1, 0]]  # dict_match のある要素 1 つ、未適用の候補 0
     assert st["edits3"] == [[0, 0, 0]]
     assert "changed2" not in st and "changed3" not in st
 
@@ -102,8 +109,9 @@ def test_state_counts_pending_candidates_and_reverted_matches(session):
     rpc_methods.dispatch(session, "reapplyDictPage", {"fileIndex": 0, "pageInFile": 0})
     assert rpc_methods.dispatch(session, "state", {})["matches2"] == [[2, 0]]
     body = session.page(0, 0).elements[1]
-    rpc_methods.dispatch(session, "revertDictMatch",
-                         {"fileIndex": 0, "pageInFile": 0, "elId": body.id})
+    rpc_methods.dispatch(
+        session, "revertDictMatch", {"fileIndex": 0, "pageInFile": 0, "elId": body.id}
+    )
     assert rpc_methods.dispatch(session, "state", {})["matches2"] == [[1, 1]]
 
 
@@ -111,22 +119,43 @@ def test_state_counts_removed_borders_and_covers_per_page(session):
     """削除・枠線・上書きの件数を、各一覧 RPC と同じ述語で数える。"""
     page = session.page(0, 0)
     body = page.elements[1]
-    rpc_methods.dispatch(session, "applyDelete",
-                         {"fileIndex": 0, "pageInFile": 0, "elIds": [body.id]})
-    rpc_methods.dispatch(session, "addBorder",
-                         {"fileIndex": 0, "pageInFile": 0,
-                          "rect": {"x": 5, "y": 5, "w": 100, "h": 80},
-                          "color": "#ff0000", "width": 2})
-    rpc_methods.dispatch(session, "addCover",
-                         {"fileIndex": 0, "pageInFile": 0,
-                          "rect": {"x": 10, "y": 100, "w": 60, "h": 12}, "text": "上書き"})
+    rpc_methods.dispatch(
+        session, "applyDelete", {"fileIndex": 0, "pageInFile": 0, "elIds": [body.id]}
+    )
+    rpc_methods.dispatch(
+        session,
+        "addBorder",
+        {
+            "fileIndex": 0,
+            "pageInFile": 0,
+            "rect": {"x": 5, "y": 5, "w": 100, "h": 80},
+            "color": "#ff0000",
+            "width": 2,
+        },
+    )
+    rpc_methods.dispatch(
+        session,
+        "addCover",
+        {
+            "fileIndex": 0,
+            "pageInFile": 0,
+            "rect": {"x": 10, "y": 100, "w": 60, "h": 12},
+            "text": "上書き",
+        },
+    )
     st = rpc_methods.dispatch(session, "state", {})
     assert st["edits3"] == [[1, 1, 1]]
     # 折返し畳み込みで隠した行は「削除」に数えない (removedList と同じ)
     from model.elements import DictRevertInfo
+
     hdr = page.elements[0]
-    hdr.dict_revert = DictRevertInfo(text="Item", bbox=hdr.bbox, wrap_align=None,
-                                     origin_y=hdr.origin_y, extra_ids=[body.id])
+    hdr.dict_revert = DictRevertInfo(
+        text="Item",
+        bbox=hdr.bbox,
+        wrap_align=None,
+        origin_y=hdr.origin_y,
+        extra_ids=[body.id],
+    )
     assert rpc_methods.dispatch(session, "state", {})["edits3"] == [[0, 1, 1]]
 
 
@@ -140,8 +169,13 @@ def test_state_counts_scanned_pages_that_lost_their_background(session):
     doc.pages.append(Page(index=1, width_pt=200.0, height_pt=300.0, is_scanned=True))
     doc.pages.append(
         Page(
-            index=2, width_pt=200.0, height_pt=300.0, is_scanned=True,
-            background=RasterBackground(png_bytes=b"\x89PNG", rect=Rect(0, 0, 200, 300)),
+            index=2,
+            width_pt=200.0,
+            height_pt=300.0,
+            is_scanned=True,
+            background=RasterBackground(
+                png_bytes=b"\x89PNG", rect=Rect(0, 0, 200, 300)
+            ),
         )
     )
     st = rpc_methods.dispatch(session, "state", {})
@@ -153,7 +187,9 @@ def test_state_counts_scanned_pages_that_lost_their_background(session):
 def test_state_counts_unreadable_text(session):
     """文字を戻せなかったフォントのあるページ数を `unreadableText` で返す。"""
     doc = session.docs[0]
-    doc.pages.append(Page(index=1, width_pt=200.0, height_pt=300.0, unreadable_text=True))
+    doc.pages.append(
+        Page(index=1, width_pt=200.0, height_pt=300.0, unreadable_text=True)
+    )
     doc.pages.append(Page(index=2, width_pt=200.0, height_pt=300.0))
     st = rpc_methods.dispatch(session, "state", {})
     assert st["unreadableText"] == 1
@@ -166,8 +202,13 @@ def test_state_counts_pages_with_invisible_ocr_text(session):
     ocr.elements = [TextElement(bbox=Rect(10, 10, 40, 12), text="OCR", invisible=True)]
     manual = Page(index=2, width_pt=200.0, height_pt=300.0)
     manual.elements = [
-        TextElement(bbox=Rect(10, 10, 40, 12), text="手動", invisible=True, manual_cover=True,
-                    dict_match=DictMatch(source="", target="手動"))
+        TextElement(
+            bbox=Rect(10, 10, 40, 12),
+            text="手動",
+            invisible=True,
+            manual_cover=True,
+            dict_match=DictMatch(source="", target="手動"),
+        )
     ]
     doc.pages.extend([ocr, manual])
     st = rpc_methods.dispatch(session, "state", {})
@@ -199,8 +240,13 @@ def test_page_svg_and_export_svg_report_cover_fallback(session):
     # `_make_doc` のページ 0 は `ImageElement` も `background` も持たないベクターページなので、
     # 採色元が無く必ず fallback になる (採れて偶然白になる場合との取り違えを防ぐ前提)。
     pg.elements.append(
-        TextElement(bbox=Rect(10, 60, 40, 12), text="置換後", original_text="before",
-                    invisible=True, dict_match=DictMatch(source="before", target="置換後"))
+        TextElement(
+            bbox=Rect(10, 60, 40, 12),
+            text="置換後",
+            original_text="before",
+            invisible=True,
+            dict_match=DictMatch(source="before", target="置換後"),
+        )
     )
     shown = rpc_methods.dispatch(session, "pageSvg", {"fileIndex": 0, "pageInFile": 0})
     assert shown["coverFallback"] == 1
@@ -225,7 +271,9 @@ def test_plan_page(session):
     data = rpc_methods.dispatch(session, "planPage", {"fileIndex": 0, "pageInFile": 0})
     assert len(data["changes"]) == 1
     ch = data["changes"][0]
-    assert ch["source"] == "Item No." and ch["target"] == "品番" and ch["loc"] == "ヘッダ"
+    assert (
+        ch["source"] == "Item No." and ch["target"] == "品番" and ch["loc"] == "ヘッダ"
+    )
     # "品番" (推定 24pt) は箱幅 40pt に収まるので幅超過なし
     assert ch["warning"] is None
 
@@ -241,10 +289,13 @@ def test_plan_page_width_warning(session):
 def test_apply_delete_and_removed_list(session):
     page = session.page(0, 0)
     target = page.elements[1]  # body text
-    rpc_methods.dispatch(session, "applyDelete",
-                         {"fileIndex": 0, "pageInFile": 0, "elIds": [target.id]})
+    rpc_methods.dispatch(
+        session, "applyDelete", {"fileIndex": 0, "pageInFile": 0, "elIds": [target.id]}
+    )
     assert target.deleted is True
-    removed = rpc_methods.dispatch(session, "removedList", {"fileIndex": 0, "pageInFile": 0})
+    removed = rpc_methods.dispatch(
+        session, "removedList", {"fileIndex": 0, "pageInFile": 0}
+    )
     assert len(removed["removed"]) == 1
     # undo で戻る
     rpc_methods.dispatch(session, "undo", {})
@@ -255,17 +306,22 @@ def test_restore_elements_restores_only_the_requested_element(session):
     page = session.page(0, 0)
     hdr, body = page.elements[0], page.elements[1]
     # 2 回に分けて削除する (直近 1 件の undo では body しか戻らない状況を作る)
-    rpc_methods.dispatch(session, "applyDelete",
-                         {"fileIndex": 0, "pageInFile": 0, "elIds": [hdr.id]})
-    rpc_methods.dispatch(session, "applyDelete",
-                         {"fileIndex": 0, "pageInFile": 0, "elIds": [body.id]})
+    rpc_methods.dispatch(
+        session, "applyDelete", {"fileIndex": 0, "pageInFile": 0, "elIds": [hdr.id]}
+    )
+    rpc_methods.dispatch(
+        session, "applyDelete", {"fileIndex": 0, "pageInFile": 0, "elIds": [body.id]}
+    )
     assert hdr.deleted and body.deleted
     # 古い方 (hdr) だけを戻す
-    rpc_methods.dispatch(session, "restoreElements",
-                         {"fileIndex": 0, "pageInFile": 0, "elIds": [hdr.id]})
+    rpc_methods.dispatch(
+        session, "restoreElements", {"fileIndex": 0, "pageInFile": 0, "elIds": [hdr.id]}
+    )
     assert hdr.deleted is False
     assert body.deleted is True  # 直近の削除は取り消されていない
-    removed = rpc_methods.dispatch(session, "removedList", {"fileIndex": 0, "pageInFile": 0})
+    removed = rpc_methods.dispatch(
+        session, "removedList", {"fileIndex": 0, "pageInFile": 0}
+    )
     assert [r["elId"] for r in removed["removed"]] == [body.id]
     # 戻しは Undo に乗る
     rpc_methods.dispatch(session, "undo", {})
@@ -276,8 +332,11 @@ def test_restore_elements_ignores_live_or_unknown_ids(session):
     page = session.page(0, 0)
     body = page.elements[1]
     before = len(session.undo._stack)
-    rpc_methods.dispatch(session, "restoreElements",
-                         {"fileIndex": 0, "pageInFile": 0, "elIds": [body.id, 99999]})
+    rpc_methods.dispatch(
+        session,
+        "restoreElements",
+        {"fileIndex": 0, "pageInFile": 0, "elIds": [body.id, 99999]},
+    )
     assert body.deleted is False
     assert len(session.undo._stack) == before  # 対象なしなら履歴を積まない
 
@@ -285,12 +344,20 @@ def test_restore_elements_ignores_live_or_unknown_ids(session):
 def test_removed_list_hides_lines_folded_by_dict_wrap(session):
     """辞書の折返し畳み込みで論理削除した後続行は「削除した要素」ではないので一覧に出さない。"""
     from model.elements import DictRevertInfo
+
     page = session.page(0, 0)
     hdr, body = page.elements[0], page.elements[1]
     body.deleted = True
-    hdr.dict_revert = DictRevertInfo(text="Item", bbox=hdr.bbox, wrap_align=None,
-                                     origin_y=hdr.origin_y, extra_ids=[body.id])
-    removed = rpc_methods.dispatch(session, "removedList", {"fileIndex": 0, "pageInFile": 0})
+    hdr.dict_revert = DictRevertInfo(
+        text="Item",
+        bbox=hdr.bbox,
+        wrap_align=None,
+        origin_y=hdr.origin_y,
+        extra_ids=[body.id],
+    )
+    removed = rpc_methods.dispatch(
+        session, "removedList", {"fileIndex": 0, "pageInFile": 0}
+    )
     assert removed["removed"] == []
 
 
@@ -298,17 +365,25 @@ def test_delete_region(session):
     page = session.page(0, 0)
     body = page.elements[1]  # bbox(10,40,60,12)
     # 重なる矩形 → 削除される
-    rpc_methods.dispatch(session, "deleteRegion",
-                         {"fileIndex": 0, "pageInFile": 0,
-                          "rect": {"x": 0, "y": 35, "w": 100, "h": 40}})
+    rpc_methods.dispatch(
+        session,
+        "deleteRegion",
+        {"fileIndex": 0, "pageInFile": 0, "rect": {"x": 0, "y": 35, "w": 100, "h": 40}},
+    )
     assert body.deleted is True
     # 戻して、重ならない矩形では何も消えない
     rpc_methods.dispatch(session, "undo", {})
     assert body.deleted is False
     before = len(page.live_elements())
-    rpc_methods.dispatch(session, "deleteRegion",
-                         {"fileIndex": 0, "pageInFile": 0,
-                          "rect": {"x": 150, "y": 150, "w": 10, "h": 10}})
+    rpc_methods.dispatch(
+        session,
+        "deleteRegion",
+        {
+            "fileIndex": 0,
+            "pageInFile": 0,
+            "rect": {"x": 150, "y": 150, "w": 10, "h": 10},
+        },
+    )
     assert len(page.live_elements()) == before
 
 
@@ -327,10 +402,17 @@ def test_remove_file(session):
 def test_add_border(session):
     page = session.page(0, 0)
     before = len(page.live_elements())
-    rpc_methods.dispatch(session, "addBorder",
-                         {"fileIndex": 0, "pageInFile": 0,
-                          "rect": {"x": 5, "y": 5, "w": 100, "h": 80},
-                          "color": "#ff0000", "width": 2})
+    rpc_methods.dispatch(
+        session,
+        "addBorder",
+        {
+            "fileIndex": 0,
+            "pageInFile": 0,
+            "rect": {"x": 5, "y": 5, "w": 100, "h": 80},
+            "color": "#ff0000",
+            "width": 2,
+        },
+    )
     el = page.elements[-1]  # AddElementCommand は末尾へ追加する
     assert el.stroke == "#ff0000" and el.fill is None and el.stroke_width == 2.0
     assert el.kind == "rect" and el.deleted is False
@@ -350,32 +432,50 @@ def test_add_border_marks_the_element_as_a_manual_border(session):
     page = session.page(0, 0)
     pdf_rects = [e for e in page.elements if e.kind == "rect"]
     assert all(getattr(e, "manual_border", False) is False for e in pdf_rects)
-    rpc_methods.dispatch(session, "addBorder",
-                         {"fileIndex": 0, "pageInFile": 0,
-                          "rect": {"x": 5, "y": 5, "w": 100, "h": 80},
-                          "color": "#ff0000", "width": 2})
+    rpc_methods.dispatch(
+        session,
+        "addBorder",
+        {
+            "fileIndex": 0,
+            "pageInFile": 0,
+            "rect": {"x": 5, "y": 5, "w": 100, "h": 80},
+            "color": "#ff0000",
+            "width": 2,
+        },
+    )
     assert page.elements[-1].manual_border is True
 
 
 @pytest.mark.parametrize("method", ["deleteRegion", "addBorder"])
 def test_rect_arg_rejects_non_finite_values(session, method):
     """非有限の矩形はどの入口でも拒否する (`_fmt` が SVG へ書き込む値になる)。"""
-    args = {"fileIndex": 0, "pageInFile": 0, "rect": {"x": 0, "y": 0, "w": float("inf"), "h": 10}}
+    args = {
+        "fileIndex": 0,
+        "pageInFile": 0,
+        "rect": {"x": 0, "y": 0, "w": float("inf"), "h": 10},
+    }
     with pytest.raises(ValueError):
         rpc_methods.dispatch(session, method, args)
 
 
 def test_delete_region_still_accepts_a_rect_past_the_page_edge(session):
     """範囲削除はページの外まで引いた選択でも成立する (矩形は成果物に残らない)。"""
-    args = {"fileIndex": 0, "pageInFile": 0, "rect": {"x": 150, "y": 250, "w": 200, "h": 200}}
+    args = {
+        "fileIndex": 0,
+        "pageInFile": 0,
+        "rect": {"x": 150, "y": 250, "w": 200, "h": 200},
+    }
     rpc_methods.dispatch(session, "deleteRegion", args)  # 例外が出ないこと
 
 
 def test_add_border_rejects_a_rect_past_the_page_edge(session):
     """枠線は成果物に残るのでページ内を要求する。"""
     args = {
-        "fileIndex": 0, "pageInFile": 0,
-        "rect": {"x": 150, "y": 250, "w": 200, "h": 200}, "color": "#000000", "width": 1,
+        "fileIndex": 0,
+        "pageInFile": 0,
+        "rect": {"x": 150, "y": 250, "w": 200, "h": 200},
+        "color": "#000000",
+        "width": 1,
     }
     with pytest.raises(ValueError):
         rpc_methods.dispatch(session, "addBorder", args)
@@ -383,32 +483,61 @@ def test_add_border_rejects_a_rect_past_the_page_edge(session):
 
 def _place_border(session, *, color="#000000", width=1.0):
     """テスト用に枠線を 1 つ置き、その要素を返す。"""
-    rpc_methods.dispatch(session, "addBorder",
-                         {"fileIndex": 0, "pageInFile": 0,
-                          "rect": {"x": 5, "y": 5, "w": 100, "h": 80},
-                          "color": color, "width": width})
+    rpc_methods.dispatch(
+        session,
+        "addBorder",
+        {
+            "fileIndex": 0,
+            "pageInFile": 0,
+            "rect": {"x": 5, "y": 5, "w": 100, "h": 80},
+            "color": color,
+            "width": width,
+        },
+    )
     return session.page(0, 0).elements[-1]
 
 
 def test_border_list_returns_manual_borders_only(session):
     """一覧に出るのは利用者が置いた未削除の枠線だけ (PDF 由来の矩形は出ない)。"""
     el = _place_border(session, color="#ff0000", width=2)
-    got = rpc_methods.dispatch(session, "borderList", {"fileIndex": 0, "pageInFile": 0})["borders"]
-    assert got == [{"elId": el.id, "rect": {"x": 5.0, "y": 5.0, "w": 100.0, "h": 80.0},
-                    "color": "#ff0000", "width": 2.0}]
+    got = rpc_methods.dispatch(
+        session, "borderList", {"fileIndex": 0, "pageInFile": 0}
+    )["borders"]
+    assert got == [
+        {
+            "elId": el.id,
+            "rect": {"x": 5.0, "y": 5.0, "w": 100.0, "h": 80.0},
+            "color": "#ff0000",
+            "width": 2.0,
+        }
+    ]
     # 削除したら一覧から消える
-    rpc_methods.dispatch(session, "applyDelete",
-                         {"fileIndex": 0, "pageInFile": 0, "elIds": [el.id]})
-    assert rpc_methods.dispatch(session, "borderList", {"fileIndex": 0, "pageInFile": 0})["borders"] == []
+    rpc_methods.dispatch(
+        session, "applyDelete", {"fileIndex": 0, "pageInFile": 0, "elIds": [el.id]}
+    )
+    assert (
+        rpc_methods.dispatch(session, "borderList", {"fileIndex": 0, "pageInFile": 0})[
+            "borders"
+        ]
+        == []
+    )
 
 
 def test_update_border_changes_rect_color_and_width_and_undo_restores_them(session):
     """位置・色・太さを変えられ、Undo で元へ戻る。"""
     el = _place_border(session, color="#000000", width=1)
-    rpc_methods.dispatch(session, "updateBorder",
-                         {"fileIndex": 0, "pageInFile": 0, "elId": el.id,
-                          "rect": {"x": 10, "y": 20, "w": 50, "h": 40},
-                          "color": "#00ff00", "width": 3})
+    rpc_methods.dispatch(
+        session,
+        "updateBorder",
+        {
+            "fileIndex": 0,
+            "pageInFile": 0,
+            "elId": el.id,
+            "rect": {"x": 10, "y": 20, "w": 50, "h": 40},
+            "color": "#00ff00",
+            "width": 3,
+        },
+    )
     assert el.stroke == "#00ff00" and el.stroke_width == 3.0
     assert (el.bbox.x, el.bbox.y, el.bbox.w, el.bbox.h) == (10.0, 20.0, 50.0, 40.0)
     assert (el.rect.x, el.rect.y, el.rect.w, el.rect.h) == (10.0, 20.0, 50.0, 40.0)
@@ -420,8 +549,11 @@ def test_update_border_changes_rect_color_and_width_and_undo_restores_them(sessi
 def test_update_border_accepts_width_alone(session):
     """太さだけを変えられる (矩形を送らずに済む)。"""
     el = _place_border(session, width=1)
-    rpc_methods.dispatch(session, "updateBorder",
-                         {"fileIndex": 0, "pageInFile": 0, "elId": el.id, "width": 4})
+    rpc_methods.dispatch(
+        session,
+        "updateBorder",
+        {"fileIndex": 0, "pageInFile": 0, "elId": el.id, "width": 4},
+    )
     assert el.stroke_width == 4.0
     assert (el.bbox.x, el.bbox.w) == (5.0, 100.0)  # 矩形は動かない
 
@@ -430,35 +562,50 @@ def test_update_border_requires_at_least_one_change(session):
     """何も指定しない `updateBorder` は拒否する (無変更の 1 段が Undo に積まれるのを防ぐ)。"""
     el = _place_border(session)
     with pytest.raises(ValueError):
-        rpc_methods.dispatch(session, "updateBorder",
-                             {"fileIndex": 0, "pageInFile": 0, "elId": el.id})
+        rpc_methods.dispatch(
+            session, "updateBorder", {"fileIndex": 0, "pageInFile": 0, "elId": el.id}
+        )
 
 
 def test_update_border_rejects_a_deleted_border(session):
     """削除済みの枠線は書き換えない。"""
     el = _place_border(session)
-    rpc_methods.dispatch(session, "applyDelete",
-                         {"fileIndex": 0, "pageInFile": 0, "elIds": [el.id]})
+    rpc_methods.dispatch(
+        session, "applyDelete", {"fileIndex": 0, "pageInFile": 0, "elIds": [el.id]}
+    )
     with pytest.raises(ValueError):
-        rpc_methods.dispatch(session, "updateBorder",
-                             {"fileIndex": 0, "pageInFile": 0, "elId": el.id, "width": 2})
+        rpc_methods.dispatch(
+            session,
+            "updateBorder",
+            {"fileIndex": 0, "pageInFile": 0, "elId": el.id, "width": 2},
+        )
 
 
 def test_update_border_rejects_a_non_border_element(session):
     """PDF 由来の要素を `updateBorder` で書き換えられない。"""
     other = session.page(0, 0).live_elements()[0]
     with pytest.raises(ValueError):
-        rpc_methods.dispatch(session, "updateBorder",
-                             {"fileIndex": 0, "pageInFile": 0, "elId": other.id, "width": 2})
+        rpc_methods.dispatch(
+            session,
+            "updateBorder",
+            {"fileIndex": 0, "pageInFile": 0, "elId": other.id, "width": 2},
+        )
 
 
 def test_update_border_rejects_a_rect_past_the_page_edge(session):
     """枠線は成果物に残るので、変更後もページ内を要求する (`addBorder` と同じ検査)。"""
     el = _place_border(session)
     with pytest.raises(ValueError):
-        rpc_methods.dispatch(session, "updateBorder",
-                             {"fileIndex": 0, "pageInFile": 0, "elId": el.id,
-                              "rect": {"x": 150, "y": 250, "w": 200, "h": 200}})
+        rpc_methods.dispatch(
+            session,
+            "updateBorder",
+            {
+                "fileIndex": 0,
+                "pageInFile": 0,
+                "elId": el.id,
+                "rect": {"x": 150, "y": 250, "w": 200, "h": 200},
+            },
+        )
 
 
 @pytest.mark.parametrize("bad", [0, 0.4, 20.5, float("inf")])
@@ -466,8 +613,11 @@ def test_update_border_rejects_an_out_of_range_width(session, bad):
     """太さは `addBorder` と同じ範囲 ([0.5, 20]・有限) を要求する。"""
     el = _place_border(session)
     with pytest.raises(ValueError):
-        rpc_methods.dispatch(session, "updateBorder",
-                             {"fileIndex": 0, "pageInFile": 0, "elId": el.id, "width": bad})
+        rpc_methods.dispatch(
+            session,
+            "updateBorder",
+            {"fileIndex": 0, "pageInFile": 0, "elId": el.id, "width": bad},
+        )
 
 
 def test_dict_add_and_list(session):
@@ -483,10 +633,12 @@ def test_dict_add_and_list(session):
 def _wrapped_pair_session(tmp_path):
     """折返し 2 行 (商品/名称) を持つ 1 ページのセッションを作る。"""
     page = Page(index=0, width_pt=200.0, height_pt=300.0)
-    top = TextElement(bbox=Rect(50, 28, 20, 12), text="商品",
-                      font_size=12, origin_x=50, origin_y=40)
-    bottom = TextElement(bbox=Rect(50, 40, 20, 12), text="名称",
-                         font_size=12, origin_x=50, origin_y=52)
+    top = TextElement(
+        bbox=Rect(50, 28, 20, 12), text="商品", font_size=12, origin_x=50, origin_y=40
+    )
+    bottom = TextElement(
+        bbox=Rect(50, 40, 20, 12), text="名称", font_size=12, origin_x=50, origin_y=52
+    )
     page.elements = [top, bottom]
     s = WebSession(DictionaryStore(tmp_path / "d.json"), FakeUndo())
     s.docs = [Document(source_path="表.pdf", pages=[page])]
@@ -569,10 +721,12 @@ def test_reapply_dict_page_scopes_to_one_page(session):
     session.docs.append(_make_doc("図面.pdf"))  # file 1 を追加 (計 2 ファイル)
     rpc_methods.dispatch(session, "dictAdd", {"source": "A-1042", "target": "ボルト"})
 
-    r = rpc_methods.dispatch(session, "reapplyDictPage", {"fileIndex": 1, "pageInFile": 0})
+    r = rpc_methods.dispatch(
+        session, "reapplyDictPage", {"fileIndex": 1, "pageInFile": 0}
+    )
 
     assert r["count"] == 1 and r["warnings"] == 0
-    assert session.page(1, 0).elements[1].text == "ボルト"   # 対象ページは置換
+    assert session.page(1, 0).elements[1].text == "ボルト"  # 対象ページは置換
     assert session.page(0, 0).elements[1].text == "A-1042"  # 他ファイルは不変
     # undo で対象ページのみ戻る
     rpc_methods.dispatch(session, "undo", {})
@@ -588,10 +742,13 @@ def test_revert_dict_match_single_and_plan_page_states(session):
     plan = rpc_methods.dispatch(session, "planPage", {"fileIndex": 0, "pageInFile": 0})
     assert [c["state"] for c in plan["changes"]] == ["applied", "applied"]
 
-    r = rpc_methods.dispatch(session, "revertDictMatch",
-                             {"fileIndex": 0, "pageInFile": 0, "elId": body.id})
+    r = rpc_methods.dispatch(
+        session, "revertDictMatch", {"fileIndex": 0, "pageInFile": 0, "elId": body.id}
+    )
     assert r["reverted"] is True
-    assert body.text == "A-1042" and body.dict_match is None and body.dict_revert is None
+    assert (
+        body.text == "A-1042" and body.dict_match is None and body.dict_revert is None
+    )
     plan = rpc_methods.dispatch(session, "planPage", {"fileIndex": 0, "pageInFile": 0})
     rows = {c["elId"]: c for c in plan["changes"]}
     assert rows[body.id]["state"] == "pending"
@@ -604,21 +761,28 @@ def test_revert_dict_match_single_and_plan_page_states(session):
     rpc_methods.dispatch(session, "redo", {})
     assert body.text == "A-1042"
     # 復元情報が無い要素は no-op
-    r = rpc_methods.dispatch(session, "revertDictMatch",
-                             {"fileIndex": 0, "pageInFile": 0, "elId": body.id})
+    r = rpc_methods.dispatch(
+        session, "revertDictMatch", {"fileIndex": 0, "pageInFile": 0, "elId": body.id}
+    )
     assert r["reverted"] is False
     # 戻しはその場限り: 次の再適用でまた置換される
-    r = rpc_methods.dispatch(session, "reapplyDictPage", {"fileIndex": 0, "pageInFile": 0})
+    r = rpc_methods.dispatch(
+        session, "reapplyDictPage", {"fileIndex": 0, "pageInFile": 0}
+    )
     assert r["count"] == 1 and body.text == "ボルト"
 
 
 def test_revert_dict_match_wrapped_group(tmp_path):
     """折返し畳み込みを戻すと 2 行目が再表示され、合成領域・ベースラインも元へ戻る。"""
     s, top, bottom = _wrapped_pair_session(tmp_path)
-    rpc_methods.dispatch(s, "dictAdd", {"source": "商品名称", "target": "Product", "joined": True})
+    rpc_methods.dispatch(
+        s, "dictAdd", {"source": "商品名称", "target": "Product", "joined": True}
+    )
     rpc_methods.dispatch(s, "reapplyDictPage", {"fileIndex": 0, "pageInFile": 0})
     assert top.text == "Product" and bottom.deleted is True
-    rpc_methods.dispatch(s, "revertDictMatch", {"fileIndex": 0, "pageInFile": 0, "elId": top.id})
+    rpc_methods.dispatch(
+        s, "revertDictMatch", {"fileIndex": 0, "pageInFile": 0, "elId": top.id}
+    )
     assert top.text == "商品" and bottom.deleted is False
     assert (top.bbox.x, top.bbox.y, top.bbox.w, top.bbox.h) == (50.0, 28.0, 20.0, 12.0)
     assert top.origin_y == 40 and top.wrap_align is None
@@ -631,64 +795,103 @@ def test_apply_dict_match_applies_only_one_element(session):
     )
     body, other = session.page(0, 0).elements[1], session.page(0, 0).elements[3]
     rpc_methods.dispatch(session, "dictAdd", {"source": "A-1042", "target": "ボルト"})
-    r = rpc_methods.dispatch(session, "applyDictMatch",
-                             {"fileIndex": 0, "pageInFile": 0, "elId": other.id})
+    r = rpc_methods.dispatch(
+        session, "applyDictMatch", {"fileIndex": 0, "pageInFile": 0, "elId": other.id}
+    )
     assert r["count"] == 1
     assert other.text == "ボルト" and body.text == "A-1042"
     plan = rpc_methods.dispatch(session, "planPage", {"fileIndex": 0, "pageInFile": 0})
     rows = {c["elId"]: c for c in plan["changes"]}
     assert rows[body.id]["state"] == "pending" and rows[other.id]["state"] == "applied"
     # 候補でない要素は no-op
-    r = rpc_methods.dispatch(session, "applyDictMatch",
-                             {"fileIndex": 0, "pageInFile": 0, "elId": 999999})
+    r = rpc_methods.dispatch(
+        session, "applyDictMatch", {"fileIndex": 0, "pageInFile": 0, "elId": 999999}
+    )
     assert r["count"] == 0
 
 
 def test_figure_candidates_empty_when_no_heading(session):
-    data = rpc_methods.dispatch(session, "figureCandidates", {"fileIndex": 0, "pageInFile": 0})
+    data = rpc_methods.dispatch(
+        session, "figureCandidates", {"fileIndex": 0, "pageInFile": 0}
+    )
     assert data == {"rects": []}
 
 
 def test_figure_candidates_returns_detected_rect(session):
     session.docs[0].pages.append(make_stewardship_page())
-    data = rpc_methods.dispatch(session, "figureCandidates", {"fileIndex": 0, "pageInFile": 1})
+    data = rpc_methods.dispatch(
+        session, "figureCandidates", {"fileIndex": 0, "pageInFile": 1}
+    )
     assert data["rects"] == [{"x": 85.0, "y": 249.0, "w": 398.0, "h": 401.0}]
 
 
 def test_page_svg_grayscale_has_no_chromatic_color(session):
     session.docs[0].pages[0].elements[1].color = "#3333cc"
     color = rpc_methods.dispatch(session, "pageSvg", {"fileIndex": 0, "pageInFile": 0})
-    gray = rpc_methods.dispatch(session, "pageSvg", {"fileIndex": 0, "pageInFile": 0, "grayscale": True})
+    gray = rpc_methods.dispatch(
+        session, "pageSvg", {"fileIndex": 0, "pageInFile": 0, "grayscale": True}
+    )
     assert _CHROMATIC.search(color["svg"])
     assert not _CHROMATIC.search(gray["svg"])
     assert "data-el=" in gray["svg"]  # プレビュー用の注釈は残る
 
 
 def test_export_svg_name_and_clip(session):
-    args = {"fileIndex": 0, "pageInFile": 0, "grayscale": True,
-            "clip": {"x": 0, "y": 0, "w": 100, "h": 100}, "figIndex": 2}
+    args = {
+        "fileIndex": 0,
+        "pageInFile": 0,
+        "grayscale": True,
+        "clip": {"x": 0, "y": 0, "w": 100, "h": 100},
+        "figIndex": 2,
+    }
     data = rpc_methods.dispatch(session, "exportSvg", args)
     assert data["name"] == "部品表_p1_fig2_gray.svg"
-    assert 'viewBox="0 0 106 106"' in data["svg"]   # clip + CLIP_MARGIN
+    assert 'viewBox="0 0 106 106"' in data["svg"]  # clip + CLIP_MARGIN
     assert "data-el=" not in data["svg"]
     # grayscale だけ → _gray、clip だけ → _fig1、どちらも無し → 従来名
-    assert rpc_methods.dispatch(session, "exportSvg", {"fileIndex": 0, "pageInFile": 0, "grayscale": True})["name"] == "部品表_p1_gray.svg"
-    assert rpc_methods.dispatch(session, "exportSvg", {"fileIndex": 0, "pageInFile": 0, "clip": {"x": 0, "y": 0, "w": 10, "h": 10}})["name"] == "部品表_p1_fig1.svg"
-    assert rpc_methods.dispatch(session, "exportSvg", {"fileIndex": 0, "pageInFile": 0})["name"] == "部品表_p1.svg"
+    assert (
+        rpc_methods.dispatch(
+            session, "exportSvg", {"fileIndex": 0, "pageInFile": 0, "grayscale": True}
+        )["name"]
+        == "部品表_p1_gray.svg"
+    )
+    assert (
+        rpc_methods.dispatch(
+            session,
+            "exportSvg",
+            {
+                "fileIndex": 0,
+                "pageInFile": 0,
+                "clip": {"x": 0, "y": 0, "w": 10, "h": 10},
+            },
+        )["name"]
+        == "部品表_p1_fig1.svg"
+    )
+    assert (
+        rpc_methods.dispatch(session, "exportSvg", {"fileIndex": 0, "pageInFile": 0})[
+            "name"
+        ]
+        == "部品表_p1.svg"
+    )
 
 
-@pytest.mark.parametrize("clip", [
-    {"x": 0, "y": 0, "w": 0, "h": 10},          # 幅 0
-    {"x": -1, "y": 0, "w": 10, "h": 10},        # 負
-    {"x": 0, "y": 0, "w": 10},                  # 欠け
-    {"x": "a", "y": 0, "w": 10, "h": 10},       # 数値でない
-    {"x": 0, "y": 0, "w": 1e400, "h": 10},      # inf
-    {"x": 150, "y": 0, "w": 100, "h": 10},      # ページ (200x300) の外
-    "0,0,10,10",                                # 型違い
-])
+@pytest.mark.parametrize(
+    "clip",
+    [
+        {"x": 0, "y": 0, "w": 0, "h": 10},  # 幅 0
+        {"x": -1, "y": 0, "w": 10, "h": 10},  # 負
+        {"x": 0, "y": 0, "w": 10},  # 欠け
+        {"x": "a", "y": 0, "w": 10, "h": 10},  # 数値でない
+        {"x": 0, "y": 0, "w": 1e400, "h": 10},  # inf
+        {"x": 150, "y": 0, "w": 100, "h": 10},  # ページ (200x300) の外
+        "0,0,10,10",  # 型違い
+    ],
+)
 def test_bad_clip_is_rejected(session, clip):
     with pytest.raises(ValueError):
-        rpc_methods.dispatch(session, "exportSvg", {"fileIndex": 0, "pageInFile": 0, "clip": clip})
+        rpc_methods.dispatch(
+            session, "exportSvg", {"fileIndex": 0, "pageInFile": 0, "clip": clip}
+        )
 
 
 def _cover_args(**extra):
@@ -699,13 +902,17 @@ def _cover_args(**extra):
 
 def test_add_cover_creates_invisible_replaced_text(session):
     res = rpc_methods.dispatch(
-        session, "addCover", _cover_args(rect={"x": 10, "y": 100, "w": 80, "h": 20}, text="置換語")
+        session,
+        "addCover",
+        _cover_args(rect={"x": 10, "y": 100, "w": 80, "h": 20}, text="置換語"),
     )
     pg = session.docs[0].pages[0]
     el = next(e for e in pg.elements if e.id == res["elId"])
     assert isinstance(el, TextElement)
     assert el.invisible and el.manual_cover and not el.deleted
-    assert el.text == "置換語" and el.dict_match == DictMatch(source="", target="置換語")
+    assert el.text == "置換語" and el.dict_match == DictMatch(
+        source="", target="置換語"
+    )
     assert el.bbox == Rect(10, 100, 80, 20)
     assert (el.origin_x, el.origin_y) == (10, 120)
     assert el.font_size == pytest.approx(14.0)  # 高さ 20 × 0.7
@@ -718,17 +925,24 @@ def test_add_cover_creates_invisible_replaced_text(session):
 
 def test_add_cover_with_empty_text_draws_rect_only(session):
     res = rpc_methods.dispatch(
-        session, "addCover", _cover_args(rect={"x": 10, "y": 100, "w": 80, "h": 20}, text="")
+        session,
+        "addCover",
+        _cover_args(rect={"x": 10, "y": 100, "w": 80, "h": 20}, text=""),
     )
     shown = rpc_methods.dispatch(session, "pageSvg", _cover_args())
-    line = next(ln for ln in shown["svg"].splitlines() if f'data-el="{res["elId"]}"' in ln)
+    line = next(
+        ln for ln in shown["svg"].splitlines() if f'data-el="{res["elId"]}"' in ln
+    )
     assert "<text" not in line and line.endswith("/></g>")
 
 
 def test_add_cover_sanitizes_and_caps_text(session):
     res = rpc_methods.dispatch(
-        session, "addCover",
-        _cover_args(rect={"x": 10, "y": 100, "w": 80, "h": 20}, text="a\x00b" + "x" * 300),
+        session,
+        "addCover",
+        _cover_args(
+            rect={"x": 10, "y": 100, "w": 80, "h": 20}, text="a\x00b" + "x" * 300
+        ),
     )
     el = next(e for e in session.docs[0].pages[0].elements if e.id == res["elId"])
     assert "\x00" not in el.text and len(el.text) == rpc_methods.MAX_COVER_TEXT_CHARS
@@ -740,7 +954,8 @@ def test_add_cover_rejects_non_string_text(session, bad_text):
     黙って文字列化せず拒否する (`0` を "or" 判定で空文字へ落とさないのも含む)。"""
     with pytest.raises(ValueError):
         rpc_methods.dispatch(
-            session, "addCover",
+            session,
+            "addCover",
             _cover_args(rect={"x": 10, "y": 100, "w": 80, "h": 20}, text=bad_text),
         )
 
@@ -748,13 +963,17 @@ def test_add_cover_rejects_non_string_text(session, bad_text):
 def test_add_cover_rejects_rect_outside_page(session):
     with pytest.raises(ValueError):
         rpc_methods.dispatch(
-            session, "addCover", _cover_args(rect={"x": 150, "y": 0, "w": 100, "h": 10}, text="x")
+            session,
+            "addCover",
+            _cover_args(rect={"x": 150, "y": 0, "w": 100, "h": 10}, text="x"),
         )
 
 
 def test_add_cover_is_undoable(session):
     res = rpc_methods.dispatch(
-        session, "addCover", _cover_args(rect={"x": 10, "y": 100, "w": 80, "h": 20}, text="x")
+        session,
+        "addCover",
+        _cover_args(rect={"x": 10, "y": 100, "w": 80, "h": 20}, text="x"),
     )
     rpc_methods.dispatch(session, "undo", {})
     el = next(e for e in session.docs[0].pages[0].elements if e.id == res["elId"])
@@ -764,23 +983,33 @@ def test_add_cover_is_undoable(session):
 
 def test_cover_list_returns_live_manual_covers_only(session):
     a = rpc_methods.dispatch(
-        session, "addCover", _cover_args(rect={"x": 10, "y": 100, "w": 80, "h": 20}, text="A")
+        session,
+        "addCover",
+        _cover_args(rect={"x": 10, "y": 100, "w": 80, "h": 20}, text="A"),
     )["elId"]
     b = rpc_methods.dispatch(
-        session, "addCover", _cover_args(rect={"x": 10, "y": 130, "w": 80, "h": 20}, text="B")
+        session,
+        "addCover",
+        _cover_args(rect={"x": 10, "y": 130, "w": 80, "h": 20}, text="B"),
     )["elId"]
     rpc_methods.dispatch(session, "applyDelete", _cover_args(elIds=[b]))
     covers = rpc_methods.dispatch(session, "coverList", _cover_args())["covers"]
-    assert covers == [{"elId": a, "rect": {"x": 10.0, "y": 100.0, "w": 80.0, "h": 20.0}, "text": "A"}]
+    assert covers == [
+        {"elId": a, "rect": {"x": 10.0, "y": 100.0, "w": 80.0, "h": 20.0}, "text": "A"}
+    ]
 
 
 def test_update_cover_rect_and_text_are_undoable(session):
     el_id = rpc_methods.dispatch(
-        session, "addCover", _cover_args(rect={"x": 10, "y": 100, "w": 80, "h": 20}, text="A")
+        session,
+        "addCover",
+        _cover_args(rect={"x": 10, "y": 100, "w": 80, "h": 20}, text="A"),
     )["elId"]
     el = next(e for e in session.docs[0].pages[0].elements if e.id == el_id)
     rpc_methods.dispatch(
-        session, "updateCover", _cover_args(elId=el_id, rect={"x": 20, "y": 110, "w": 60, "h": 30})
+        session,
+        "updateCover",
+        _cover_args(elId=el_id, rect={"x": 20, "y": 110, "w": 60, "h": 30}),
     )
     assert el.bbox == Rect(20, 110, 60, 30)
     assert (el.origin_x, el.origin_y) == (20, 140)
@@ -799,17 +1028,25 @@ def test_update_cover_rect_and_text_are_undoable(session):
 
 def test_update_cover_rejects_non_cover_and_empty_update(session):
     pg = session.docs[0].pages[0]
-    body = next(e for e in pg.elements if isinstance(e, TextElement) and e.text == "A-1042")
+    body = next(
+        e for e in pg.elements if isinstance(e, TextElement) and e.text == "A-1042"
+    )
     with pytest.raises(ValueError):
-        rpc_methods.dispatch(session, "updateCover", _cover_args(elId=body.id, text="x"))
+        rpc_methods.dispatch(
+            session, "updateCover", _cover_args(elId=body.id, text="x")
+        )
     el_id = rpc_methods.dispatch(
-        session, "addCover", _cover_args(rect={"x": 10, "y": 100, "w": 80, "h": 20}, text="A")
+        session,
+        "addCover",
+        _cover_args(rect={"x": 10, "y": 100, "w": 80, "h": 20}, text="A"),
     )["elId"]
     with pytest.raises(ValueError):
         rpc_methods.dispatch(session, "updateCover", _cover_args(elId=el_id))
     with pytest.raises(ValueError):
         rpc_methods.dispatch(
-            session, "updateCover", _cover_args(elId=el_id, rect={"x": -1, "y": 0, "w": 10, "h": 10})
+            session,
+            "updateCover",
+            _cover_args(elId=el_id, rect={"x": -1, "y": 0, "w": 10, "h": 10}),
         )
 
 
@@ -817,7 +1054,9 @@ def test_update_cover_rejects_a_deleted_cover(session):
     """削除した上書きは `updateCover` の対象にならない (Undo でオーバーレイが古い id を
     握ったまま操作しても、消えた要素を書き換えない)。"""
     el_id = rpc_methods.dispatch(
-        session, "addCover", _cover_args(rect={"x": 10, "y": 100, "w": 80, "h": 20}, text="A")
+        session,
+        "addCover",
+        _cover_args(rect={"x": 10, "y": 100, "w": 80, "h": 20}, text="A"),
     )["elId"]
     rpc_methods.dispatch(session, "applyDelete", _cover_args(elIds=[el_id]))
     with pytest.raises(ValueError):
@@ -826,7 +1065,9 @@ def test_update_cover_rejects_a_deleted_cover(session):
 
 def test_manual_cover_is_not_a_dictionary_change(session):
     el_id = rpc_methods.dispatch(
-        session, "addCover", _cover_args(rect={"x": 10, "y": 100, "w": 80, "h": 20}, text="A")
+        session,
+        "addCover",
+        _cover_args(rect={"x": 10, "y": 100, "w": 80, "h": 20}, text="A"),
     )["elId"]
     changes = rpc_methods.dispatch(session, "planPage", _cover_args())["changes"]
     assert all(c["elId"] != el_id for c in changes)
@@ -841,7 +1082,9 @@ def test_placing_cover_does_not_count_as_a_dictionary_match(session):
     hdr = session.page(0, 0).elements[0]
     hdr.dict_match = None  # 既存の辞書置換を消し、上書きだけが残る状態にする
     rpc_methods.dispatch(
-        session, "addCover", _cover_args(rect={"x": 10, "y": 100, "w": 80, "h": 20}, text="A")
+        session,
+        "addCover",
+        _cover_args(rect={"x": 10, "y": 100, "w": 80, "h": 20}, text="A"),
     )
     assert rpc_methods.dispatch(session, "state", {})["matches2"] == [[0, 0]]
 
@@ -850,7 +1093,9 @@ def test_dict_reapply_does_not_rewrite_a_matching_manual_cover(session):
     """辞書の source が上書きの語と同じでも、再適用は上書きを書き換えない
     (`plan_replacements` が `manual_cover` を候補から除外する)。"""
     el_id = rpc_methods.dispatch(
-        session, "addCover", _cover_args(rect={"x": 10, "y": 100, "w": 80, "h": 20}, text="A")
+        session,
+        "addCover",
+        _cover_args(rect={"x": 10, "y": 100, "w": 80, "h": 20}, text="A"),
     )["elId"]
     rpc_methods.dispatch(session, "dictAdd", {"source": "A", "target": "B"})
     rpc_methods.dispatch(session, "reapplyDictPage", _cover_args())
@@ -888,7 +1133,9 @@ def test_dict_add_normalizes_target_newlines(session):
 
 def test_cover_text_normalizes_newlines(session):
     res = rpc_methods.dispatch(
-        session, "addCover", _cover_args(rect={"x": 10, "y": 100, "w": 80, "h": 20}, text="A\r\nB")
+        session,
+        "addCover",
+        _cover_args(rect={"x": 10, "y": 100, "w": 80, "h": 20}, text="A\r\nB"),
     )
     pg = session.docs[0].pages[0]
     el = next(e for e in pg.elements if e.id == res["elId"])
@@ -898,7 +1145,9 @@ def test_cover_text_normalizes_newlines(session):
 def test_reapply_records_wrap_line_info_through_apply_plans(tmp_path):
     """画面からの一括適用 (`_apply_plans`) でも折返しの行情報 3 つが要素に届く。"""
     s, top, _bottom = _wrapped_pair_session(tmp_path)
-    rpc_methods.dispatch(s, "dictAdd", {"source": "商品名称", "target": "Product", "joined": True})
+    rpc_methods.dispatch(
+        s, "dictAdd", {"source": "商品名称", "target": "Product", "joined": True}
+    )
     r = rpc_methods.dispatch(s, "reapplyDictPage", {"fileIndex": 0, "pageInFile": 0})
     assert r["count"] == 1
     assert (top.line_pitch, top.wrap_first_baseline, top.wrap_line_count) == (12, 40, 2)
@@ -912,20 +1161,30 @@ def test_plan_page_warning_kind_for_applied_and_pending(tmp_path):
     )
     args = {"fileIndex": 0, "pageInFile": 0}
     pending = rpc_methods.dispatch(s, "planPage", args)["changes"]
-    assert [(c["state"], c["warning"]) for c in pending] == [("pending", "height_overflow")]
+    assert [(c["state"], c["warning"]) for c in pending] == [
+        ("pending", "height_overflow")
+    ]
 
     rpc_methods.dispatch(s, "reapplyDictPage", args)
     applied = rpc_methods.dispatch(s, "planPage", args)["changes"]
-    assert [(c["state"], c["warning"]) for c in applied] == [("applied", "height_overflow")]
+    assert [(c["state"], c["warning"]) for c in applied] == [
+        ("applied", "height_overflow")
+    ]
 
 
 def test_plan_page_same_line_count_has_no_height_warning(tmp_path):
     """2 行の折返しを 2 行で置換: 行間 14.4・合成枠 26.4 でも、未適用・置換済みとも警告なし。"""
     page = Page(index=0, width_pt=200.0, height_pt=300.0)
-    top = TextElement(bbox=Rect(50, 28, 20, 12), text="商品",
-                      font_size=12, origin_x=50, origin_y=40)
-    bottom = TextElement(bbox=Rect(50, 42.4, 20, 12), text="名称",
-                         font_size=12, origin_x=50, origin_y=54.4)
+    top = TextElement(
+        bbox=Rect(50, 28, 20, 12), text="商品", font_size=12, origin_x=50, origin_y=40
+    )
+    bottom = TextElement(
+        bbox=Rect(50, 42.4, 20, 12),
+        text="名称",
+        font_size=12,
+        origin_x=50,
+        origin_y=54.4,
+    )
     page.elements = [top, bottom]
     s = WebSession(DictionaryStore(tmp_path / "d.json"), FakeUndo())
     s.docs = [Document(source_path="表.pdf", pages=[page])]
@@ -941,16 +1200,28 @@ def test_plan_page_same_line_count_has_no_height_warning(tmp_path):
 
 def test_plan_page_single_line_word_with_newline_warns_height(tmp_path):
     page = Page(index=0, width_pt=200.0, height_pt=300.0)
-    page.elements = [TextElement(bbox=Rect(50, 28, 60, 12), text="Qty",
-                                 font_size=12, origin_x=50, origin_y=40)]
+    page.elements = [
+        TextElement(
+            bbox=Rect(50, 28, 60, 12),
+            text="Qty",
+            font_size=12,
+            origin_x=50,
+            origin_y=40,
+        )
+    ]
     s = WebSession(DictionaryStore(tmp_path / "d.json"), FakeUndo())
     s.docs = [Document(source_path="表.pdf", pages=[page])]
     rpc_methods.dispatch(s, "dictAdd", {"source": "Qty", "target": "A\nB"})
     args = {"fileIndex": 0, "pageInFile": 0}
-    assert rpc_methods.dispatch(s, "planPage", args)["changes"][0]["warning"] == "height_overflow"
+    assert (
+        rpc_methods.dispatch(s, "planPage", args)["changes"][0]["warning"]
+        == "height_overflow"
+    )
     rpc_methods.dispatch(s, "reapplyDictPage", args)
     changes = rpc_methods.dispatch(s, "planPage", args)["changes"]
-    assert [(c["state"], c["warning"]) for c in changes] == [("applied", "height_overflow")]
+    assert [(c["state"], c["warning"]) for c in changes] == [
+        ("applied", "height_overflow")
+    ]
 
 
 def test_cover_font_size_fits_single_line_unchanged():
@@ -974,11 +1245,15 @@ def test_cover_font_size_explicit_newlines_set_min_lines():
 
 def test_update_cover_text_only_recomputes_font_size(session):
     el_id = rpc_methods.dispatch(
-        session, "addCover", _cover_args(rect={"x": 10, "y": 100, "w": 80, "h": 20}, text="A")
+        session,
+        "addCover",
+        _cover_args(rect={"x": 10, "y": 100, "w": 80, "h": 20}, text="A"),
     )["elId"]
     el = next(e for e in session.docs[0].pages[0].elements if e.id == el_id)
     assert el.font_size == pytest.approx(14.0)
-    rpc_methods.dispatch(session, "updateCover", _cover_args(elId=el_id, text="あいうえおかき"))
+    rpc_methods.dispatch(
+        session, "updateCover", _cover_args(elId=el_id, text="あいうえおかき")
+    )
     assert el.font_size == pytest.approx(7.0)
     rpc_methods.dispatch(session, "undo", {})
     assert el.text == "A" and el.font_size == pytest.approx(14.0)
@@ -990,14 +1265,18 @@ def _cover_by_id(session, el_id):
 
 def _add_vertical_label(session):
     session.docs[0].pages[0].elements.append(
-        TextElement(bbox=Rect(100, 100, 16, 100), text="縦ラベル", font_size=12, rotation=270)
+        TextElement(
+            bbox=Rect(100, 100, 16, 100), text="縦ラベル", font_size=12, rotation=270
+        )
     )
 
 
 def test_add_cover_inherits_rotation(session):
     _add_vertical_label(session)
     res = rpc_methods.dispatch(
-        session, "addCover", _cover_args(rect={"x": 98, "y": 98, "w": 20, "h": 104}, text="置換")
+        session,
+        "addCover",
+        _cover_args(rect={"x": 98, "y": 98, "w": 20, "h": 104}, text="置換"),
     )
     el = _cover_by_id(session, res["elId"])
     assert el.rotation == 270
@@ -1008,7 +1287,9 @@ def test_add_cover_inherits_rotation(session):
 
 def test_add_cover_without_text_below_is_horizontal(session):
     res = rpc_methods.dispatch(
-        session, "addCover", _cover_args(rect={"x": 150, "y": 150, "w": 20, "h": 104}, text="置換")
+        session,
+        "addCover",
+        _cover_args(rect={"x": 150, "y": 150, "w": 20, "h": 104}, text="置換"),
     )
     assert _cover_by_id(session, res["elId"]).rotation == 0
 
@@ -1017,12 +1298,16 @@ def test_update_cover_keeps_rotation(session):
     """270 の上書きの矩形を変えても rotation は 270 のまま、文字サイズは新しい幅から。"""
     _add_vertical_label(session)
     el_id = rpc_methods.dispatch(
-        session, "addCover", _cover_args(rect={"x": 98, "y": 98, "w": 20, "h": 104}, text="置換")
+        session,
+        "addCover",
+        _cover_args(rect={"x": 98, "y": 98, "w": 20, "h": 104}, text="置換"),
     )["elId"]
     el = _cover_by_id(session, el_id)
     old = (el.bbox, (el.origin_x, el.origin_y), el.font_size)
     rpc_methods.dispatch(
-        session, "updateCover", _cover_args(elId=el_id, rect={"x": 98, "y": 98, "w": 30, "h": 104})
+        session,
+        "updateCover",
+        _cover_args(elId=el_id, rect={"x": 98, "y": 98, "w": 30, "h": 104}),
     )
     assert el.rotation == 270
     assert el.font_size == pytest.approx(30 * 0.7)
@@ -1032,6 +1317,7 @@ def test_update_cover_keeps_rotation(session):
 
 
 # ---- 範囲選択と移動 ----
+
 
 def _args(**extra):
     return {"fileIndex": 0, "pageInFile": 0, **extra}
@@ -1059,7 +1345,9 @@ def test_move_elements_clamps_to_page(session):
     assert r["dx"] == 200 - 70
     assert body.bbox.x + body.bbox.w == 200
     # 動かせる量が 0 なら何も積まない
-    r2 = rpc_methods.dispatch(session, "moveElements", _args(elIds=[body.id], dx=5, dy=0))
+    r2 = rpc_methods.dispatch(
+        session, "moveElements", _args(elIds=[body.id], dx=5, dy=0)
+    )
     assert r2 == {"dx": 0, "dy": 0}
     rpc_methods.dispatch(session, "undo", {})
     assert body.bbox.x == 10
@@ -1076,7 +1364,8 @@ def test_move_elements_blocked_on_ocr_page(session):
     _add_page(session, ocr)
     with pytest.raises(ValueError, match="スキャンした画像"):
         rpc_methods.dispatch(
-            session, "moveElements",
+            session,
+            "moveElements",
             {"fileIndex": 0, "pageInFile": 1, "elIds": [ocr.id], "dx": 1, "dy": 1},
         )
 
@@ -1085,7 +1374,9 @@ def test_move_elements_rejects_other_page_ids(session):
     other = TextElement(bbox=Rect(10, 10, 40, 12), text="他")
     _add_page(session, other)
     with pytest.raises(ValueError, match="対象の要素が見つかりません"):
-        rpc_methods.dispatch(session, "moveElements", _args(elIds=[other.id], dx=1, dy=1))
+        rpc_methods.dispatch(
+            session, "moveElements", _args(elIds=[other.id], dx=1, dy=1)
+        )
 
 
 def test_move_elements_rejects_non_numbers(session):
@@ -1098,7 +1389,9 @@ def test_move_elements_rejects_non_numbers(session):
 
 
 def test_state_reports_move_blocked(session):
-    _add_page(session, TextElement(bbox=Rect(10, 10, 40, 12), text="OCR", invisible=True))
+    _add_page(
+        session, TextElement(bbox=Rect(10, 10, 40, 12), text="OCR", invisible=True)
+    )
     assert rpc_methods.dispatch(session, "state", {})["moveBlocked"] == [False, True]
 
 
@@ -1121,7 +1414,14 @@ def test_move_after_wrap_replace_then_undo_restores_all(tmp_path):
     info = top.dict_revert
 
     def snap():
-        return (top.bbox, top.origin_y, info.bbox, info.origin_y, bottom.bbox, bottom.origin_y)
+        return (
+            top.bbox,
+            top.origin_y,
+            info.bbox,
+            info.origin_y,
+            bottom.bbox,
+            bottom.origin_y,
+        )
 
     before = snap()
     r = rpc_methods.dispatch(s, "moveElements", _args(elIds=[top.id], dx=7, dy=11))
@@ -1140,7 +1440,8 @@ def test_dict_add_strips_surrounding_whitespace(session):
 
 def test_cover_text_cut_leaves_no_trailing_newline(session):
     res = rpc_methods.dispatch(
-        session, "addCover",
+        session,
+        "addCover",
         _cover_args(rect={"x": 10, "y": 100, "w": 80, "h": 20}, text="A\n" + "x" * 199),
     )
     pg = session.docs[0].pages[0]
@@ -1149,7 +1450,8 @@ def test_cover_text_cut_leaves_no_trailing_newline(session):
     assert not el.text.endswith("\n")
     long_text = "A" * 199 + "\n" + "x" * 5
     res = rpc_methods.dispatch(
-        session, "addCover",
+        session,
+        "addCover",
         _cover_args(rect={"x": 10, "y": 130, "w": 80, "h": 20}, text=long_text),
     )
     el = next(e for e in pg.elements if e.id == res["elId"])
@@ -1164,6 +1466,7 @@ def test_el_ids_string_is_rejected(session):
 
 
 # ---- 切り取り・コピー・貼り付け ----
+
 
 def _two_pages(session, width=200.0, height=300.0):
     """2 ページ目に空のページ (指定の大きさ) を足し、(1 ページ目の本文, 2 ページ目) を返す。"""
@@ -1180,14 +1483,20 @@ def test_cut_paste_moves_to_other_page_and_clears(session):
     body, pg2 = _two_pages(session)
     rpc_methods.dispatch(session, "cutElements", _p(elIds=[body.id]))
     assert rpc_methods.dispatch(session, "state", {})["clipboard"] == {
-        "kind": "cut", "fileIndex": 0, "pageInFile": 0, "elIds": [body.id],
+        "kind": "cut",
+        "fileIndex": 0,
+        "pageInFile": 0,
+        "elIds": [body.id],
     }
     r = rpc_methods.dispatch(session, "pasteElements", _p(1))
     assert r == {"elIds": [body.id], "cleared": True}
     assert body not in session.page(0, 0).elements and body in pg2.elements
     assert rpc_methods.dispatch(session, "state", {})["clipboard"] is None
     u = rpc_methods.dispatch(session, "undo", {})
-    assert u["pages"] == [{"fileIndex": 0, "pageInFile": 0}, {"fileIndex": 0, "pageInFile": 1}]
+    assert u["pages"] == [
+        {"fileIndex": 0, "pageInFile": 0},
+        {"fileIndex": 0, "pageInFile": 1},
+    ]
     assert body in session.page(0, 0).elements and body not in pg2.elements
     assert session.clipboard is None
 
@@ -1243,6 +1552,7 @@ def test_copy_snapshot_ignores_later_edits(session):
 
 def test_paste_rejects(session, monkeypatch):
     from engine import pdf_engine
+
     body, pg2 = _two_pages(session)
     with pytest.raises(ValueError, match="貼り付けるものがありません。"):
         rpc_methods.dispatch(session, "pasteElements", _p(1))
@@ -1250,17 +1560,23 @@ def test_paste_rejects(session, monkeypatch):
     rpc_methods.dispatch(session, "copyElements", _p(elIds=[body.id]))
     # スキャンしたページへ
     pg2.is_scanned = True
-    with pytest.raises(ValueError, match="スキャンした画像のページには貼り付けられません。"):
+    with pytest.raises(
+        ValueError, match="スキャンした画像のページには貼り付けられません。"
+    ):
         rpc_methods.dispatch(session, "pasteElements", _p(1))
     pg2.is_scanned = False
     # ページ上限
     monkeypatch.setattr(pdf_engine, "MAX_PAGE_ELEMENTS", 0)
-    with pytest.raises(ValueError, match="このページの要素数が上限を超えるため、貼り付けられません。"):
+    with pytest.raises(
+        ValueError, match="このページの要素数が上限を超えるため、貼り付けられません。"
+    ):
         rpc_methods.dispatch(session, "pasteElements", _p(1))
     monkeypatch.undo()
     # 全体の上限
     session.element_budget.remaining = 0
-    with pytest.raises(ValueError, match="このページの要素数が上限を超えるため、貼り付けられません。"):
+    with pytest.raises(
+        ValueError, match="このページの要素数が上限を超えるため、貼り付けられません。"
+    ):
         rpc_methods.dispatch(session, "pasteElements", _p(1))
     assert pg2.elements == []
     # 別の PDF へ
@@ -1268,11 +1584,14 @@ def test_paste_rejects(session, monkeypatch):
     other.file_id = 5
     session.docs.append(other)
     with pytest.raises(ValueError, match="別の PDF へは貼り付けられません。"):
-        rpc_methods.dispatch(session, "pasteElements", {"fileIndex": 1, "pageInFile": 0})
+        rpc_methods.dispatch(
+            session, "pasteElements", {"fileIndex": 1, "pageInFile": 0}
+        )
 
 
 def test_paste_rejects_cut_page_limit(session, monkeypatch):
     from engine import pdf_engine
+
     body, pg2 = _two_pages(session)
     rpc_methods.dispatch(session, "cutElements", _p(elIds=[body.id]))
     monkeypatch.setattr(pdf_engine, "MAX_PAGE_ELEMENTS", 0)
@@ -1285,15 +1604,21 @@ def test_copy_cut_reject_unknown_or_blocked(session):
         rpc_methods.dispatch(session, "copyElements", _p(elIds=[999999]))
     ocr = TextElement(bbox=Rect(10, 10, 40, 12), text="OCR", invisible=True)
     _add_page(session, ocr)
-    with pytest.raises(ValueError, match="スキャンした画像のページでは、文字や線を動かせません。"):
+    with pytest.raises(
+        ValueError, match="スキャンした画像のページでは、文字や線を動かせません。"
+    ):
         rpc_methods.dispatch(session, "cutElements", _p(1, elIds=[ocr.id]))
 
 
 def test_paste_rejects_blocked_destination(session):
     body = session.page(0, 0).elements[1]
-    _add_page(session, TextElement(bbox=Rect(10, 10, 40, 12), text="OCR", invisible=True))
+    _add_page(
+        session, TextElement(bbox=Rect(10, 10, 40, 12), text="OCR", invisible=True)
+    )
     rpc_methods.dispatch(session, "copyElements", _p(elIds=[body.id]))
-    with pytest.raises(ValueError, match="スキャンした画像のページには貼り付けられません。"):
+    with pytest.raises(
+        ValueError, match="スキャンした画像のページには貼り付けられません。"
+    ):
         rpc_methods.dispatch(session, "pasteElements", _p(1))
 
 
@@ -1313,7 +1638,9 @@ def test_cut_partially_deleted_pastes_rest(session):
     body, pg2 = _two_pages(session)
     hdr = session.page(0, 0).elements[0]
     rpc_methods.dispatch(session, "cutElements", _p(elIds=[body.id, hdr.id]))
-    rpc_methods.dispatch(session, "deleteRegion", _p(rect={"x": 0, "y": 35, "w": 100, "h": 30}))
+    rpc_methods.dispatch(
+        session, "deleteRegion", _p(rect={"x": 0, "y": 35, "w": 100, "h": 30})
+    )
     assert body.deleted
     r = rpc_methods.dispatch(session, "pasteElements", _p(1))
     assert r["elIds"] == [hdr.id] and hdr in pg2.elements and body not in pg2.elements
@@ -1322,7 +1649,9 @@ def test_cut_partially_deleted_pastes_rest(session):
 def test_cut_all_deleted_rejects_and_clears(session):
     body, pg2 = _two_pages(session)
     rpc_methods.dispatch(session, "cutElements", _p(elIds=[body.id]))
-    rpc_methods.dispatch(session, "deleteRegion", _p(rect={"x": 0, "y": 35, "w": 100, "h": 30}))
+    rpc_methods.dispatch(
+        session, "deleteRegion", _p(rect={"x": 0, "y": 35, "w": 100, "h": 30})
+    )
     with pytest.raises(ValueError, match="対象の要素が見つかりません。"):
         rpc_methods.dispatch(session, "pasteElements", _p(1))
     assert session.clipboard is None
@@ -1334,7 +1663,9 @@ def test_clipboard_follows_file_id_after_remove_file(session):
     other.file_id = 2
     session.docs.append(other)
     el = session.page(1, 0).elements[1]
-    rpc_methods.dispatch(session, "cutElements", {"fileIndex": 1, "pageInFile": 0, "elIds": [el.id]})
+    rpc_methods.dispatch(
+        session, "cutElements", {"fileIndex": 1, "pageInFile": 0, "elIds": [el.id]}
+    )
     rpc_methods.dispatch(session, "removeFile", {"fileIndex": 0})
     assert rpc_methods.dispatch(session, "state", {})["clipboard"]["fileIndex"] == 0
     rpc_methods.dispatch(session, "removeFile", {"fileIndex": 0})
@@ -1343,7 +1674,9 @@ def test_clipboard_follows_file_id_after_remove_file(session):
 
 def test_plan_page_copied_replacement_not_revertable(tmp_path):
     s, top, bottom = _wrapped_pair_session(tmp_path)
-    rpc_methods.dispatch(s, "dictAdd", {"source": "商品名称", "target": "Product", "joined": True})
+    rpc_methods.dispatch(
+        s, "dictAdd", {"source": "商品名称", "target": "Product", "joined": True}
+    )
     rpc_methods.dispatch(s, "reapplyDictPage", _p())
     rpc_methods.dispatch(s, "copyElements", _p(elIds=[top.id]))
     r = rpc_methods.dispatch(s, "pasteElements", _p())
@@ -1360,6 +1693,7 @@ def test_plan_page_copied_replacement_not_revertable(tmp_path):
 
 def test_paste_result_exports(session):
     from export.svg_exporter import page_to_svg
+
     body, pg2 = _two_pages(session)
     body.text = "COPYME-77"
     rpc_methods.dispatch(session, "copyElements", _p(elIds=[body.id]))
@@ -1373,8 +1707,12 @@ def test_undo_redo_always_return_pages(session):
     body = session.page(0, 0).elements[1]
     rpc_methods.dispatch(session, "moveElements", _p(elIds=[body.id], dx=5, dy=5))
     assert rpc_methods.dispatch(session, "redo", {}) == {"pages": []}
-    assert rpc_methods.dispatch(session, "undo", {}) == {"pages": [{"fileIndex": 0, "pageInFile": 0}]}
-    assert rpc_methods.dispatch(session, "redo", {}) == {"pages": [{"fileIndex": 0, "pageInFile": 0}]}
+    assert rpc_methods.dispatch(session, "undo", {}) == {
+        "pages": [{"fileIndex": 0, "pageInFile": 0}]
+    }
+    assert rpc_methods.dispatch(session, "redo", {}) == {
+        "pages": [{"fileIndex": 0, "pageInFile": 0}]
+    }
 
 
 def test_clear_clipboard(session):

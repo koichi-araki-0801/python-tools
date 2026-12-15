@@ -8,6 +8,7 @@ VDI の管理された Edge でクラッシュするため無効化してある 
 
 これにより PySide6 / QtWebEngine ランタイムを同梱せずに済み、配布物が大幅に小さくなる。
 """
+
 from __future__ import annotations
 
 import logging
@@ -85,7 +86,9 @@ def _setup_logging():
     if log.handlers:  # 二重起動防止 (テスト等で複数回呼ばれても重複させない)
         return log
     try:
-        handler = logging.FileHandler(config.log_dir() / "startup.log", encoding="utf-8")
+        handler = logging.FileHandler(
+            config.log_dir() / "startup.log", encoding="utf-8"
+        )
         handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
         log.addHandler(handler)
     except OSError:
@@ -223,8 +226,11 @@ def _watch_proc(proc, log):
     早期終了を記録するだけにすることで初回から成功させる。"""
     started = time.monotonic()
     code = proc.wait()
-    log.info("spawned edge proc exited code=%s after %.1fs (server kept alive)",
-             code, time.monotonic() - started)
+    log.info(
+        "spawned edge proc exited code=%s after %.1fs (server kept alive)",
+        code,
+        time.monotonic() - started,
+    )
 
 
 def main() -> int:
@@ -254,7 +260,9 @@ def main() -> int:
     # `startup.log` はアプリ終了後もデータ置き場に残り、ポートを知りたい攻撃者が最初に
     # 読む場所なので、そこへトークンを置いたら認可を自分で無効化することになる。
     url = f"http://127.0.0.1:{port}/?token={quote(server.guard_token, safe='')}"
-    log.info("server listening on http://127.0.0.1:%s/ (frozen=%s)", port, config.is_frozen())
+    log.info(
+        "server listening on http://127.0.0.1:%s/ (frozen=%s)", port, config.is_frozen()
+    )
 
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
@@ -291,8 +299,11 @@ def main() -> int:
         server.quit_event.wait()
         # /quit ビーコン (窓閉鎖) か watchdog (ハートビート途絶) かを last_seen から推定。
         idle = time.monotonic() - server.last_seen
-        log.info("shutting down (reason=%s, idle=%.1fs)",
-                 "idle-timeout" if idle > _IDLE_TIMEOUT else "quit-beacon", idle)
+        log.info(
+            "shutting down (reason=%s, idle=%.1fs)",
+            "idle-timeout" if idle > _IDLE_TIMEOUT else "quit-beacon",
+            idle,
+        )
     finally:
         server.shutdown()
         server.server_close()

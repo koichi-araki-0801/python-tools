@@ -5,6 +5,7 @@
 なので約物の字面を左へ詰め、そのまま置くと ``］［`` が同じ位置に落ちて 1 つの塊に潰れる。
 さらに ``textLength`` で全角幅へ引き伸ばすとグリフ自体が倍幅になり、潰れがより濃くなる。
 """
+
 from __future__ import annotations
 
 import pytest

@@ -57,7 +57,9 @@ def wait_for_port_file(
         if proc.poll() is not None:
             raise RuntimeError("e2e server が起動前に終了した: " + _stderr_text(proc))
         time.sleep(interval)
-    raise RuntimeError(f"e2e server が {timeout} 秒以内に実ポートを {path} へ書かなかった")
+    raise RuntimeError(
+        f"e2e server が {timeout} 秒以内に実ポートを {path} へ書かなかった"
+    )
 
 
 def wait_until_serving(
@@ -87,7 +89,9 @@ def main() -> None:
     session = WebSession(store, UndoStack())
     # 属性の手組みはしない。同一オリジン検査の許可リスト設定 (`configure_guard`) を
     # 取りこぼすと全リクエストが 403 になるため、構築経路は `create_server` 1 本に畳む。
-    server = create_server(str(config.resource_path("web")), session, port=PORT, token=TOKEN)
+    server = create_server(
+        str(config.resource_path("web")), session, port=PORT, token=TOKEN
+    )
     actual_port = server.server_address[1]  # PORT=0 のとき OS が選んだ実ポート
     print(f"e2e server listening on http://127.0.0.1:{actual_port}/", flush=True)
     port_file = os.environ.get("PDFTOSVG_E2E_PORT_FILE")

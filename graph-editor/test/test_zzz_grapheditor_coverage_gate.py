@@ -31,13 +31,23 @@ def test_editor_js_coverage_gate(coverage_collector):
     for suffix, (name, line_min, func_min) in TARGETS.items():
         matches = [sc for sc in result if sc["url"].endswith(suffix)]
         assert matches, f"{name} のカバレッジが無い(URL 経由で読込まれていない?)"
-        assert len(matches) == 1, f"{name} が複数回読込まれている(母数が壊れる — 読込ガードの退行)"
+        assert len(matches) == 1, (
+            f"{name} が複数回読込まれている(母数が壊れる — 読込ガードの退行)"
+        )
         src_path = os.path.join(
-            os.path.dirname(__file__), "..", "resources", "web",
-            suffix.lstrip("/").replace("/", os.sep))
+            os.path.dirname(__file__),
+            "..",
+            "resources",
+            "web",
+            suffix.lstrip("/").replace("/", os.sep),
+        )
         source = open(src_path, encoding="utf-8").read()
         assert_bmp_only(source, name)
         assert_no_block_comment_in_literals(source, name)
         line_pct, func_pct = line_and_function_coverage(source, matches[0]["functions"])
-        assert line_pct >= line_min, f"{name} 行カバレッジ {line_pct:.1f}% < {line_min}%"
-        assert func_pct >= func_min, f"{name} 関数カバレッジ {func_pct:.1f}% < {func_min}%"
+        assert line_pct >= line_min, (
+            f"{name} 行カバレッジ {line_pct:.1f}% < {line_min}%"
+        )
+        assert func_pct >= func_min, (
+            f"{name} 関数カバレッジ {func_pct:.1f}% < {func_min}%"
+        )

@@ -10,6 +10,7 @@
 undo/redo の 1 ステップとして扱う (`QUndoStack` の挙動)。これにより「辞書の全再適用」
 (N 件置換) が 1 回の undo で戻る。
 """
+
 from __future__ import annotations
 
 from typing import List, Optional
@@ -59,7 +60,7 @@ class UndoStack:
         if self._macro is not None:
             self._macro.cmds.append(cmd)
             return
-        del self._stack[self._pos:]  # redo 分岐を破棄
+        del self._stack[self._pos :]  # redo 分岐を破棄
         self._stack.append(cmd)
         self._pos += 1
         self._trim()
@@ -72,7 +73,7 @@ class UndoStack:
         self._macro = None
         if m is None or not m.cmds:
             return  # 空マクロはスタックへ積まない
-        del self._stack[self._pos:]
+        del self._stack[self._pos :]
         self._stack.append(m)  # 個々の push で redo 済み
         self._pos += 1
         self._trim()

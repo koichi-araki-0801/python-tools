@@ -15,9 +15,14 @@ _NAMES = ("pymupdf", "fitz")
 
 def _imports_pymupdf(tree: ast.AST) -> bool:
     for node in ast.walk(tree):
-        if isinstance(node, ast.Import) and any(a.name.split(".")[0] in _NAMES for a in node.names):
+        if isinstance(node, ast.Import) and any(
+            a.name.split(".")[0] in _NAMES for a in node.names
+        ):
             return True
-        if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] in _NAMES:
+        if (
+            isinstance(node, ast.ImportFrom)
+            and (node.module or "").split(".")[0] in _NAMES
+        ):
             return True
     return False
 
@@ -33,7 +38,12 @@ def test_only_pdf_engine_imports_pymupdf():
 
 def test_no_fitz_left_in_code():
     this = Path(__file__).resolve()
-    roots = [SRC, SRC.parent / "test", SRC.parent / "packaging", SRC.parents[1] / "docs" / "pdftosvg" / "_build"]
+    roots = [
+        SRC,
+        SRC.parent / "test",
+        SRC.parent / "packaging",
+        SRC.parents[1] / "docs" / "pdftosvg" / "_build",
+    ]
     hits = [
         f"{p}:{i}"
         for r in roots

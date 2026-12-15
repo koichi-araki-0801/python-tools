@@ -33,7 +33,21 @@ _PAREN_KEYWORDS = frozenset({"if", "for", "while"})
 
 # この字句の直後の `/` は正規表現リテラルの始まり(式の途中ではない)。
 _REGEX_AFTER_WORDS = frozenset(
-    {"return", "typeof", "case", "do", "else", "in", "of", "new", "delete", "void", "throw", "yield", "await"}
+    {
+        "return",
+        "typeof",
+        "case",
+        "do",
+        "else",
+        "in",
+        "of",
+        "new",
+        "delete",
+        "void",
+        "throw",
+        "yield",
+        "await",
+    }
 )
 
 
@@ -273,14 +287,24 @@ def _target_files(root: Path) -> list[Path]:
     try:
         out = subprocess.run(
             ["git", "ls-files", "-z", "--", *_TARGET_DIRS],
-            cwd=root, capture_output=True, check=True,
+            cwd=root,
+            capture_output=True,
+            check=True,
         ).stdout.decode("utf-8")
         paths = [root / p for p in out.split("\0") if p]
     except (OSError, subprocess.CalledProcessError):
-        paths = [p for d in _TARGET_DIRS if (root / d).is_dir() for p in (root / d).rglob("*")]
+        paths = [
+            p
+            for d in _TARGET_DIRS
+            if (root / d).is_dir()
+            for p in (root / d).rglob("*")
+        ]
     return sorted(
-        p for p in paths
-        if p.is_file() and p.suffix in _TARGET_SUFFIXES and not p.name.endswith(".min.js")
+        p
+        for p in paths
+        if p.is_file()
+        and p.suffix in _TARGET_SUFFIXES
+        and not p.name.endswith(".min.js")
     )
 
 
@@ -297,7 +321,9 @@ def main(argv: list[str] | None = None, *, root: Path = _ROOT) -> int:
             print(f"{rel}:{v.line}: `{v.keyword}` の本体を波括弧で囲んでいない")
             total += 1
     if total:
-        print(f"[check_blocks] 違反 {total} 件。制御構文の本体は 1 行でも {{}} で囲んでください。")
+        print(
+            f"[check_blocks] 違反 {total} 件。制御構文の本体は 1 行でも {{}} で囲んでください。"
+        )
         return 1
     print("[check_blocks] OK")
     return 0

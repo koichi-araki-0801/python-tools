@@ -4,6 +4,7 @@
 内側の小さな凡例ラベルを吸い込み、誤って早い seqno を与える問題を検証する。
 `query` に最もフィットする狭い候補を選び、無限大 bbox は IoU で弾く。
 """
+
 from engine.pdf_engine import _match_seqno
 from model.elements import Rect
 
@@ -39,6 +40,6 @@ def test_infinite_bbox_candidate_is_rejected():
     big = 2_147_483_648.0
     candidates = [
         (0, Rect.from_xyxy(-big, -big, big, big)),  # 無限大 shade
-        (5, Rect.from_xyxy(99, 99, 121, 111)),       # 実体にフィット
+        (5, Rect.from_xyxy(99, 99, 121, 111)),  # 実体にフィット
     ]
     assert _match_seqno(query, candidates, default=-1) == 5

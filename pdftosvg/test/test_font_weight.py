@@ -1,4 +1,5 @@
 """フォントのウェイト粒度: マッピング・埋め込み・SVG 出力の検証。"""
+
 import config
 from export import font_embed
 from export.svg_exporter import page_to_svg
@@ -9,9 +10,15 @@ from model.elements import Rect, TextElement
 
 def _text(text, family, weight, x=10.0, y=20.0):
     return TextElement(
-        bbox=Rect(x, y - 10, 80, 12), z=1, text=text, original_text=text,
-        font_family=family, font_size=10.0,
-        weight=weight, origin_x=x, origin_y=y,
+        bbox=Rect(x, y - 10, 80, 12),
+        z=1,
+        text=text,
+        original_text=text,
+        font_family=family,
+        font_size=10.0,
+        weight=weight,
+        origin_x=x,
+        origin_y=y,
     )
 
 
@@ -42,8 +49,11 @@ def test_bundled_subset_sources_are_not_woff2():
 
 def test_variable_mincho_embedded_once_for_all_weights():
     """明朝 (可変) は全ウェイトを 1 つの @font-face (font-weight:100 900) で埋め込む。"""
-    els = [_text("細", "Noto Serif JP", 300), _text("並", "Noto Serif JP", 400),
-           _text("太", "Noto Serif JP", 700)]
+    els = [
+        _text("細", "Noto Serif JP", 300),
+        _text("並", "Noto Serif JP", 400),
+        _text("太", "Noto Serif JP", 700),
+    ]
     css = font_embed.font_face_css(els)
     assert css.count("@font-face") == 1
     assert 'font-family:"Noto Serif JP"' in css
@@ -53,8 +63,11 @@ def test_variable_mincho_embedded_once_for_all_weights():
 
 def test_static_gothic_embedded_per_bucket_with_ranges():
     """ゴシック (静的) は使用バケットごとに範囲指定 @font-face を出す。"""
-    els = [_text("並", "BIZ UDPGothic", 400), _text("中", "BIZ UDPGothic", 500),
-           _text("太", "BIZ UDPGothic", 700)]
+    els = [
+        _text("並", "BIZ UDPGothic", 400),
+        _text("中", "BIZ UDPGothic", 500),
+        _text("太", "BIZ UDPGothic", 700),
+    ]
     css = font_embed.font_face_css(els)
     # 400/500 は Regular バケットへ集約、700 は Bold → 計 2 face
     assert css.count("@font-face") == 2

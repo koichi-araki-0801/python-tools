@@ -14,6 +14,7 @@ Mermaid 図の描画は `docs/_build/vendor/mermaid.min.js`（あれば）を HT
   python docs/_build/build_all.py                 全プロジェクト
   python docs/_build/build_all.py --project editor 指定プロジェクトのみ
 """
+
 from __future__ import annotations
 
 import argparse
@@ -22,7 +23,7 @@ import sys
 
 import md2html
 
-_DOCS = pathlib.Path(__file__).resolve().parents[1]   # <repo>/docs
+_DOCS = pathlib.Path(__file__).resolve().parents[1]  # <repo>/docs
 _SKIP_DIRS = {"_build"}
 
 

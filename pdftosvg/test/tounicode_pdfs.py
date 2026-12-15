@@ -5,6 +5,7 @@ conftest.py に置かない理由は `rotation_pdfs.py` と同じ (テストか�
 グリフ番号 (GID) をそのまま文字として返す。Word が書き出す壊れた PDF と同じ形に寄せるため、
 `/W` は既定で使った GID だけに絞り直す。
 """
+
 from __future__ import annotations
 
 import re
@@ -33,7 +34,7 @@ def _used_gids(doc: pymupdf.Document, page: pymupdf.Page) -> list:
     for xref in page.get_contents():
         for hexes in _TJ.findall(doc.xref_stream(xref)):
             gids.update(
-                int(hexes[i:i + _GID_HEX], 16) for i in range(0, len(hexes), _GID_HEX)
+                int(hexes[i : i + _GID_HEX], 16) for i in range(0, len(hexes), _GID_HEX)
             )
     return sorted(gids)
 
@@ -44,15 +45,22 @@ def _used_widths(font: Path, gids: list) -> str:
     scale = 1000.0 / tt["head"].unitsPerEm
     metrics = tt["hmtx"].metrics
     order = tt.getGlyphOrder()
-    return "[" + " ".join(f"{g} [{round(metrics[order[g]][0] * scale)}]" for g in gids) + "]"
+    return (
+        "["
+        + " ".join(f"{g} [{round(metrics[order[g]][0] * scale)}]" for g in gids)
+        + "]"
+    )
 
 
 def _spread_tj(doc: pymupdf.Document, page: pymupdf.Page, gap: int) -> None:
     """`[<...>] TJ` を、1 文字ごとに `-gap` の字間を挟んだ `[<..> -gap <..>] TJ` に差し替える。"""
+
     def spread(m: re.Match) -> bytes:
         hexes = m.group(1)
-        parts = [hexes[i:i + _GID_HEX] for i in range(0, len(hexes), _GID_HEX)]
-        return b"[" + f" -{gap} ".encode().join(b"<" + p + b">" for p in parts) + b"] TJ"
+        parts = [hexes[i : i + _GID_HEX] for i in range(0, len(hexes), _GID_HEX)]
+        return (
+            b"[" + f" -{gap} ".encode().join(b"<" + p + b">" for p in parts) + b"] TJ"
+        )
 
     for xref in page.get_contents():
         doc.update_stream(xref, _TJ.sub(spread, doc.xref_stream(xref)))
@@ -81,7 +89,9 @@ def _identity_cid_map(doc: pymupdf.Document, desc: int, gids: list) -> None:
     doc.xref_set_key(desc, "CIDToGIDMap", f"{xref} 0 R")
 
 
-def _rename(doc: pymupdf.Document, xref: int, desc: int, name: str, subset: bool) -> None:
+def _rename(
+    doc: pymupdf.Document, xref: int, desc: int, name: str, subset: bool
+) -> None:
     prefix = doc.xref_get_key(xref, "BaseFont")[1].lstrip("/").split("+", 1)[0]
     full = f"/{prefix}+{name}" if subset else f"/{name}"
     descriptor = int(_REF.search(doc.xref_get_key(desc, "FontDescriptor")[1]).group(1))
@@ -98,7 +108,7 @@ def _write_raw_w(doc: pymupdf.Document, desc: int, w: str) -> bytes:
     data = doc.tobytes(garbage=0, deflate=False)
     m = re.search(rb"\n%d 0 obj\s*(.*?)\s*endobj" % xref, data, re.S)
     body = m.group(1)
-    return data[: m.start(1)] + w.encode().ljust(len(body)) + data[m.end(1):]
+    return data[: m.start(1)] + w.encode().ljust(len(body)) + data[m.end(1) :]
 
 
 def broken_pdf(
@@ -125,7 +135,9 @@ def broken_pdf(
     """
     doc = pymupdf.open()
     page = doc.new_page()
-    page.insert_text(_TEXT_AT, text, fontname="bf", fontfile=str(font), fontsize=_FONT_SIZE)
+    page.insert_text(
+        _TEXT_AT, text, fontname="bf", fontfile=str(font), fontsize=_FONT_SIZE
+    )
     if gid is not None:
         _force_gid(doc, page, gid)
     if subset:

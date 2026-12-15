@@ -32,10 +32,15 @@ def e2e_server():
     # どちらへ届くか不定になる) ため、毎回違うポートにして衝突そのものを無くす
     with tempfile.TemporaryDirectory(prefix="pdftosvg-e2e-port-") as tmp:
         port_file = Path(tmp) / "port"
-        env = dict(os.environ, PDFTOSVG_E2E_PORT="0", PDFTOSVG_E2E_PORT_FILE=str(port_file))
+        env = dict(
+            os.environ, PDFTOSVG_E2E_PORT="0", PDFTOSVG_E2E_PORT_FILE=str(port_file)
+        )
         proc = subprocess.Popen(
             [sys.executable, os.path.join(os.path.dirname(__file__), "e2e_server.py")],
-            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
         try:
             port = wait_for_port_file(port_file, proc)
             base = f"http://127.0.0.1:{port}"
@@ -110,7 +115,9 @@ def test_four_step_flow(e2e_page):
     with page.expect_file_chooser() as fc_info:
         page.click("#btn-pick")
     fc_info.value.set_files(FIXTURE)
-    expect(page.locator("#filelist-count")).to_contain_text("1 ファイル", timeout=30_000)
+    expect(page.locator("#filelist-count")).to_contain_text(
+        "1 ファイル", timeout=30_000
+    )
 
     # ── 2. 用語を置換(辞書タブ → 追加 → 再適用。ヘッダ・本文を問わず全文が対象) ──
     page.click("#btn-next")
@@ -131,14 +138,20 @@ def test_four_step_flow(e2e_page):
     rows = page.locator("#confirm-dyn .change-row")
     expect(rows.first.locator(".num")).to_have_text("1")
     # 番号マーカーは一覧の行数と同数だけページ上に描かれる
-    expect(page.locator("#doc-master svg [data-editor-marks] > g")).to_have_count(rows.count())
+    expect(page.locator("#doc-master svg [data-editor-marks] > g")).to_have_count(
+        rows.count()
+    )
     rows.first.locator(".act-revert").click()
     expect(page.locator("#doc-master")).to_contain_text("Revenue", timeout=15_000)
     expect(page.locator("#confirm-dyn .count-card .num")).to_have_text("0")
-    expect(page.locator("#confirm-dyn .count-card")).to_contain_text("1 か所が未置換です")
+    expect(page.locator("#confirm-dyn .count-card")).to_contain_text(
+        "1 か所が未置換です"
+    )
     page.locator("#confirm-dyn .change-row").first.locator(".act-apply").click()
     expect(page.locator("#doc-master")).to_contain_text("売上高", timeout=15_000)
-    expect(page.locator("#confirm-dyn .count-card")).to_contain_text("すべて置き換えました")
+    expect(page.locator("#confirm-dyn .count-card")).to_contain_text(
+        "すべて置き換えました"
+    )
 
     # 入力欄でのショートカットは文書の Undo を撃たない。辞書の語を打ち直そうと Ctrl+Z した
     # だけで直前の置換が消えると、消えたことに気付けないため。
@@ -152,20 +165,20 @@ def test_four_step_flow(e2e_page):
     # ── 3. 不要範囲を削除: 要素クリック選択 → 削除 → Undo → 再削除 ──
     page.click("#btn-next")  # ページごとの確認は無いので「次へ」でそのまま手順 3 へ
     expect(page.locator('[data-screen="3"]')).to_have_class(re.compile("on"))
-    target = page.locator('#trim-stage svg [data-el]', has_text="DeleteMe")
+    target = page.locator("#trim-stage svg [data-el]", has_text="DeleteMe")
     target.click()
     page.click("#btn-deletesel")
     expect(page.locator('#trim-dyn [data-kind="removed"]')).to_have_count(1)
     page.click("#btn-undo")  # 直近の削除を取り消す
     expect(page.locator('#trim-dyn [data-kind="removed"]')).to_have_count(0)
-    page.locator('#trim-stage svg [data-el]', has_text="DeleteMe").click()
+    page.locator("#trim-stage svg [data-el]", has_text="DeleteMe").click()
     page.click("#btn-deletesel")
     expect(page.locator('#trim-dyn [data-kind="removed"]')).to_have_count(1)
 
     # 行ごとの「戻す」は直近の undo ではなく、その要素だけを戻す
     page.locator("#trim-dyn [data-restore]").first.click()
     expect(page.locator('#trim-dyn [data-kind="removed"]')).to_have_count(0)
-    page.locator('#trim-stage svg [data-el]', has_text="DeleteMe").click()
+    page.locator("#trim-stage svg [data-el]", has_text="DeleteMe").click()
     page.click("#btn-deletesel")
     expect(page.locator('#trim-dyn [data-kind="removed"]')).to_have_count(1)
 
@@ -216,7 +229,7 @@ def test_four_step_flow(e2e_page):
     assert re.search(r"\.svg$", download.suggested_filename, re.IGNORECASE)
     saved = download.path()
     svg_text = Path(saved).read_text(encoding="utf8")
-    assert "売上高" in svg_text   # 置換が成果物へ反映されている
+    assert "売上高" in svg_text  # 置換が成果物へ反映されている
     assert "DeleteMe" not in svg_text  # 削除が成果物へ反映されている
 
 
@@ -230,7 +243,9 @@ def test_stale_page_fetch_does_not_break_current_page(e2e_page):
         with page.expect_file_chooser() as fc_info:
             page.click("#btn-pick")
         fc_info.value.set_files(FIXTURE)
-        expect(page.locator("#filelist-count")).to_contain_text(f"{i + 1} ファイル", timeout=30_000)
+        expect(page.locator("#filelist-count")).to_contain_text(
+            f"{i + 1} ファイル", timeout=30_000
+        )
 
     page.click("#btn-next")
     page.click("#btn-next")
@@ -252,7 +267,7 @@ def test_stale_page_fetch_does_not_break_current_page(e2e_page):
     page.wait_for_timeout(2500)  # 遅らせた 2 ページ目の応答が届くまで待つ
 
     # 遅れて届いた分でクリック配線が二重にならない(1 回のクリックで 1 件だけ選択される)
-    page.locator('#trim-stage svg [data-el]', has_text="DeleteMe").click()
+    page.locator("#trim-stage svg [data-el]", has_text="DeleteMe").click()
     expect(page.locator("#trim-stage .sel-box")).to_have_count(1)
 
 
@@ -264,10 +279,20 @@ def test_partial_load_failure_keeps_succeeded_files(e2e_page):
     # 2 つ目が壊れた PDF。握り潰すと「選んだのに増えない」になるので理由を出す。
     with page.expect_file_chooser() as fc_info:
         page.click("#btn-pick")
-    fc_info.value.set_files([
-        {"name": "sample.pdf", "mimeType": "application/pdf", "buffer": Path(FIXTURE).read_bytes()},
-        {"name": "broken.pdf", "mimeType": "application/pdf", "buffer": b"not a pdf"},
-    ])
+    fc_info.value.set_files(
+        [
+            {
+                "name": "sample.pdf",
+                "mimeType": "application/pdf",
+                "buffer": Path(FIXTURE).read_bytes(),
+            },
+            {
+                "name": "broken.pdf",
+                "mimeType": "application/pdf",
+                "buffer": b"not a pdf",
+            },
+        ]
+    )
     expect(page.locator("#toast")).to_contain_text("broken.pdf", timeout=30_000)
     # 成功した分は取り込まれている
     expect(page.locator("#filelist-count")).to_contain_text("1 ファイル")
@@ -282,11 +307,25 @@ def test_load_failure_in_the_middle_does_not_skip_later_files(e2e_page):
     # 選んだのに増えない」理由を受け取れない。失敗分だけ通知し、残りは取り込む。
     with page.expect_file_chooser() as fc_info:
         page.click("#btn-pick")
-    fc_info.value.set_files([
-        {"name": "first.pdf", "mimeType": "application/pdf", "buffer": Path(FIXTURE).read_bytes()},
-        {"name": "broken.pdf", "mimeType": "application/pdf", "buffer": b"not a pdf"},
-        {"name": "last.pdf", "mimeType": "application/pdf", "buffer": Path(FIXTURE).read_bytes()},
-    ])
+    fc_info.value.set_files(
+        [
+            {
+                "name": "first.pdf",
+                "mimeType": "application/pdf",
+                "buffer": Path(FIXTURE).read_bytes(),
+            },
+            {
+                "name": "broken.pdf",
+                "mimeType": "application/pdf",
+                "buffer": b"not a pdf",
+            },
+            {
+                "name": "last.pdf",
+                "mimeType": "application/pdf",
+                "buffer": Path(FIXTURE).read_bytes(),
+            },
+        ]
+    )
     expect(page.locator("#toast")).to_contain_text("broken.pdf", timeout=30_000)
     expect(page.locator("#filelist-count")).to_contain_text("2 ファイル")
     expect(page.locator("#file-cards")).to_contain_text("last.pdf")
@@ -300,7 +339,9 @@ def test_list_fetch_failure_clears_rows_and_offers_retry(e2e_page):
     with page.expect_file_chooser() as fc_info:
         page.click("#btn-pick")
     fc_info.value.set_files(FIXTURE)
-    expect(page.locator("#filelist-count")).to_contain_text("1 ファイル", timeout=30_000)
+    expect(page.locator("#filelist-count")).to_contain_text(
+        "1 ファイル", timeout=30_000
+    )
 
     # 変更の一覧を出すために辞書へ 1 語入れる
     page.click("#btn-next")
@@ -313,14 +354,17 @@ def test_list_fetch_failure_clears_rows_and_offers_retry(e2e_page):
 
     # 指定した RPC だけを失敗させる差し替え
     def break_rpc(method):
-        page.evaluate("""(m) => {
+        page.evaluate(
+            """(m) => {
             const w = window;
             w.__origRpc = w.__origRpc || w.rpc;
             w.rpc = function (name, args) {
                 if (name === m) return Promise.reject(new Error("取得テスト失敗"));
                 return w.__origRpc(name, args);
             };
-        }""", method)
+        }""",
+            method,
+        )
 
     def heal_rpc():
         page.evaluate("() => { window.rpc = window.__origRpc; }")
@@ -343,7 +387,9 @@ def test_list_fetch_failure_clears_rows_and_offers_retry(e2e_page):
     expect(page.locator("#trim-dyn")).to_contain_text("このページに編集はありません")
 
 
-FIG_FIXTURE = os.path.join(os.path.dirname(__file__), "fixtures", "stewardship_sample.pdf")
+FIG_FIXTURE = os.path.join(
+    os.path.dirname(__file__), "fixtures", "stewardship_sample.pdf"
+)
 
 
 @pytest.fixture(scope="module")
@@ -357,25 +403,69 @@ def stewardship_pdf():
 
     page1 = doc.new_page(width=595, height=842)
     page1.insert_text((43, 150), "（2）運用経過", fontname="japan", fontsize=11)
-    page1.insert_text((43, 175), "当期のファンドは国内外の株式市場の上昇を背景に、基準価額は堅調に推移しました。", fontname="japan", fontsize=8)
+    page1.insert_text(
+        (43, 175),
+        "当期のファンドは国内外の株式市場の上昇を背景に、基準価額は堅調に推移しました。",
+        fontname="japan",
+        fontsize=8,
+    )
 
     page2 = doc.new_page(width=595, height=842)
-    page2.insert_text((43, 150), "（3）当社のスチュワードシップ活動", fontname="japan", fontsize=11)
-    page2.insert_text((43, 175), "当社は「責任ある機関投資家」として、エンゲージメント、議決権行使、投資の意思決定におけるESGの考慮を3つの柱として", fontname="japan", fontsize=8)
+    page2.insert_text(
+        (43, 150), "（3）当社のスチュワードシップ活動", fontname="japan", fontsize=11
+    )
+    page2.insert_text(
+        (43, 175),
+        "当社は「責任ある機関投資家」として、エンゲージメント、議決権行使、投資の意思決定におけるESGの考慮を3つの柱として",
+        fontname="japan",
+        fontsize=8,
+    )
     page2.draw_rect(pymupdf.Rect(113, 249, 483, 284), color=None, fill=(0, 0.62, 0.71))
-    page2.insert_text((224, 275), "投資リターンの最大化", fontname="japan", fontsize=13, color=(1, 1, 1))
+    page2.insert_text(
+        (224, 275),
+        "投資リターンの最大化",
+        fontname="japan",
+        fontsize=13,
+        color=(1, 1, 1),
+    )
     shape = page2.new_shape()
     shape.draw_bezier((220, 330), (300, 300), (330, 480), (400, 490))
     shape.finish(color=(0.8, 0.2, 0.3), width=6)
     shape.commit()
-    page2.insert_text((85, 478), "エンゲージメント", fontname="japan", fontsize=9, color=(0.85, 0.55, 0.1))
-    page2.insert_text((430, 354), "議決権行使", fontname="japan", fontsize=9, color=(0.2, 0.6, 0.3))
-    page2.insert_text((104, 366), "におけるESGの考慮", fontname="japan", fontsize=9, color=(0.8, 0.2, 0.3))
+    page2.insert_text(
+        (85, 478),
+        "エンゲージメント",
+        fontname="japan",
+        fontsize=9,
+        color=(0.85, 0.55, 0.1),
+    )
+    page2.insert_text(
+        (430, 354), "議決権行使", fontname="japan", fontsize=9, color=(0.2, 0.6, 0.3)
+    )
+    page2.insert_text(
+        (104, 366),
+        "におけるESGの考慮",
+        fontname="japan",
+        fontsize=9,
+        color=(0.8, 0.2, 0.3),
+    )
     page2.draw_rect(pymupdf.Rect(113, 526, 483, 596), color=None, fill=(0, 0.62, 0.71))
-    page2.insert_text((162, 574), "［フィデューシャリー・デューティーの実践］", fontname="japan", fontsize=9, color=(1, 1, 1))
+    page2.insert_text(
+        (162, 574),
+        "［フィデューシャリー・デューティーの実践］",
+        fontname="japan",
+        fontsize=9,
+        color=(1, 1, 1),
+    )
     page2.draw_rect(pymupdf.Rect(113, 600, 483, 650), color=(0, 0, 0), width=0.8)
-    page2.insert_text((190, 640), "https://www.smtam.jp/institutional/stewardship_initiatives/", fontsize=8)
-    page2.insert_text((43, 700), "（4）自社ESGスコアについて", fontname="japan", fontsize=11)
+    page2.insert_text(
+        (190, 640),
+        "https://www.smtam.jp/institutional/stewardship_initiatives/",
+        fontsize=8,
+    )
+    page2.insert_text(
+        (43, 700), "（4）自社ESGスコアについて", fontname="japan", fontsize=11
+    )
 
     doc.save(FIG_FIXTURE)
     doc.close()
@@ -388,13 +478,17 @@ def test_gray_figure_flow(e2e_page, stewardship_pdf):
     page.goto(f"/?token={TOKEN}")
     reset_session(page)
 
-    expect(page.locator("#mode-gray-box .d")).to_have_text("「当社のスチュワードシップ活動」の図を自動で見つけます。")
+    expect(page.locator("#mode-gray-box .d")).to_have_text(
+        "「当社のスチュワードシップ活動」の図を自動で見つけます。"
+    )
     page.check("#mode-gray")
     expect(page.locator("#gray-skipnote")).to_be_visible()
     with page.expect_file_chooser() as fc_info:
         page.click("#btn-pick")
     fc_info.value.set_files(stewardship_pdf)
-    expect(page.locator("#filelist-count")).to_contain_text("1 ファイル", timeout=30_000)
+    expect(page.locator("#filelist-count")).to_contain_text(
+        "1 ファイル", timeout=30_000
+    )
 
     page.click("#btn-next")
     expect(page.locator('[data-screen="4"]')).to_have_class(re.compile("on"))
@@ -402,7 +496,9 @@ def test_gray_figure_flow(e2e_page, stewardship_pdf):
     # 手順 4 に入ると全ページを検出し、最初に見つかったページ (2 ページ目) へ自動で移動する
     # (`#exp-num` が "1" になることで「検出済み・採用済み」を非空虚に確認する)
     expect(page.locator("#exp-num")).to_have_text("1", timeout=15_000)
-    expect(page.locator("#pagenav-4 .pg-row2.current")).to_have_text(re.compile("2 ページ"))
+    expect(page.locator("#pagenav-4 .pg-row2.current")).to_have_text(
+        re.compile("2 ページ")
+    )
 
     expect(page.locator('#stepbar .step[data-step="2"]')).to_be_hidden()
     expect(page.locator("#pagenav-4")).to_be_visible()
@@ -413,7 +509,9 @@ def test_gray_figure_flow(e2e_page, stewardship_pdf):
     expect(page.locator("#exp-name-hint")).to_contain_text("_fig1_gray.svg")
     # 右ペインの「採用した図」一覧にもファイル名 (書き出し予定名) が出る
     expect(page.locator("#fig-selist .serow")).to_have_count(1)
-    expect(page.locator("#fig-selist .serow")).to_contain_text("stewardship_sample_p2_fig1_gray.svg")
+    expect(page.locator("#fig-selist .serow")).to_contain_text(
+        "stewardship_sample_p2_fig1_gray.svg"
+    )
 
     # × で外すと 0 件になり書き出せない。候補 (点線) をクリックすると戻る
     page.click("#fig-stage .fig-cand.sel .del")
@@ -436,8 +534,12 @@ def test_gray_figure_flow(e2e_page, stewardship_pdf):
     rect_after = _adopted_rect(page)
     # 南東を 30px ずつ移動したら、幅と高さが増えているはず
     assert rect_before is not None and rect_after is not None
-    assert rect_after["w"] > rect_before["w"], f"幅が増えていない: {rect_before['w']} → {rect_after['w']}"
-    assert rect_after["h"] > rect_before["h"], f"高さが増えていない: {rect_before['h']} → {rect_after['h']}"
+    assert rect_after["w"] > rect_before["w"], (
+        f"幅が増えていない: {rect_before['w']} → {rect_after['w']}"
+    )
+    assert rect_after["h"] > rect_before["h"], (
+        f"高さが増えていない: {rect_before['h']} → {rect_after['h']}"
+    )
     expect(page.locator("#fig-stage .fig-cand:not(.sel)")).to_have_count(0)
     expect(page.locator("#exp-num")).to_have_text("1")
 
@@ -449,9 +551,11 @@ def test_gray_figure_flow(e2e_page, stewardship_pdf):
     # id は clip 矩形ごとの決定的な値 (`clip-export` 固定ではない。複数ページを 1 文書へ
     # inline しても id が衝突しないようにするための変更)
     assert re.search(r'clip-path="url\(#clip-[\w-]+\)"', svg_text)
-    assert not re.search(r'="#(?!([0-9a-f]{2})\1\1")[0-9a-f]{6}"', svg_text)  # 有彩色が残らない
-    assert "投資リターンの最大化" in svg_text                                  # 文字は文字のまま
-    assert "自社ESGスコア" not in svg_text                                      # 図の外は含まない
+    assert not re.search(
+        r'="#(?!([0-9a-f]{2})\1\1")[0-9a-f]{6}"', svg_text
+    )  # 有彩色が残らない
+    assert "投資リターンの最大化" in svg_text  # 文字は文字のまま
+    assert "自社ESGスコア" not in svg_text  # 図の外は含まない
 
     # 空白部分からページの外へ大きくドラッグしても、追加される矩形はページ内へ収まる
     # (figure.js の clampToPage。サーバの clip 検証「ページ内・正の寸法」に落ちて
@@ -459,7 +563,11 @@ def test_gray_figure_flow(e2e_page, stewardship_pdf):
     svg_box = page.locator("#fig-stage svg").bounding_box()
     page.mouse.move(svg_box["x"] + 15, svg_box["y"] + 15)  # ページ左上のブランク余白
     page.mouse.down()
-    page.mouse.move(svg_box["x"] + svg_box["width"] + 300, svg_box["y"] + svg_box["height"] + 300, steps=5)
+    page.mouse.move(
+        svg_box["x"] + svg_box["width"] + 300,
+        svg_box["y"] + svg_box["height"] + 300,
+        steps=5,
+    )
     page.mouse.up()
     expect(page.locator("#exp-num")).to_have_text("2")
     expect(page.locator("#fig-stage .fig-cand.sel")).to_have_count(2)
@@ -470,7 +578,10 @@ def test_gray_figure_flow(e2e_page, stewardship_pdf):
     zip_path = dl_info2.value.path()
     with zipfile.ZipFile(zip_path) as z:
         names = sorted(z.namelist())
-        assert names == ["stewardship_sample_p2_fig1_gray.svg", "stewardship_sample_p2_fig2_gray.svg"]
+        assert names == [
+            "stewardship_sample_p2_fig1_gray.svg",
+            "stewardship_sample_p2_fig2_gray.svg",
+        ]
         fig2_svg = z.read("stewardship_sample_p2_fig2_gray.svg").decode("utf8")
     m = re.search(r'viewBox="([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+)"', fig2_svg)
     assert m, "viewBox 属性が見つからない"
@@ -491,7 +602,9 @@ def _goto_step3(page, pdf_path):
     with page.expect_file_chooser() as fc_info:
         page.click("#btn-pick")
     fc_info.value.set_files(str(pdf_path))
-    expect(page.locator("#filelist-count")).to_contain_text("1 ファイル", timeout=30_000)
+    expect(page.locator("#filelist-count")).to_contain_text(
+        "1 ファイル", timeout=30_000
+    )
     page.click("#btn-next")
     expect(page.locator('[data-screen="2"]')).to_have_class(re.compile("on"))
     page.click("#btn-next")  # 辞書が空なので未確認ガードは出ない
@@ -506,7 +619,9 @@ def test_ocr_layer_upload_notifies(e2e_page, ocr_layer_pdf):
     with page.expect_file_chooser() as fc_info:
         page.click("#btn-pick")
     fc_info.value.set_files(str(ocr_layer_pdf))
-    expect(page.locator("#toast")).to_contain_text("OCR 文字のページを 1 ページ検出", timeout=30_000)
+    expect(page.locator("#toast")).to_contain_text(
+        "OCR 文字のページを 1 ページ検出", timeout=30_000
+    )
 
 
 def test_click_transparent_ocr_text_collects_into_dictionary(e2e_page, ocr_layer_pdf):
@@ -520,17 +635,21 @@ def test_click_transparent_ocr_text_collects_into_dictionary(e2e_page, ocr_layer
     with page.expect_file_chooser() as fc_info:
         page.click("#btn-pick")
     fc_info.value.set_files(str(ocr_layer_pdf))
-    expect(page.locator("#filelist-count")).to_contain_text("1 ファイル", timeout=30_000)
+    expect(page.locator("#filelist-count")).to_contain_text(
+        "1 ファイル", timeout=30_000
+    )
     page.click("#btn-next")
     expect(page.locator('[data-screen="2"]')).to_have_class(re.compile("on"))
 
-    target = page.locator('#doc-master svg [data-el]', has_text="Header Text")
+    target = page.locator("#doc-master svg [data-el]", has_text="Header Text")
     expect(target).to_have_count(1)
     target.click()
     expect(page.locator("#dict-src")).to_have_value("Header Text")
 
 
-def test_confirm_marker_is_drawn_over_replaced_invisible_text_group(e2e_page, ocr_layer_pdf):
+def test_confirm_marker_is_drawn_over_replaced_invisible_text_group(
+    e2e_page, ocr_layer_pdf
+):
     """辞書置換後の確認マーカーは、不可視 OCR 文字の置換結果 `<g><rect/><text/></g>` の
     上に描かれる (`drawChangeMarkers` は対象要素の表示上の外接矩形を使い、`<g>` は子要素の
     箱を合併するので `<text>` 単体のときと同じ位置に置ける)。マーカーの中心 (`cx`/`cy`)
@@ -543,7 +662,9 @@ def test_confirm_marker_is_drawn_over_replaced_invisible_text_group(e2e_page, oc
     with page.expect_file_chooser() as fc_info:
         page.click("#btn-pick")
     fc_info.value.set_files(str(ocr_layer_pdf))
-    expect(page.locator("#filelist-count")).to_contain_text("1 ファイル", timeout=30_000)
+    expect(page.locator("#filelist-count")).to_contain_text(
+        "1 ファイル", timeout=30_000
+    )
     page.click("#btn-next")
     expect(page.locator('[data-screen="2"]')).to_have_class(re.compile("on"))
     page.click('[data-tab="dict"]')
@@ -585,14 +706,18 @@ def test_manual_cover_tool_places_cover(e2e_page, ocr_layer_pdf):
     page.mouse.down()
     page.mouse.move(box["x"] + 120 * sx, box["y"] + 135 * sy, steps=5)
     page.mouse.up()
-    expect(page.locator('#trim-stage svg g[data-el] text', has_text="手動語")).to_have_count(1)
+    expect(
+        page.locator("#trim-stage svg g[data-el] text", has_text="手動語")
+    ).to_have_count(1)
     covers = page.evaluate(
         """async () => (await window.rpc("coverList", { fileIndex: 0, pageInFile: 0 })).covers"""
     )
     assert len(covers) == 1 and covers[0]["text"] == "手動語"
 
 
-def test_manual_cover_drag_past_the_page_edge_still_places_a_cover(e2e_page, ocr_layer_pdf):
+def test_manual_cover_drag_past_the_page_edge_still_places_a_cover(
+    e2e_page, ocr_layer_pdf
+):
     """ページの端をまたいでドラッグしても上書きが置かれる (ページ内へ収める)。
 
     収めずにサーバへ送ると `addCover` がページ外として拒否し、受け止めが無いため利用者には
@@ -607,7 +732,9 @@ def test_manual_cover_drag_past_the_page_edge_still_places_a_cover(e2e_page, ocr
     # ページ右下の外までドラッグする
     page.mouse.move(box["x"] + 250 * sx, box["y"] + 150 * sy)
     page.mouse.down()
-    page.mouse.move(box["x"] + box["width"] + 120, box["y"] + box["height"] + 120, steps=5)
+    page.mouse.move(
+        box["x"] + box["width"] + 120, box["y"] + box["height"] + 120, steps=5
+    )
     page.mouse.up()
     # オーバーレイの描画を待ってから RPC を読む。addCover → 再描画の連鎖が終わる前に
     # 評価すると、次のテストの遷移がこの連鎖を途中で断ち切ってしまう。
@@ -657,7 +784,9 @@ def test_manual_cover_jitter_click_does_not_push_noop_undo(e2e_page, ocr_layer_p
     expect(page.locator("#trim-stage .cover-box")).to_have_count(0)
 
 
-def test_undo_after_typing_a_word_then_placing_a_cover_undoes_the_cover(e2e_page, ocr_layer_pdf):
+def test_undo_after_typing_a_word_then_placing_a_cover_undoes_the_cover(
+    e2e_page, ocr_layer_pdf
+):
     """入力欄に語を打ってから範囲を引いて上書きを置き、そのまま Ctrl+Z を押すと上書きが戻る。
 
     範囲を引いた時点でアプリが入力欄のフォーカスを外すので、Ctrl+Z がアプリの Undo に届く。
@@ -681,7 +810,9 @@ def test_undo_after_typing_a_word_then_placing_a_cover_undoes_the_cover(e2e_page
     expect(page.locator("#cover-text")).to_have_value("打った語")
 
 
-def test_undo_after_typing_a_width_then_placing_a_border_undoes_the_border(e2e_page, ocr_layer_pdf):
+def test_undo_after_typing_a_width_then_placing_a_border_undoes_the_border(
+    e2e_page, ocr_layer_pdf
+):
     """太さを打ってから枠線を引き、そのまま Ctrl+Z を押すと枠線が戻る (枠線ツールでも同じ)。"""
     page = e2e_page
     _goto_step3(page, ocr_layer_pdf)
@@ -692,7 +823,9 @@ def test_undo_after_typing_a_width_then_placing_a_border_undoes_the_border(e2e_p
     expect(page.locator("#border-width")).to_have_value("3")
 
 
-def test_border_width_outside_the_html_range_is_rejected_and_the_input_is_restored(e2e_page, ocr_layer_pdf):
+def test_border_width_outside_the_html_range_is_rejected_and_the_input_is_restored(
+    e2e_page, ocr_layer_pdf
+):
     """入力欄の max (20) を越える太さを打って確定すると、サーバへ送らず入力欄を直前の妥当な値へ戻す。
 
     HTML の `min` / `max` はブラウザの number 入力で強制力が弱く、25 と打てば JS はその値を読める。
@@ -732,7 +865,9 @@ def test_manual_cover_resize_and_retext(e2e_page, ocr_layer_pdf):
     page.mouse.down()
     page.mouse.move(h["x"] + 40 * sx, h["y"] + 20 * sy, steps=5)
     page.mouse.up()
-    rect = page.evaluate("""async () => (await window.rpc("coverList", { fileIndex: 0, pageInFile: 0 })).covers[0].rect""")
+    rect = page.evaluate(
+        """async () => (await window.rpc("coverList", { fileIndex: 0, pageInFile: 0 })).covers[0].rect"""
+    )
     assert rect["w"] > 100 and rect["h"] > 25
 
     # オーバーレイをクリックして選び、入力欄で語を変える → updateCover(text)
@@ -740,16 +875,24 @@ def test_manual_cover_resize_and_retext(e2e_page, ocr_layer_pdf):
     expect(page.locator("#cover-text")).to_have_value("初期")
     page.fill("#cover-text", "変更後")
     page.press("#cover-text", "Control+Enter")
-    expect(page.locator('#trim-stage svg g[data-el] text', has_text="変更後")).to_have_count(1)
-    text = page.evaluate("""async () => (await window.rpc("coverList", { fileIndex: 0, pageInFile: 0 })).covers[0].text""")
+    expect(
+        page.locator("#trim-stage svg g[data-el] text", has_text="変更後")
+    ).to_have_count(1)
+    text = page.evaluate(
+        """async () => (await window.rpc("coverList", { fileIndex: 0, pageInFile: 0 })).covers[0].text"""
+    )
     assert text == "変更後"
 
     # Undo で語が戻る
     page.keyboard.press("Control+z")
-    expect(page.locator('#trim-stage svg g[data-el] text', has_text="初期")).to_have_count(1)
+    expect(
+        page.locator("#trim-stage svg g[data-el] text", has_text="初期")
+    ).to_have_count(1)
 
 
-def test_manual_cover_selected_edit_does_not_leak_into_next_word(e2e_page, ocr_layer_pdf):
+def test_manual_cover_selected_edit_does_not_leak_into_next_word(
+    e2e_page, ocr_layer_pdf
+):
     page = e2e_page
     _goto_step3(page, ocr_layer_pdf)
     page.click('[data-tool="cover"]')
@@ -769,7 +912,9 @@ def test_manual_cover_selected_edit_does_not_leak_into_next_word(e2e_page, ocr_l
     expect(page.locator("#cover-text")).to_have_value("次語")
     page.fill("#cover-text", "選択中に編集した語")
     page.press("#cover-text", "Control+Enter")
-    expect(page.locator('#trim-stage svg g[data-el] text', has_text="選択中に編集した語")).to_have_count(1)
+    expect(
+        page.locator("#trim-stage svg g[data-el] text", has_text="選択中に編集した語")
+    ).to_have_count(1)
 
     # 空白をクリックして選択解除 → 入力欄は「次に置く語」(選択中の編集に汚されていない) へ戻る
     page.mouse.click(box["x"] + 250 * sx, box["y"] + 20 * sy)
@@ -781,7 +926,9 @@ def test_manual_cover_selected_edit_does_not_leak_into_next_word(e2e_page, ocr_l
     page.mouse.move(box["x"] + 120 * sx, box["y"] + 170 * sy, steps=5)
     page.mouse.up()
     expect(page.locator("#trim-stage .cover-box")).to_have_count(2)
-    texts = page.evaluate("""async () => (await window.rpc("coverList", { fileIndex: 0, pageInFile: 0 })).covers.map(c => c.text)""")
+    texts = page.evaluate(
+        """async () => (await window.rpc("coverList", { fileIndex: 0, pageInFile: 0 })).covers.map(c => c.text)"""
+    )
     assert sorted(texts) == sorted(["選択中に編集した語", "次語"])
 
 
@@ -905,7 +1052,10 @@ def test_border_overlay_resize_and_width_change(e2e_page, ocr_layer_pdf):
     page.mouse.down()
     page.mouse.move(h["x"] + 40 * sx, h["y"] + 20 * sy, steps=5)
     page.mouse.up()
-    borders = _poll_borders(page, "function (bs) { return bs[0] && bs[0].rect.w > 100 && bs[0].rect.h > 25; }")
+    borders = _poll_borders(
+        page,
+        "function (bs) { return bs[0] && bs[0].rect.w > 100 && bs[0].rect.h > 25; }",
+    )
     rect = borders[0]["rect"]
     assert rect["w"] > 100 and rect["h"] > 25
 
@@ -914,12 +1064,16 @@ def test_border_overlay_resize_and_width_change(e2e_page, ocr_layer_pdf):
     expect(page.locator("#border-width")).to_have_value("2")
     page.fill("#border-width", "5")
     page.press("#border-width", "Enter")
-    borders = _poll_borders(page, "function (bs) { return bs[0] && bs[0].width === 5; }")
+    borders = _poll_borders(
+        page, "function (bs) { return bs[0] && bs[0].width === 5; }"
+    )
     assert borders[0]["width"] == 5
 
     # Undo で太さが戻る
     page.keyboard.press("Control+z")
-    borders = _poll_borders(page, "function (bs) { return bs[0] && bs[0].width === 2; }")
+    borders = _poll_borders(
+        page, "function (bs) { return bs[0] && bs[0].width === 2; }"
+    )
     assert borders[0]["width"] == 2
 
     # 置いた枠線は右パネル「このページの編集」にも行として出る
@@ -935,7 +1089,9 @@ def test_border_overlay_resize_and_width_change(e2e_page, ocr_layer_pdf):
     assert page.evaluate("() => window.__state.borderSel") is None
 
 
-def test_border_selected_edit_does_not_leak_into_the_next_border(e2e_page, ocr_layer_pdf):
+def test_border_selected_edit_does_not_leak_into_the_next_border(
+    e2e_page, ocr_layer_pdf
+):
     """選択中に変えた太さが、選択を解いたあとに置く枠線へ紛れ込まない。"""
     page = e2e_page
     _goto_step3(page, ocr_layer_pdf)
@@ -950,7 +1106,9 @@ def test_border_selected_edit_does_not_leak_into_the_next_border(e2e_page, ocr_l
     # `rect-overlay.js` の `draw` が古い一覧の結果で新しい描画を上書きしてしまう
     # (どちらの HTTP 応答が先に返るかは保証されない)。反映後の SVG (`stroke-width="7"`)
     # を待ってから次へ進み、2 つの再描画が重ならないようにする。
-    expect(page.locator("#trim-stage svg rect[data-el]").first).to_have_attribute("stroke-width", "7")
+    expect(page.locator("#trim-stage svg rect[data-el]").first).to_have_attribute(
+        "stroke-width", "7"
+    )
 
     # 空白をドラッグすると選択が解け、2 本目は「次に置く枠線」の太さ 2 で置かれる
     box = page.locator("#trim-stage svg").bounding_box()
@@ -960,11 +1118,15 @@ def test_border_selected_edit_does_not_leak_into_the_next_border(e2e_page, ocr_l
     page.mouse.move(box["x"] + 250 * sx, box["y"] + 80 * sy, steps=5)
     page.mouse.up()
     expect(page.locator("#trim-stage .border-box")).to_have_count(2)
-    widths = page.evaluate("""async () => (await window.rpc("borderList", { fileIndex: 0, pageInFile: 0 })).borders.map(b => b.width)""")
+    widths = page.evaluate(
+        """async () => (await window.rpc("borderList", { fileIndex: 0, pageInFile: 0 })).borders.map(b => b.width)"""
+    )
     assert sorted(widths) == [2, 7]
 
 
-def test_border_delete_button_removes_border_selected_with_border_tool(e2e_page, ocr_layer_pdf):
+def test_border_delete_button_removes_border_selected_with_border_tool(
+    e2e_page, ocr_layer_pdf
+):
     """枠線ツールのままクリックで選んだ枠線を、「削除」ボタンで消せる。"""
     page = e2e_page
     _goto_step3(page, ocr_layer_pdf)
@@ -973,11 +1135,15 @@ def test_border_delete_button_removes_border_selected_with_border_tool(e2e_page,
     expect(page.locator("#trim-stage .border-box.sel")).to_have_count(1)
     page.click("#btn-deletesel")
     expect(page.locator("#trim-stage .border-box")).to_have_count(0)
-    borders = page.evaluate("""async () => (await window.rpc("borderList", { fileIndex: 0, pageInFile: 0 })).borders""")
+    borders = page.evaluate(
+        """async () => (await window.rpc("borderList", { fileIndex: 0, pageInFile: 0 })).borders"""
+    )
     assert borders == []
 
 
-def test_manual_cover_delete_button_removes_cover_selected_with_cover_tool(e2e_page, ocr_layer_pdf):
+def test_manual_cover_delete_button_removes_cover_selected_with_cover_tool(
+    e2e_page, ocr_layer_pdf
+):
     """上書きツールのままクリックで選んだ上書きを、「削除」ボタンで消せる。"""
     page = e2e_page
     _goto_step3(page, ocr_layer_pdf)
@@ -986,7 +1152,9 @@ def test_manual_cover_delete_button_removes_cover_selected_with_cover_tool(e2e_p
     expect(page.locator("#trim-stage .cover-box.sel")).to_have_count(1)
     page.click("#btn-deletesel")
     expect(page.locator("#trim-stage .cover-box")).to_have_count(0)
-    covers = page.evaluate("""async () => (await window.rpc("coverList", { fileIndex: 0, pageInFile: 0 })).covers""")
+    covers = page.evaluate(
+        """async () => (await window.rpc("coverList", { fileIndex: 0, pageInFile: 0 })).covers"""
+    )
     assert covers == []
 
 
@@ -1002,7 +1170,9 @@ def test_delete_button_is_disabled_until_something_is_selected(e2e_page, ocr_lay
     expect(page.locator("#btn-deletesel")).to_be_disabled()
 
 
-def test_delete_button_is_enabled_by_a_border_selection_and_disabled_right_after_deleting(e2e_page, ocr_layer_pdf):
+def test_delete_button_is_enabled_by_a_border_selection_and_disabled_right_after_deleting(
+    e2e_page, ocr_layer_pdf
+):
     """枠線を選んだときに「削除」ボタンが有効になり、削除した直後には (一覧の再取得を待たず) 無効に戻る。
 
     削除の直後は `S.borderSel` に削除済みの id が残ったまま `render()` が走るため、以前は非同期の
@@ -1016,12 +1186,16 @@ def test_delete_button_is_enabled_by_a_border_selection_and_disabled_right_after
     page.click("#btn-deletesel")
     # 削除の RPC 往復を待たずに、クリック直後の同期処理で無効になっていること
     assert page.evaluate("() => window.__state.borderSel") is None
-    assert page.evaluate("() => document.getElementById('btn-deletesel').disabled") is True
+    assert (
+        page.evaluate("() => document.getElementById('btn-deletesel').disabled") is True
+    )
     expect(page.locator("#btn-deletesel")).to_be_disabled()
     expect(page.locator("#trim-stage .border-box")).to_have_count(0)
 
 
-def test_deleting_a_selected_border_restores_the_width_input_to_the_next_value(e2e_page, ocr_layer_pdf):
+def test_deleting_a_selected_border_restores_the_width_input_to_the_next_value(
+    e2e_page, ocr_layer_pdf
+):
     """選択中の枠線の太さを変えてから削除すると、入力欄は「次に置く太さ」へ戻る。
 
     削除ボタンのハンドラは選択を `clearBorderSel` 経由で解く（`S.borderSel = null` の直接代入だと
@@ -1050,7 +1224,10 @@ def test_switching_tool_clears_element_selection(e2e_page, ocr_layer_pdf):
     _select_visible_text(page)
     page.click('[data-tool="cover"]')
     expect(page.locator("#trim-stage .sel-box")).to_have_count(0)
-    assert page.evaluate("() => Object.keys(window.__state.elSel['0:0'] || {}).length") == 0
+    assert (
+        page.evaluate("() => Object.keys(window.__state.elSel['0:0'] || {}).length")
+        == 0
+    )
 
 
 def test_element_click_selection_works_while_a_tool_is_active(e2e_page, ocr_layer_pdf):
@@ -1062,7 +1239,9 @@ def test_element_click_selection_works_while_a_tool_is_active(e2e_page, ocr_laye
     expect(page.locator("#trim-stage .sel-box")).to_have_count(1)
     page.click("#btn-deletesel")
     expect(page.locator("#trim-stage .sel-box")).to_have_count(0)
-    expect(page.locator('#trim-stage svg [data-el]', has_text="visible text")).to_have_count(0)
+    expect(
+        page.locator("#trim-stage svg [data-el]", has_text="visible text")
+    ).to_have_count(0)
 
 
 def test_pressing_the_active_tool_again_returns_to_no_tool(e2e_page, ocr_layer_pdf):
@@ -1073,10 +1252,14 @@ def test_pressing_the_active_tool_again_returns_to_no_tool(e2e_page, ocr_layer_p
     expect(page.locator("#border-opts")).to_be_visible()
     page.click('[data-tool="border"]')
     expect(page.locator("#border-opts")).to_be_hidden()
-    expect(page.locator('.float-tools [data-tool][aria-pressed="true"]')).to_have_count(0)
+    expect(page.locator('.float-tools [data-tool][aria-pressed="true"]')).to_have_count(
+        0
+    )
 
 
-def test_click_after_offpage_drag_and_tool_toggle_off_selects_in_one_click(e2e_page, ocr_layer_pdf):
+def test_click_after_offpage_drag_and_tool_toggle_off_selects_in_one_click(
+    e2e_page, ocr_layer_pdf
+):
     """ページ外へはみ出すドラッグの直後にツールを無選択へ戻しても、次の要素クリックが
     握り潰されない (`S.dragMoved` がツール切替のたびにリセットされることの回帰確認)。"""
     page = e2e_page
@@ -1095,7 +1278,9 @@ def test_click_after_offpage_drag_and_tool_toggle_off_selects_in_one_click(e2e_p
     expect(page.locator("#trim-stage .sel-box")).to_have_count(1)
 
 
-def test_click_after_offpage_drag_and_overlay_select_selects_in_one_click(e2e_page, ocr_layer_pdf):
+def test_click_after_offpage_drag_and_overlay_select_selects_in_one_click(
+    e2e_page, ocr_layer_pdf
+):
     """ページ外へはみ出すドラッグで枠線を置いた直後に、その箱をクリックして選んでも
     `S.dragMoved` が消費されずに残らない。続けて要素をクリックすれば 1 回で選択される。
 
@@ -1120,7 +1305,9 @@ def test_click_after_offpage_drag_and_overlay_select_selects_in_one_click(e2e_pa
     # 重なると次のクリックが箱に取られてしまい要素を選べない)。
     page.mouse.move(box["x"] + 200 * sx, box["y"] + 20 * sy)
     page.mouse.down()
-    page.mouse.move(box["x"] + box["width"] + 80, box["y"] + box["height"] + 80, steps=5)
+    page.mouse.move(
+        box["x"] + box["width"] + 80, box["y"] + box["height"] + 80, steps=5
+    )
     page.mouse.up()
     expect(page.locator("#trim-stage .border-box")).to_have_count(1)
     assert page.evaluate("() => window.__state.dragMoved") is True
@@ -1135,7 +1322,9 @@ def test_click_after_offpage_drag_and_overlay_select_selects_in_one_click(e2e_pa
     expect(page.locator("#trim-stage .sel-box")).to_have_count(1)
 
 
-def test_back_from_step4_keeps_page_and_clears_selection(e2e_page, ocr_layer_two_page_pdf):
+def test_back_from_step4_keeps_page_and_clears_selection(
+    e2e_page, ocr_layer_two_page_pdf
+):
     """「戻る」で手順 4 から 3 へ戻ると、見ていたページのまま選択が解けている。"""
     page = e2e_page
     _open_second_page_in_step3(page, ocr_layer_two_page_pdf)
@@ -1148,7 +1337,9 @@ def test_back_from_step4_keeps_page_and_clears_selection(e2e_page, ocr_layer_two
     expect(page.locator("#trim-stage .sel-box")).to_have_count(0)
 
 
-def test_stepbar_back_to_step3_keeps_page_and_resets_tool(e2e_page, ocr_layer_two_page_pdf):
+def test_stepbar_back_to_step3_keeps_page_and_resets_tool(
+    e2e_page, ocr_layer_two_page_pdf
+):
     """ステップバーで手順 4 から 3 へ戻ると、見ていたページのままツールが無選択に戻る。"""
     page = e2e_page
     _open_second_page_in_step3(page, ocr_layer_two_page_pdf)
@@ -1158,7 +1349,9 @@ def test_stepbar_back_to_step3_keeps_page_and_resets_tool(e2e_page, ocr_layer_tw
     page.click('#stepbar .step[data-step="3"]')
     expect(page.locator('[data-screen="3"]')).to_have_class(re.compile("on"))
     expect(page.locator("#pgnav-3 .pj-num")).to_have_value("2")
-    expect(page.locator('.float-tools [data-tool][aria-pressed="true"]')).to_have_count(0)
+    expect(page.locator('.float-tools [data-tool][aria-pressed="true"]')).to_have_count(
+        0
+    )
     expect(page.locator("#cover-opts")).to_be_hidden()
 
 
@@ -1171,7 +1364,9 @@ def test_back_from_step3_to_step2_keeps_page(e2e_page, ocr_layer_two_page_pdf):
     expect(page.locator("#pgnav-2 .pj-num")).to_have_value("2")
 
 
-def test_all_scanned_pdf_shows_banner_and_skips_step2_without_a_dialog(e2e_page, scanned_pdf):
+def test_all_scanned_pdf_shows_banner_and_skips_step2_without_a_dialog(
+    e2e_page, scanned_pdf
+):
     """全ページが純スキャン: 手順 1 にバナーとバッジが出て、「次へ」でそのまま手順 3 へ進む。"""
     page = e2e_page
     page.goto(f"/?token={TOKEN}")
@@ -1179,12 +1374,18 @@ def test_all_scanned_pdf_shows_banner_and_skips_step2_without_a_dialog(e2e_page,
     with page.expect_file_chooser() as fc_info:
         page.click("#btn-pick")
     fc_info.value.set_files(str(scanned_pdf))
-    expect(page.locator("#filelist-count")).to_contain_text("1 ファイル", timeout=30_000)
+    expect(page.locator("#filelist-count")).to_contain_text(
+        "1 ファイル", timeout=30_000
+    )
     # 常設バナー (全ページ用の文言) とカードのバッジ。モーダルもトーストも無い
     expect(page.locator("#scan-banner")).to_be_visible()
-    expect(page.locator("#scan-banner")).to_contain_text("すべてスキャン画像です（1 ページ）")
+    expect(page.locator("#scan-banner")).to_contain_text(
+        "すべてスキャン画像です（1 ページ）"
+    )
     expect(page.locator("#scan-banner")).to_contain_text("手順 2「用語を置換」は省略し")
-    expect(page.locator("#file-cards .chip")).to_have_text(re.compile(r"スキャン画像 1 / 1 ページ"))
+    expect(page.locator("#file-cards .chip")).to_have_text(
+        re.compile(r"スキャン画像 1 / 1 ページ")
+    )
     expect(page.locator("#skip2-dialog")).to_have_count(0)
     expect(page.locator("#toast")).not_to_contain_text("スキャン画像")
     # ステップバーの 2 が消え、注記が出る。流れ表示の「2 用語」も打ち消し
@@ -1202,13 +1403,17 @@ def test_all_scanned_pdf_shows_banner_and_skips_step2_without_a_dialog(e2e_page,
     page.click("#btn-next")
     page.click("#btn-next")  # 「書き出しへ」
     expect(page.locator('[data-screen="4"]')).to_have_class(re.compile("on"))
-    expect(page.locator("#export-summary")).to_contain_text("対象外（スキャン画像） 1 ページ")
+    expect(page.locator("#export-summary")).to_contain_text(
+        "対象外（スキャン画像） 1 ページ"
+    )
     expect(page.locator('#stepbar .step[data-step="2"]')).to_be_hidden()
     page.click("#btn-back")
     expect(page.locator('[data-screen="3"]')).to_have_class(re.compile("on"))
 
 
-def test_mixed_scanned_and_vector_pdfs_hide_scanned_rows_without_a_dialog(e2e_page, scanned_pdf, vector_pdf):
+def test_mixed_scanned_and_vector_pdfs_hide_scanned_rows_without_a_dialog(
+    e2e_page, scanned_pdf, vector_pdf
+):
     """スキャン PDF とベクター PDF が混在するときはモーダルを出さず手順 2 へ進む。
 
     バナーとバッジは混在用の見せ方になり、手順 2 に入った時点の表示ページはベクター側になる
@@ -1220,12 +1425,20 @@ def test_mixed_scanned_and_vector_pdfs_hide_scanned_rows_without_a_dialog(e2e_pa
     with page.expect_file_chooser() as fc_info:
         page.click("#btn-pick")
     fc_info.value.set_files([str(scanned_pdf), str(vector_pdf)])
-    expect(page.locator("#filelist-count")).to_contain_text("2 ファイル", timeout=30_000)
+    expect(page.locator("#filelist-count")).to_contain_text(
+        "2 ファイル", timeout=30_000
+    )
     # 混在: バナーは混在用の文言、スキャン PDF のカードだけにバッジ
-    expect(page.locator("#scan-banner")).to_contain_text("スキャン画像のページが 1 ページあります")
+    expect(page.locator("#scan-banner")).to_contain_text(
+        "スキャン画像のページが 1 ページあります"
+    )
     expect(page.locator("#scan-banner")).to_contain_text("手順 2 の一覧には出ません")
-    expect(page.locator("#file-cards .file-card").nth(0).locator(".chip")).to_have_count(1)
-    expect(page.locator("#file-cards .file-card").nth(1).locator(".chip")).to_have_count(0)
+    expect(
+        page.locator("#file-cards .file-card").nth(0).locator(".chip")
+    ).to_have_count(1)
+    expect(
+        page.locator("#file-cards .file-card").nth(1).locator(".chip")
+    ).to_have_count(0)
     # 混在ならステップバーの 2 は残る
     expect(page.locator('#stepbar .step[data-step="2"]')).to_be_visible()
     expect(page.locator("#scan-skipnote")).to_be_hidden()
@@ -1248,7 +1461,9 @@ def test_mixed_scanned_and_vector_pdfs_hide_scanned_rows_without_a_dialog(e2e_pa
     assert page.evaluate("() => window.__state.page") == 1
 
 
-def test_page_jump_moves_by_number_and_arrows_including_pages_hidden_from_the_rail(e2e_page, ocr_layer_two_page_pdf):
+def test_page_jump_moves_by_number_and_arrows_including_pages_hidden_from_the_rail(
+    e2e_page, ocr_layer_two_page_pdf
+):
     """画面下の「ページへ移動」: 番号 + 移動 / Enter / 前後ボタンで表示ページが変わる。
     手順 2 のレールは辞書に一致したページだけを出すが、移動はどのページへも効く。"""
     page = e2e_page
@@ -1257,12 +1472,16 @@ def test_page_jump_moves_by_number_and_arrows_including_pages_hidden_from_the_ra
     with page.expect_file_chooser() as fc_info:
         page.click("#btn-pick")
     fc_info.value.set_files(str(ocr_layer_two_page_pdf))
-    expect(page.locator("#filelist-count")).to_contain_text("1 ファイル", timeout=30_000)
+    expect(page.locator("#filelist-count")).to_contain_text(
+        "1 ファイル", timeout=30_000
+    )
     page.click("#btn-next")
     expect(page.locator('[data-screen="2"]')).to_have_class(re.compile("on"))
     # 辞書が空なのでレールに行は無いが、番号で 2 ページ目へ行ける
     expect(page.locator("#pagenav .pg-row2")).to_have_count(0)
-    expect(page.locator("#pagenav .empty-note")).to_contain_text("この絞り込みに該当するページはありません")
+    expect(page.locator("#pagenav .empty-note")).to_contain_text(
+        "この絞り込みに該当するページはありません"
+    )
     page.fill("#pgnav-2 .pj-num", "2")
     page.click("#pgnav-2 .pj-go")
     assert page.evaluate("() => window.__state.page") == 1
@@ -1283,7 +1502,9 @@ def test_page_jump_moves_by_number_and_arrows_including_pages_hidden_from_the_ra
     expect(page.locator("#pgnav-3 .pj-num")).to_have_value("2")
 
 
-def test_page_jump_file_select_resets_number_and_arrows_cross_files(e2e_page, vector_pdf, ocr_layer_two_page_pdf):
+def test_page_jump_file_select_resets_number_and_arrows_cross_files(
+    e2e_page, vector_pdf, ocr_layer_two_page_pdf
+):
     """ファイル選択を変えても番号を 1 と上限に戻すだけで移動せず、「移動」で確定する。
     前後ボタンは通し番号なのでファイルをまたぐ。"""
     page = e2e_page
@@ -1292,7 +1513,9 @@ def test_page_jump_file_select_resets_number_and_arrows_cross_files(e2e_page, ve
     with page.expect_file_chooser() as fc_info:
         page.click("#btn-pick")
     fc_info.value.set_files([str(vector_pdf), str(ocr_layer_two_page_pdf)])
-    expect(page.locator("#filelist-count")).to_contain_text("2 ファイル", timeout=30_000)
+    expect(page.locator("#filelist-count")).to_contain_text(
+        "2 ファイル", timeout=30_000
+    )
     page.click("#btn-next")
     expect(page.locator('[data-screen="2"]')).to_have_class(re.compile("on"))
     # 2 つ目のファイルを選ぶ: 番号は 1、上限は 2 に変わるが、まだ移動しない
@@ -1323,7 +1546,9 @@ def test_dict_list_scrolls_to_entries_beyond_the_visible_rows(e2e_page):
     with page.expect_file_chooser() as fc_info:
         page.click("#btn-pick")
     fc_info.value.set_files(FIXTURE)
-    expect(page.locator("#filelist-count")).to_contain_text("1 ファイル", timeout=30_000)
+    expect(page.locator("#filelist-count")).to_contain_text(
+        "1 ファイル", timeout=30_000
+    )
     page.click("#btn-next")
     page.click('[data-tab="dict"]')
     for i in range(30):
@@ -1336,7 +1561,8 @@ def test_dict_list_scrolls_to_entries_beyond_the_visible_rows(e2e_page):
     box = page.locator("#dict-rows").bounding_box()
     page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
     page.mouse.wheel(0, 5000)
-    page.wait_for_function("""() => {
+    page.wait_for_function(
+        """() => {
         const rows = document.getElementById("dict-rows");
         const last = rows.querySelector(".dict-row:last-child").getBoundingClientRect();
         // #dict-rows は内容に合わせて伸びうるので、切り取る枠 (.dict-list) の矩形でも見る
@@ -1344,7 +1570,9 @@ def test_dict_list_scrolls_to_entries_beyond_the_visible_rows(e2e_page):
             const box = el.getBoundingClientRect();
             return last.top >= box.top - 1 && last.bottom <= box.bottom + 1;
         });
-    }""", timeout=3000)
+    }""",
+        timeout=3000,
+    )
 
 
 def test_error_toast_stays_until_closed(e2e_page):
@@ -1354,7 +1582,14 @@ def test_error_toast_stays_until_closed(e2e_page):
     with page.expect_file_chooser() as fc_info:
         page.click("#btn-pick")
     fc_info.value.set_files(
-        [{"name": "broken.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-1.4 broken"}])
+        [
+            {
+                "name": "broken.pdf",
+                "mimeType": "application/pdf",
+                "buffer": b"%PDF-1.4 broken",
+            }
+        ]
+    )
     toast = page.locator("#toast")
     expect(toast).to_have_class(re.compile(r"\bon\b"), timeout=30_000)
     # 固定 3.2 秒の自動消去なら 5 秒後には消えている
@@ -1392,7 +1627,9 @@ def test_dict_target_textarea_enter_newline_ctrl_enter_adds(e2e_page):
     with page.expect_file_chooser() as fc_info:
         page.click("#btn-pick")
     fc_info.value.set_files(FIXTURE)
-    expect(page.locator("#filelist-count")).to_contain_text("1 ファイル", timeout=30_000)
+    expect(page.locator("#filelist-count")).to_contain_text(
+        "1 ファイル", timeout=30_000
+    )
     page.click("#btn-next")
     page.click('[data-tab="dict"]')
     page.fill("#dict-src", "X")
@@ -1412,7 +1649,9 @@ def test_dict_target_textarea_height_is_two_to_four_lines(e2e_page):
     with page.expect_file_chooser() as fc_info:
         page.click("#btn-pick")
     fc_info.value.set_files(FIXTURE)
-    expect(page.locator("#filelist-count")).to_contain_text("1 ファイル", timeout=30_000)
+    expect(page.locator("#filelist-count")).to_contain_text(
+        "1 ファイル", timeout=30_000
+    )
     page.click("#btn-next")
     page.click('[data-tab="dict"]')
     measure = """() => { const t = document.getElementById("dict-tgt");
@@ -1437,7 +1676,9 @@ def test_confirm_list_shows_newline_mark_for_multiline_target(e2e_page, ocr_laye
     with page.expect_file_chooser() as fc_info:
         page.click("#btn-pick")
     fc_info.value.set_files(str(ocr_layer_pdf))
-    expect(page.locator("#filelist-count")).to_contain_text("1 ファイル", timeout=30_000)
+    expect(page.locator("#filelist-count")).to_contain_text(
+        "1 ファイル", timeout=30_000
+    )
     page.click("#btn-next")
     page.click('[data-tab="dict"]')
     page.fill("#dict-src", "Header Text")
@@ -1563,7 +1804,9 @@ def test_move_tool_disabled_on_ocr_page(e2e_page, ocr_layer_pdf):
     _goto_step3(page, ocr_layer_pdf)
     btn = page.locator('[data-tool="move"]')
     expect(btn).to_be_disabled()
-    expect(btn).to_have_attribute("title", "スキャンした画像のページでは、文字や線を動かせません")
+    expect(btn).to_have_attribute(
+        "title", "スキャンした画像のページでは、文字や線を動かせません"
+    )
 
 
 def test_move_tool_empty_region_toasts_and_escape_clears(e2e_page, vector_pdf):
@@ -1584,10 +1827,14 @@ def test_move_tool_empty_region_toasts_and_escape_clears(e2e_page, vector_pdf):
     expect(page.locator("#trim-stage .move-box")).to_have_count(0)
 
     # 選び直してからツールを押し直すと、ツールも選択も外れる
-    page.click('[data-tool="move"]')  # いったん外す (_select_header_with_move_tool が押し直す)
+    page.click(
+        '[data-tool="move"]'
+    )  # いったん外す (_select_header_with_move_tool が押し直す)
     _select_header_with_move_tool(page)
     page.click('[data-tool="move"]')
-    expect(page.locator('.float-tools [data-tool][aria-pressed="true"]')).to_have_count(0)
+    expect(page.locator('.float-tools [data-tool][aria-pressed="true"]')).to_have_count(
+        0
+    )
     expect(page.locator("#trim-stage .move-box")).to_have_count(0)
 
 
@@ -1606,7 +1853,9 @@ def test_move_tool_escape_during_drag_cancels_preview(e2e_page, vector_pdf):
     page.mouse.move(cx, cy)
     page.mouse.down()
     page.mouse.move(cx + 50, cy, steps=5)
-    assert (node.get_attribute("transform") or "").startswith("translate(")  # プレビュー中
+    assert (node.get_attribute("transform") or "").startswith(
+        "translate("
+    )  # プレビュー中
     page.keyboard.press("Escape")
     page.mouse.up()
 
@@ -1648,11 +1897,13 @@ def _goto_page_in_step3(page, g):
     """手順 3 のレールで通し g ページ目を開き、"Value 123" (各ページに 1 つずつある) が描かれるまで待つ。"""
     page.click(f'#pagenav-3 .pg-row2[data-g="{g}"]')
     expect(page.locator("#pgnav-3 .pj-num")).to_have_value(str(g + 1))
-    expect(page.locator("#trim-stage svg [data-el]", has_text="Value 123")).to_have_count(1)
+    expect(
+        page.locator("#trim-stage svg [data-el]", has_text="Value 123")
+    ).to_have_count(1)
 
 
 def _header_xs(page, count):
-    """"Header A" のノードがちょうど count 個になるまで待ち、それぞれの x を小さい順で返す。"""
+    """ "Header A" のノードがちょうど count 個になるまで待ち、それぞれの x を小さい順で返す。"""
     handle = page.wait_for_function(
         """(n) => {
             var xs = Array.from(document.querySelectorAll('#trim-stage svg [data-el]'))
@@ -1684,9 +1935,13 @@ def test_move_tool_cut_paste_to_next_page_and_undo(e2e_page, vector_two_page_pdf
 
     _goto_page_in_step3(page, 1)
     page.keyboard.press("Control+v")
-    expect(node).to_have_count(1)  # 2 ページ目に移った (自分の "Header A" と合わせて 2 つ)
+    expect(node).to_have_count(
+        1
+    )  # 2 ページ目に移った (自分の "Header A" と合わせて 2 つ)
     assert len(_header_xs(page, 2)) == 2
-    expect(page.locator("#trim-stage .move-box")).to_have_count(1)  # 貼った要素が選ばれている
+    expect(page.locator("#trim-stage .move-box")).to_have_count(
+        1
+    )  # 貼った要素が選ばれている
     expect(page.locator(_CUT_MARKS)).to_have_count(0)
     assert _server_clipboard(page) is None
 
@@ -1801,7 +2056,9 @@ def test_paste_button_disabled_without_clipboard(e2e_page, vector_pdf):
     expect(page.locator("#btn-cut")).to_be_disabled()
     expect(page.locator("#btn-copy")).to_be_disabled()
 
-    page.click('[data-tool="move"]')  # いったん外す (_select_header_with_move_tool が押し直す)
+    page.click(
+        '[data-tool="move"]'
+    )  # いったん外す (_select_header_with_move_tool が押し直す)
     _select_header_with_move_tool(page)
     expect(page.locator("#btn-cut")).to_be_enabled()
     expect(page.locator("#btn-copy")).to_be_enabled()
@@ -1815,8 +2072,12 @@ def _zoom_in_and_measure(page, screen, host_sel):
     """手順 `screen` で拡大ボタンを押し、白い土台とページ SVG の大きさ (px) を返す。"""
     for _ in range(_ZOOM_IN_CLICKS):
         page.click(f'[data-screen="{screen}"] .zoom-ctrl [data-zoomact="in"]')
-    host = page.locator(host_sel).evaluate("(h) => { const r = h.getBoundingClientRect(); return [r.width, r.height]; }")
-    svg = page.locator(f"{host_sel} svg").evaluate("(s) => { const r = s.getBoundingClientRect(); return [r.width, r.height]; }")
+    host = page.locator(host_sel).evaluate(
+        "(h) => { const r = h.getBoundingClientRect(); return [r.width, r.height]; }"
+    )
+    svg = page.locator(f"{host_sel} svg").evaluate(
+        "(s) => { const r = s.getBoundingClientRect(); return [r.width, r.height]; }"
+    )
     return host, svg
 
 

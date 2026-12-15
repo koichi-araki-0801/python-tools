@@ -47,6 +47,7 @@ def _page_of(width_pt: float, height_pt: float):
 
 # ── ラスタ化のピクセル予算 ────────────────────────────────────────────
 
+
 def test_raster_and_gray_pixel_caps_stay_equal():
     """`pdf_engine` と `grayscale` の画素上限は対で保守する。
 
@@ -119,8 +120,13 @@ def test_a4_at_the_default_scale_is_untouched():
 _TOKEN = "resource-limits-test-token"
 
 
-def _post(base: str, path: str, body: bytes, content_length: int | None = None,
-          content_type: str = "application/json"):
+def _post(
+    base: str,
+    path: str,
+    body: bytes,
+    content_length: int | None = None,
+    content_type: str = "application/json",
+):
     """A2 の Origin/Host/content-type/トークンのガードを満たした上で本文上限だけを試す。"""
     req = urllib.request.Request(base + path, data=body, method="POST")
     if content_length is not None:
@@ -153,8 +159,13 @@ def running_server(tmp_path):
 def test_oversized_upload_is_refused_without_reading_the_body(running_server):
     """申告値だけで 413 にする。実体を送りつけなくても拒否されること = 読み切っていない。"""
     with pytest.raises(urllib.error.HTTPError) as ei:
-        _post(running_server, "/upload?name=x.pdf", b"", MAX_UPLOAD_BYTES + 1,
-              content_type="application/octet-stream")
+        _post(
+            running_server,
+            "/upload?name=x.pdf",
+            b"",
+            MAX_UPLOAD_BYTES + 1,
+            content_type="application/octet-stream",
+        )
     assert ei.value.code == 413
 
 
@@ -172,9 +183,16 @@ def test_malformed_content_length_is_refused(running_server):
 
 def test_upload_too_large_message_is_japanese(running_server):
     with pytest.raises(urllib.error.HTTPError) as ei:
-        _post(running_server, "/upload?name=x.pdf", b"", MAX_UPLOAD_BYTES + 1,
-              content_type="application/octet-stream")
-    assert json.loads(ei.value.read())["error"] == "ファイルが大きすぎます（上限 64 MB）。"
+        _post(
+            running_server,
+            "/upload?name=x.pdf",
+            b"",
+            MAX_UPLOAD_BYTES + 1,
+            content_type="application/octet-stream",
+        )
+    assert (
+        json.loads(ei.value.read())["error"] == "ファイルが大きすぎます（上限 64 MB）。"
+    )
 
 
 def test_normal_rpc_still_works(running_server):
@@ -186,6 +204,7 @@ def test_normal_rpc_still_works(running_server):
 
 
 # ── Undo スタックの深さ上限 ──────────────────────────────────────────
+
 
 def test_undo_stack_drops_the_oldest_beyond_the_depth_limit():
     """各コマンドは置換前後の要素状態を握るので、無制限に積むとメモリが単調増加する。"""
@@ -211,6 +230,7 @@ def test_undo_stack_drops_the_oldest_beyond_the_depth_limit():
 
 # ── seqno 照合の索引と要素数予算 ──────────────────────────────────────
 
+
 def _rect(x, y, w, h) -> Rect:
     return Rect(x, y, w, h)
 
@@ -222,8 +242,12 @@ def test_seqno_index_returns_the_same_answer_as_the_linear_scan():
         candidates.append((i, _rect(10 + (i % 7) * 12, i * 4.0, 30, 9)))
     # 完全に同じ矩形を 2 つ置き、同点は「元の並びが先」を採ることまで見る。
     candidates.append((900, _rect(10, 40, 30, 9)))
-    queries = [_rect(10, 40, 30, 9), _rect(0, 0, 5, 5), _rect(12, 100, 20, 8),
-               _rect(-5, 380, 60, 30)]
+    queries = [
+        _rect(10, 40, 30, 9),
+        _rect(0, 0, 5, 5),
+        _rect(12, 100, 20, 8),
+        _rect(-5, 380, 60, 30),
+    ]
     index = _SeqnoIndex(candidates)
     for q in queries:
         assert index.match(q, -1) == _match_seqno(q, candidates, -1)
@@ -256,8 +280,10 @@ def test_seqno_index_only_scans_candidates_in_the_same_row_band(monkeypatch):
 def test_seqno_index_gives_up_when_flooded_with_page_tall_candidates():
     """バンドに載らない巨大 bbox を敷き詰められたら**照合を諦める** (回し続けない)。"""
     big = 2_147_483_648.0
-    flood = [(i, _rect(-big, -big, big * 2, big * 2))
-             for i in range(pdf_engine._SEQNO_MAX_TALL + 1)]
+    flood = [
+        (i, _rect(-big, -big, big * 2, big * 2))
+        for i in range(pdf_engine._SEQNO_MAX_TALL + 1)
+    ]
     index = _SeqnoIndex(flood)
     assert index.degraded is True
     # 諦めた場合は既定値 (= 抽出順のフォールバック) を返し、例外にはしない。
@@ -274,7 +300,9 @@ def test_seqno_index_is_not_even_built_beyond_the_candidate_cap(monkeypatch):
 
 def test_seqno_scan_limit_bounds_a_single_query(monkeypatch):
     """同一バンドへ候補を敷き詰めても 1 クエリの走査数は上限で頭打ちになる。"""
-    candidates = [(i, _rect(0, 0, 10, 10)) for i in range(pdf_engine._SEQNO_MAX_SCAN * 3)]
+    candidates = [
+        (i, _rect(0, 0, 10, 10)) for i in range(pdf_engine._SEQNO_MAX_SCAN * 3)
+    ]
     index = _SeqnoIndex(candidates)
     scanned = _count_overlap_calls(monkeypatch)
     index.match(_rect(0, 0, 10, 10), -1)
@@ -295,7 +323,10 @@ def test_page_element_budget_truncates_instead_of_growing_without_bound(monkeypa
 def test_document_element_budget_stops_many_in_limit_pages():
     """ページ上限だけでは「上限内のページを大量に並べる」形を止められない。"""
     budget = ElementBudget(total=2)
-    first, second = Page(index=0, width_pt=1, height_pt=1), Page(index=1, width_pt=1, height_pt=1)
+    first, second = (
+        Page(index=0, width_pt=1, height_pt=1),
+        Page(index=1, width_pt=1, height_pt=1),
+    )
     a, b = _PageElements(first, budget), _PageElements(second, budget)
     assert a.add(TextElement(bbox=_rect(0, 0, 1, 1), text="x")) is True
     assert b.add(TextElement(bbox=_rect(0, 0, 1, 1), text="y")) is True
@@ -317,8 +348,11 @@ def test_extract_page_honours_the_element_budget(monkeypatch, vector_pdf):
 
 # ── 辞書取り込みの上限とバッチ化 ─────────────────────────────────────
 
+
 def _dict_json(count: int, prefix: str = "w") -> str:
-    return json.dumps([{"source": f"{prefix}{i}", "target": f"t{i}"} for i in range(count)])
+    return json.dumps(
+        [{"source": f"{prefix}{i}", "target": f"t{i}"} for i in range(count)]
+    )
 
 
 def test_dictionary_import_writes_the_file_once_regardless_of_entry_count(tmp_path):
@@ -341,7 +375,9 @@ def test_dictionary_import_writes_the_file_once_regardless_of_entry_count(tmp_pa
     s.close()
 
 
-def test_dictionary_import_beyond_the_entry_cap_is_refused_without_changing_anything(tmp_path):
+def test_dictionary_import_beyond_the_entry_cap_is_refused_without_changing_anything(
+    tmp_path,
+):
     """上限超過は**何も変更せず**拒否する (途中まで書いた辞書を残さない)。"""
     from dictionary import store as store_mod
 
@@ -424,12 +460,18 @@ def test_dictionary_load_drops_entries_beyond_the_cap(tmp_path, monkeypatch):
 
 # ── 折返しグループ化の走査上限 ────────────────────────────────────────
 
+
 def _stacked_texts(count: int, y_step: float, font_size: float = 12.0) -> list:
     from model.elements import TextElement as TE
 
     return [
-        TE(bbox=Rect(10, i * y_step - font_size, 20, font_size), text=f"t{i}",
-           font_size=font_size, origin_x=10, origin_y=i * y_step)
+        TE(
+            bbox=Rect(10, i * y_step - font_size, 20, font_size),
+            text=f"t{i}",
+            font_size=font_size,
+            origin_x=10,
+            origin_y=i * y_step,
+        )
         for i in range(count)
     ]
 
@@ -466,8 +508,13 @@ def test_wrap_group_scan_is_capped_when_everything_shares_one_row_band(monkeypat
 
     monkeypatch.setattr(dict_apply, "MAX_WRAP_SCAN", 8)
     texts = [
-        TextElement(bbox=Rect(i * 0.001, 0, 20, 12), text=f"t{i}", font_size=12.0,
-                    origin_x=i * 0.001, origin_y=12.0)
+        TextElement(
+            bbox=Rect(i * 0.001, 0, 20, 12),
+            text=f"t{i}",
+            font_size=12.0,
+            origin_x=i * 0.001,
+            origin_y=12.0,
+        )
         for i in range(400)
     ]
     checks = _count_follower_checks(monkeypatch)
@@ -487,12 +534,15 @@ def test_wrap_groups_still_joins_a_real_wrapped_cell():
 
 # ── 接続の資源上限 ────────────────────────────────────────────────────
 
+
 def _serve(session, token, **kwargs):
     """`create_server` でサーバを起動して base URL を返す (呼び出し側で shutdown)。"""
     import config
     from web.server import create_server
 
-    server = create_server(str(config.resource_path("web")), session, token=token, **kwargs)
+    server = create_server(
+        str(config.resource_path("web")), session, token=token, **kwargs
+    )
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
 
@@ -539,7 +589,9 @@ def test_silent_connection_is_closed_by_the_handler_timeout(monkeypatch, session
     monkeypatch.setattr(server_mod._Handler, "timeout", 0.5)
     server = _serve(session, "timeout-test-token")
     try:
-        sock = socket.create_connection(("127.0.0.1", server.server_address[1]), timeout=10)
+        sock = socket.create_connection(
+            ("127.0.0.1", server.server_address[1]), timeout=10
+        )
         sock.settimeout(10)
         # 1 バイトも送らない。期限が効いていれば向こうから閉じる (recv が EOF を返す)。
         assert sock.recv(1) == b""
@@ -561,11 +613,15 @@ def test_dripping_connection_is_closed_by_the_request_deadline(monkeypatch, sess
     monkeypatch.setattr(origin_guard, "_MAX_REQUEST_SECONDS", 1.0)
     server = _serve(session, "drip-test-token")
     try:
-        sock = socket.create_connection(("127.0.0.1", server.server_address[1]), timeout=10)
+        sock = socket.create_connection(
+            ("127.0.0.1", server.server_address[1]), timeout=10
+        )
         sock.settimeout(0.3)
         start = time.monotonic()
         closed_by_server = False
-        wall = start + 6.0  # 安全弁 (期限が効かなければここまで回り続けて False で落ちる)
+        wall = (
+            start + 6.0
+        )  # 安全弁 (期限が効かなければここまで回り続けて False で落ちる)
         while time.monotonic() < wall:
             try:
                 sock.sendall(b"a")  # 改行なし = リクエスト行は完成しない
@@ -588,7 +644,9 @@ def test_dripping_connection_is_closed_by_the_request_deadline(monkeypatch, sess
         server.server_close()
 
 
-def test_connection_cap_accepts_exactly_the_cap_and_refuses_the_next(monkeypatch, session):
+def test_connection_cap_accepts_exactly_the_cap_and_refuses_the_next(
+    monkeypatch, session
+):
     """上限ちょうどまでは受理し、超えた接続は受け付けず即切断する (スレッドを積み上げない)。
 
     受理を 1 本ずつ `available_slots` で主張するのが要点。まとめて張って最後の 1 本だけを
@@ -607,14 +665,18 @@ def test_connection_cap_accepts_exactly_the_cap_and_refuses_the_next(monkeypatch
     try:
         for taken in range(1, cap + 1):  # 無言接続で枠を 1 つずつ埋める
             hogs.append(socket.create_connection(("127.0.0.1", port), timeout=10))
-            _wait_until(lambda taken=taken: server.available_slots == cap - taken,
-                        f"{taken} 本目の接続が受理されていない (上限が過小)")
+            _wait_until(
+                lambda taken=taken: server.available_slots == cap - taken,
+                f"{taken} 本目の接続が受理されていない (上限が過小)",
+            )
 
         extra = socket.create_connection(("127.0.0.1", port), timeout=10)
         extra.settimeout(10)
         started = time.monotonic()
         assert extra.recv(1) == b""  # 枠が無いので応答せず切断される
-        assert time.monotonic() - started < 1.0, "拒否で _CLIENT_CLOSE_WAIT を待っている"
+        assert time.monotonic() - started < 1.0, (
+            "拒否で _CLIENT_CLOSE_WAIT を待っている"
+        )
         extra.close()
         # 拒否は枠を消費しない (`process_request` が acquire に失敗した側で return する)。
         assert server.available_slots == 0
@@ -643,7 +705,9 @@ def test_connection_slots_are_released_after_each_request(monkeypatch, session):
     server = _serve(session, "slot-release-token", max_connections=cap)
     port = server.server_address[1]
     try:
-        for i in range(cap + 3):  # 上限より多い回数を逐次に (枠が片道で減れば途中で詰まる)
+        for i in range(
+            cap + 3
+        ):  # 上限より多い回数を逐次に (枠が片道で減れば途中で詰まる)
             assert _get_ok(port) == 200, f"{i + 1} 回目のリクエストが通らない"
         _wait_until(lambda: server.available_slots == cap, "処理後に枠が返っていない")
     finally:
@@ -677,7 +741,9 @@ def test_concurrent_requests_within_the_cap_all_succeed(monkeypatch, session):
         server.server_close()
 
 
-def test_connection_slot_is_released_when_the_handler_thread_cannot_start(monkeypatch, session):
+def test_connection_slot_is_released_when_the_handler_thread_cannot_start(
+    monkeypatch, session
+):
     """ハンドラスレッドの起動に失敗しても枠は返る。
 
     取った枠を例外経路で漏らすと、上限が片道で減って最後には全接続を拒否する
@@ -700,7 +766,9 @@ def test_connection_slot_is_released_when_the_handler_thread_cannot_start(monkey
         sock.settimeout(10)
         started = time.monotonic()
         assert sock.recv(1) == b""  # 起動できないので応答せず閉じられる
-        assert time.monotonic() - started < 1.0, "スレッド起動失敗で _CLIENT_CLOSE_WAIT を待っている"
+        assert time.monotonic() - started < 1.0, (
+            "スレッド起動失敗で _CLIENT_CLOSE_WAIT を待っている"
+        )
         sock.close()
         _wait_until(lambda: server.available_slots == cap, "例外経路で枠が漏れている")
     finally:
@@ -718,9 +786,11 @@ def test_clip_over_item_limit_degrades_to_no_clip():
     box = pymupdf.Rect(0, 0, 10, 10)
     p = pymupdf.Point(0, 0)
     items = [("l", p, p)] * (pdf_engine.MAX_CLIP_ITEMS + 1)
-    index = pdf_engine._clip_index([
-        {"type": "clip", "scissor": box, "items": items, "level": 1},
-    ])
+    index = pdf_engine._clip_index(
+        [
+            {"type": "clip", "scissor": box, "items": items, "level": 1},
+        ]
+    )
     assert pdf_engine._clip_path_for(index, Rect.from_xyxy(0, 0, 10, 10)) == ""
 
 
@@ -731,9 +801,11 @@ def test_clip_within_item_limit_is_applied():
         ("l", pymupdf.Point(0, 0), pymupdf.Point(10, 0)),
         ("l", pymupdf.Point(10, 0), pymupdf.Point(10, 10)),
     ]
-    index = pdf_engine._clip_index([
-        {"type": "clip", "scissor": box, "items": items, "level": 1},
-    ])
+    index = pdf_engine._clip_index(
+        [
+            {"type": "clip", "scissor": box, "items": items, "level": 1},
+        ]
+    )
     assert pdf_engine._clip_path_for(index, Rect.from_xyxy(0, 0, 10, 10)) != ""
 
 
@@ -744,14 +816,20 @@ def test_innermost_clip_wins_when_several_match():
     複数を畳むと切り抜きが広がってしまう。
     """
     box = pymupdf.Rect(0, 0, 10, 10)
-    outer = [("l", pymupdf.Point(0, 0), pymupdf.Point(10, 0)),
-             ("l", pymupdf.Point(10, 0), pymupdf.Point(10, 10))]
-    inner = [("l", pymupdf.Point(1, 1), pymupdf.Point(9, 1)),
-             ("l", pymupdf.Point(9, 1), pymupdf.Point(9, 9))]
-    index = pdf_engine._clip_index([
-        {"type": "clip", "scissor": box, "items": outer, "level": 1},
-        {"type": "clip", "scissor": box, "items": inner, "level": 3},
-    ])
+    outer = [
+        ("l", pymupdf.Point(0, 0), pymupdf.Point(10, 0)),
+        ("l", pymupdf.Point(10, 0), pymupdf.Point(10, 10)),
+    ]
+    inner = [
+        ("l", pymupdf.Point(1, 1), pymupdf.Point(9, 1)),
+        ("l", pymupdf.Point(9, 1), pymupdf.Point(9, 9)),
+    ]
+    index = pdf_engine._clip_index(
+        [
+            {"type": "clip", "scissor": box, "items": outer, "level": 1},
+            {"type": "clip", "scissor": box, "items": inner, "level": 3},
+        ]
+    )
     assert "M1,1" in pdf_engine._clip_path_for(index, Rect.from_xyxy(0, 0, 10, 10))
 
 
@@ -763,15 +841,29 @@ def test_clip_falls_back_to_a_lower_level_candidate_when_the_best_is_over_the_li
     下の図形を覆い隠す状態で、この機能が直したバグ (螺旋切り抜きの消失) の無言の再発になる。
     """
     box = pymupdf.Rect(0, 0, 10, 10)
-    huge = [("l", pymupdf.Point(0, 0), pymupdf.Point(0, 0))] * (pdf_engine.MAX_CLIP_ITEMS + 1)
+    huge = [("l", pymupdf.Point(0, 0), pymupdf.Point(0, 0))] * (
+        pdf_engine.MAX_CLIP_ITEMS + 1
+    )
     valid = [
         ("l", pymupdf.Point(1, 1), pymupdf.Point(9, 1)),
         ("l", pymupdf.Point(9, 1), pymupdf.Point(9, 9)),
     ]
-    index = pdf_engine._clip_index([
-        {"type": "clip", "scissor": box, "items": huge, "level": 3},   # 最内だが上限超
-        {"type": "clip", "scissor": box, "items": valid, "level": 1},  # 外側だが有効
-    ])
+    index = pdf_engine._clip_index(
+        [
+            {
+                "type": "clip",
+                "scissor": box,
+                "items": huge,
+                "level": 3,
+            },  # 最内だが上限超
+            {
+                "type": "clip",
+                "scissor": box,
+                "items": valid,
+                "level": 1,
+            },  # 外側だが有効
+        ]
+    )
     d = pdf_engine._clip_path_for(index, Rect.from_xyxy(0, 0, 10, 10))
     assert d != ""
     assert "M1,1" in d
@@ -780,9 +872,11 @@ def test_clip_falls_back_to_a_lower_level_candidate_when_the_best_is_over_the_li
 def test_clip_index_skips_clips_with_no_items():
     """items が空の clip は索引に入らない (切り抜く形が無く索引に載せる意味が無い)。"""
     box = pymupdf.Rect(0, 0, 10, 10)
-    index = pdf_engine._clip_index([
-        {"type": "clip", "scissor": box, "items": [], "level": 1},
-    ])
+    index = pdf_engine._clip_index(
+        [
+            {"type": "clip", "scissor": box, "items": [], "level": 1},
+        ]
+    )
     assert index == {}
 
 
@@ -797,7 +891,9 @@ def test_listen_backlog_holds_a_full_burst_while_accept_is_behind(session):
     import config
     from web.server import create_server
 
-    server = create_server(str(config.resource_path("web")), session, token="backlog-test-token")
+    server = create_server(
+        str(config.resource_path("web")), session, token="backlog-test-token"
+    )
     port = server.server_address[1]
     socks = []
     try:
@@ -850,8 +946,10 @@ def test_server_lets_the_client_close_first(session):
         with pytest.raises(TimeoutError):
             sock.recv(1)  # サーバはまだ閉じていない
         sock.close()
-        _wait_until(lambda: server.available_slots == server_mod._MAX_CONNECTIONS,
-                    "クライアントが閉じた後に枠が返っていない")
+        _wait_until(
+            lambda: server.available_slots == server_mod._MAX_CONNECTIONS,
+            "クライアントが閉じた後に枠が返っていない",
+        )
     finally:
         server.shutdown()
         server.server_close()
@@ -870,8 +968,10 @@ def test_server_closes_after_the_wait_limit_when_the_client_stays(monkeypatch, s
         assert sock.recv(1) == b""
         assert time.monotonic() - started < 3
         sock.close()
-        _wait_until(lambda: server.available_slots == server_mod._MAX_CONNECTIONS,
-                    "期限で閉じた後に枠が返っていない")
+        _wait_until(
+            lambda: server.available_slots == server_mod._MAX_CONNECTIONS,
+            "期限で閉じた後に枠が返っていない",
+        )
     finally:
         server.shutdown()
         server.server_close()
@@ -937,7 +1037,9 @@ def test_reconnect_from_the_same_port_after_a_large_request_is_not_ignored(sessi
             try:
                 again.connect(("127.0.0.1", port))
             except TimeoutError:
-                pytest.fail(f"接続元ポート {src} からの再接続が無視された (サーバ側の TIME_WAIT)")
+                pytest.fail(
+                    f"接続元ポート {src} からの再接続が無視された (サーバ側の TIME_WAIT)"
+                )
             except OSError:
                 pass  # Windows: 同じ 4 タプルが TIME_WAIT で使用中として 10048 で即座に断られる
             finally:
@@ -948,6 +1050,7 @@ def test_reconnect_from_the_same_port_after_a_large_request_is_not_ignored(sessi
 
 
 # ── 画面に出るメッセージは日本語 ─────────────────────────────────────
+
 
 def test_page_limit_message_is_japanese(monkeypatch, ocr_layer_two_page_pdf):
     monkeypatch.setattr(pdf_engine, "_MAX_PAGES", 1)
@@ -972,10 +1075,15 @@ def test_broken_pdf_message_is_japanese():
 def test_oversized_rpc_message_is_not_about_a_file(running_server):
     with pytest.raises(urllib.error.HTTPError) as ei:
         _post(running_server, "/rpc", b"", MAX_RPC_BYTES + 1)
-    assert json.loads(ei.value.read())["error"] == "送信するデータが大きすぎます（上限 8 MB）。"
+    assert (
+        json.loads(ei.value.read())["error"]
+        == "送信するデータが大きすぎます（上限 8 MB）。"
+    )
 
 
-def test_rpc_unexpected_error_is_japanese_and_logged(running_server, monkeypatch, caplog):
+def test_rpc_unexpected_error_is_japanese_and_logged(
+    running_server, monkeypatch, caplog
+):
     from web import rpc_methods
 
     def boom(session, args):
@@ -986,14 +1094,21 @@ def test_rpc_unexpected_error_is_japanese_and_logged(running_server, monkeypatch
     with caplog.at_level("ERROR", logger="pdftosvg"):
         with _post(running_server, "/rpc", body) as res:
             payload = json.loads(res.read())
-    assert payload == {"ok": False, "error": "操作を完了できませんでした（想定外のエラー）。"}
+    assert payload == {
+        "ok": False,
+        "error": "操作を完了できませんでした（想定外のエラー）。",
+    }
     assert "boom" in caplog.text
 
 
 def test_broken_pdf_upload_logs_original_cause(running_server, caplog):
     with caplog.at_level("WARNING", logger="pdftosvg"):
-        with _post(running_server, "/upload?name=broken.pdf", b"not a pdf at all",
-                   content_type="application/octet-stream") as res:
+        with _post(
+            running_server,
+            "/upload?name=broken.pdf",
+            b"not a pdf at all",
+            content_type="application/octet-stream",
+        ) as res:
             payload = json.loads(res.read())
     assert payload["ok"] is False
     rec = next(r for r in caplog.records if "PDF を開けませんでした" in r.getMessage())

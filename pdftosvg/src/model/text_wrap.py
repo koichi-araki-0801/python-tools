@@ -8,6 +8,7 @@
 - 欧文は空白で区切って語単位で詰め、1 語が枠幅を超えるときだけ文字単位に落とす。
 - 1 行には最低 1 文字置く (`box_w <= 0` でも必ず進む)。
 """
+
 from __future__ import annotations
 
 import re
@@ -21,7 +22,9 @@ from .fonts import WIDTH_OVERFLOW_TOL, estimate_text_width, is_width_overflow
 LINE_PITCH_RATIO = 1.2
 
 # 行頭に置かない文字 (閉じ括弧・句読点・小書きかな・長音など)。
-_NO_LINE_START = frozenset("、。，．）」』】〕・ー々ぁぃぅぇぉっゃゅょァィゥェォッャュョ！？")
+_NO_LINE_START = frozenset(
+    "、。，．）」』】〕・ー々ぁぃぅぇぉっゃゅょァィゥェォッャュョ！？"
+)
 # 行末に置かない文字 (開き括弧)。
 _NO_LINE_END = frozenset("（「『【〔")
 
@@ -146,7 +149,9 @@ def wrap_lines(text: str, font_size: float, box_w: float, *, auto: bool) -> List
     return out
 
 
-def _target_lines(text: str, font_size: float, box_w: float, *, auto: bool) -> List[str]:
+def _target_lines(
+    text: str, font_size: float, box_w: float, *, auto: bool
+) -> List[str]:
     """置換語を描く行に分ける。`element_lines` と未適用の候補の判定が共有する唯一の分け方。
 
     `auto` のときだけ自動折返しを効かせる。1 行の語の置換 (`auto` なし) は改行の指定でだけ
@@ -178,7 +183,9 @@ def element_lines(el: TextElement) -> List[str]:
     幅は「回転前の箱」(`local_box`) の幅 (向きのある文字では表示上の bbox の高さになる)。
     """
     auto = _is_auto_wrap(el)
-    return _target_lines(el.text, el.font_size, local_box(el.bbox, el.rotation).w, auto=auto)
+    return _target_lines(
+        el.text, el.font_size, local_box(el.bbox, el.rotation).w, auto=auto
+    )
 
 
 def cover_line_count(text: str, font_size: float, box_w: float) -> int:
@@ -188,7 +195,11 @@ def cover_line_count(text: str, font_size: float, box_w: float) -> int:
 
 
 def overflow_kind(
-    lines: List[str], font_size: float, box_w: float, box_h: float, pitch: float,
+    lines: List[str],
+    font_size: float,
+    box_w: float,
+    box_h: float,
+    pitch: float,
     max_lines: Optional[int] = None,
 ) -> Optional[str]:
     """行のリストが枠からあふれるか。高さ ("height_overflow") を先に見て、次に行ごとの幅
@@ -211,8 +222,13 @@ def overflow_kind(
 
 
 def target_overflow(
-    text: str, font_size: float, box: Rect, pitch: Optional[float],
-    *, auto: bool, max_lines: Optional[int],
+    text: str,
+    font_size: float,
+    box: Rect,
+    pitch: Optional[float],
+    *,
+    auto: bool,
+    max_lines: Optional[int],
 ) -> Optional[str]:
     """置換語 `text` を `box` へ置いたときの警告種別。`pitch` が None なら
     `font_size * LINE_PITCH_RATIO`。置換済みの要素と未適用の候補が同じ入口で判定する。
@@ -232,6 +248,10 @@ def element_overflow(el: TextElement) -> Optional[str]:
     else:
         max_lines = 1
     return target_overflow(
-        el.text, el.font_size, local_box(el.bbox, el.rotation), el.line_pitch,
-        auto=auto, max_lines=max_lines,
+        el.text,
+        el.font_size,
+        local_box(el.bbox, el.rotation),
+        el.line_pitch,
+        auto=auto,
+        max_lines=max_lines,
     )

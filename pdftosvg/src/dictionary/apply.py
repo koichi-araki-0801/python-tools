@@ -4,6 +4,7 @@ PDF には意味的な「表ヘッダ」が無いため、ヒューリスティ�
 (太字、または最上段の行バンド)。取りこぼしは UI から手動トグルで救済する。
 適用は「置換案 (_Replacement) のリスト」を返し、UndoStack 経由で反映できるようにする。
 """
+
 from __future__ import annotations
 
 import re
@@ -17,7 +18,7 @@ from model.text_wrap import target_overflow
 from dictionary.store import DictionaryStore
 
 _TOP_BAND_RATIO = 0.25  # ページ上端からこの割合内の最初の行をヘッダ候補とする
-_ROW_TOLERANCE = 3.0    # 同一行とみなす baseline の許容差(pt)
+_ROW_TOLERANCE = 3.0  # 同一行とみなす baseline の許容差(pt)
 
 # 折返しヘッダ (複数行に分割されたセル) を 1 語として連結照合するためのしきい値。
 # PyMuPDF は折返し各行を別 span = 別 TextElement に分けるため、縦に隣接する
@@ -27,7 +28,7 @@ _COLUMN_OVERLAP_RATIO = 0.5  # 同一列とみなす bbox 横方向オーバー�
 # 縦隣接とみなす baseline 差 (フォントサイズ比)。折返し leading は実測で font*1.0〜1.2
 # が標準。表の行ピッチ (= 別行のセル) を巻き込んで誤連結しないよう上限を 1.3 に絞る。
 _LINE_GAP_RATIO = 1.3
-_FONT_SIZE_TOL = 0.5         # 同一スタイルとみなす font_size 許容差(pt)
+_FONT_SIZE_TOL = 0.5  # 同一スタイルとみなす font_size 許容差(pt)
 
 # `_wrap_groups` の走査上限。要素は y 昇順に並ぶので通常は「縦ギャップが上限を超えた」
 # 時点で打ち切れるが、**同じ y 帯へ大量の要素を並べる**細工ページでは打ち切りが効かず
@@ -95,7 +96,8 @@ def _text_elements(page: Page) -> List[TextElement]:
     # 折返し連結・置換候補のどちらの対象からも外す (`rpc_methods._page_match_counts`
     # の除外と対で保つ)。
     return [
-        e for e in page.elements
+        e
+        for e in page.elements
         if isinstance(e, TextElement) and not e.deleted and not e.manual_cover
     ]
 
@@ -201,7 +203,9 @@ def detect_headers(page: Page) -> None:
     if top_candidates:
         min_y = min(t.origin_y for t in top_candidates)
         top_row_ys = [
-            t.origin_y for t in top_candidates if abs(t.origin_y - min_y) <= _ROW_TOLERANCE
+            t.origin_y
+            for t in top_candidates
+            if abs(t.origin_y - min_y) <= _ROW_TOLERANCE
         ]
 
     for t in texts:
@@ -235,9 +239,7 @@ def _lookup_joined(
 
 
 # CJK (漢字・かな等) を含むかの判定。連結候補の区切り (無し/空白) を選ぶのに使う。
-_CJK = re.compile(
-    r"[぀-ヿ㐀-䶿一-鿿豈-﫿ｦ-ﾟ]"
-)
+_CJK = re.compile(r"[぀-ヿ㐀-䶿一-鿿豈-﫿ｦ-ﾟ]")
 
 
 def _join_for_candidate(parts: List[str]) -> str:
@@ -298,10 +300,16 @@ def _iter_replacements(page: Page, store: DictionaryStore):
             box = _merged_bbox(group)
             pitch = (group[-1].origin_y - top.origin_y) / (len(group) - 1)
             yield _Replacement(
-                top, source, target, extras=group[1:], new_bbox=box,
-                align=_detect_wrap_align(group), baseline_y=group[-1].origin_y,
+                top,
+                source,
+                target,
+                extras=group[1:],
+                new_bbox=box,
+                align=_detect_wrap_align(group),
+                baseline_y=group[-1].origin_y,
                 line_pitch=pitch,
-                first_baseline=top.origin_y, line_count=len(group),
+                first_baseline=top.origin_y,
+                line_count=len(group),
                 warning=target_overflow(
                     target, top.font_size, box, pitch, auto=True, max_lines=len(group)
                 ),
@@ -315,11 +323,17 @@ def _iter_replacements(page: Page, store: DictionaryStore):
         target = store.lookup(el.text)
         if target is not None and target != el.text:
             yield _Replacement(
-                el, el.text, target,
+                el,
+                el.text,
+                target,
                 # 置換後の警告 (`element_overflow`) と同じく「回転前の箱」で測る。
                 warning=target_overflow(
-                    target, el.font_size, local_box(el.bbox, el.rotation), None,
-                    auto=False, max_lines=1,
+                    target,
+                    el.font_size,
+                    local_box(el.bbox, el.rotation),
+                    None,
+                    auto=False,
+                    max_lines=1,
                 ),
             )
 
@@ -345,8 +359,11 @@ def _apply_replacement(rep: _Replacement) -> None:
     """置換案をモデルへ反映 (初期自動適用用。Undo が要る場面では Command を使う)。"""
     # 箇所単位の「戻す」が復元に使う置換前状態 (`ReplaceTextCommand` と同じ内容)。
     rep.element.dict_revert = DictRevertInfo(
-        text=rep.element.text, bbox=rep.element.bbox, wrap_align=rep.element.wrap_align,
-        origin_y=rep.element.origin_y, extra_ids=[e.id for e in rep.extras],
+        text=rep.element.text,
+        bbox=rep.element.bbox,
+        wrap_align=rep.element.wrap_align,
+        origin_y=rep.element.origin_y,
+        extra_ids=[e.id for e in rep.extras],
         line_pitch=rep.element.line_pitch,
         wrap_first_baseline=rep.element.wrap_first_baseline,
         wrap_line_count=rep.element.wrap_line_count,

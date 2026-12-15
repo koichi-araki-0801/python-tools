@@ -3,6 +3,7 @@
 座標系は PDF/SVG/Qt で共通の「左上原点・y 下向き・単位 pt」。
 PyMuPDF から抽出したものをそのまま保持し、SVG 書き出し時もそのまま使える。
 """
+
 from __future__ import annotations
 
 import itertools
@@ -66,7 +67,11 @@ def sanitize_color(value):
     if not isinstance(value, str):
         raise ValueError(f"色の指定が正しくありません: {value!r}")
     v = value.strip()
-    if _HEX_COLOR.match(v) or v.lower() in _NAMED_COLORS or v in ("none", "currentColor"):
+    if (
+        _HEX_COLOR.match(v)
+        or v.lower() in _NAMED_COLORS
+        or v in ("none", "currentColor")
+    ):
         return v
     raise ValueError(
         f"色の指定が正しくありません: {value!r} "

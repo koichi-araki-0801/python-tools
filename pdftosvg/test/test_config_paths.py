@@ -8,6 +8,7 @@
 `_resolve_data_dir` を直接呼ぶ (`data_dir` は解決結果を記憶するため、記憶の有無に
 テストが依存しないようにする)。
 """
+
 from __future__ import annotations
 
 import os
@@ -22,7 +23,9 @@ def _freeze(monkeypatch, exe_dir: Path) -> None:
     monkeypatch.setattr(config, "_app_base_dir", lambda: exe_dir)
 
 
-def test_frozen_build_keeps_mutable_state_out_of_the_program_directory(monkeypatch, tmp_path):
+def test_frozen_build_keeps_mutable_state_out_of_the_program_directory(
+    monkeypatch, tmp_path
+):
     """既定はユーザー専用領域。exe の隣には何も作らない。"""
     exe_dir = tmp_path / "PdfToSvg"
     exe_dir.mkdir()
@@ -129,6 +132,7 @@ def test_share_glitch_does_not_silently_move_the_data_dir(monkeypatch, tmp_path)
 
 # ── 実行時一時フォルダ (`run_tmp_dir`) の置き場 ──────────────────────────────
 
+
 def test_run_tmp_prefers_the_local_user_area(monkeypatch, tmp_path):
     """一時データはローカルのユーザー専用領域が最優先 (data_dir が共有でも SMB を往復させない)。
 
@@ -145,7 +149,9 @@ def test_run_tmp_prefers_the_local_user_area(monkeypatch, tmp_path):
     assert d.name.startswith(f"{os.getpid()}-")
     assert len(d.name) > len(f"{os.getpid()}-")  # uuid 部が付いている
     assert d.is_dir()
-    assert config.run_tmp_dir() == d  # プロセス内で固定 (呼ぶたびに別フォルダを作らない)
+    assert (
+        config.run_tmp_dir() == d
+    )  # プロセス内で固定 (呼ぶたびに別フォルダを作らない)
 
 
 def test_run_tmp_falls_back_to_the_data_dir_when_the_user_area_is_unusable(

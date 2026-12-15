@@ -5,6 +5,7 @@
 覚えた値を返す。覚えた値が古いまま使われると件数が食い違うので、編集のたびに数え直しと
 一致することを確かめる。
 """
+
 from __future__ import annotations
 
 import pymupdf
@@ -47,7 +48,9 @@ def _fresh_matches(s: WebSession) -> list:
 
 
 def _text_id(s: WebSession, text: str, pi: int = 0) -> int:
-    return next(e.id for e in s.docs[0].pages[pi].elements if getattr(e, "text", None) == text)
+    return next(
+        e.id for e in s.docs[0].pages[pi].elements if getattr(e, "text", None) == text
+    )
 
 
 def test_cached_state_equals_fresh_after_each_edit(session):
@@ -65,7 +68,10 @@ def test_cached_state_equals_fresh_after_each_edit(session):
         ("redo", {}),
         ("undo", {}),
         ("moveElements", {**page0, "elIds": [beta], "dx": 0, "dy": 30}),
-        ("addCover", {**page0, "rect": {"x": 150, "y": 100, "w": 60, "h": 12}, "text": "Alpha"}),
+        (
+            "addCover",
+            {**page0, "rect": {"x": 150, "y": 100, "w": 60, "h": 12}, "text": "Alpha"},
+        ),
         ("dictAdd", {"source": "Line 1", "target": "行 1"}),
     ]
     for method, args in steps:

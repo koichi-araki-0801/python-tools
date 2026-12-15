@@ -3,6 +3,7 @@
 PyMuPDF は span 色を sRGB 整数、drawings 色を 0..1 の float タプルで返す。
 SVG 用の "#rrggbb" 文字列に統一する。
 """
+
 from __future__ import annotations
 
 from typing import Optional, Sequence

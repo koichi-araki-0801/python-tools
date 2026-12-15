@@ -213,7 +213,9 @@ def line_and_function_coverage(script_source, functions):
     for line_text, span in zip(lines, spans):
         if _is_blank_or_comment_line(line_text, span, mask):
             continue
-        overlapping = [r for r in all_ranges if _ranges_overlap(span[0], span[1], r[0], r[1])]
+        overlapping = [
+            r for r in all_ranges if _ranges_overlap(span[0], span[1], r[0], r[1])
+        ]
         if not overlapping:
             continue
         total_lines += 1

@@ -26,7 +26,9 @@ def _load_fixture(e2e_page):
         "async (svg) => { await window.__editor.load({ name: 'fixture', id: 1, content: svg }); }",
         SVG,
     )
-    page.wait_for_function("() => window.__editor.labels && window.__editor.labels.length >= 2")
+    page.wait_for_function(
+        "() => window.__editor.labels && window.__editor.labels.length >= 2"
+    )
 
 
 def test_undo_redo_round_trips_label_position_and_new_op_discards_redo_branch(e2e_page):
@@ -61,7 +63,9 @@ def test_undo_redo_round_trips_label_position_and_new_op_discards_redo_branch(e2
     assert r["redoLenAfterNewOp"] == 0
 
 
-def test_save_bake_burns_in_transform_removes_editor_elements_restores_original_size(e2e_page):
+def test_save_bake_burns_in_transform_removes_editor_elements_restores_original_size(
+    e2e_page,
+):
     page = e2e_page
     out = page.evaluate("""
         () => {
@@ -97,10 +101,9 @@ def test_save_bake_burns_in_transform_removes_editor_elements_restores_original_
     assert 'width="600px"' in out
     assert 'height="450px"' in out
     # Beta の非表示 leader は除去される (path は Alpha の leader と slices のみ)
-    beta_group = (
-        re.search(r'<g[^>]*data-name="Beta"[^>]*class="label"[\s\S]*?</g>', out) or
-        re.search(r'<g[^>]*class="label"[^>]*data-name="Beta"[\s\S]*?</g>', out)
-    )
+    beta_group = re.search(
+        r'<g[^>]*data-name="Beta"[^>]*class="label"[\s\S]*?</g>', out
+    ) or re.search(r'<g[^>]*class="label"[^>]*data-name="Beta"[\s\S]*?</g>', out)
     assert beta_group is not None
     assert "<path" not in beta_group.group(0)
 
@@ -164,7 +167,9 @@ def test_inspector_real_clicks_wire_leader_add_bend_lines_fill_reset(e2e_page):
     assert final["fill"] == "#111111"
 
 
-def test_switching_files_from_rail_with_unsaved_edits_confirms_and_cancel_keeps_edits(e2e_page):
+def test_switching_files_from_rail_with_unsaved_edits_confirms_and_cancel_keeps_edits(
+    e2e_page,
+):
     # レール (手順2 の左一覧) に 2 ファイルを載せ、1 つ目を開いた状態にする。
     page = e2e_page
     page.evaluate(
@@ -251,7 +256,9 @@ def test_switching_files_without_unsaved_edits_does_not_prompt(e2e_page):
     assert dialogs["count"] == 0
 
 
-def test_shortcuts_gate_by_step_and_focus_and_arrow_repeat_does_not_pile_up_history(e2e_page):
+def test_shortcuts_gate_by_step_and_focus_and_arrow_repeat_does_not_pile_up_history(
+    e2e_page,
+):
     page = e2e_page
 
     def hist():

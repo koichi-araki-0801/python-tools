@@ -10,6 +10,7 @@ SVG フィルタ (``feColorMatrix``) を使わないのは意図的で、Office 
 
 PyMuPDF には依存しない — AGPL 依存は ``engine/pdf_engine.py`` に隔離する。
 """
+
 from __future__ import annotations
 
 import functools
@@ -86,7 +87,9 @@ def has_alpha_channel(im: "Image.Image") -> bool:
     どちらかだけが形式を足したときに「グレー化は `LA` を返すのに採色は合成しない」
     (またはその逆) の食い違いが起き、透明画像の書き出しで背景色が黒く抜ける形で表面化する。
     """
-    return im.mode in ("RGBA", "LA", "PA") or (im.mode == "P" and "transparency" in im.info)
+    return im.mode in ("RGBA", "LA", "PA") or (
+        im.mode == "P" and "transparency" in im.info
+    )
 
 
 def to_gray_color(value: Optional[str]) -> Optional[str]:

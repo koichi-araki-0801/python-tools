@@ -21,7 +21,10 @@ def rules(edge_page, web_root_url):
 
 
 def test_parsepiegeometry_wedge_path_extracts_center_and_radius(rules):
-    assert js(rules, "window.__rules.parsePieGeometry('M300,225 L300,90 A135,135 0 0 1 435,225 Z')") == {
+    assert js(
+        rules,
+        "window.__rules.parsePieGeometry('M300,225 L300,90 A135,135 0 0 1 435,225 Z')",
+    ) == {
         "cx": 300,
         "cy": 225,
         "r": 135,
@@ -29,7 +32,10 @@ def test_parsepiegeometry_wedge_path_extracts_center_and_radius(rules):
 
 
 def test_parsepiegeometry_allows_whitespace_and_negative_coords(rules):
-    assert js(rules, "window.__rules.parsePieGeometry('M -10.5 20 L0,0 A 7.25,7.25 0 0 1 3,4')") == {
+    assert js(
+        rules,
+        "window.__rules.parsePieGeometry('M -10.5 20 L0,0 A 7.25,7.25 0 0 1 3,4')",
+    ) == {
         "cx": -10.5,
         "cy": 20,
         "r": 7.25,
@@ -49,14 +55,24 @@ def test_parsepiegeometry_full_circle_without_l_is_null(rules):
 
 
 def test_parsepiegeometry_l_only_after_a_is_null(rules):
-    assert js(rules, "window.__rules.parsePieGeometry('M300,67.5 A157.5,157.5 0 1 1 300,382.5 L300,225 Z')") is None
+    assert (
+        js(
+            rules,
+            "window.__rules.parsePieGeometry('M300,67.5 A157.5,157.5 0 1 1 300,382.5 L300,225 Z')",
+        )
+        is None
+    )
 
 
 # ── fallbackPieGeometry ──
 
 
 def test_fallbackpiegeometry_canvas_center_short_side_times_ratio(rules):
-    assert js(rules, "window.__rules.fallbackPieGeometry(600, 450, 0.35)") == {"cx": 300, "cy": 225, "r": 450 * 0.35}
+    assert js(rules, "window.__rules.fallbackPieGeometry(600, 450, 0.35)") == {
+        "cx": 300,
+        "cy": 225,
+        "r": 450 * 0.35,
+    }
 
 
 # ── labelBox / labelCenter ──
@@ -64,7 +80,9 @@ def test_fallbackpiegeometry_canvas_center_short_side_times_ratio(rules):
 
 
 def test_labelbox_reflects_texttx_into_frame(rules):
-    assert js(rules, "window.__rules.labelBox({x:10,y:20,width:100,height:30},{x:5,y:-5})") == {
+    assert js(
+        rules, "window.__rules.labelBox({x:10,y:20,width:100,height:30},{x:5,y:-5})"
+    ) == {
         "left": 15,
         "top": 15,
         "right": 115,
@@ -73,7 +91,9 @@ def test_labelbox_reflects_texttx_into_frame(rules):
 
 
 def test_labelcenter_is_bbox_center_plus_texttx(rules):
-    assert js(rules, "window.__rules.labelCenter({x:10,y:20,width:100,height:30},{x:5,y:-5})") == {"x": 65, "y": 30}
+    assert js(
+        rules, "window.__rules.labelCenter({x:10,y:20,width:100,height:30},{x:5,y:-5})"
+    ) == {"x": 65, "y": 30}
 
 
 # ── isOutsidePie ──
@@ -101,7 +121,9 @@ def test_computedefaultleaderpts_endpoint_is_closest_point_on_label_frame(rules)
     assert ep == {"x": 150, "y": 0}  # 左辺の中央 (中心へ最近)
 
 
-def test_computedefaultleaderpts_null_anchor_falls_back_to_center_to_endpoint_direction(rules):
+def test_computedefaultleaderpts_null_anchor_falls_back_to_center_to_endpoint_direction(
+    rules,
+):
     result = js(
         rules,
         f"window.__rules.computeDefaultLeaderPts({{cx:0,cy:0,r:100}},{{left:150,top:-20,right:250,bottom:20}},null,{EPS})",
@@ -130,8 +152,12 @@ def test_computedefaultleaderpts_zero_vector_escape_defaults_to_rightward(rules)
 
 
 def test_parsepiegeometry_valid_d_still_parses_as_before(rules):
-    assert js(rules, "window.__rules.parsePieGeometry('M 10,20 L0,0 A 5,5 0 0 1 1,2')") == {"cx": 10, "cy": 20, "r": 5}
-    assert js(rules, "window.__rules.parsePieGeometry('M-1.5,.5L0,0A2,2 0 0 1 1,2')") == {"cx": -1.5, "cy": 0.5, "r": 2}
+    assert js(
+        rules, "window.__rules.parsePieGeometry('M 10,20 L0,0 A 5,5 0 0 1 1,2')"
+    ) == {"cx": 10, "cy": 20, "r": 5}
+    assert js(
+        rules, "window.__rules.parsePieGeometry('M-1.5,.5L0,0A2,2 0 0 1 1,2')"
+    ) == {"cx": -1.5, "cy": 0.5, "r": 2}
 
 
 def test_parsepiegeometry_long_digit_run_does_not_grow_quadratically(rules):

@@ -38,7 +38,9 @@ _ROTATE_RE = re.compile(r"^rotate\((-?[\d.]+) (-?[\d.]+) (-?[\d.]+)\)$")
 
 @pytest.fixture(scope="module")
 def rotation_pdf(tmp_path_factory):
-    return build_rotated_and_label_pdf(tmp_path_factory.mktemp("rotation") / "rotation.pdf")
+    return build_rotated_and_label_pdf(
+        tmp_path_factory.mktemp("rotation") / "rotation.pdf"
+    )
 
 
 def _goto_step2(page, pdf_path):
@@ -47,7 +49,9 @@ def _goto_step2(page, pdf_path):
     with page.expect_file_chooser() as fc_info:
         page.click("#btn-pick")
     fc_info.value.set_files(str(pdf_path))
-    expect(page.locator("#filelist-count")).to_contain_text("1 ファイル", timeout=30_000)
+    expect(page.locator("#filelist-count")).to_contain_text(
+        "1 ファイル", timeout=30_000
+    )
     page.click("#btn-next")
     expect(page.locator('[data-screen="2"]')).to_have_class(re.compile("on"))
 
@@ -114,7 +118,9 @@ def test_rotated_page_text_not_squeezed(e2e_page, rotation_pdf):
     _goto_step2(page, rotation_pdf)
     target = page.locator("#doc-master svg [data-el]", has_text=VISIBLE_TEXT)
     expect(target).to_have_count(1)
-    rect = target.evaluate("(t) => { const r = t.getBoundingClientRect(); return [r.width, r.height]; }")
+    rect = target.evaluate(
+        "(t) => { const r = t.getBoundingClientRect(); return [r.width, r.height]; }"
+    )
     assert rect[0] > rect[1]
 
 
@@ -154,7 +160,9 @@ def test_vertical_label_replace_and_cover(e2e_page, rotation_pdf):
     _jump_to_label_page(page, 2, "#doc-master", "縦軸")
     expect(page.locator("#doc-master svg [data-editor-marks] circle")).to_have_count(1)
     pos = page.evaluate(_LABEL_AND_MARKER_JS)
-    page.evaluate("() => { SVGSVGElement.prototype.getScreenCTM = window.__origGetScreenCTM; }")
+    page.evaluate(
+        "() => { SVGSVGElement.prototype.getScreenCTM = window.__origGetScreenCTM; }"
+    )
     assert abs(pos["cx"] - pos["box"][0]) <= _MARKER_TOL_PT, pos
     assert abs(pos["cy"] - pos["box"][1]) <= _MARKER_TOL_PT, pos
 

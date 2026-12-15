@@ -3,6 +3,7 @@
 シェーディングを螺旋等の形へ切り抜いて描く PDF では、クリップを落とすと bbox の矩形が
 そのまま貼られ、下に正しく描かれている図形を不透明な矩形が覆い隠す。
 """
+
 from __future__ import annotations
 
 import pymupdf
@@ -30,8 +31,8 @@ def test_clipped_image_svg_has_clippath(clipped_image_pdf):
     """書き出した SVG に <clipPath> が出て、<image> がそれを参照する。"""
     doc = load_document(str(clipped_image_pdf))
     svg = page_to_svg(doc.pages[0])
-    assert "<clipPath id=\"imgclip-" in svg
-    assert "clip-path=\"url(#imgclip-" in svg
+    assert '<clipPath id="imgclip-' in svg
+    assert 'clip-path="url(#imgclip-' in svg
 
 
 def test_unclipped_image_has_no_clip(scanned_pdf):

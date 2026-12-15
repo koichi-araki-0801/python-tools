@@ -45,9 +45,13 @@ def _pause(message: str = "続行するには Enter キーを押してくださ�
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", nargs="?", default=None, help="`clean` を渡すと venv を作り直す")
     parser.add_argument(
-        "--no-pause", action="store_true", help="完了/失敗時の一時停止を抑止する (CI・自動実行用)"
+        "action", nargs="?", default=None, help="`clean` を渡すと venv を作り直す"
+    )
+    parser.add_argument(
+        "--no-pause",
+        action="store_true",
+        help="完了/失敗時の一時停止を抑止する (CI・自動実行用)",
     )
     args = parser.parse_args(argv)
 
@@ -91,8 +95,12 @@ def main(argv: list[str] | None = None) -> int:
 
         print()
         print("完成: dist/LabelEditor.exe (単一ファイル, ~10MB)")
-        print("  配布: このファイルを渡すだけ。受け取り側はダブルクリックで Microsoft Edge の")
-        print("        アプリウィンドウが開きます (Windows 10/11 標準の Edge を使用, 追加導入不要)。")
+        print(
+            "  配布: このファイルを渡すだけ。受け取り側はダブルクリックで Microsoft Edge の"
+        )
+        print(
+            "        アプリウィンドウが開きます (Windows 10/11 標準の Edge を使用, 追加導入不要)。"
+        )
     except Exception as exc:  # noqa: BLE001 - ダブルクリック起動時にエラーを画面へ出す
         print()
         print(f"[エラー] {exc}")

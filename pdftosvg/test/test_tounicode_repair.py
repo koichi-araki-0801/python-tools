@@ -4,6 +4,7 @@
 PDF は `tounicode_pdfs.broken_pdf` で作り、システムのフォントの置き場は同梱フォントか一時
 フォルダへ差し替える (Windows のフォントに頼らない)。
 """
+
 from __future__ import annotations
 
 import time
@@ -59,7 +60,12 @@ def _restored(span: dict, table: dict) -> str:
 
 
 def _temp_font(
-    path: Path, text: str, *, scale: float = 1.0, ps_name: str | None = None, nudge: bool = False
+    path: Path,
+    text: str,
+    *,
+    scale: float = 1.0,
+    ps_name: str | None = None,
+    nudge: bool = False,
 ) -> Path:
     """同梱の BIZ UDPゴシックから `text` の字形だけを GID を保ったまま抜き出した一時フォント。
 
@@ -87,8 +93,12 @@ def _temp_font(
     if ps_name:
         names = font["name"]
         names.names = []
-        for name_id, value in ((1, "Times New Roman"), (2, "Bold Italic"),
-                               (4, "Times New Roman Bold Italic"), (6, ps_name)):
+        for name_id, value in (
+            (1, "Times New Roman"),
+            (2, "Bold Italic"),
+            (4, "Times New Roman Bold Italic"),
+            (6, ps_name),
+        ):
             names.setName(value, name_id, *_WIN_NAME)
     font.save(str(path))
     return path
@@ -150,7 +160,9 @@ def test_outline_mismatch_rejected(tmp_path, monkeypatch):
     assert _repairs(page) == {_span(page)["font"]: None}
 
 
-_PRIVATE_BULLET = 0xF0B7  # 記号フォントの cmap (3,0) での Symbol の 0xB7 (箇条書きの黒丸)
+_PRIVATE_BULLET = (
+    0xF0B7  # 記号フォントの cmap (3,0) での Symbol の 0xB7 (箇条書きの黒丸)
+)
 
 
 _SYMBOL_NAMES = ("Symbol", "SymbolMT")  # (ファミリ名, PostScript 名)
@@ -158,7 +170,9 @@ _WINGDINGS_NAMES = ("Wingdings", "Wingdings-Regular")
 _WINGDINGS_BULLET = 0xF09F  # Wingdings の 0x9F (U+2022)
 
 
-def _symbol_font(path: Path, code: int = _PRIVATE_BULLET, naming: tuple = _SYMBOL_NAMES) -> int:
+def _symbol_font(
+    path: Path, code: int = _PRIVATE_BULLET, naming: tuple = _SYMBOL_NAMES
+) -> int:
     """BIZ の黒丸の字形を、cmap (3,0) の `code` にだけ置いた記号フォントの一時ファイル。GID を返す。
 
     `naming` は (ファミリ名, PostScript 名)。
@@ -189,7 +203,9 @@ def test_symbol_bullet_restored(tmp_path, monkeypatch):
     fonts.mkdir()
     gid = _symbol_font(fonts / "symbol.ttf")
     _use_dirs(monkeypatch, fonts)
-    data = broken_pdf("x", font=fonts / "symbol.ttf", subset=False, gid=gid, base_name="SymbolMT")
+    data = broken_pdf(
+        "x", font=fonts / "symbol.ttf", subset=False, gid=gid, base_name="SymbolMT"
+    )
     _, page = _open(data)
     span = _span(page)
     table = _repairs(page)[span["font"]]
@@ -206,7 +222,9 @@ def test_symbol_code_not_in_chart_flagged(tmp_path, monkeypatch):
     fonts.mkdir()
     gid = _symbol_font(fonts / "symbol.ttf", code=0xF060)
     _use_dirs(monkeypatch, fonts)
-    data = broken_pdf("x", font=fonts / "symbol.ttf", subset=False, gid=gid, base_name="SymbolMT")
+    data = broken_pdf(
+        "x", font=fonts / "symbol.ttf", subset=False, gid=gid, base_name="SymbolMT"
+    )
     result = _extract(data)
     assert _texts(result) == [chr(gid)]
     assert result.unreadable_text is True
@@ -238,7 +256,9 @@ def _with_tounicode(base_name: str) -> bytes:
     doc = pymupdf.open()
     page = doc.new_page()
     page.insert_text((50, 100), "x", fontname="bf", fontfile=str(_BIZ), fontsize=11)
-    for xref in range(1, doc.xref_length()):  # Type0・子孫・FontDescriptor の名前を替える
+    for xref in range(
+        1, doc.xref_length()
+    ):  # Type0・子孫・FontDescriptor の名前を替える
         for key in ("BaseFont", "FontName"):
             if doc.xref_get_key(xref, key)[0] == "name":
                 doc.xref_set_key(xref, key, f"/{base_name}")
@@ -259,7 +279,9 @@ def test_restored_wingdings_uses_symbol_family(tmp_path, monkeypatch):
     path = fonts / "wingding.ttf"
     gid = _symbol_font(path, code=_WINGDINGS_BULLET, naming=_WINGDINGS_NAMES)
     _use_dirs(monkeypatch, fonts)
-    data = broken_pdf("x", font=path, subset=False, gid=gid, base_name="Wingdings-Regular")
+    data = broken_pdf(
+        "x", font=path, subset=False, gid=gid, base_name="Wingdings-Regular"
+    )
     result = _extract(data)
     assert [(e.text, e.font_family) for e in _elements(result)] == [
         ("\N{BULLET}", _SYMBOL_FAMILY)
@@ -271,28 +293,39 @@ def test_restored_symbol_uses_symbol_family(tmp_path, monkeypatch):
     fonts.mkdir()
     gid = _symbol_font(fonts / "symbol.ttf")
     _use_dirs(monkeypatch, fonts)
-    data = broken_pdf("x", font=fonts / "symbol.ttf", subset=False, gid=gid, base_name="SymbolMT")
+    data = broken_pdf(
+        "x", font=fonts / "symbol.ttf", subset=False, gid=gid, base_name="SymbolMT"
+    )
     assert [e.font_family for e in _elements(_extract(data))] == [_SYMBOL_FAMILY]
 
 
-@pytest.mark.parametrize("name, weight", [("CambriaMath", 400), ("CambriaMath,Bold", 700)])
+@pytest.mark.parametrize(
+    "name, weight", [("CambriaMath", 400), ("CambriaMath,Bold", 700)]
+)
 def test_restored_math_uses_symbol_family(name, weight):
     # 埋め込みフォントの cmap で戻した場合も、名前が CambriaMath なら書体を替える。
     # 列の間の空白で 2 つに分けた span のどちらにも効かせる。
     text = "x          y"
     result = _extract(broken_pdf(text, font=_BIZ, subset=False, base_name=name))
     assert [(e.text, e.font_family, e.weight) for e in _elements(result)] == [
-        ("x", _SYMBOL_FAMILY, weight), ("y", _SYMBOL_FAMILY, weight),
+        ("x", _SYMBOL_FAMILY, weight),
+        ("y", _SYMBOL_FAMILY, weight),
     ]
 
 
 def test_export_non_bmp_symbol():
     page = Page(index=0, width_pt=200, height_pt=100)
     page.elements = [
-        TextElement(bbox=Rect(10, 10, 20, 12), text="\U0001F78E", font_family="Segoe UI Symbol",
-                    origin_x=10, origin_y=20, z=0),
+        TextElement(
+            bbox=Rect(10, 10, 20, 12),
+            text="\U0001f78e",
+            font_family="Segoe UI Symbol",
+            origin_x=10,
+            origin_y=20,
+            z=0,
+        ),
     ]
-    assert "\U0001F78E" in page_to_svg(page)
+    assert "\U0001f78e" in page_to_svg(page)
 
 
 @pytest.mark.parametrize("w", ["[3 [500 600", "[3 12 0 R]"])
@@ -312,9 +345,13 @@ def test_long_font_name_truncated(tmp_path, monkeypatch):
     fonts.mkdir()
     _temp_font(fonts / "times.ttf", SAMPLE_TEXT, ps_name=_LONG_NAME)
     _use_dirs(monkeypatch, fonts)
-    _, page = _open(broken_pdf(SAMPLE_TEXT, font=_BIZ, subset=True, base_name=_LONG_NAME))
+    _, page = _open(
+        broken_pdf(SAMPLE_TEXT, font=_BIZ, subset=True, base_name=_LONG_NAME)
+    )
     span = _span(page)
-    assert _LONG_NAME.startswith(span["font"]) and span["font"] != _LONG_NAME  # 切られている
+    assert (
+        _LONG_NAME.startswith(span["font"]) and span["font"] != _LONG_NAME
+    )  # 切られている
     table = _repairs(page)[span["font"]]
     assert table is not None
     assert _restored(span, table) == SAMPLE_TEXT
@@ -335,10 +372,17 @@ def test_w_huge_range_is_rejected(monkeypatch):
     assert result == {_span(page)["font"]: None}
 
 
-@pytest.mark.parametrize("item, count, rejected", [
-    (" 0 []", pdf_engine._MAX_W_ENTRIES + 1, True),  # 空の配列も 1 件と数えて上限で止まる
-    (" 0 [1]", 40_000, False),  # 上限の内側の大きい明示配列は読み切る
-])
+@pytest.mark.parametrize(
+    "item, count, rejected",
+    [
+        (
+            " 0 []",
+            pdf_engine._MAX_W_ENTRIES + 1,
+            True,
+        ),  # 空の配列も 1 件と数えて上限で止まる
+        (" 0 [1]", 40_000, False),  # 上限の内側の大きい明示配列は読み切る
+    ],
+)
 def test_large_w_arrays_are_fast(item, count, rejected):
     text = "[" + item * count + "]"
     started = time.perf_counter()
@@ -348,14 +392,18 @@ def test_large_w_arrays_are_fast(item, count, rejected):
 
 
 def test_cid_to_gid_stream_rejected():
-    _, page = _open(broken_pdf(SAMPLE_TEXT, font=_BIZ, subset=False, cid_map_stream=True))
+    _, page = _open(
+        broken_pdf(SAMPLE_TEXT, font=_BIZ, subset=False, cid_map_stream=True)
+    )
     assert _repairs(page) == {_span(page)["font"]: None}
 
 
 def test_font_with_tounicode_untouched():
     doc = pymupdf.open()
     page = doc.new_page()
-    page.insert_text((50, 100), SAMPLE_TEXT, fontname="bf", fontfile=str(_BIZ), fontsize=11)
+    page.insert_text(
+        (50, 100), SAMPLE_TEXT, fontname="bf", fontfile=str(_BIZ), fontsize=11
+    )
     _, page = _open(doc.tobytes())
     assert _repairs(page) == {}
 
@@ -393,7 +441,9 @@ def test_repair_failure_keeps_text(monkeypatch, target):
     raw = "".join(c["c"] for c in _span(_open(data)[1])["chars"])
     monkeypatch.setattr(pdf_engine, target, _fail)
     page = _extract(data)
-    assert "".join(_texts(page)) == "".join(ch for ch in raw if not _dropped_by_sanitize(ch))
+    assert "".join(_texts(page)) == "".join(
+        ch for ch in raw if not _dropped_by_sanitize(ch)
+    )
     assert page.unreadable_text is True
 
 
@@ -417,7 +467,9 @@ def test_unrestorable_sets_flag(monkeypatch):
     data = broken_pdf(SAMPLE_TEXT, font=_BIZ, subset=True)
     raw = "".join(c["c"] for c in _span(_open(data)[1])["chars"])
     page = _extract(data)
-    assert "".join(_texts(page)) == "".join(ch for ch in raw if not _dropped_by_sanitize(ch))
+    assert "".join(_texts(page)) == "".join(
+        ch for ch in raw if not _dropped_by_sanitize(ch)
+    )
     assert page.unreadable_text is True
 
 
@@ -446,7 +498,9 @@ def test_unknown_gid_left_as_is(monkeypatch):
     first_gid = ord(_span(probe)["chars"][0]["c"])
     del table[first_gid]
     repair = pdf_engine._Repair(table, None)
-    monkeypatch.setattr(pdf_engine, "_page_repairs", lambda page, traces: {font: repair})
+    monkeypatch.setattr(
+        pdf_engine, "_page_repairs", lambda page, traces: {font: repair}
+    )
     page = _extract(broken_pdf(SAMPLE_TEXT, font=_BIZ, subset=False))
     assert "".join(_texts(page)).endswith(SAMPLE_TEXT[1:])
     assert page.unreadable_text is True

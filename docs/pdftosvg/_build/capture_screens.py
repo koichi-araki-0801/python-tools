@@ -17,6 +17,7 @@
   グレーモード = step1b_gray_check（グレーの書き出し方を選んだ状態 + 手順 2・3 省略の注記）/
   step4b_gray_figure（3 ペインの図の選択画面）/ step4c_gray_panel（右ペインの拡大）。
 """
+
 from __future__ import annotations
 
 import pathlib
@@ -58,7 +59,9 @@ def _ensure_vector_sample() -> None:
     page.insert_text((50, 50), "Header A", fontsize=14, color=(0, 0, 0))
     page.insert_text((50, 80), "Value 123", fontsize=11, color=(0.2, 0.2, 0.8))
     page.draw_line((40, 100), (260, 100), color=(0, 0, 0), width=1.5)
-    page.draw_rect(pymupdf.Rect(40, 120, 260, 170), color=(0, 0, 0), fill=(0.9, 0.9, 0.9), width=1)
+    page.draw_rect(
+        pymupdf.Rect(40, 120, 260, 170), color=(0, 0, 0), fill=(0.9, 0.9, 0.9), width=1
+    )
     doc.save(str(_SAMPLE))
     doc.close()
 
@@ -76,33 +79,67 @@ def _build_stewardship_pdf(tmpdir: str) -> pathlib.Path:
     page1.insert_text(
         (43, 175),
         "当期のファンドは国内外の株式市場の上昇を背景に、基準価額は堅調に推移しました。",
-        fontname="japan", fontsize=8,
+        fontname="japan",
+        fontsize=8,
     )
 
     page2 = doc.new_page(width=595, height=842)
-    page2.insert_text((43, 150), "（3）当社のスチュワードシップ活動", fontname="japan", fontsize=11)
+    page2.insert_text(
+        (43, 150), "（3）当社のスチュワードシップ活動", fontname="japan", fontsize=11
+    )
     page2.insert_text(
         (43, 175),
         "当社は「責任ある機関投資家」として、エンゲージメント、議決権行使、投資の意思決定における"
         "ESGの考慮を3つの柱として",
-        fontname="japan", fontsize=8,
+        fontname="japan",
+        fontsize=8,
     )
     page2.draw_rect(pymupdf.Rect(113, 249, 483, 284), color=None, fill=(0, 0.62, 0.71))
-    page2.insert_text((224, 275), "投資リターンの最大化", fontname="japan", fontsize=13, color=(1, 1, 1))
+    page2.insert_text(
+        (224, 275),
+        "投資リターンの最大化",
+        fontname="japan",
+        fontsize=13,
+        color=(1, 1, 1),
+    )
     shape = page2.new_shape()
     shape.draw_bezier((220, 330), (300, 300), (330, 480), (400, 490))
     shape.finish(color=(0.8, 0.2, 0.3), width=6)
     shape.commit()
-    page2.insert_text((85, 478), "エンゲージメント", fontname="japan", fontsize=9, color=(0.85, 0.55, 0.1))
-    page2.insert_text((430, 354), "議決権行使", fontname="japan", fontsize=9, color=(0.2, 0.6, 0.3))
-    page2.insert_text((104, 366), "におけるESGの考慮", fontname="japan", fontsize=9, color=(0.8, 0.2, 0.3))
+    page2.insert_text(
+        (85, 478),
+        "エンゲージメント",
+        fontname="japan",
+        fontsize=9,
+        color=(0.85, 0.55, 0.1),
+    )
+    page2.insert_text(
+        (430, 354), "議決権行使", fontname="japan", fontsize=9, color=(0.2, 0.6, 0.3)
+    )
+    page2.insert_text(
+        (104, 366),
+        "におけるESGの考慮",
+        fontname="japan",
+        fontsize=9,
+        color=(0.8, 0.2, 0.3),
+    )
     page2.draw_rect(pymupdf.Rect(113, 526, 483, 596), color=None, fill=(0, 0.62, 0.71))
     page2.insert_text(
-        (162, 574), "［フィデューシャリー・デューティーの実践］", fontname="japan", fontsize=9, color=(1, 1, 1),
+        (162, 574),
+        "［フィデューシャリー・デューティーの実践］",
+        fontname="japan",
+        fontsize=9,
+        color=(1, 1, 1),
     )
     page2.draw_rect(pymupdf.Rect(113, 600, 483, 650), color=(0, 0, 0), width=0.8)
-    page2.insert_text((190, 640), "https://www.smtam.jp/institutional/stewardship_initiatives/", fontsize=8)
-    page2.insert_text((43, 700), "（4）自社ESGスコアについて", fontname="japan", fontsize=11)
+    page2.insert_text(
+        (190, 640),
+        "https://www.smtam.jp/institutional/stewardship_initiatives/",
+        fontsize=8,
+    )
+    page2.insert_text(
+        (43, 700), "（4）自社ESGスコアについて", fontname="japan", fontsize=11
+    )
 
     doc.save(str(path))
     doc.close()
@@ -181,7 +218,9 @@ def _capture_gray(browser, url, sample_pdf):
         _shot(page, "step4b_gray_figure.png")
 
         # ---- 右ペイン (採用した図の一覧・書き出し) の拡大 ----
-        page.locator("#export-center").screenshot(path=str(_OUT / "step4c_gray_panel.png"))
+        page.locator("#export-center").screenshot(
+            path=str(_OUT / "step4c_gray_panel.png")
+        )
         print("  saved step4c_gray_panel.png")
 
 
@@ -195,7 +234,9 @@ def main():
         # ローカル HTTP サーバ（_start_server）の実画面を撮影するため http: の取得が要る。
         # allowed_schemes=None を明示し、意図的な素通しであることを示す。
         with shot_helper.chromium() as browser:
-            with shot_helper.page_context(browser, 1280, 880, allowed_schemes=None) as page:
+            with shot_helper.page_context(
+                browser, 1280, 880, allowed_schemes=None
+            ) as page:
                 # File System Access API を消し、隠し <input type=file> フォールバックへ。
                 page.add_init_script(
                     "delete window.showOpenFilePicker;"
@@ -250,9 +291,16 @@ def main():
                 # 先に撮る (取り消した枠線が「このページの編集」に削除として写り込むため)。
                 stage = page.locator("#trim-stage svg").bounding_box()
                 page.click('[data-tool="move"]')
-                page.mouse.move(stage["x"] + stage["width"] * 0.1, stage["y"] + stage["height"] * 0.1)
+                page.mouse.move(
+                    stage["x"] + stage["width"] * 0.1,
+                    stage["y"] + stage["height"] * 0.1,
+                )
                 page.mouse.down()
-                page.mouse.move(stage["x"] + stage["width"] * 0.9, stage["y"] + stage["height"] * 0.56, steps=8)
+                page.mouse.move(
+                    stage["x"] + stage["width"] * 0.9,
+                    stage["y"] + stage["height"] * 0.56,
+                    steps=8,
+                )
                 page.mouse.up()
                 page.wait_for_selector(".move-box", timeout=5000)
                 time.sleep(0.5)
@@ -265,9 +313,16 @@ def main():
                 # 「削除した要素」一覧に残骸として写り込むため)。
                 stage = page.locator("#trim-stage svg").bounding_box()
                 page.click('[data-tool="crop"]')
-                page.mouse.move(stage["x"] + stage["width"] * 0.2, stage["y"] + stage["height"] * 0.15)
+                page.mouse.move(
+                    stage["x"] + stage["width"] * 0.2,
+                    stage["y"] + stage["height"] * 0.15,
+                )
                 page.mouse.down()
-                page.mouse.move(stage["x"] + stage["width"] * 0.7, stage["y"] + stage["height"] * 0.5, steps=8)
+                page.mouse.move(
+                    stage["x"] + stage["width"] * 0.7,
+                    stage["y"] + stage["height"] * 0.5,
+                    steps=8,
+                )
                 time.sleep(0.3)
                 _shot(page, "step3c_region.png")
                 page.mouse.up()
@@ -277,15 +332,24 @@ def main():
 
                 # ---- ステップ3: 枠線の追加 (ドラッグで矩形を引いた直後) ----
                 page.click('[data-tool="border"]')
-                page.mouse.move(stage["x"] + stage["width"] * 0.25, stage["y"] + stage["height"] * 0.2)
+                page.mouse.move(
+                    stage["x"] + stage["width"] * 0.25,
+                    stage["y"] + stage["height"] * 0.2,
+                )
                 page.mouse.down()
-                page.mouse.move(stage["x"] + stage["width"] * 0.75, stage["y"] + stage["height"] * 0.45, steps=8)
+                page.mouse.move(
+                    stage["x"] + stage["width"] * 0.75,
+                    stage["y"] + stage["height"] * 0.45,
+                    steps=8,
+                )
                 page.mouse.up()
                 time.sleep(0.8)
                 _shot(page, "step3b_border.png")
                 page.keyboard.press("Control+z")  # 枠線を取り消す
                 time.sleep(0.5)
-                page.click('[data-tool="border"]')  # 押下中のタブを再度押して無選択へ戻る
+                page.click(
+                    '[data-tool="border"]'
+                )  # 押下中のタブを再度押して無選択へ戻る
 
                 # ---- ステップ4: SVG に書き出す ----
                 page.click("#btn-next")

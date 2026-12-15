@@ -3,6 +3,7 @@
 画像は Pillow で小さく合成する。最頻色 = 背景、2 番目 = 文字色、コントラスト不足と
 採取不能のときの黒/白への倒し、画素上限、bbox のクランプを確認する。
 """
+
 from __future__ import annotations
 
 import io
@@ -43,15 +44,21 @@ def test_mean_of_box_not_box_center():
 
 
 def test_single_color_picks_text_by_luma():
-    light = cover.sample_colors(_image(8, 8, (240, 240, 240)), Rect(0, 0, 8, 8), Rect(0, 0, 8, 8))
-    dark = cover.sample_colors(_image(8, 8, (20, 30, 40)), Rect(0, 0, 8, 8), Rect(0, 0, 8, 8))
+    light = cover.sample_colors(
+        _image(8, 8, (240, 240, 240)), Rect(0, 0, 8, 8), Rect(0, 0, 8, 8)
+    )
+    dark = cover.sample_colors(
+        _image(8, 8, (20, 30, 40)), Rect(0, 0, 8, 8), Rect(0, 0, 8, 8)
+    )
     assert light.foreground == "#000000"
     assert dark.foreground == "#ffffff"
     assert light.fallback is False and dark.fallback is False
 
 
 def test_low_contrast_runner_up_falls_back_to_black_or_white():
-    marks = [((x, 2), (215, 215, 215)) for x in range(0, 4)]  # 背景 200 との差 15 < _MIN_CONTRAST
+    marks = [
+        ((x, 2), (215, 215, 215)) for x in range(0, 4)
+    ]  # 背景 200 との差 15 < _MIN_CONTRAST
     im = _image(8, 8, (200, 200, 200), marks)
     c = cover.sample_colors(im, Rect(0, 0, 8, 8), Rect(0, 0, 8, 8))
     assert c.background == "#c8c8c8"
@@ -60,7 +67,9 @@ def test_low_contrast_runner_up_falls_back_to_black_or_white():
 
 def test_bbox_maps_through_img_rect_scale():
     """画像 40×20px を 20×10pt に貼った場合、pt の bbox は 2 倍して画素へ写す。"""
-    marks = [((x, y), (0, 0, 0)) for x in range(20, 40) for y in range(0, 20)]  # 右半分が黒
+    marks = [
+        ((x, y), (0, 0, 0)) for x in range(20, 40) for y in range(0, 20)
+    ]  # 右半分が黒
     im = _image(40, 20, (255, 255, 255), marks)
     left = cover.sample_colors(im, Rect(0, 0, 20, 10), Rect(0, 0, 10, 10))
     right = cover.sample_colors(im, Rect(0, 0, 20, 10), Rect(10, 0, 10, 10))
@@ -92,7 +101,9 @@ def test_decode_image_rejects_broken_and_oversized(monkeypatch):
 
 def test_deterministic_tie_break_prefers_smaller_color():
     """同数の 2 色は量子化値の小さい方が背景 (走査順に依存しない)。"""
-    marks = [((x, y), (0, 0, 0)) for x in range(0, 4) for y in range(0, 8)]  # 左半分が黒
+    marks = [
+        ((x, y), (0, 0, 0)) for x in range(0, 4) for y in range(0, 8)
+    ]  # 左半分が黒
     im = _image(8, 8, (255, 255, 255), marks)
     c = cover.sample_colors(im, Rect(0, 0, 8, 8), Rect(0, 0, 8, 8))
     assert c.background == "#000000"
@@ -139,7 +150,9 @@ def test_bbox_partially_overlapping_image_is_clamped():
 def test_one_pixel_crop_still_samples():
     """1px × 1px までクランプされても採色できる (空クロップにならない)。"""
     im = _image(8, 8, (10, 20, 30))
-    c = cover.sample_colors(im, Rect(0, 0, 8, 8), Rect(7, 7, 8, 8))  # クランプで 1x1 になる
+    c = cover.sample_colors(
+        im, Rect(0, 0, 8, 8), Rect(7, 7, 8, 8)
+    )  # クランプで 1x1 になる
     assert c == cover.CoverColors("#0a141e", "#ffffff", False)
 
 
@@ -153,7 +166,14 @@ def test_max_image_pixels_matches_grayscale():
 def test_luma_matches_grayscale():
     """`cover._luma` は `grayscale._luma` のコメント同期コピー。実装がずれると
     上書き矩形の背景色から求める文字色の白黒判定がグレースケール書き出しと食い違う。"""
-    for rgb in [(0, 0, 0), (255, 255, 255), (10, 20, 30), (200, 220, 240), (128, 64, 32), (1, 254, 77)]:
+    for rgb in [
+        (0, 0, 0),
+        (255, 255, 255),
+        (10, 20, 30),
+        (200, 220, 240),
+        (128, 64, 32),
+        (1, 254, 77),
+    ]:
         assert cover._luma(*rgb) == grayscale._luma(*rgb)
 
 
@@ -172,8 +192,8 @@ def test_transparent_pixels_composite_onto_white():
     """透明画素は格納 RGB ではなく白として数える (合成せずに捨てると黒い当て板になる)。"""
     im = cover.decode_image(_png(_rgba(8, 8, (0, 0, 0), alpha_box=(0, 0, 2, 2))), "png")
     assert im is not None and im.mode == "RGB"
-    assert im.getpixel((7, 7)) == (255, 255, 255)   # 透明部分 → 白
-    assert im.getpixel((0, 0)) == (0, 0, 0)         # 不透明部分 → そのまま
+    assert im.getpixel((7, 7)) == (255, 255, 255)  # 透明部分 → 白
+    assert im.getpixel((0, 0)) == (0, 0, 0)  # 不透明部分 → そのまま
 
 
 def test_mostly_transparent_image_samples_white_background():
@@ -194,8 +214,8 @@ def test_grayscale_output_is_la_and_composites_to_white():
         assert g.mode == "LA"
     im = cover.decode_image(gray_bytes, gray_ext)
     assert im is not None and im.mode == "RGB"
-    assert im.getpixel((7, 7)) == (255, 255, 255)   # 透明部分 → 白
-    assert im.getpixel((0, 0)) != (255, 255, 255)   # 不透明部分 → 灰色が残る
+    assert im.getpixel((7, 7)) == (255, 255, 255)  # 透明部分 → 白
+    assert im.getpixel((0, 0)) != (255, 255, 255)  # 不透明部分 → 灰色が残る
 
 
 def test_palette_transparency_composites_to_white():
@@ -217,15 +237,22 @@ def test_cover_rect_grows_to_cover_all_lines():
     from model.elements import DictMatch, TextElement
 
     el = TextElement(
-        bbox=Rect(50, 88, 20, 12), text="A\nB\nC", original_text="Qty", font_size=12.0,
-        origin_x=50, origin_y=100, invisible=True,
+        bbox=Rect(50, 88, 20, 12),
+        text="A\nB\nC",
+        original_text="Qty",
+        font_size=12.0,
+        origin_x=50,
+        origin_y=100,
+        invisible=True,
         dict_match=DictMatch(source="Qty", target="A\nB\nC"),
     )
     pg = Page(index=0, width_pt=300.0, height_pt=200.0)
     pg.elements.append(el)
     svg = page_to_svg(pg)
 
-    rect = re.search(r'<rect x="([^"]*)" y="([^"]*)" width="([^"]*)" height="([^"]*)"', svg)
+    rect = re.search(
+        r'<rect x="([^"]*)" y="([^"]*)" width="([^"]*)" height="([^"]*)"', svg
+    )
     assert rect is not None
     y, h = float(rect.group(2)), float(rect.group(4))
     ys = [float(v) for v in re.findall(r'<tspan x="[^"]*" y="([^"]*)"', svg)]

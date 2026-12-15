@@ -35,6 +35,7 @@ CSPRNG で発行したセッショントークン**の完全一致を非安全�
 **片方を変えたら必ず両方を変える**こと。テストベクタも両プロジェクトへ複製している
 (`test/test_origin_guard.py` と `graph-editor/test/test_app_guard.py`)。
 """
+
 from __future__ import annotations
 
 import hmac
@@ -54,7 +55,9 @@ from urllib.parse import parse_qs, urlsplit
 # プリフライトは必ず失敗する。`text/plain;charset=UTF-8` の simple request は
 # Origin 検査とは独立にここで閉じる。値は現行クライアントが実際に送っているものの写しで、
 # 「サーバに合わせてクライアントを直す」のではなく「実態を許可リストとして固定する」向き。
-_ALLOWED_REQUEST_CONTENT_TYPES = frozenset({"application/json", "application/octet-stream"})
+_ALLOWED_REQUEST_CONTENT_TYPES = frozenset(
+    {"application/json", "application/octet-stream"}
+)
 
 # Origin を要求しないメソッド。Fetch 仕様上、GET/HEAD 以外にはブラウザが必ず Origin を
 # 付けるので、非安全メソッドで Origin が無い = ブラウザ以外とみなして拒否できる。
@@ -84,9 +87,11 @@ _TOKEN_QUERY = "token"
 #   no-cors 読み出し (既知パスの 200/404 差によるポート探索オラクル) を断つ。
 _SECURITY_HEADERS = (
     ("X-Frame-Options", "DENY"),
-    ("Content-Security-Policy",
-     "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
-     "font-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"),
+    (
+        "Content-Security-Policy",
+        "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+        "font-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+    ),
     ("X-Content-Type-Options", "nosniff"),
     ("Cross-Origin-Resource-Policy", "same-origin"),
 )
@@ -131,6 +136,7 @@ class _DeadlineSocketIO(socket.SocketIO):
         cap = self._handler.timeout or _MAX_REQUEST_SECONDS
         self._sock.settimeout(min(cap, remaining))
         return super().readinto(b)
+
 
 # ログへ出す詳細値の整形。攻撃者が入れた制御文字でログ行を偽装できないよう、印字可能 ASCII
 # 以外は落として短く切る。
@@ -191,7 +197,11 @@ class GuardedHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
         # タイムアウトしか持たないため、ドリップに弱い (`_DeadlineSocketIO` / `_MAX_REQUEST_SECONDS`)。
         super().setup()
         self._request_deadline = time.monotonic() + _MAX_REQUEST_SECONDS
-        size = self.rbufsize if self.rbufsize and self.rbufsize > 0 else io.DEFAULT_BUFFER_SIZE
+        size = (
+            self.rbufsize
+            if self.rbufsize and self.rbufsize > 0
+            else io.DEFAULT_BUFFER_SIZE
+        )
         self.rfile = io.BufferedReader(_DeadlineSocketIO(self.connection, self), size)
 
     def handle_one_request(self) -> None:
@@ -224,7 +234,9 @@ class GuardedHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
         origin = self._single_header("Origin")
         if origin is None:
             return
-        if origin.strip().lower() in (getattr(self.server, "guard_origins", None) or ()):
+        if origin.strip().lower() in (
+            getattr(self.server, "guard_origins", None) or ()
+        ):
             self.server.last_seen = time.monotonic()
 
     # ── 判定 ──
@@ -295,7 +307,9 @@ class GuardedHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
         if supplied is None:
             return "token"
         try:
-            ok = hmac.compare_digest(supplied.strip().encode("utf-8"), expected.encode("utf-8"))
+            ok = hmac.compare_digest(
+                supplied.strip().encode("utf-8"), expected.encode("utf-8")
+            )
         except UnicodeError:
             return "token"  # サロゲート等でエンコードできない値は一致しえない。
         return None if ok else "token"
@@ -309,7 +323,10 @@ class GuardedHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
             return None
         if len(raw) != 1:
             return "content-type"
-        if raw[0].split(";", 1)[0].strip().lower() not in _ALLOWED_REQUEST_CONTENT_TYPES:
+        if (
+            raw[0].split(";", 1)[0].strip().lower()
+            not in _ALLOWED_REQUEST_CONTENT_TYPES
+        ):
             return "content-type"
         return None
 
@@ -431,10 +448,12 @@ class GuardedHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
         counts[reason] = seen
         if seen > _REJECT_LOG_LIMIT:
             return
-        _log.warning("rejected request reason=%s host=%s origin=%s",
-                     reason,
-                     _log_safe(self.headers.get("Host")),
-                     _log_safe(self.headers.get("Origin")))
+        _log.warning(
+            "rejected request reason=%s host=%s origin=%s",
+            reason,
+            _log_safe(self.headers.get("Host")),
+            _log_safe(self.headers.get("Origin")),
+        )
 
 
 def _log_safe(value: str | None) -> str:
@@ -442,4 +461,4 @@ def _log_safe(value: str | None) -> str:
     if not value:
         return "-"
     kept = "".join(c for c in value if c in _LOG_SAFE_CHARS)
-    return (kept[:_LOG_DETAIL_MAX] or "-")
+    return kept[:_LOG_DETAIL_MAX] or "-"

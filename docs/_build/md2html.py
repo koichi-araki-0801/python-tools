@@ -27,6 +27,7 @@ docs ビルドの唯一の成果物系統。原稿を
 
 `build_all.py` から `build_project()` を 1 プロジェクト 1 回呼ぶ。新規 .ps1/.bat は増やさない。
 """
+
 from __future__ import annotations
 
 import base64
@@ -41,17 +42,18 @@ from markdown_it import MarkdownIt
 
 # ── デザイントークン（docs 共通・ライト固定）──
 _CSS_TOKENS = {
-    "accent": "#1F5C99",   # 見出しバー・表ヘッダ・番号バッジ・縦バー
-    "ink": "#20242C",      # 本文・見出し文字
-    "muted": "#606874",    # サブタイトル・キャプション
+    "accent": "#1F5C99",  # 見出しバー・表ヘッダ・番号バッジ・縦バー
+    "ink": "#20242C",  # 本文・見出し文字
+    "muted": "#606874",  # サブタイトル・キャプション
     "bg": "#FFFFFF",
-    "zebra": "#F5F8FB",    # 表の偶数行
-    "hair": "#DCE3EA",     # 細罫線・画像枠
-    "card": "#FAFBFC",     # カード地
+    "zebra": "#F5F8FB",  # 表の偶数行
+    "hair": "#DCE3EA",  # 細罫線・画像枠
+    "card": "#FAFBFC",  # カード地
     "code_bg": "#F4F6F8",  # コード網掛け
     "code_bd": "#C4CCD4",  # コード左罫線
-    "rule2": "#CDD5DD",    # 見出し下罫線
-    "ng_txt": "#B3403F", "ng_fill": "#FDECEC",   # 警告文字・地（callout-WARN / 画像未取得）
+    "rule2": "#CDD5DD",  # 見出し下罫線
+    "ng_txt": "#B3403F",
+    "ng_fill": "#FDECEC",  # 警告文字・地（callout-WARN / 画像未取得）
 }
 # callout-NOTE の中立地 #EFF1F4 は _CALLOUT_STYLE["NOTE"] が持つ（トークン化しない）。
 # callout の `[!TAG]` → 地色 / 枠色。意味で色を分ける: WARN=赤 / INFO=青(情報) /
@@ -70,7 +72,9 @@ _MONO = '"BIZ UDGothic", "Consolas", monospace'
 _VENDOR_MERMAID = pathlib.Path(__file__).resolve().parent / "vendor" / "mermaid.min.js"
 # ELK レイアウトエンジン（`@mermaid-js/layout-elk` を単一 IIFE へ自前バンドルしたもの。
 # global `mermaidLayoutElk` = レイアウト loader 配列）。未配置なら dagre + step へフォールバック。
-_VENDOR_ELK = pathlib.Path(__file__).resolve().parent / "vendor" / "mermaid-layout-elk.min.js"
+_VENDOR_ELK = (
+    pathlib.Path(__file__).resolve().parent / "vendor" / "mermaid-layout-elk.min.js"
+)
 
 # 読者別の冊子定義: (audience キー, 出力名サフィックス, 冊子タイトルサフィックス)。
 _BOOKS = (("guide", "手引き"), ("spec", "設計"))
@@ -78,8 +82,14 @@ _BOOKS = (("guide", "手引き"), ("spec", "設計"))
 # 冊子内の連結順（ファイル名キーワード → 優先度）。小さいほど先。既定 40。
 # spec 冊子は 設計書 → デプロイ運用手順書 → 仕様一覧 の導線になる（設計正典は _build_spec_book で
 # 除外。開発時に参照する正典のためファイルは残す）。
-_ORDER = [("操作手順書", 10), ("利用手引き", 10), ("設計正典", 15), ("設計書", 20),
-          ("デプロイ運用手順書", 30), ("仕様一覧", 50)]
+_ORDER = [
+    ("操作手順書", 10),
+    ("利用手引き", 10),
+    ("設計正典", 15),
+    ("設計書", 20),
+    ("デプロイ運用手順書", 30),
+    ("仕様一覧", 50),
+]
 
 
 # ── front-matter / インライン ──
@@ -135,8 +145,13 @@ def _image_data_uri(img_dir: pathlib.Path, name: str):
     if not path.exists():
         return None
     ext = path.suffix.lower().lstrip(".")
-    mime = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
-            "gif": "image/gif", "svg": "image/svg+xml"}.get(ext, "application/octet-stream")
+    mime = {
+        "png": "image/png",
+        "jpg": "image/jpeg",
+        "jpeg": "image/jpeg",
+        "gif": "image/gif",
+        "svg": "image/svg+xml",
+    }.get(ext, "application/octet-stream")
     data = base64.b64encode(path.read_bytes()).decode("ascii")
     return f"data:{mime};base64,{data}"
 
@@ -149,8 +164,11 @@ def _image_data_uri(img_dir: pathlib.Path, name: str):
 # 理由: (1) CommonMark の強調 flanking は CJK 句読点隣接の `**「x」**` を bold 化せず literal `**`
 # が残る、(2) escape 規則はコード span 内の Windows パス `` `C:\Users\<name>` `` の `\<` を食う。
 # 原稿は素の Markdown リンク `[..](..)` や `*em*` を使わず、画像はすべて `![..]`。
-_MD = MarkdownIt("commonmark", {"html": False}).enable("table").disable(
-    ["emphasis", "backticks", "escape"])
+_MD = (
+    MarkdownIt("commonmark", {"html": False})
+    .enable("table")
+    .disable(["emphasis", "backticks", "escape"])
+)
 _INLINE_RE = re.compile(r"`([^`]+)`|\*\*([^*]+?)\*\*")
 
 
@@ -201,7 +219,7 @@ def _inline_html(text: str) -> str:
     out, pos = [], 0
     for m in _INLINE_RE.finditer(text):
         if m.start() > pos:
-            out.append(_esc(text[pos:m.start()]))
+            out.append(_esc(text[pos : m.start()]))
         if m.group(1) is not None:
             out.append(f"<code>{_esc(m.group(1))}</code>")
         else:
@@ -210,14 +228,27 @@ def _inline_html(text: str) -> str:
     out.append(_esc(text[pos:]))
     return "".join(out)
 
+
 # markdown-it のブロック開閉トークン → HTML タグ（リスト・表はそのまま素の要素へ）。
-_BLOCK_OPEN = {"bullet_list_open": "<ul>",
-               "list_item_open": "<li>", "table_open": "<table>", "thead_open": "<thead>",
-               "tbody_open": "<tbody>", "tr_open": "<tr>"}
-_BLOCK_CLOSE = {"bullet_list_close": "</ul>", "ordered_list_close": "</ol>",
-                "list_item_close": "</li>", "table_close": "</table>", "thead_close": "</thead>",
-                "tbody_close": "</tbody>", "tr_close": "</tr>", "th_close": "</th>",
-                "td_close": "</td>"}
+_BLOCK_OPEN = {
+    "bullet_list_open": "<ul>",
+    "list_item_open": "<li>",
+    "table_open": "<table>",
+    "thead_open": "<thead>",
+    "tbody_open": "<tbody>",
+    "tr_open": "<tr>",
+}
+_BLOCK_CLOSE = {
+    "bullet_list_close": "</ul>",
+    "ordered_list_close": "</ol>",
+    "list_item_close": "</li>",
+    "table_close": "</table>",
+    "thead_close": "</thead>",
+    "tbody_close": "</tbody>",
+    "tr_close": "</tr>",
+    "th_close": "</th>",
+    "td_close": "</td>",
+}
 
 
 def _render_inline(children, env) -> str:
@@ -228,8 +259,11 @@ def _render_inline(children, env) -> str:
     """
     children = children or []
     if not any(c.type == "image" for c in children):
-        text = "".join(" " if c.type in ("softbreak", "hardbreak") else c.content
-                       for c in children if c.type in ("text", "softbreak", "hardbreak"))
+        text = "".join(
+            " " if c.type in ("softbreak", "hardbreak") else c.content
+            for c in children
+            if c.type in ("text", "softbreak", "hardbreak")
+        )
         return _inline_html(text)
     # 画像混在（稀）: トークン毎に処理し、画像は base64 図として差し込む
     out = []
@@ -247,8 +281,7 @@ def _render_inline(children, env) -> str:
 
 def _inline_text(inline_token) -> str:
     """インライントークンの素テキスト（TOC 見出し用。`code`/**bold** マーカーはそのまま残す）。"""
-    return "".join(c.content for c in (inline_token.children or [])
-                   if c.type == "text")
+    return "".join(c.content for c in (inline_token.children or []) if c.type == "text")
 
 
 def _img_html(tok, env) -> str:
@@ -258,7 +291,7 @@ def _img_html(tok, env) -> str:
     uri = _image_data_uri(env["img_dir"], name)
     if uri:
         return f'<img alt="{_esc_attr(cap)}" src="{uri}">'
-    env["warnings"].append(f'{env["src_name"]}: 画像未取得 {name}')
+    env["warnings"].append(f"{env['src_name']}: 画像未取得 {name}")
     return f'<div class="img-missing">画像未取得: {_esc(name)}</div>'
 
 
@@ -266,8 +299,12 @@ def _lone_image(inline_token):
     """段落インラインが実質「画像 1 個のみ」なら image トークンを返す。違えば None。"""
     children = inline_token.children or []
     imgs = [c for c in children if c.type == "image"]
-    extra = [c for c in children if c.type not in ("image", "softbreak")
-             and not (c.type == "text" and not c.content.strip())]
+    extra = [
+        c
+        for c in children
+        if c.type not in ("image", "softbreak")
+        and not (c.type == "text" and not c.content.strip())
+    ]
     return imgs[0] if (len(imgs) == 1 and not extra) else None
 
 
@@ -281,7 +318,7 @@ def _callout_html(tokens, start, end, env) -> str:
                 m = re.match(r"\s*\[!([A-Z]+)\]\s*", c.content)
                 if m:
                     tag = m.group(1)
-                    c.content = c.content[m.end():]  # マーカーを本文から除く
+                    c.content = c.content[m.end() :]  # マーカーを本文から除く
                 break
             if c.type != "softbreak":
                 break
@@ -302,17 +339,32 @@ def _fence_html(tok) -> str:
     return f'<div class="code">{label}<pre><code>{_esc(src)}</code></pre></div>'
 
 
-def render_markdown(body: str, doc_idx: int, img_dir: pathlib.Path, warnings, src_name: str,
-                    shift: int = 1):
+def render_markdown(
+    body: str,
+    doc_idx: int,
+    img_dir: pathlib.Path,
+    warnings,
+    src_name: str,
+    shift: int = 1,
+):
     """Markdown 本文 → (html 断片, toc エントリ list)。
 
     見出しは `shift` 段シフトして id を付与する（既定 +1: `#`→h2）。spec 冊子の従文書
     （設計正典・デプロイ運用手順書）は +2 で章見出し h2 の下へ格納する。h4 で頭打ち。
     toc エントリは (nav 階層 1..3, id, テキスト)。解析は markdown-it-py に委譲する。
     """
-    env = {"doc_idx": doc_idx, "shift": shift, "img_dir": img_dir,
-           "warnings": warnings, "src_name": src_name, "hseq": 0, "toc": []}
-    tokens = _MD.parse(_strip_comments(body))  # HTML コメントは出力しない（フェンス内は保持）
+    env = {
+        "doc_idx": doc_idx,
+        "shift": shift,
+        "img_dir": img_dir,
+        "warnings": warnings,
+        "src_name": src_name,
+        "hseq": 0,
+        "toc": [],
+    }
+    tokens = _MD.parse(
+        _strip_comments(body)
+    )  # HTML コメントは出力しない（フェンス内は保持）
     parts = []
     i, n = 0, len(tokens)
     while i < n:
@@ -322,9 +374,11 @@ def render_markdown(body: str, doc_idx: int, img_dir: pathlib.Path, warnings, sr
             level = min(int(tok.tag[1:]), 3)
             tag = min(level + shift, 4)
             env["hseq"] += 1
-            hid = f'd{doc_idx}-h{env["hseq"]}'
+            hid = f"d{doc_idx}-h{env['hseq']}"
             inline = tokens[i + 1]
-            parts.append(f'<h{tag} id="{hid}">{_render_inline(inline.children, env)}</h{tag}>')
+            parts.append(
+                f'<h{tag} id="{hid}">{_render_inline(inline.children, env)}</h{tag}>'
+            )
             env["toc"].append((min(tag - 1, 3), hid, _inline_text(inline)))
             i += 3  # heading_open, inline, heading_close
         elif tt == "paragraph_open":
@@ -336,10 +390,16 @@ def render_markdown(body: str, doc_idx: int, img_dir: pathlib.Path, warnings, sr
                 if img is not None:
                     inner = _img_html(img, env)
                     cap = img.content or ""
-                    caphtml = (f"<figcaption>{_esc(cap)}</figcaption>"
-                               if cap and inner.startswith("<img") else "")
-                    parts.append(f"<figure>{inner}{caphtml}</figure>"
-                                 if inner.startswith("<img") else inner)
+                    caphtml = (
+                        f"<figcaption>{_esc(cap)}</figcaption>"
+                        if cap and inner.startswith("<img")
+                        else ""
+                    )
+                    parts.append(
+                        f"<figure>{inner}{caphtml}</figure>"
+                        if inner.startswith("<img")
+                        else inner
+                    )
                 else:
                     parts.append(f"<p>{_render_inline(inline.children, env)}</p>")
             i += 3  # paragraph_open, inline, paragraph_close
@@ -391,9 +451,9 @@ def _css() -> str:
     t = _CSS_TOKENS
     return f"""
 :root {{
-  --accent:{t['accent']}; --ink:{t['ink']}; --muted:{t['muted']}; --bg:{t['bg']};
-  --zebra:{t['zebra']}; --hair:{t['hair']}; --card:{t['card']};
-  --code-bg:{t['code_bg']}; --code-bd:{t['code_bd']}; --rule2:{t['rule2']};
+  --accent:{t["accent"]}; --ink:{t["ink"]}; --muted:{t["muted"]}; --bg:{t["bg"]};
+  --zebra:{t["zebra"]}; --hair:{t["hair"]}; --card:{t["card"]};
+  --code-bg:{t["code_bg"]}; --code-bd:{t["code_bd"]}; --rule2:{t["rule2"]};
 }}
 * {{ box-sizing:border-box; }}
 html {{ scroll-behavior:smooth; }}
@@ -472,18 +532,18 @@ figure {{ margin:16px 0; text-align:center; counter-increment:fig; }}
 figure img {{ max-width:100%; height:auto; border:1px solid var(--hair); border-radius:4px; }}
 figcaption {{ color:var(--muted); font-size:12.5px; margin-top:6px; }}
 figcaption::before {{ content:"図 " counter(fig) "　"; font-weight:700; }}
-.img-missing {{ color:{t['ng_txt']}; background:{t['ng_fill']}; border:1px dashed {t['ng_txt']};
+.img-missing {{ color:{t["ng_txt"]}; background:{t["ng_fill"]}; border:1px dashed {t["ng_txt"]};
   padding:10px; border-radius:4px; }}
 /* callout */
 .callout {{ margin:14px 0; padding:10px 14px; border:1px solid; border-radius:5px; }}
 .callout-tag {{ display:inline-block; font-weight:700; font-size:11px; color:#fff;
   background:var(--accent); border-radius:3px; padding:0 7px; margin-right:8px;
   vertical-align:1px; }}
-.callout-WARN {{ background:{_CALLOUT_STYLE['WARN'][0]}; border-color:{_CALLOUT_STYLE['WARN'][1]}; }}
-.callout-INFO {{ background:{_CALLOUT_STYLE['INFO'][0]}; border-color:{_CALLOUT_STYLE['INFO'][1]}; }}
-.callout-NOTE {{ background:{_CALLOUT_STYLE['NOTE'][0]}; border-color:{_CALLOUT_STYLE['NOTE'][1]}; }}
-.callout-TIP {{ background:{_CALLOUT_STYLE['TIP'][0]}; border-color:{_CALLOUT_STYLE['TIP'][1]}; }}
-.callout-WARN .callout-tag {{ background:{t['ng_txt']}; }}
+.callout-WARN {{ background:{_CALLOUT_STYLE["WARN"][0]}; border-color:{_CALLOUT_STYLE["WARN"][1]}; }}
+.callout-INFO {{ background:{_CALLOUT_STYLE["INFO"][0]}; border-color:{_CALLOUT_STYLE["INFO"][1]}; }}
+.callout-NOTE {{ background:{_CALLOUT_STYLE["NOTE"][0]}; border-color:{_CALLOUT_STYLE["NOTE"][1]}; }}
+.callout-TIP {{ background:{_CALLOUT_STYLE["TIP"][0]}; border-color:{_CALLOUT_STYLE["TIP"][1]}; }}
+.callout-WARN .callout-tag {{ background:{t["ng_txt"]}; }}
 .callout-NOTE .callout-tag {{ background:var(--muted); }}
 .callout-TIP .callout-tag {{ background:#B8860B; }}
 /* タグチップ先頭に monochrome 記号（FE0E で絵文字化を抑止。走査性の補助） */
@@ -551,9 +611,11 @@ def _mermaid_script(has_mermaid: bool) -> str:
     use_elk = _VENDOR_ELK.exists()
     if use_elk:
         elk = _SCRIPT_CLOSE_RE.sub("<\\/", _VENDOR_ELK.read_text(encoding="utf-8"))
-        reg = (f"<script>{elk}</script>\n"
-               "<script>if(window.mermaidLayoutElk)"
-               "mermaid.registerLayoutLoaders(window.mermaidLayoutElk);</script>\n")
+        reg = (
+            f"<script>{elk}</script>\n"
+            "<script>if(window.mermaidLayoutElk)"
+            "mermaid.registerLayoutLoaders(window.mermaidLayoutElk);</script>\n"
+        )
         # ELK は直交ルーティング。折点間は直線で結び角を鋭く保つ。
         layout = "layout:'elk',flowchart:{curve:'linear'},"
     else:
@@ -629,21 +691,28 @@ def _canonical_stamp(out_path: pathlib.Path) -> str:
     today = datetime.date.today().isoformat()
     return (
         '<footer style="margin:2rem auto 1rem;max-width:60rem;'
-        "text-align:center;font-size:.75rem;color:var(--muted)\">"
+        'text-align:center;font-size:.75rem;color:var(--muted)">'
         f"この文書の正典は python-tools リポジトリ（docs/{_esc(proj)}/src/）です。"
         f"生成日: {today}</footer>"
     )
 
 
-def _page(book_title: str, body_class: str, nav_html: str, main_html: str,
-          has_mermaid: bool, out_path: pathlib.Path, warnings) -> pathlib.Path:
+def _page(
+    book_title: str,
+    body_class: str,
+    nav_html: str,
+    main_html: str,
+    has_mermaid: bool,
+    out_path: pathlib.Path,
+    warnings,
+) -> pathlib.Path:
     """冊子 1 枚の HTML 全体を組み立てて保存する（guide / spec 共通の外殻）。"""
     doc = (
         "<!doctype html>\n"
         '<html lang="ja"><head><meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f"<title>{_esc(book_title)}</title>\n"
-        f"<style>{_css()}</style>\n</head><body class=\"{body_class}\">\n"
+        f'<style>{_css()}</style>\n</head><body class="{body_class}">\n'
         '<div class="layout">\n'
         f'<nav class="toc"><div class="doc" style="border:none;color:var(--ink)">'
         f"{_esc(book_title)}</div>{nav_html}</nav>\n"
@@ -657,8 +726,10 @@ def _page(book_title: str, body_class: str, nav_html: str, main_html: str,
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(doc, encoding="utf-8")
     if has_mermaid and not _VENDOR_MERMAID.exists():
-        warnings.append(f"{out_path.name}: mermaid 図があるが vendor/mermaid.min.js 未配置"
-                        "（整形表示のみ・描画は未有効）")
+        warnings.append(
+            f"{out_path.name}: mermaid 図があるが vendor/mermaid.min.js 未配置"
+            "（整形表示のみ・描画は未有効）"
+        )
     return out_path
 
 
@@ -671,15 +742,27 @@ def _build_guide_book(book_title, srcs, img_dir, out_path, warnings):
         if "```mermaid" in body:
             has_mermaid = True
         frag, toc = render_markdown(body, di, img_dir, warnings, src.name)
-        sub = f'<p class="subtitle">{_esc(meta.get("subtitle"))}</p>' if meta.get("subtitle") else ""
+        sub = (
+            f'<p class="subtitle">{_esc(meta.get("subtitle"))}</p>'
+            if meta.get("subtitle")
+            else ""
+        )
         sections.append(
             f'<section class="doc" id="doc{di}"><h1>{_esc(title)}</h1>{sub}'
-            f'{_doc_meta_row(meta.get("version"), meta.get("rev"))}{frag}</section>')
+            f"{_doc_meta_row(meta.get('version'), meta.get('rev'))}{frag}</section>"
+        )
         nav.append(f'<div class="doc"><a href="#doc{di}">{_esc(title)}</a></div>')
         for lv, hid, text in toc:
             nav.append(f'<a class="h{lv}" href="#{hid}">{_esc(text)}</a>')
-    return _page(book_title, "book-guide", "".join(nav), "".join(sections),
-                 has_mermaid, out_path, warnings)
+    return _page(
+        book_title,
+        "book-guide",
+        "".join(nav),
+        "".join(sections),
+        has_mermaid,
+        out_path,
+        warnings,
+    )
 
 
 def _build_spec_book(book_title, srcs, img_dir, out_path, warnings):
@@ -701,9 +784,15 @@ def _build_spec_book(book_title, srcs, img_dir, out_path, warnings):
     has_mermaid = False
 
     # 冊子ヘッダ（主文書のメタ）。h1 は 1 つだけ
-    sub = f'<p class="subtitle">{_esc(pmeta.get("subtitle"))}</p>' if pmeta.get("subtitle") else ""
-    header = (f'<section class="doc" id="top"><h1>{_esc(pmeta.get("title") or book_title)}</h1>'
-              f'{sub}{_doc_meta_row(pmeta.get("version"), pmeta.get("rev"))}</section>')
+    sub = (
+        f'<p class="subtitle">{_esc(pmeta.get("subtitle"))}</p>'
+        if pmeta.get("subtitle")
+        else ""
+    )
+    header = (
+        f'<section class="doc" id="top"><h1>{_esc(pmeta.get("title") or book_title)}</h1>'
+        f"{sub}{_doc_meta_row(pmeta.get('version'), pmeta.get('rev'))}</section>"
+    )
 
     for di, (src, meta, body) in enumerate(srcs):
         if "設計正典" in src.name:
@@ -722,14 +811,23 @@ def _build_spec_book(book_title, srcs, img_dir, out_path, warnings):
         chap_title = meta.get("title") or src.stem
         frag, toc = render_markdown(body, di, img_dir, warnings, src.name, shift=2)
         hid = f"doc{di}-t"
-        sections.append(f'<section class="chapter" id="doc{di}">'
-                        f'<h2 id="{hid}">{_esc(chap_title)}</h2>{frag}</section>')
+        sections.append(
+            f'<section class="chapter" id="doc{di}">'
+            f'<h2 id="{hid}">{_esc(chap_title)}</h2>{frag}</section>'
+        )
         nav.append(f'<a class="h1" href="#{hid}">{_esc(chap_title)}</a>')
         for lv, hid2, text in toc:
             nav.append(f'<a class="h{lv}" href="#{hid2}">{_esc(text)}</a>')
 
-    return _page(book_title, "book-spec", "".join(nav), header + "".join(sections),
-                 has_mermaid, out_path, warnings)
+    return _page(
+        book_title,
+        "book-spec",
+        "".join(nav),
+        header + "".join(sections),
+        has_mermaid,
+        out_path,
+        warnings,
+    )
 
 
 def build_project(proj_dir: pathlib.Path, warnings=None):
@@ -749,8 +847,10 @@ def build_project(proj_dir: pathlib.Path, warnings=None):
     for aud, suffix in _BOOKS:
         srcs = grouped[aud]
         if not srcs:
-            continue   # 片群が空のプロジェクトはその冊子を出さない
+            continue  # 片群が空のプロジェクトはその冊子を出さない
         out_path = proj_dir / f"{proj_dir.name}_{suffix}.html"
         builder = _build_guide_book if aud == "guide" else _build_spec_book
-        built.append(builder(f"{proj_dir.name} {suffix}", srcs, img_dir, out_path, warnings))
+        built.append(
+            builder(f"{proj_dir.name} {suffix}", srcs, img_dir, out_path, warnings)
+        )
     return built

@@ -4,6 +4,7 @@ conftest.py に置かない理由は `pdftosvg_js_harness.py` と同じ (テス�
 内容はすべて回転前の空間へ置いてから最後に `set_rotation` するので、PyMuPDF が返す
 文字・描画の座標は回転前の空間のまま、`page.rect` だけが回転後になる。
 """
+
 from __future__ import annotations
 
 import io
@@ -52,7 +53,11 @@ def build_rotated_pdf(
     if with_path:
         page.draw_polyline(POLYLINE, color=(0, 0, 1), width=1, closePath=True)
     page.insert_text(
-        _INVISIBLE_AT, INVISIBLE_TEXT, fontsize=_FONT_SIZE, rotate=text_rotate, render_mode=3
+        _INVISIBLE_AT,
+        INVISIBLE_TEXT,
+        fontsize=_FONT_SIZE,
+        rotate=text_rotate,
+        render_mode=3,
     )
     if cropbox_offset > 0:
         # 右下は MediaBox の値をそのまま使う (`PAGE_W` は保存時に float32 へ丸まり、
@@ -122,7 +127,11 @@ def build_rotated_ocr_pdf(path: Path, rotate: int) -> Path:
         ((20, 150), "visible text", 0),
     ):
         page.insert_text(
-            pymupdf.Point(at) * back, text, fontsize=_FONT_SIZE, rotate=rotate, render_mode=mode
+            pymupdf.Point(at) * back,
+            text,
+            fontsize=_FONT_SIZE,
+            rotate=rotate,
+            render_mode=mode,
         )
     page.set_rotation(rotate)
     doc.save(str(path))

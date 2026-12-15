@@ -8,11 +8,12 @@
 このモジュールは PyMuPDF に触れない純粋関数だけを持つ。ページから文字数・面積を
 取り出すのは `engine/pdf_engine.py` (`_scan_inputs`) で、PyMuPDF への依存はそこに閉じる。
 """
+
 from __future__ import annotations
 
 # ── しきい値 ──
-_MIN_TEXT_CHARS = 10          # これ未満の文字数ならテキストはほぼ無いとみなす
-_IMAGE_COVERAGE_RATIO = 0.5   # 画像がページ面積のこれ以上を覆えば画像主体
+_MIN_TEXT_CHARS = 10  # これ未満の文字数ならテキストはほぼ無いとみなす
+_IMAGE_COVERAGE_RATIO = 0.5  # 画像がページ面積のこれ以上を覆えば画像主体
 
 
 # ── 判定本体 ──

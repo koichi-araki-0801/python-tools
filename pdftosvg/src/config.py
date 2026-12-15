@@ -6,6 +6,7 @@ PyInstaller でバンドルした場合 (`sys._MEIPASS` / `sys.executable`) と�
 データ (辞書・設定・ログ・一時領域) の置き場は `data_dir()` を見よ。**配布 exe では
 ユーザー専用領域を既定**とし、可変状態をプログラムフォルダから出す (判断理由も同関数)。
 """
+
 from __future__ import annotations
 
 import os

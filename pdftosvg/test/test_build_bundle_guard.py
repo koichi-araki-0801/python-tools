@@ -32,7 +32,13 @@ def test_find_forbidden_bundled_reports_layout_stack(tmp_path):
         "pymupdf_layout-1.0.dist-info/METADATA",
     )
     assert build.find_forbidden_bundled(root) == sorted(
-        ["numpy", "numpy.libs", "onnxruntime", "pymupdf4llm", "pymupdf_layout-1.0.dist-info"]
+        [
+            "numpy",
+            "numpy.libs",
+            "onnxruntime",
+            "pymupdf4llm",
+            "pymupdf_layout-1.0.dist-info",
+        ]
     )
 
 
@@ -67,7 +73,9 @@ def test_find_forbidden_data_reports_pymupdf_data(tmp_path):
 
 
 def test_find_forbidden_data_allows_pymupdf_core(tmp_path):
-    root = _tree(tmp_path, "pymupdf/_mupdf.pyd", "pymupdf/mupdfcpp64.dll", "pymupdf/_extra.pyd")
+    root = _tree(
+        tmp_path, "pymupdf/_mupdf.pyd", "pymupdf/mupdfcpp64.dll", "pymupdf/_extra.pyd"
+    )
     assert build.find_forbidden_data(root) == []
 
 
@@ -81,8 +89,14 @@ def test_main_fails_build_when_pymupdf_data_bundled(monkeypatch, tmp_path, capsy
 
     monkeypatch.setattr(build, "PROJECT_DIR", tmp_path)
     monkeypatch.setattr(build, "build_venv", lambda *a, **k: Path("py.exe"))
-    monkeypatch.setattr(build.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0))
-    _tree(tmp_path, "dist/PdfToSvg/_internal/pymupdf/_mupdf.pyd", "dist/PdfToSvg/_internal/pymupdf/layout/a.onnx")
+    monkeypatch.setattr(
+        build.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0)
+    )
+    _tree(
+        tmp_path,
+        "dist/PdfToSvg/_internal/pymupdf/_mupdf.pyd",
+        "dist/PdfToSvg/_internal/pymupdf/layout/a.onnx",
+    )
     _toc(tmp_path, "pymupdf")
     assert build.main(["--no-pause"]) == 1
     assert "pymupdf/layout" in capsys.readouterr().out
@@ -128,7 +142,9 @@ def test_main_fails_build_when_forbidden_module_in_pyz(monkeypatch, tmp_path, ca
 
     monkeypatch.setattr(build, "PROJECT_DIR", tmp_path)
     monkeypatch.setattr(build, "build_venv", lambda *a, **k: Path("py.exe"))
-    monkeypatch.setattr(build.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0))
+    monkeypatch.setattr(
+        build.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0)
+    )
     _tree(tmp_path, "dist/PdfToSvg/_internal/pymupdf/_mupdf.pyd")
     _toc(tmp_path, "pymupdf", "pymupdf4llm")
     assert build.main(["--no-pause"]) == 1
@@ -140,7 +156,9 @@ def test_main_fails_build_when_pyz_toc_is_missing(monkeypatch, tmp_path, capsys)
 
     monkeypatch.setattr(build, "PROJECT_DIR", tmp_path)
     monkeypatch.setattr(build, "build_venv", lambda *a, **k: Path("py.exe"))
-    monkeypatch.setattr(build.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0))
+    monkeypatch.setattr(
+        build.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0)
+    )
     _tree(tmp_path, "dist/PdfToSvg/_internal/pymupdf/_mupdf.pyd")
     assert build.main(["--no-pause"]) == 1
     assert "PYZ-00.toc" in capsys.readouterr().out
@@ -151,7 +169,9 @@ def test_main_fails_build_when_pyz_toc_is_unreadable(monkeypatch, tmp_path, caps
 
     monkeypatch.setattr(build, "PROJECT_DIR", tmp_path)
     monkeypatch.setattr(build, "build_venv", lambda *a, **k: Path("py.exe"))
-    monkeypatch.setattr(build.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0))
+    monkeypatch.setattr(
+        build.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0)
+    )
     _tree(tmp_path, "dist/PdfToSvg/_internal/pymupdf/_mupdf.pyd")
     toc = _toc(tmp_path)
     toc.write_text("not a toc", encoding="utf-8")
@@ -164,7 +184,9 @@ def test_main_fails_build_when_forbidden_bundled(monkeypatch, tmp_path, capsys):
 
     monkeypatch.setattr(build, "PROJECT_DIR", tmp_path)
     monkeypatch.setattr(build, "build_venv", lambda *a, **k: Path("py.exe"))
-    monkeypatch.setattr(build.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0))
+    monkeypatch.setattr(
+        build.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0)
+    )
     _tree(tmp_path, "dist/PdfToSvg/_internal/numpy/__init__.py")
     assert build.main(["--no-pause"]) == 1
     assert "numpy" in capsys.readouterr().out
@@ -175,7 +197,9 @@ def test_main_passes_when_bundle_is_clean(monkeypatch, tmp_path):
 
     monkeypatch.setattr(build, "PROJECT_DIR", tmp_path)
     monkeypatch.setattr(build, "build_venv", lambda *a, **k: Path("py.exe"))
-    monkeypatch.setattr(build.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0))
+    monkeypatch.setattr(
+        build.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0)
+    )
     _tree(tmp_path, "dist/PdfToSvg/_internal/pymupdf/_mupdf.pyd")
     _toc(tmp_path, "pymupdf", "pymupdf.table", "PIL")
     assert build.main(["--no-pause"]) == 0
@@ -186,6 +210,8 @@ def test_main_reports_missing_bundle_dir(monkeypatch, tmp_path, capsys):
 
     monkeypatch.setattr(build, "PROJECT_DIR", tmp_path)
     monkeypatch.setattr(build, "build_venv", lambda *a, **k: Path("py.exe"))
-    monkeypatch.setattr(build.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0))
+    monkeypatch.setattr(
+        build.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0)
+    )
     assert build.main(["--no-pause"]) == 1
     assert "ビルド成果物が見つかりません" in capsys.readouterr().out

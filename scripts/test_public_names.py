@@ -40,7 +40,10 @@ _ALLOWED_NAMES = frozenset({"main"})
 # `REPO_CONFIGS` は monorepo の `scripts/check-comments.py` と共通の設定表の名前。
 # 対で保守するファイルは名前を両側でそろえるので、このリポジトリの中で参照が無くても公開に残す。
 _ALLOWED_PAIRS = frozenset(
-    {("docs/_build/md2html.py", "render_markdown"), ("scripts/check_comments.py", "REPO_CONFIGS")}
+    {
+        ("docs/_build/md2html.py", "render_markdown"),
+        ("scripts/check_comments.py", "REPO_CONFIGS"),
+    }
 )
 
 
@@ -92,7 +95,8 @@ def _resolve_from(node, q):
 
 def _strconsts(node):
     return [
-        n.value for n in ast.walk(node)
+        n.value
+        for n in ast.walk(node)
         if isinstance(n, ast.Constant) and isinstance(n.value, str)
     ]
 
@@ -118,9 +122,14 @@ class _Repo:
             ["git", "-C", str(root), "ls-files", "-z"], capture_output=True, check=True
         ).stdout
         # 会社の複製に同居する別のツールのフォルダは検査しない (`dev_projects.OWN_DIRS`)。
-        tracked = [f for f in out.decode("utf-8").split("\0") if f and dev_projects.is_own_path(f)]
+        tracked = [
+            f
+            for f in out.decode("utf-8").split("\0")
+            if f and dev_projects.is_own_path(f)
+        ]
         self.files = [
-            pathlib.Path(f) for f in tracked
+            pathlib.Path(f)
+            for f in tracked
             if f.endswith(".py") and not f.startswith("local-only")
         ]
         self.specs = [pathlib.Path(f) for f in tracked if f.endswith(".spec")]
@@ -164,7 +173,11 @@ class _Repo:
             return None
 
         def score(p):
-            return (sum(1 for part in p.parts[:-1] if part in words), p.parts[0] == q.parts[0])
+            return (
+                sum(1 for part in p.parts[:-1] if part in words),
+                p.parts[0] == q.parts[0],
+            )
+
         return max(cands, key=score)
 
     def _static_imports(self, tree, q, out, bound):
@@ -198,8 +211,11 @@ class _Repo:
         for sc in scopes:
             if sc is tree:
                 body_nodes = [
-                    m for s in tree.body
-                    if not isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                    m
+                    for s in tree.body
+                    if not isinstance(
+                        s, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+                    )
                     for m in ast.walk(s)
                 ]
             else:
@@ -238,8 +254,12 @@ class _Repo:
             fn = n.value.func.id
             args = n.value.args
             tgt = None
-            if fn in func_dotted and args and isinstance(args[0], ast.Constant) \
-                    and isinstance(args[0].value, str):
+            if (
+                fn in func_dotted
+                and args
+                and isinstance(args[0], ast.Constant)
+                and isinstance(args[0].value, str)
+            ):
                 tgt = self.resolve(args[0].value, q, prefer_other=True)
             elif fn in func_target:
                 tgt = func_target[fn]
@@ -266,13 +286,21 @@ class _Repo:
                         if pre in bound:
                             out.add((bound[pre], chain[i]))
             # getattr(M, "x") / monkeypatch.setattr(M, "x", v) / patch.object(M, "x")
-            if isinstance(n, ast.Call) and len(n.args) >= 2 and isinstance(n.args[0], ast.Name) \
-                    and n.args[0].id in bound and isinstance(n.args[1], ast.Constant) \
-                    and isinstance(n.args[1].value, str):
+            if (
+                isinstance(n, ast.Call)
+                and len(n.args) >= 2
+                and isinstance(n.args[0], ast.Name)
+                and n.args[0].id in bound
+                and isinstance(n.args[1], ast.Constant)
+                and isinstance(n.args[1].value, str)
+            ):
                 out.add((bound[n.args[0].id], n.args[1].value))
             # "pkg.mod.x" の文字列形
-            if isinstance(n, ast.Constant) and isinstance(n.value, str) \
-                    and _DOTTED_RE.fullmatch(n.value):
+            if (
+                isinstance(n, ast.Constant)
+                and isinstance(n.value, str)
+                and _DOTTED_RE.fullmatch(n.value)
+            ):
                 mod, _, name = n.value.rpartition(".")
                 f = self.resolve(mod, q)
                 if f is not None:
@@ -337,4 +365,7 @@ def test_repo_reads_only_folders_this_repo_owns(tmp_path):
         (tmp_path / rel).write_text("def f():\n    pass\n", encoding="utf-8")
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
-    assert sorted(p.as_posix() for p in _Repo(tmp_path).files) == ["a.py", "scripts/b.py"]
+    assert sorted(p.as_posix() for p in _Repo(tmp_path).files) == [
+        "a.py",
+        "scripts/b.py",
+    ]

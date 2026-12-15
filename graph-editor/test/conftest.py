@@ -41,7 +41,9 @@ def web_root_url():
     ポート 0 を `ThreadingHTTPServer` へ直接束縛し OS に選定させる（空きポートを
     先に probe してから同じ番号で再バインドする方式は、probe のクローズと実バインドの
     間に他プロセスが同じポートを奪える TOCTOU を持つ）。"""
-    handler = functools.partial(_QuietStaticHandler, directory=os.path.abspath(WEB_ROOT))
+    handler = functools.partial(
+        _QuietStaticHandler, directory=os.path.abspath(WEB_ROOT)
+    )
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -113,7 +115,10 @@ def e2e_server():
 
     proc = subprocess.Popen(
         [sys.executable, os.path.join(os.path.dirname(__file__), "editor_server.py")],
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
     try:
         watchdog = threading.Timer(15, proc.kill)
         watchdog.start()
@@ -125,10 +130,14 @@ def e2e_server():
         if not m:
             proc.kill()
             stderr_head = (proc.stderr.read() or "")[:2000]
-            assert m, f"サーバの起動行が読めない: {line!r} / stderr 先頭: {stderr_head!r}"
+            assert m, (
+                f"サーバの起動行が読めない: {line!r} / stderr 先頭: {stderr_head!r}"
+            )
         base = f"http://127.0.0.1:{m.group(1)}"
         with urllib.request.urlopen(base + "/ui.html", timeout=5) as res:
-            assert res.headers.get("Content-Security-Policy"), "防御ヘッダが載っていない"
+            assert res.headers.get("Content-Security-Policy"), (
+                "防御ヘッダが載っていない"
+            )
             assert res.headers.get("X-Content-Type-Options") == "nosniff"
         yield base
     finally:

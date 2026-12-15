@@ -20,8 +20,11 @@ def pj(edge_page):
 
 
 def _resolve(page, fi, value):
-    return js(page, "(a) => window.__pj.resolveJump(a.files, a.start, a.fi, a.value)",
-              {"files": FILES, "start": START, "fi": fi, "value": value})
+    return js(
+        page,
+        "(a) => window.__pj.resolveJump(a.files, a.start, a.fi, a.value)",
+        {"files": FILES, "start": START, "fi": fi, "value": value},
+    )
 
 
 def test_resolvejump_maps_file_and_number_to_global_index(pj):
@@ -37,7 +40,7 @@ def test_resolvejump_clamps_out_of_range_and_treats_non_numbers_as_first_page(pj
     assert _resolve(pj, 1, "-3") == 2
     assert _resolve(pj, 1, "abc") == 2
     assert _resolve(pj, 1, "") == 2
-    assert _resolve(pj, 0, "1.7") == 0   # 小数は切り捨て
+    assert _resolve(pj, 0, "1.7") == 0  # 小数は切り捨て
 
 
 def test_resolvejump_returns_minus_one_for_an_unknown_file(pj):

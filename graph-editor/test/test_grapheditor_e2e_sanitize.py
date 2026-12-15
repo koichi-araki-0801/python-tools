@@ -116,7 +116,9 @@ def test_foreignobject_xhtml_iframe_not_taken_in_and_srcdoc_does_not_run(e2e_pag
     assert "foreignObject" not in r["elements"]
     assert "iframe" not in r["elements"]
     assert page.evaluate("() => window.__pwned") is None
-    assert page.evaluate('() => document.querySelectorAll("#canvas iframe").length') == 0
+    assert (
+        page.evaluate('() => document.querySelectorAll("#canvas iframe").length') == 0
+    )
 
 
 def test_animate_href_swap_drops_the_whole_element(e2e_page):
@@ -138,7 +140,9 @@ def test_animate_href_swap_drops_the_whole_element(e2e_page):
     assert page.evaluate("() => window.__c3") is None
 
 
-def test_alternate_prefix_xlink_and_control_char_scheme_drop_the_whole_namespaced_attr(e2e_page):
+def test_alternate_prefix_xlink_and_control_char_scheme_drop_the_whole_namespaced_attr(
+    e2e_page,
+):
     page = e2e_page
     svg = svg_with(
         # (a) 任意プレフィックスでの xlink 宣言 — 文字列比較では無限に別名を作れる。
@@ -167,7 +171,11 @@ def test_external_url_image_import_font_face_do_not_fire_external_requests(e2e_p
 
     def _on_request(req):
         u = req.url
-        if not u.startswith("http://127.0.0.1:") and not u.startswith("data:") and not u.startswith("blob:"):
+        if (
+            not u.startswith("http://127.0.0.1:")
+            and not u.startswith("data:")
+            and not u.startswith("blob:")
+        ):
             external.append(u)
 
     page.on("request", _on_request)
@@ -193,14 +201,18 @@ def test_external_url_image_import_font_face_do_not_fire_external_requests(e2e_p
 # ── 2. インスペクタ ──
 
 
-def test_fill_closing_the_attribute_cannot_inject_an_element_into_the_inspector(e2e_page):
+def test_fill_closing_the_attribute_cannot_inject_an_element_into_the_inspector(
+    e2e_page,
+):
     page = e2e_page
-    evil_fill = '#fff&quot;&gt;&lt;img src=x onerror=&quot;window.__x1=1&quot;&gt;'
+    evil_fill = "#fff&quot;&gt;&lt;img src=x onerror=&quot;window.__x1=1&quot;&gt;"
     svg = svg_with("", "", evil_fill)
     page.evaluate(
         "(s) => window.__editor.load({ name: 'p001', id: 1, content: s })", svg
     )
-    page.wait_for_function("() => window.__editor.labels && window.__editor.labels.length >= 1")
+    page.wait_for_function(
+        "() => window.__editor.labels && window.__editor.labels.length >= 1"
+    )
     page.evaluate(
         """
         () => {
@@ -242,7 +254,9 @@ def test_legit_fill_is_reflected_in_the_swatch_as_before(e2e_page):
         "(s) => window.__editor.load({ name: 'ok', id: 1, content: s })",
         svg_with("", "", "#4e79a7"),
     )
-    page.wait_for_function("() => window.__editor.labels && window.__editor.labels.length >= 1")
+    page.wait_for_function(
+        "() => window.__editor.labels && window.__editor.labels.length >= 1"
+    )
     page.evaluate(
         """
         () => {
@@ -289,16 +303,28 @@ def test_saved_output_carries_no_active_content_and_reload_removes_nothing(e2e_p
     page.evaluate(
         "(s) => window.__editor.load({ name: 'bake', id: 1, content: s })", svg
     )
-    page.wait_for_function("() => window.__editor.labels && window.__editor.labels.length >= 1")
+    page.wait_for_function(
+        "() => window.__editor.labels && window.__editor.labels.length >= 1"
+    )
 
     out = page.evaluate("() => window.__editor.bakeSvg()")
-    for bad in ["foreignObject", "iframe", "animate", "javascript", "onerror", "onload", "https://"]:
+    for bad in [
+        "foreignObject",
+        "iframe",
+        "animate",
+        "javascript",
+        "onerror",
+        "onload",
+        "https://",
+    ]:
         assert bad not in out, bad
     # 出口が入口を通る(自己一貫性)。ここが 0 でないと `save` は保存を中止する。
     assert sanitize_counts(page, out) == {"ok": True, "removed": 0}
 
 
-def test_input_with_disallowed_content_never_reports_zero_removed_and_user_is_told(e2e_page):
+def test_input_with_disallowed_content_never_reports_zero_removed_and_user_is_told(
+    e2e_page,
+):
     page = e2e_page
     svg = svg_with("<script>window.__c3=1</script>")
     counts = sanitize_counts(page, svg)
@@ -308,27 +334,36 @@ def test_input_with_disallowed_content_never_reports_zero_removed_and_user_is_to
     page.evaluate(
         "(s) => window.__editor.load({ name: 'warn', id: 1, content: s })", svg
     )
-    status = page.evaluate('() => document.querySelector(".footer .skip-note")?.textContent')
+    status = page.evaluate(
+        '() => document.querySelector(".footer .skip-note")?.textContent'
+    )
     assert "除去" in status
 
 
 def test_input_that_cannot_be_parsed_as_svg_is_null_load_aborts(e2e_page):
     page = e2e_page
-    assert sanitize_counts(page, "<html><body>x</body></html>") == {"ok": False, "removed": -1}
+    assert sanitize_counts(page, "<html><body>x</body></html>") == {
+        "ok": False,
+        "removed": -1,
+    }
     assert sanitize_counts(page, "not xml at all <<<") == {"ok": False, "removed": -1}
 
 
 # ── 4. 実用が壊れていないことの主張 ──
 
 
-def test_real_pie_chart_output_nothing_removed_font_data_star_textlength_preserved(e2e_page):
+def test_real_pie_chart_output_nothing_removed_font_data_star_textlength_preserved(
+    e2e_page,
+):
     page = e2e_page
     assert sanitize_counts(page, PIE_SAMPLE) == {"ok": True, "removed": 0}
 
     page.evaluate(
         "(s) => window.__editor.load({ name: 'pie', id: 1, content: s })", PIE_SAMPLE
     )
-    page.wait_for_function("() => window.__editor.labels && window.__editor.labels.length >= 4")
+    page.wait_for_function(
+        "() => window.__editor.labels && window.__editor.labels.length >= 4"
+    )
 
     r = page.evaluate(
         """
@@ -367,7 +402,9 @@ def test_real_pie_chart_output_nothing_removed_font_data_star_textlength_preserv
 # ── 5. bakeSvg の覆いの穴 2 つ(選択マーカーの予約 data-* 化 / 出口検査の try/catch) ──
 
 
-def test_selection_marker_missed_by_removal_list_is_still_caught_by_reserved_data_editor_sel(e2e_page):
+def test_selection_marker_missed_by_removal_list_is_still_caught_by_reserved_data_editor_sel(
+    e2e_page,
+):
     page = e2e_page
     # `bakeSvg` の除去列挙(`[data-editor-sel]` の属性除去)が将来漏れても、選択マーカーが
     # 予約 `data-*` である限り出口検査は必ず `removed>0` に倒れて保存を止める、という
@@ -406,9 +443,12 @@ def test_sanitizesvg_throwing_makes_save_abort_and_not_trigger_a_download(e2e_pa
     page.goto("/ui.html")
     page.wait_for_function("() => !!window.__editor")
     page.evaluate(
-        "(s) => window.__editor.load({ name: 'throwtest', id: 1, content: s })", PIE_SAMPLE
+        "(s) => window.__editor.load({ name: 'throwtest', id: 1, content: s })",
+        PIE_SAMPLE,
     )
-    page.wait_for_function("() => window.__editor.labels && window.__editor.labels.length >= 4")
+    page.wait_for_function(
+        "() => window.__editor.labels && window.__editor.labels.length >= 4"
+    )
 
     download_fired = {"value": False}
 
@@ -420,17 +460,23 @@ def test_sanitizesvg_throwing_makes_save_abort_and_not_trigger_a_download(e2e_pa
     page.evaluate("() => window.__editor.save()")
     page.wait_for_timeout(200)
 
-    status = page.evaluate('() => document.querySelector(".footer .skip-note")?.textContent')
+    status = page.evaluate(
+        '() => document.querySelector(".footer .skip-note")?.textContent'
+    )
     assert "保存を中止しました" in status
     assert download_fired["value"] is False
 
 
-def test_round_trip_reopening_saved_output_zero_removed_same_label_count_transform_baked_in(e2e_page):
+def test_round_trip_reopening_saved_output_zero_removed_same_label_count_transform_baked_in(
+    e2e_page,
+):
     page = e2e_page
     page.evaluate(
         "(s) => window.__editor.load({ name: 'pie', id: 1, content: s })", PIE_SAMPLE
     )
-    page.wait_for_function("() => window.__editor.labels && window.__editor.labels.length >= 4")
+    page.wait_for_function(
+        "() => window.__editor.labels && window.__editor.labels.length >= 4"
+    )
 
     out = page.evaluate(
         """

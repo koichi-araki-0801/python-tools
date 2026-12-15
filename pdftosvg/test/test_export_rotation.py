@@ -3,6 +3,7 @@
 90/270 の文字は表示上の bbox が縦長になる。そのまま横書きで幅を合わせると細い幅へ潰れる
 ので、「回転前の箱」(``local_box``) で今の組み方をして ``<text>`` 全体を回す。
 """
+
 from __future__ import annotations
 
 import re
@@ -19,8 +20,14 @@ from model.elements import Rect, TextElement
 
 def _el(rotation, **kw):
     # 表示上 縦長の箱 (幅 16.5 × 高さ 98.7) に横書きの文字列、origin は箱の左下
-    base = dict(bbox=Rect(100, 601.3, 16.5, 98.7), text="Hello World 12345",
-                font_size=12, origin_x=113, origin_y=700, rotation=rotation)
+    base = dict(
+        bbox=Rect(100, 601.3, 16.5, 98.7),
+        text="Hello World 12345",
+        font_size=12,
+        origin_x=113,
+        origin_y=700,
+        rotation=rotation,
+    )
     base.update(kw)
     return TextElement(**base)
 
@@ -57,10 +64,17 @@ def test_multiline_rotated_cover_transforms_outer_text():
 
 def test_rotated_cover_rect_widens_across_lines():
     # 90 の上書きで行が増えると、行は表示上の横へ並ぶ。矩形は縦でなく横へ広がる。
-    el = _el(90, text="一行目\n二行目\n三行目\n四行目", original_text="x",
-             manual_cover=True, invisible=True)
+    el = _el(
+        90,
+        text="一行目\n二行目\n三行目\n四行目",
+        original_text="x",
+        manual_cover=True,
+        invisible=True,
+    )
     svg = svg_exporter._cover_svg(el, cover.CoverColors("#ffffff", "#000000", False))
-    m = re.search(r'<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"', svg)
+    m = re.search(
+        r'<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"', svg
+    )
     x, y, w, h = map(float, m.groups())
     assert (y, h) == (601.3, 98.7)
     assert x < 100 and w > 16.5
@@ -80,22 +94,33 @@ _PUNCT_CASES = [
 
 def _rotate_point(x, y, rotation, cx, cy):
     """SVG の rotate(rotation cx cy) で点 (x, y) を写す。"""
-    turn = {90: lambda dx, dy: (-dy, dx), 180: lambda dx, dy: (-dx, -dy),
-            270: lambda dx, dy: (dy, -dx)}[rotation]
+    turn = {
+        90: lambda dx, dy: (-dy, dx),
+        180: lambda dx, dy: (-dx, -dy),
+        270: lambda dx, dy: (dy, -dx),
+    }[rotation]
     dx, dy = turn(x - cx, y - cy)
     return cx + dx, cy + dy
 
 
 def _drawn_point(svg):
-    m = re.search(r'transform="rotate\((\d+) ([\d.]+) ([\d.]+)\)" x="([\d.]+)" y="([\d.]+)"', svg)
+    m = re.search(
+        r'transform="rotate\((\d+) ([\d.]+) ([\d.]+)\)" x="([\d.]+)" y="([\d.]+)"', svg
+    )
     rotation, cx, cy, x, y = m.groups()
     return _rotate_point(float(x), float(y), int(rotation), float(cx), float(cy))
 
 
 @pytest.mark.parametrize("rotation, origin, end, middle", _PUNCT_CASES)
 def test_rotated_punct_end_lands_on_far_edge(rotation, origin, end, middle):
-    el = TextElement(bbox=_PUNCT_BOX, text="（", font_size=12,
-                     origin_x=origin[0], origin_y=origin[1], rotation=rotation)
+    el = TextElement(
+        bbox=_PUNCT_BOX,
+        text="（",
+        font_size=12,
+        origin_x=origin[0],
+        origin_y=origin[1],
+        rotation=rotation,
+    )
     svg = svg_exporter._text_to_svg(el)
     assert 'text-anchor="end"' in svg
     assert _drawn_point(svg) == pytest.approx(end)
@@ -103,8 +128,14 @@ def test_rotated_punct_end_lands_on_far_edge(rotation, origin, end, middle):
 
 @pytest.mark.parametrize("rotation, origin, end, middle", _PUNCT_CASES)
 def test_rotated_punct_middle_lands_on_center(rotation, origin, end, middle):
-    el = TextElement(bbox=_PUNCT_BOX, text="・", font_size=12,
-                     origin_x=origin[0], origin_y=origin[1], rotation=rotation)
+    el = TextElement(
+        bbox=_PUNCT_BOX,
+        text="・",
+        font_size=12,
+        origin_x=origin[0],
+        origin_y=origin[1],
+        rotation=rotation,
+    )
     svg = svg_exporter._text_to_svg(el)
     assert 'text-anchor="middle"' in svg
     assert _drawn_point(svg) == pytest.approx(middle)

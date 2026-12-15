@@ -27,8 +27,12 @@ def _constant_from(path, pattern):
     return int(m.group(1))
 
 
-_CONSTANTS_JS = os.path.join(os.path.dirname(__file__), "..", "resources", "web", "js", "constants.js")
-_UTILS_JS = os.path.join(os.path.dirname(__file__), "..", "resources", "web", "js", "utils.js")
+_CONSTANTS_JS = os.path.join(
+    os.path.dirname(__file__), "..", "resources", "web", "js", "constants.js"
+)
+_UTILS_JS = os.path.join(
+    os.path.dirname(__file__), "..", "resources", "web", "js", "utils.js"
+)
 
 MAX_LABELS = _constant_from(_CONSTANTS_JS, r"maxLabels:\s*(\d+)")
 MAX_NODES = _constant_from(_UTILS_JS, r"MAX_SVG_NODES\s*=\s*(\d+)")
@@ -140,7 +144,9 @@ def test_aborted_load_leaves_no_previous_file_state_on_canvas(e2e_page):
     assert second["saveDisabled"] is True
 
 
-def test_font_face_declaration_names_from_prototype_words_still_completes_load(e2e_page):
+def test_font_face_declaration_names_from_prototype_words_still_completes_load(
+    e2e_page,
+):
     # `constructor` / `__proto__` は素のオブジェクト表では継承値を返すため、自前キーだけを
     # 見ないと `re.test` が TypeError になり読込が無言で止まる (キャンバスは前のファイルのまま)。
     page = e2e_page

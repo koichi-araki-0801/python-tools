@@ -18,10 +18,15 @@ from .e2e_server import wait_for_port_file, wait_until_serving
 
 
 def _spawn(port_file: Path, *, port: str = "0") -> subprocess.Popen:
-    env = dict(os.environ, PDFTOSVG_E2E_PORT=port, PDFTOSVG_E2E_PORT_FILE=str(port_file))
+    env = dict(
+        os.environ, PDFTOSVG_E2E_PORT=port, PDFTOSVG_E2E_PORT_FILE=str(port_file)
+    )
     return subprocess.Popen(
         [sys.executable, os.path.join(os.path.dirname(__file__), "e2e_server.py")],
-        env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+    )
 
 
 def test_port_zero_writes_the_actual_port_to_the_file_and_serves_there():

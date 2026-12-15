@@ -3,6 +3,7 @@
 scene は編集 UI、モデルが真実。書き出しはモデルから直接行うことで決定的になり、
 GUI なしでテスト可能・フォント名の崩れも起きない。
 """
+
 from __future__ import annotations
 
 import base64
@@ -75,7 +76,16 @@ def _clip_id(rect: Rect) -> str:
     同一モデル・同一 clip から常に同じ id になり (決定性は保つ)、矩形が違えば別の id に
     なる。XML id として安全な文字だけに寄せる (小数点の `.` は許可リストに無いので `_` へ畳む)。
     """
-    raw = "clip-" + _fmt(rect.x) + "-" + _fmt(rect.y) + "-" + _fmt(rect.w) + "-" + _fmt(rect.h)
+    raw = (
+        "clip-"
+        + _fmt(rect.x)
+        + "-"
+        + _fmt(rect.y)
+        + "-"
+        + _fmt(rect.w)
+        + "-"
+        + _fmt(rect.h)
+    )
     return re.sub(r"[^0-9A-Za-z_-]", "_", raw)
 
 
@@ -210,7 +220,11 @@ def page_to_svg(
         parts = ["<defs>"]
         for cid, d in clip_defs:
             parts.append(
-                "<clipPath " + _attr("id", cid) + "><path " + _attr("d", d) + "/></clipPath>"
+                "<clipPath "
+                + _attr("id", cid)
+                + "><path "
+                + _attr("d", d)
+                + "/></clipPath>"
             )
         parts.append("</defs>")
         lines.append("".join(parts))
@@ -333,7 +347,10 @@ def _cover_svg(el: TextElement, colors: cover.CoverColors) -> str:
             span = Rect.from_xyxy(local.bbox.x, top, local.bbox.x1, bottom)
             span = _turn_box(span, el.rotation, *_center(el.bbox))
             box = Rect.from_xyxy(
-                min(box.x, span.x), min(box.y, span.y), max(box.x1, span.x1), max(box.y1, span.y1)
+                min(box.x, span.x),
+                min(box.y, span.y),
+                max(box.x1, span.x1),
+                max(box.y1, span.y1),
             )
         else:
             top, bottom = _lines_ink_span(el, len(lines))
@@ -352,7 +369,9 @@ def _cover_svg(el: TextElement, colors: cover.CoverColors) -> str:
         + "/>"
     )
     text = (
-        _text_to_svg(el, sanitize_color, fill=colors.foreground, edited=True) if el.text else ""
+        _text_to_svg(el, sanitize_color, fill=colors.foreground, edited=True)
+        if el.text
+        else ""
     )
     return "<g>" + rect + text + "</g>"
 
@@ -366,8 +385,12 @@ def _cover_sampler(
     (グレー書き出しで元のカラー画像から採ると、矩形は輝度変換だけ・画像は `tone_curve` も
     掛かるため、矩形だけが暗い当て板になる)。デコードは 1 回の書き出しの中で画像ごと 1 度。
     """
-    images = sorted((e for e in live if isinstance(e, ImageElement)), key=lambda e: -e.z)
-    decoded: Dict[int, Optional[object]] = {}  # 値は Pillow の Image (型は cover.py に閉じる)
+    images = sorted(
+        (e for e in live if isinstance(e, ImageElement)), key=lambda e: -e.z
+    )
+    decoded: Dict[
+        int, Optional[object]
+    ] = {}  # 値は Pillow の Image (型は cover.py に閉じる)
 
     def image_for(key: int, data: bytes, ext: str):
         if key not in decoded:
@@ -385,7 +408,9 @@ def _cover_sampler(
         if bg is not None:
             # ラスタ背景は要素ではないので負のキーを使う (要素 id は `model/elements.py` の
             # `itertools.count(1)` で必ず 1 以上になり、負の値と衝突しない)。
-            return cover.sample_colors(image_for(-1, bg.png_bytes, "png"), bg.rect, el.bbox)
+            return cover.sample_colors(
+                image_for(-1, bg.png_bytes, "png"), bg.rect, el.bbox
+            )
         return cover.sample_colors(None, el.bbox, el.bbox)
 
     return sample
@@ -449,7 +474,9 @@ def _merged_rects_svg(run: List[RectElement], color_fn: _ColorFn) -> str:
     )
 
 
-def _element_to_svg(el, color_fn: _ColorFn = sanitize_color, image_fn: _ImageFn = _identity_image) -> str:
+def _element_to_svg(
+    el, color_fn: _ColorFn = sanitize_color, image_fn: _ImageFn = _identity_image
+) -> str:
     if isinstance(el, TextElement):
         return _text_to_svg(el, color_fn)
     if isinstance(el, LineElement):
@@ -568,7 +595,9 @@ def _text_to_svg(
     ずれる)。``rotation == 0`` は従来の出力を 1 バイトも変えない (単位の transform も付けない)。
     """
     if el.rotation == 0:
-        return _text_body_svg(el, color_fn, fill=fill, transparent=transparent, edited=edited)
+        return _text_body_svg(
+            el, color_fn, fill=fill, transparent=transparent, edited=edited
+        )
     is_edited = edited if edited is not None else el.text != el.original_text
     if is_edited:
         cx, cy = _center(el.bbox)
@@ -577,9 +606,11 @@ def _text_to_svg(
         cx, cy = el.origin_x, el.origin_y
         back = _turn_box(el.bbox, -el.rotation % 360, cx, cy)
         local = replace(el, bbox=back, rotation=0)
-    svg = _text_body_svg(local, color_fn, fill=fill, transparent=transparent, edited=is_edited)
+    svg = _text_body_svg(
+        local, color_fn, fill=fill, transparent=transparent, edited=is_edited
+    )
     rotate = _attr("transform", f"rotate({el.rotation} {_fmt(cx)} {_fmt(cy)})")
-    return "<text " + rotate + " " + svg[len("<text "):]
+    return "<text " + rotate + " " + svg[len("<text ") :]
 
 
 def _local_copy(el: TextElement) -> TextElement:
@@ -772,7 +803,9 @@ def _multiline_svg(el: TextElement, lines: List[str], head: str) -> str:
     )
 
 
-def _oriented_image_tag(el: ImageElement, data: bytes, ext: str, clip_id: Optional[str]) -> str:
+def _oriented_image_tag(
+    el: ImageElement, data: bytes, ext: str, clip_id: Optional[str]
+) -> str:
     """向きのある画像 (`orient` が既定以外) を、画素の縦横のままの箱に置いて `transform` で回す。
 
     `orient` は `rect` の中心 (cx, cy) を中心にした回転・反転なので、行列の平行移動は

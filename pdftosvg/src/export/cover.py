@@ -8,6 +8,7 @@
 2 番目を文字色にする。代表色は箱に入った画素の平均 (箱の中心値だと白い紙が ``#f8f8f8`` になる)。
 2 番目が無い、または背景との差が ``_MIN_CONTRAST`` 未満なら、背景の輝度で黒か白へ倒す。
 """
+
 from __future__ import annotations
 
 import io
@@ -91,7 +92,9 @@ def _pixel_box(
     `math.floor`/`math.ceil` から `int()` への変換が `OverflowError`/`ValueError` を
     投げて `page_to_svg` 全体を止める (`pdf_engine._band_range` と同じ判断)。
     """
-    if not all(math.isfinite(v) for v in (img_rect.x, img_rect.y, img_rect.w, img_rect.h)):
+    if not all(
+        math.isfinite(v) for v in (img_rect.x, img_rect.y, img_rect.w, img_rect.h)
+    ):
         return None
     if not all(math.isfinite(v) for v in (bbox.x, bbox.y, bbox.w, bbox.h)):
         return None
@@ -167,7 +170,9 @@ def sample_colors(
     region = img.crop(px)
     quantized = region.point(_QUANT_TABLE)
     max_colors = 1 << (3 * (8 - _QUANT_SHIFT))
-    colors: List[Tuple[int, Tuple[int, int, int]]] = quantized.getcolors(max_colors) or []
+    colors: List[Tuple[int, Tuple[int, int, int]]] = (
+        quantized.getcolors(max_colors) or []
+    )
     if not colors:
         return _FALLBACK
     # 同数は量子化値の小さい方を先にする (走査順に依存せず決定的)。

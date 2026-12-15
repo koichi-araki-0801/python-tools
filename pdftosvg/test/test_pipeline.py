@@ -1,4 +1,5 @@
 """抽出 → 辞書適用 → クロップ → SVG 書き出しのエンドツーエンド。"""
+
 import xml.etree.ElementTree as ET
 from io import BytesIO
 
@@ -66,7 +67,9 @@ def test_svg_font_mapped_to_windows_name(vector_pdf):
     """conftest の insert_text は Helvetica → Arial へマッピングされて出力される。"""
     doc = load_document(str(vector_pdf))
     pg = doc.pages[0]
-    assert all(e.font_family == "Arial" for e in pg.elements if isinstance(e, TextElement))
+    assert all(
+        e.font_family == "Arial" for e in pg.elements if isinstance(e, TextElement)
+    )
     svg = page_to_svg(pg)
     assert "Arial" in svg
     assert "Helvetica" not in svg
@@ -86,10 +89,12 @@ def test_svg_unedited_text_uses_baseline(vector_pdf):
     """未編集テキストはベースライン原点に置き、dominant-baseline は付けない (従来不変)。"""
     doc = load_document(str(vector_pdf))
     pg = doc.pages[0]
-    el = next(e for e in pg.elements if isinstance(e, TextElement) and e.text == "Value 123")
+    el = next(
+        e for e in pg.elements if isinstance(e, TextElement) and e.text == "Value 123"
+    )
     svg = page_to_svg(pg)
     line = next(ln for ln in svg.splitlines() if "Value 123" in ln)
-    assert 'dominant-baseline' not in line
+    assert "dominant-baseline" not in line
     assert f'y="{_fmt(el.origin_y)}"' in line
 
 
@@ -101,7 +106,9 @@ def test_svg_replaced_text_centered_in_box(vector_pdf, tmp_path):
     """
     doc = load_document(str(vector_pdf))
     pg = doc.pages[0]
-    el = next(e for e in pg.elements if isinstance(e, TextElement) and e.text == "Header A")
+    el = next(
+        e for e in pg.elements if isinstance(e, TextElement) and e.text == "Header A"
+    )
     cx, cy = el.bbox.x + el.bbox.w / 2, el.bbox.y + el.bbox.h / 2
     store = DictionaryStore(tmp_path / "d.json")
     store.add("Header A", "見出し")
@@ -119,7 +126,9 @@ def test_svg_replaced_text_overflow_keeps_textlength(vector_pdf, tmp_path):
     """箱の幅を超える置換語は従来どおり左端 + textLength で全幅圧縮する。"""
     doc = load_document(str(vector_pdf))
     pg = doc.pages[0]
-    el = next(e for e in pg.elements if isinstance(e, TextElement) and e.text == "Header A")
+    el = next(
+        e for e in pg.elements if isinstance(e, TextElement) and e.text == "Header A"
+    )
     long_text = "十二全角文字の長い置換語です"  # 概算幅 14 全角 ≫ 元 bbox 幅
     cx = el.bbox.x
     store = DictionaryStore(tmp_path / "d.json")
@@ -191,7 +200,7 @@ def test_svg_with_embedded_font_is_byte_stable(vector_pdf, tmp_path):
     store.close()
 
     first = page_to_svg(pg)
-    assert "data:font/woff2;base64," in first   # 埋め込みが起きる経路であることの確認
+    assert "data:font/woff2;base64," in first  # 埋め込みが起きる経路であることの確認
     assert page_to_svg(pg) == first
 
 
@@ -208,15 +217,25 @@ def test_user_password_pdf_is_rejected_with_japanese_message(vector_pdf, tmp_pat
     """開封パスワード付き PDF は、PyMuPDF の内部エラー文ではなく利用者向けの日本語で拒否する。"""
     import pytest
 
-    locked = _save_encrypted(vector_pdf, tmp_path / "locked.pdf",
-                             user_pw="secret", owner_pw="owner", permissions=0)
+    locked = _save_encrypted(
+        vector_pdf,
+        tmp_path / "locked.pdf",
+        user_pw="secret",
+        owner_pw="owner",
+        permissions=0,
+    )
     with pytest.raises(ValueError, match="パスワード"):
         load_document(str(locked))
 
 
 def test_owner_password_only_pdf_loads_like_plain(vector_pdf, tmp_path):
     """権限制限だけ (開封パスワード無し) の PDF は平文と同じ SVG を出す。"""
-    limited = _save_encrypted(vector_pdf, tmp_path / "limited.pdf",
-                              user_pw="", owner_pw="owner", permissions=0)
+    limited = _save_encrypted(
+        vector_pdf,
+        tmp_path / "limited.pdf",
+        user_pw="",
+        owner_pw="owner",
+        permissions=0,
+    )
     plain = page_to_svg(load_document(str(vector_pdf)).pages[0])
     assert page_to_svg(load_document(str(limited)).pages[0]) == plain

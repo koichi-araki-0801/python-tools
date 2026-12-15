@@ -23,7 +23,15 @@ import pytest
 SRC = Path(__file__).resolve().parent.parent / "src"
 SAMPLE = Path(__file__).resolve().parent / "fixtures" / "sample.pdf"
 HINT = "PyMuPDF は pymupdf-pin.txt から --no-deps で入れる前提です。pdftosvg\\setup-dev.bat --clean で pdftosvg\\.venv を作り直してください。"
-ABSENT_DISTS = ["onnxruntime", "numpy", "pymupdf4llm", "pymupdf-layout", "networkx", "psutil", "tabulate"]
+ABSENT_DISTS = [
+    "onnxruntime",
+    "numpy",
+    "pymupdf4llm",
+    "pymupdf-layout",
+    "networkx",
+    "psutil",
+    "tabulate",
+]
 ABSENT_MODULES = ["onnxruntime", "numpy", "pymupdf4llm", "pymupdf.layout"]
 
 
@@ -76,5 +84,7 @@ def test_export_path_loads_no_layout_stack_or_extra_extensions():
         "print(json.dumps({'mods':sorted(sys.modules)}))"
     )
     r = _child(code)
-    bad = [m for m in r["mods"] if m in ABSENT_MODULES or "_features" in m or "_tgif" in m]
+    bad = [
+        m for m in r["mods"] if m in ABSENT_MODULES or "_features" in m or "_tgif" in m
+    ]
     assert not bad, f"{bad}: {HINT}"

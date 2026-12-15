@@ -20,7 +20,9 @@ import pytest
 
 pytestmark = [pytest.mark.browser, pytest.mark.e2e]
 
-_SVG_PATH = os.path.join(os.path.dirname(__file__), "fixtures", "capture_asset_balanced_8.svg")
+_SVG_PATH = os.path.join(
+    os.path.dirname(__file__), "fixtures", "capture_asset_balanced_8.svg"
+)
 with open(_SVG_PATH, "r", encoding="utf-8") as _f:
     SVG = _f.read()
 
@@ -28,7 +30,9 @@ with open(_SVG_PATH, "r", encoding="utf-8") as _f:
 @pytest.fixture
 def capture_page(edge_browser, e2e_server):
     """旧 `test.use({ viewport: { width: 1280, height: 820 } })` をこのファイル専用 fixture で写す。"""
-    context = edge_browser.new_context(base_url=e2e_server, viewport={"width": 1280, "height": 820})
+    context = edge_browser.new_context(
+        base_url=e2e_server, viewport={"width": 1280, "height": 820}
+    )
     page = context.new_page()
     yield page
     context.close()

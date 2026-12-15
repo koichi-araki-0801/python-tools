@@ -19,6 +19,7 @@ Windows 同梱のものを chromium の実描画で使う。
   python docs/_build/svg2png.py                    docs/*/images/*.svg 全件
   python docs/_build/svg2png.py --project editor   指定プロジェクトのみ
 """
+
 from __future__ import annotations
 
 import argparse
@@ -27,17 +28,19 @@ import pathlib
 import re
 import sys
 
-_DOCS = pathlib.Path(__file__).resolve().parents[1]   # <repo>/docs
+_DOCS = pathlib.Path(__file__).resolve().parents[1]  # <repo>/docs
 
 # viewBox="minX minY width height" から実寸を拾う（自作図版は width/height 属性も持つが、
 # viewport 決定は viewBox を正とする）。
-_VIEWBOX = re.compile(r'viewBox\s*=\s*"[\d.+-]+[\s,]+[\d.+-]+[\s,]+([\d.]+)[\s,]+([\d.]+)"')
+_VIEWBOX = re.compile(
+    r'viewBox\s*=\s*"[\d.+-]+[\s,]+[\d.+-]+[\s,]+([\d.]+)[\s,]+([\d.]+)"'
+)
 
 
 def _svg_size(svg_path: pathlib.Path):
     m = _VIEWBOX.search(svg_path.read_text(encoding="utf-8"))
     if not m:
-        return 1200, 650   # 自作図版の標準サイズへフォールバック
+        return 1200, 650  # 自作図版の標準サイズへフォールバック
     return math.ceil(float(m.group(1))), math.ceil(float(m.group(2)))
 
 
@@ -61,8 +64,15 @@ def main(argv=None):
             out = svg.with_suffix(".png")
             # 図版は自己完結（外部参照を持たない）。file:/data: 以外の取得は allowlist で
             # 止める（SVG 内の http(s) 外部参照による保守者マシンからの SSRF 面を閉じる）。
-            shot.capture(browser, svg.resolve().as_uri(), w, h, out, selector="svg",
-                         allowed_schemes=("file", "data"))
+            shot.capture(
+                browser,
+                svg.resolve().as_uri(),
+                w,
+                h,
+                out,
+                selector="svg",
+                allowed_schemes=("file", "data"),
+            )
             print(f"  [ok] {out.relative_to(_DOCS)}")
     return 0
 

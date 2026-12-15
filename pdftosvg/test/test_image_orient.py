@@ -4,6 +4,7 @@
 `orient` がその向きを持ち、SVG では `<image>` に `transform` を付けて回し、覆い隠しの色は
 表示上の箱を画像の画素空間へ戻してから採ることを、合成 PDF (`rotation_pdfs.py`) で見る。
 """
+
 from __future__ import annotations
 
 import io
@@ -48,14 +49,22 @@ def test_rotated_scan_image_orient(tmp_path, rotate):
 
 
 def test_upright_image_svg_unchanged(ocr_layer_pdf):
-    img = next(e for e in _extract(ocr_layer_pdf).elements if isinstance(e, ImageElement))
+    img = next(
+        e for e in _extract(ocr_layer_pdf).elements if isinstance(e, ImageElement)
+    )
     assert img.orient == (1, 0, 0, 1)
     assert "transform=" not in svg_exporter._element_to_svg(img)
 
 
 def test_clip_wraps_rotated_image():
-    img = ImageElement(bbox=Rect(0, 0, 300, 200), rect=Rect(0, 0, 300, 200), img_bytes=_PNG,
-                       ext="png", clip_d="M0,0H100V100H0Z", orient=(0, 1, -1, 0))
+    img = ImageElement(
+        bbox=Rect(0, 0, 300, 200),
+        rect=Rect(0, 0, 300, 200),
+        img_bytes=_PNG,
+        ext="png",
+        clip_d="M0,0H100V100H0Z",
+        orient=(0, 1, -1, 0),
+    )
     svg = svg_exporter._element_to_svg(img)
     assert svg.startswith("<g clip-path=") and "<image " in svg and "transform=" in svg
 
@@ -64,7 +73,9 @@ def test_clip_wraps_rotated_image():
 def test_cover_color_on_rotated_scan(tmp_path, rotate):
     # 帯 (200,220,240) の上の不可視文字を置換したとき、覆い隠しの背景色が帯の色になる
     pg = _extract(build_rotated_ocr_pdf(tmp_path / "c.pdf", rotate))
-    header = next(e for e in pg.elements if isinstance(e, TextElement) and e.text == "Header Text")
+    header = next(
+        e for e in pg.elements if isinstance(e, TextElement) and e.text == "Header Text"
+    )
     header.text = "置換"
     header.dict_match = DictMatch(source="Header Text", target="置換")
     svg = svg_exporter.page_to_svg(pg, annotate=False)
@@ -86,7 +97,9 @@ def test_rotated_ocr_pdf_looks_upright(tmp_path, rotate):
 
 
 def test_image_local_rect_swaps_when_orient_turns():
-    img = ImageElement(bbox=Rect(0, 0, 300, 200), rect=Rect(0, 0, 300, 200), orient=(0, 1, -1, 0))
+    img = ImageElement(
+        bbox=Rect(0, 0, 300, 200), rect=Rect(0, 0, 300, 200), orient=(0, 1, -1, 0)
+    )
     assert image_local_rect(img) == Rect(50, -50, 200, 300)
     img.orient = (-1, 0, 0, -1)
     assert image_local_rect(img) == Rect(0, 0, 300, 200)
@@ -111,13 +124,19 @@ def test_clipped_image_on_rotated_page(tmp_path):
         (50, 50, 250, 150), abs=0.5
     )
     # 閉じる点 (始点の繰り返し) を落として頂点だけを比べる。
-    pts = {tuple(map(float, p)) for p in re.findall(r"(-?[\d.]+),(-?[\d.]+)", img.clip_d)}
-    assert sorted(pts) == pytest.approx(sorted([(250, 50), (250, 150), (50, 150)]), abs=0.5)
+    pts = {
+        tuple(map(float, p)) for p in re.findall(r"(-?[\d.]+),(-?[\d.]+)", img.clip_d)
+    }
+    assert sorted(pts) == pytest.approx(
+        sorted([(250, 50), (250, 150), (50, 150)]), abs=0.5
+    )
     assert img.orient != (1, 0, 0, 1)
     svg = svg_exporter._element_to_svg(img)
-    assert re.match(r"<g clip-path=\"url\(#[^\"]+\)\"><image [^>]*transform=\"matrix\(", svg)
+    assert re.match(
+        r"<g clip-path=\"url\(#[^\"]+\)\"><image [^>]*transform=\"matrix\(", svg
+    )
     assert svg.endswith("</g>")
-    inner = svg[svg.index("<image "):]
+    inner = svg[svg.index("<image ") :]
     assert "clip-path" not in inner
 
 
@@ -128,12 +147,18 @@ def test_svg_transform_puts_band_on_top(tmp_path, rotate):
     pg = _extract(build_rotated_ocr_pdf(tmp_path / "t.pdf", rotate))
     img = next(e for e in pg.elements if isinstance(e, ImageElement))
     svg = svg_exporter._element_to_svg(img)
-    x, y, w, h = (float(re.search(rf' {k}="([-\d.]+)"', svg).group(1))
-                  for k in ("x", "y", "width", "height"))
-    a, b, c, d, e, f = map(float, re.search(r'matrix\(([^)]*)\)', svg).group(1).split())
+    x, y, w, h = (
+        float(re.search(rf' {k}="([-\d.]+)"', svg).group(1))
+        for k in ("x", "y", "width", "height")
+    )
+    a, b, c, d, e, f = map(float, re.search(r"matrix\(([^)]*)\)", svg).group(1).split())
     im = Image.open(io.BytesIO(img.img_bytes)).convert("RGB")
-    for px, py in ((im.width // 2, 5), (5, im.height // 2), (im.width - 5, im.height // 2),
-                   (im.width // 2, im.height - 5)):
+    for px, py in (
+        (im.width // 2, 5),
+        (5, im.height // 2),
+        (im.width - 5, im.height // 2),
+        (im.width // 2, im.height - 5),
+    ):
         lx = x + (px + 0.5) / im.width * w
         ly = y + (py + 0.5) / im.height * h
         dy = b * lx + d * ly + f

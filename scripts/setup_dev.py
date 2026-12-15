@@ -82,7 +82,9 @@ def resolve_base_python() -> list[str]:
     """venv の基になる Python (`py -3.13`、無ければ `python`) を解決し、3.13 系であることを確かめる。"""
     launcher = build_venv.resolve_python_launcher()
     if launcher is None:
-        raise RuntimeError("Python が見つかりません。Python 3.13 を導入し PATH を通してください。")
+        raise RuntimeError(
+            "Python が見つかりません。Python 3.13 を導入し PATH を通してください。"
+        )
     probe = subprocess.run(
         [*launcher, "--version"],
         capture_output=True,
@@ -111,7 +113,10 @@ def check_edge() -> None:
         os.environ.get("PROGRAMFILES", r"C:\Program Files"),
         os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"),
     ]
-    candidates = [Path(pf) / "Microsoft" / "Edge" / "Application" / "msedge.exe" for pf in program_files]
+    candidates = [
+        Path(pf) / "Microsoft" / "Edge" / "Application" / "msedge.exe"
+        for pf in program_files
+    ]
     found = any(c.is_file() for c in candidates) or shutil.which("msedge") is not None
     if not found:
         print(
@@ -160,13 +165,18 @@ def _list_pins(rels: tuple[str, ...] = PINS) -> list[Path]:
 def run_isolation_check(venv_python: Path, project: str) -> None:
     """作った venv の Python で分離の検査を流し、落ちたら `RuntimeError`。"""
     p = dev_projects.get(project)
-    cmd = [str(venv_python), str(Path(__file__).resolve().parent / "lib" / "venv_isolation.py")]
+    cmd = [
+        str(venv_python),
+        str(Path(__file__).resolve().parent / "lib" / "venv_isolation.py"),
+    ]
     cmd += ["--requirements", *(str(ROOT / r) for r in p.requirements)]
     if p.pins:
         cmd += ["--pins", *(str(ROOT / pin) for pin in p.pins)]
     print(f"[setup] $ {' '.join(cmd)}")
     if subprocess.run(cmd, cwd=ROOT).returncode != 0:
-        raise RuntimeError(f"{p.venv} の依存が requirements と一致しません (上の [isolation] の行を参照)。")
+        raise RuntimeError(
+            f"{p.venv} の依存が requirements と一致しません (上の [isolation] の行を参照)。"
+        )
 
 
 def check_requirements(requirements: list[Path]) -> None:
@@ -202,7 +212,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="CI 用。Edge の確認・docs vendor の取得・git hooksPath の設定を省く",
     )
     parser.add_argument(
-        "--clean", action="store_true", help="requirements が変わっていなくても venv を作り直す"
+        "--clean",
+        action="store_true",
+        help="requirements が変わっていなくても venv を作り直す",
     )
     parser.add_argument(
         "--project",
@@ -224,7 +236,9 @@ def main(argv: list[str] | None = None) -> int:
     pin_rels = project.pins
 
     if args.list_requirements:
-        for req in list_requirements(REQUIREMENTS if args.project is None else req_rels):
+        for req in list_requirements(
+            REQUIREMENTS if args.project is None else req_rels
+        ):
             print(req.relative_to(ROOT).as_posix())
         return 0
     if args.list_pins:
@@ -246,7 +260,10 @@ def main(argv: list[str] | None = None) -> int:
 
     requirements = list_requirements(req_rels)
     if not requirements:
-        print("[error] requirements.txt が 1 件も列挙されていません (REQUIREMENTS が空)。", file=sys.stderr)
+        print(
+            "[error] requirements.txt が 1 件も列挙されていません (REQUIREMENTS が空)。",
+            file=sys.stderr,
+        )
         return 1
 
     pins = _list_pins(pin_rels)
@@ -286,11 +303,15 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  requirements : {len(requirements)} 件")
     for req in requirements:
         print(f"    - {req.relative_to(ROOT).as_posix()}")
-    print(f"  pin          : {len(pins)} 件 (PyMuPDF は pymupdf-pin.txt から --no-deps で導入)")
+    print(
+        f"  pin          : {len(pins)} 件 (PyMuPDF は pymupdf-pin.txt から --no-deps で導入)"
+    )
     for pin in pins:
         print(f"    - {pin.relative_to(ROOT).as_posix()}")
     if root_duties:
-        print(f"  docs vendor  : {'配置済み' if vendor_ok else '未取得 (mermaid 図は整形コード表示)'}")
+        print(
+            f"  docs vendor  : {'配置済み' if vendor_ok else '未取得 (mermaid 図は整形コード表示)'}"
+        )
         print(f"  git hooksPath: {_HOOKS_PATH} (pre-commit でコメント規約を検査)")
     print()
     return 0

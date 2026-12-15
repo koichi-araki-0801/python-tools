@@ -12,6 +12,7 @@ QtWebEngine / QWebChannel を廃し、graph-editor と同じ「小さなロー�
 本サーバはバイト列の受け渡しと純粋な状態操作だけを行う (graph-editor と同じ思想)。
 `ThreadingHTTPServer` のため、セッション状態の変更は `server.lock` で直列化する。
 """
+
 from __future__ import annotations
 
 import http.server
@@ -110,8 +111,9 @@ class _Handler(origin_guard.GuardedHTTPRequestHandler):
             self.wfile.write(body)
 
     def _send_json(self, obj, code=200):
-        self._send(code, json.dumps(obj, ensure_ascii=False),
-                   "application/json; charset=utf-8")
+        self._send(
+            code, json.dumps(obj, ensure_ascii=False), "application/json; charset=utf-8"
+        )
 
     # `last_seen` の更新は基底 `GuardedHTTPRequestHandler._touch_if_same_origin` が
     # Origin 完全一致時にだけ行う。ここへ書き戻すと Origin 無し GET で watchdog を
@@ -188,8 +190,13 @@ class _Handler(origin_guard.GuardedHTTPRequestHandler):
 
     def _too_large(self, limit: int, what: str) -> None:
         self.close_connection = True
-        self._send_json({"ok": False, "error": f"{what}が大きすぎます（上限 {limit // (1024 * 1024)} MB）。"},
-                        413)
+        self._send_json(
+            {
+                "ok": False,
+                "error": f"{what}が大きすぎます（上限 {limit // (1024 * 1024)} MB）。",
+            },
+            413,
+        )
 
     def _handle_rpc(self):
         body = self._read_body(MAX_RPC_BYTES)
@@ -201,7 +208,9 @@ class _Handler(origin_guard.GuardedHTTPRequestHandler):
             method = req.get("method")
             args = req.get("args") or {}
         except (json.JSONDecodeError, AttributeError):
-            self._send_json({"ok": False, "error": "要求の形式が正しくありません。"}, 400)
+            self._send_json(
+                {"ok": False, "error": "要求の形式が正しくありません。"}, 400
+            )
             return
         try:
             with self.server.lock:
@@ -212,7 +221,9 @@ class _Handler(origin_guard.GuardedHTTPRequestHandler):
             self._send_json({"ok": False, "error": str(exc)})
         except Exception:  # noqa: BLE001
             _log.exception("RPC で想定外のエラー: %s", method)
-            self._send_json({"ok": False, "error": "操作を完了できませんでした（想定外のエラー）。"})
+            self._send_json(
+                {"ok": False, "error": "操作を完了できませんでした（想定外のエラー）。"}
+            )
         else:
             self._send_json({"ok": True, "data": data})
 
@@ -245,7 +256,9 @@ class _Handler(origin_guard.GuardedHTTPRequestHandler):
             self._send_json({"ok": False, "error": str(exc)})
         except Exception:  # noqa: BLE001
             _log.exception("PDF の読み込みで想定外のエラー")
-            self._send_json({"ok": False, "error": "PDF を読み込めませんでした（想定外のエラー）。"})
+            self._send_json(
+                {"ok": False, "error": "PDF を読み込めませんでした（想定外のエラー）。"}
+            )
         else:
             self._send_json({"ok": True, "data": {"total": len(session.docs)}})
 
@@ -327,9 +340,13 @@ class _BoundedThreadingHTTPServer(http.server.ThreadingHTTPServer):
         self.close_request(request)
 
 
-def create_server(web_root: str, session: WebSession, port: int = 0,
-                  token: str | None = None,
-                  max_connections: int | None = None) -> http.server.ThreadingHTTPServer:
+def create_server(
+    web_root: str,
+    session: WebSession,
+    port: int = 0,
+    token: str | None = None,
+    max_connections: int | None = None,
+) -> http.server.ThreadingHTTPServer:
     """127.0.0.1 で待ち受けるサーバを構築する (まだ serve はしない)。既定の `port=0` は
     空きポート。固定ポートが要る E2E も**この関数を通す**こと: `ThreadingHTTPServer` を
     手組みすると `configure_guard` を忘れて `unconfigured` の全拒否になり (かつては
@@ -341,8 +358,9 @@ def create_server(web_root: str, session: WebSession, port: int = 0,
     発行後の値は `server.guard_token` から読める (`--app=` の URL へ載せる用)。
     `max_connections` の既定 (`None`) は `_MAX_CONNECTIONS`。差し替えるのは上限が効くことを
     見るテストだけで、本番経路は既定に任せる。"""
-    server = _BoundedThreadingHTTPServer(("127.0.0.1", port), _Handler,
-                                        max_connections=max_connections)
+    server = _BoundedThreadingHTTPServer(
+        ("127.0.0.1", port), _Handler, max_connections=max_connections
+    )
     server.web_root = os.path.abspath(web_root)
     server.session = session
     server.lock = threading.Lock()
@@ -351,6 +369,7 @@ def create_server(web_root: str, session: WebSession, port: int = 0,
     server.upload_lock = threading.Lock()
     server.quit_event = threading.Event()
     server.last_seen = time.monotonic()
-    origin_guard.configure_guard(server, server.server_address[1],
-                                 token or origin_guard.new_session_token())
+    origin_guard.configure_guard(
+        server, server.server_address[1], token or origin_guard.new_session_token()
+    )
     return server

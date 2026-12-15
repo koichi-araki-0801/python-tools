@@ -5,6 +5,7 @@
 空白を落とすので、その bbox の幅で ``textLength`` を掛けると数字だけが横に数倍に
 引き伸ばされていた。抽出で前後の空白を外し、bbox と基準位置を残った文字に縮める。
 """
+
 from __future__ import annotations
 
 import pymupdf

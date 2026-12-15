@@ -15,6 +15,7 @@
 強制するので `Host: evil.example` を送れない。`http.client` の `putrequest(skip_host=True)`
 で任意のリクエスト行・ヘッダを手組みする。
 """
+
 from __future__ import annotations
 
 import http.client
@@ -50,8 +51,17 @@ def server(tmp_path):
         session.store.close()
 
 
-def _request(port, method, target, *, host=_DEFAULT, headers=(), body=None, raw_tail=None,
-             token=None):
+def _request(
+    port,
+    method,
+    target,
+    *,
+    host=_DEFAULT,
+    headers=(),
+    body=None,
+    raw_tail=None,
+    token=None,
+):
     """リクエスト行とヘッダを手組みして 1 往復する。`(status, body, headers)` を返す。
     `token` を渡すと `X-Session-Token` ヘッダを載せる (`None` は無しで送る)。"""
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
@@ -65,7 +75,9 @@ def _request(port, method, target, *, host=_DEFAULT, headers=(), body=None, raw_
             conn.putheader("X-Session-Token", token)
         for name, value in headers:
             conn.putheader(name, value)
-        if body is not None and not any(n.lower() == "transfer-encoding" for n, _ in headers):
+        if body is not None and not any(
+            n.lower() == "transfer-encoding" for n, _ in headers
+        ):
             conn.putheader("Content-Length", str(len(body)))
         conn.endheaders()
         if body is not None:
@@ -78,8 +90,16 @@ def _request(port, method, target, *, host=_DEFAULT, headers=(), body=None, raw_
         conn.close()
 
 
-def _rpc(port, method, args, *, origin=_DEFAULT, ctype="application/json", host=_DEFAULT,
-         token=None):
+def _rpc(
+    port,
+    method,
+    args,
+    *,
+    origin=_DEFAULT,
+    ctype="application/json",
+    host=_DEFAULT,
+    token=None,
+):
     headers = []
     if origin is _DEFAULT:
         headers.append(("Origin", f"http://127.0.0.1:{port}"))
@@ -88,15 +108,21 @@ def _rpc(port, method, args, *, origin=_DEFAULT, ctype="application/json", host=
     if ctype is not None:
         headers.append(("Content-Type", ctype))
     body = json.dumps({"method": method, "args": args}).encode()
-    return _request(port, "POST", "/rpc", host=host, headers=headers, body=body, token=token)
+    return _request(
+        port, "POST", "/rpc", host=host, headers=headers, body=body, token=token
+    )
 
 
 def _dict_add(server, **kwargs):
     """`dictAdd` (辞書を書き換える副作用つき RPC) を撃つ。既定では**正しいトークン**を添える
     ので、403 になったならヘッダ検査のどれかが効いたことを意味する。"""
     kwargs.setdefault("token", getattr(server, "guard_token", None))
-    return _rpc(server.server_address[1], "dictAdd",
-                {"source": "Item No.", "target": "侵入"}, **kwargs)
+    return _rpc(
+        server.server_address[1],
+        "dictAdd",
+        {"source": "Item No.", "target": "侵入"},
+        **kwargs,
+    )
 
 
 # ── 正常系 (これが壊れると UI が動かない) ──
@@ -119,8 +145,13 @@ def test_localhost_host_and_case_and_padding_pass(server):
 def test_quit_beacon_with_origin_sets_quit_event(server):
     """`navigator.sendBeacon('/quit')` 相当 (Content-Type 無し・本文なし) は通る。"""
     port = server.server_address[1]
-    status, _, _ = _request(port, "POST", "/quit", token=server.guard_token,
-                            headers=[("Origin", f"http://127.0.0.1:{port}")])
+    status, _, _ = _request(
+        port,
+        "POST",
+        "/quit",
+        token=server.guard_token,
+        headers=[("Origin", f"http://127.0.0.1:{port}")],
+    )
     assert status == 204
     # `quit_event.set()` は 204 送信の**後**なので、応答受信直後はまだ立っていないことがある。
     # 拒否側の主張 (`is_set() is False`) は待たずに成立するが、こちらは待つ必要がある。
@@ -130,12 +161,15 @@ def test_quit_beacon_with_origin_sets_quit_event(server):
 # ── 迂回入力: Origin ──
 
 
-@pytest.mark.parametrize("origin", [
-    None,                                   # Origin ヘッダ無し (非ブラウザ / 素の curl)
-    "https://evil.example",                 # 別オリジン
-    "http://127.0.0.1:65535",               # 同ホスト別ポート
-    "null",                                 # sandbox iframe / file:// / data:
-])
+@pytest.mark.parametrize(
+    "origin",
+    [
+        None,  # Origin ヘッダ無し (非ブラウザ / 素の curl)
+        "https://evil.example",  # 別オリジン
+        "http://127.0.0.1:65535",  # 同ホスト別ポート
+        "null",  # sandbox iframe / file:// / data:
+    ],
+)
 def test_rpc_rejected_and_dictionary_untouched(server, origin):
     status, body, _ = _dict_add(server, origin=origin)
     assert status == 403 and body == b"forbidden"
@@ -153,12 +187,17 @@ def test_rpc_rejects_prefix_match_origin(server):
 def test_rpc_rejects_duplicate_origin_headers(server):
     """正規 Origin を 2 本目に潜ませる。`get()` は先頭しか返さないので個数を見る必要がある。"""
     port = server.server_address[1]
-    headers = [("Origin", "https://evil.example"),
-               ("Origin", f"http://127.0.0.1:{port}"),
-               ("Content-Type", "application/json")]
-    body = json.dumps({"method": "dictAdd", "args": {"source": "a", "target": "b"}}).encode()
-    status, _, _ = _request(port, "POST", "/rpc", headers=headers, body=body,
-                            token=server.guard_token)
+    headers = [
+        ("Origin", "https://evil.example"),
+        ("Origin", f"http://127.0.0.1:{port}"),
+        ("Content-Type", "application/json"),
+    ]
+    body = json.dumps(
+        {"method": "dictAdd", "args": {"source": "a", "target": "b"}}
+    ).encode()
+    status, _, _ = _request(
+        port, "POST", "/rpc", headers=headers, body=body, token=server.guard_token
+    )
     assert status == 403
     assert server.session.store.all() == []
 
@@ -166,13 +205,16 @@ def test_rpc_rejects_duplicate_origin_headers(server):
 # ── 迂回入力: Content-Type (プリフライトを起こさない simple request) ──
 
 
-@pytest.mark.parametrize("ctype", [
-    "text/plain;charset=UTF-8",             # プリフライト無しで送れる simple request
-    "application/x-www-form-urlencoded",    # <form> 送信
-    "multipart/form-data; boundary=x",      # <form enctype>
-    "application/json+evil",                # 許可値の前方一致狙い
-    "x/application/json",                   # 許可値の部分一致狙い
-])
+@pytest.mark.parametrize(
+    "ctype",
+    [
+        "text/plain;charset=UTF-8",  # プリフライト無しで送れる simple request
+        "application/x-www-form-urlencoded",  # <form> 送信
+        "multipart/form-data; boundary=x",  # <form enctype>
+        "application/json+evil",  # 許可値の前方一致狙い
+        "x/application/json",  # 許可値の部分一致狙い
+    ],
+)
 def test_rpc_rejects_simple_request_content_types(server, ctype):
     status, _, _ = _dict_add(server, ctype=ctype)
     assert status == 403
@@ -189,9 +231,14 @@ def test_rpc_accepts_content_type_parameters(server):
 def test_post_without_content_type_but_with_body_is_rejected(server):
     """Content-Type 無しで通してよいのは本文の無いビーコンだけ。"""
     port = server.server_address[1]
-    status, _, _ = _request(port, "POST", "/quit", token=server.guard_token,
-                            headers=[("Origin", f"http://127.0.0.1:{port}")],
-                            body=b"{}")
+    status, _, _ = _request(
+        port,
+        "POST",
+        "/quit",
+        token=server.guard_token,
+        headers=[("Origin", f"http://127.0.0.1:{port}")],
+        body=b"{}",
+    )
     assert status == 403
     assert server.quit_event.is_set() is False
 
@@ -203,11 +250,14 @@ def test_post_without_content_type_but_with_body_is_rejected(server):
 # トークンだけが拒否理由になっている。
 
 
-@pytest.mark.parametrize("token", [
-    None,                                   # トークン無し (ヘッダもクエリも付けない)
-    "",                                     # 空文字
-    "wrong-token",                          # 別の値
-])
+@pytest.mark.parametrize(
+    "token",
+    [
+        None,  # トークン無し (ヘッダもクエリも付けない)
+        "",  # 空文字
+        "wrong-token",  # 別の値
+    ],
+)
 def test_rpc_without_valid_token_is_rejected_and_dictionary_untouched(server, token):
     status, body, _ = _dict_add(server, token=token)
     assert status == 403 and body == b"forbidden"
@@ -224,8 +274,9 @@ def test_rpc_rejects_token_prefix(server):
 def test_quit_without_token_does_not_set_quit_event(server):
     """ローカルの別プロセスがアプリを落とせないこと (「実行してから 403」でもないこと)。"""
     port = server.server_address[1]
-    status, _, _ = _request(port, "POST", "/quit",
-                            headers=[("Origin", f"http://127.0.0.1:{port}")])
+    status, _, _ = _request(
+        port, "POST", "/quit", headers=[("Origin", f"http://127.0.0.1:{port}")]
+    )
     assert status == 403
     assert server.quit_event.is_set() is False
 
@@ -234,8 +285,9 @@ def test_ping_without_token_does_not_refresh_last_seen(server):
     """トークン無しの `/ping` で idle watchdog を延命できないこと。"""
     port = server.server_address[1]
     server.last_seen = -1.0
-    status, _, _ = _request(port, "POST", "/ping",
-                            headers=[("Origin", f"http://127.0.0.1:{port}")])
+    status, _, _ = _request(
+        port, "POST", "/ping", headers=[("Origin", f"http://127.0.0.1:{port}")]
+    )
     assert status == 403
     assert server.last_seen == -1.0
 
@@ -243,10 +295,16 @@ def test_ping_without_token_does_not_refresh_last_seen(server):
 def test_upload_without_token_is_rejected_before_parsing(server):
     """未認可の本文は読まずに落とす (解析させない)。"""
     port = server.server_address[1]
-    status, _, _ = _request(port, "POST", "/upload?name=x.pdf",
-                            headers=[("Origin", f"http://127.0.0.1:{port}"),
-                                     ("Content-Type", "application/octet-stream")],
-                            body=b"%PDF-1.4\n" + b"A" * (512 * 1024))
+    status, _, _ = _request(
+        port,
+        "POST",
+        "/upload?name=x.pdf",
+        headers=[
+            ("Origin", f"http://127.0.0.1:{port}"),
+            ("Content-Type", "application/octet-stream"),
+        ],
+        body=b"%PDF-1.4\n" + b"A" * (512 * 1024),
+    )
     assert status == 403
     assert server.session.docs == []
 
@@ -254,8 +312,12 @@ def test_upload_without_token_is_rejected_before_parsing(server):
 def test_token_is_accepted_from_query_for_sendbeacon(server):
     """`navigator.sendBeacon('/quit?token=...')` 相当。ヘッダを付けられない API のための経路。"""
     port = server.server_address[1]
-    status, _, _ = _request(port, "POST", f"/quit?token={server.guard_token}",
-                            headers=[("Origin", f"http://127.0.0.1:{port}")])
+    status, _, _ = _request(
+        port,
+        "POST",
+        f"/quit?token={server.guard_token}",
+        headers=[("Origin", f"http://127.0.0.1:{port}")],
+    )
     assert status == 204
     assert server.quit_event.wait(5) is True
 
@@ -263,8 +325,12 @@ def test_token_is_accepted_from_query_for_sendbeacon(server):
 def test_duplicate_token_query_values_are_rejected(server):
     """正解を 2 本目に潜ませる (どちらが真か決められない値は通さない)。"""
     port = server.server_address[1]
-    status, _, _ = _request(port, "POST", f"/quit?token=wrong&token={server.guard_token}",
-                            headers=[("Origin", f"http://127.0.0.1:{port}")])
+    status, _, _ = _request(
+        port,
+        "POST",
+        f"/quit?token=wrong&token={server.guard_token}",
+        headers=[("Origin", f"http://127.0.0.1:{port}")],
+    )
     assert status == 403
     assert server.quit_event.is_set() is False
 
@@ -295,25 +361,30 @@ def test_token_is_never_served_to_unauthorized_clients(server):
 # ── 迂回入力: Host (DNS リバインディング) ──
 
 
-@pytest.mark.parametrize("host", [
-    "evil.example",                         # リバインディング時に実際に届く値
-    "127.0.0.1.evil.com:{port}",            # 前方一致狙い
-    "evil.com:{port}",                      # 部分一致狙い
-    "127.0.0.1.:{port}",                    # 末尾ドット付き FQDN
-    "[::1]:{port}",                         # 別ループバック表記
-    None,                                   # Host ヘッダ無し
-])
+@pytest.mark.parametrize(
+    "host",
+    [
+        "evil.example",  # リバインディング時に実際に届く値
+        "127.0.0.1.evil.com:{port}",  # 前方一致狙い
+        "evil.com:{port}",  # 部分一致狙い
+        "127.0.0.1.:{port}",  # 末尾ドット付き FQDN
+        "[::1]:{port}",  # 別ループバック表記
+        None,  # Host ヘッダ無し
+    ],
+)
 def test_get_rejected_on_host_mismatch(server, host):
     port = server.server_address[1]
-    status, _, _ = _request(port, "GET", "/",
-                            host=None if host is None else host.format(port=port))
+    status, _, _ = _request(
+        port, "GET", "/", host=None if host is None else host.format(port=port)
+    )
     assert status == 403
 
 
 def test_rejects_duplicate_host_headers(server):
     port = server.server_address[1]
-    status, _, _ = _request(port, "GET", "/", host="evil.example",
-                            headers=[("Host", f"127.0.0.1:{port}")])
+    status, _, _ = _request(
+        port, "GET", "/", host="evil.example", headers=[("Host", f"127.0.0.1:{port}")]
+    )
     assert status == 403
 
 
@@ -337,9 +408,14 @@ def test_static_asset_rejected_on_host_mismatch(server):
 def test_absolute_form_request_target_is_rejected(server):
     """`POST http://127.0.0.1:p/quit` + `Host: evil.example`。経路分岐は通るが Host は攻撃者値。"""
     port = server.server_address[1]
-    status, _, _ = _request(port, "POST", f"http://127.0.0.1:{port}/quit",
-                            host="evil.example", token=server.guard_token,
-                            headers=[("Origin", f"http://127.0.0.1:{port}")])
+    status, _, _ = _request(
+        port,
+        "POST",
+        f"http://127.0.0.1:{port}/quit",
+        host="evil.example",
+        token=server.guard_token,
+        headers=[("Origin", f"http://127.0.0.1:{port}")],
+    )
     assert status == 403
     assert server.quit_event.is_set() is False
 
@@ -347,10 +423,17 @@ def test_absolute_form_request_target_is_rejected(server):
 def test_transfer_encoding_is_rejected(server):
     """Content-Length しか読まない `_read_body` とチャンク本文の食い違い (デシンク) を封じる。"""
     port = server.server_address[1]
-    status, _, _ = _request(port, "POST", "/quit", token=server.guard_token,
-                            headers=[("Origin", f"http://127.0.0.1:{port}"),
-                                     ("Transfer-Encoding", "chunked")],
-                            raw_tail=b"0\r\n\r\n")
+    status, _, _ = _request(
+        port,
+        "POST",
+        "/quit",
+        token=server.guard_token,
+        headers=[
+            ("Origin", f"http://127.0.0.1:{port}"),
+            ("Transfer-Encoding", "chunked"),
+        ],
+        raw_tail=b"0\r\n\r\n",
+    )
     assert status == 403
     assert server.quit_event.is_set() is False
 
@@ -385,10 +468,17 @@ def test_unread_body_does_not_reset_the_connection(server):
 
 def test_duplicate_content_length_is_rejected(server):
     port = server.server_address[1]
-    status, _, _ = _request(port, "POST", "/ping", token=server.guard_token,
-                            headers=[("Origin", f"http://127.0.0.1:{port}"),
-                                     ("Content-Length", "0"),
-                                     ("Content-Length", "0")])
+    status, _, _ = _request(
+        port,
+        "POST",
+        "/ping",
+        token=server.guard_token,
+        headers=[
+            ("Origin", f"http://127.0.0.1:{port}"),
+            ("Content-Length", "0"),
+            ("Content-Length", "0"),
+        ],
+    )
     assert status == 403
 
 
@@ -407,8 +497,13 @@ def test_ping_from_foreign_origin_does_not_refresh_last_seen(server):
     """外部から `/ping` を打ち続けて idle watchdog を無効化できないこと。"""
     port = server.server_address[1]
     server.last_seen = -1.0
-    status, _, _ = _request(port, "POST", "/ping", token=server.guard_token,
-                            headers=[("Origin", "https://evil.example")])
+    status, _, _ = _request(
+        port,
+        "POST",
+        "/ping",
+        token=server.guard_token,
+        headers=[("Origin", "https://evil.example")],
+    )
     assert status == 403
     assert server.last_seen == -1.0
 
@@ -433,8 +528,9 @@ def test_same_origin_get_refreshes_last_seen(server):
     """正規ページからの取得 (Origin 完全一致) は延命する = 判定と副作用が同じ 1 箇所にある。"""
     port = server.server_address[1]
     server.last_seen = -1.0
-    status, _, _ = _request(port, "GET", "/",
-                            headers=[("Origin", f"http://127.0.0.1:{port}")])
+    status, _, _ = _request(
+        port, "GET", "/", headers=[("Origin", f"http://127.0.0.1:{port}")]
+    )
     assert status == 200
     assert server.last_seen > 0.0
 
@@ -442,9 +538,14 @@ def test_same_origin_get_refreshes_last_seen(server):
 def test_upload_without_origin_is_rejected_before_parsing(server):
     """本文を読む前に落ちる (未認可の巨大 body を解析させない)。"""
     port = server.server_address[1]
-    status, _, _ = _request(port, "POST", "/upload?name=x.pdf", token=server.guard_token,
-                            headers=[("Content-Type", "application/octet-stream")],
-                            body=b"%PDF-1.4\n" + b"A" * (512 * 1024))
+    status, _, _ = _request(
+        port,
+        "POST",
+        "/upload?name=x.pdf",
+        token=server.guard_token,
+        headers=[("Content-Type", "application/octet-stream")],
+        body=b"%PDF-1.4\n" + b"A" * (512 * 1024),
+    )
     assert status == 403
     assert server.session.docs == []
 
@@ -482,10 +583,14 @@ def test_no_cors_headers_are_ever_emitted(server):
         _request(port, "GET", "/", host="evil.example"),
         _dict_add(server),
         _dict_add(server, origin="https://evil.example"),
-        _request(port, "OPTIONS", "/rpc", headers=[("Origin", f"http://127.0.0.1:{port}")]),
+        _request(
+            port, "OPTIONS", "/rpc", headers=[("Origin", f"http://127.0.0.1:{port}")]
+        ),
     ]
     for _, _, headers in responses:
-        assert not [k for k in headers.keys() if k.lower().startswith("access-control-")]
+        assert not [
+            k for k in headers.keys() if k.lower().startswith("access-control-")
+        ]
 
 
 def test_security_headers_are_sent_on_every_response(server):
@@ -497,12 +602,17 @@ def test_security_headers_are_sent_on_every_response(server):
     """
     port = server.server_address[1]
     responses = [
-        _request(port, "GET", "/"),                              # 200 (成功 `_send`)
-        _request(port, "GET", "/does-not-exist"),                # 404 (成功経路の別コード)
-        _request(port, "GET", "/", host="evil.example"),         # 403 (`_reject`)
-        _dict_add(server),                                       # 200 (JSON 応答)
-        _request(port, "POST", "/ping", token=server.guard_token,
-                 headers=[("Origin", f"http://127.0.0.1:{port}")]),  # 204 (本文なし)
+        _request(port, "GET", "/"),  # 200 (成功 `_send`)
+        _request(port, "GET", "/does-not-exist"),  # 404 (成功経路の別コード)
+        _request(port, "GET", "/", host="evil.example"),  # 403 (`_reject`)
+        _dict_add(server),  # 200 (JSON 応答)
+        _request(
+            port,
+            "POST",
+            "/ping",
+            token=server.guard_token,
+            headers=[("Origin", f"http://127.0.0.1:{port}")],
+        ),  # 204 (本文なし)
     ]
     for status, _, headers in responses:
         assert headers.get("X-Frame-Options") == "DENY", status
@@ -518,7 +628,7 @@ def test_csp_opens_only_the_exceptions_the_ui_actually_needs(server):
     inline `<style>` と `style=` 属性)、`data:` は画像とフォントのみ (SVG に埋め込む PDF 由来
     画像とサブセットフォント)。**script へは一切開けない**ことをここで固定する。"""
     port = server.server_address[1]
-    csp = (_request(port, "GET", "/")[2].get("Content-Security-Policy") or "")
+    csp = _request(port, "GET", "/")[2].get("Content-Security-Policy") or ""
     directives = {}
     for part in csp.split(";"):
         tokens = part.split()
@@ -526,7 +636,9 @@ def test_csp_opens_only_the_exceptions_the_ui_actually_needs(server):
             directives[tokens[0]] = tokens[1:]
     assert "'unsafe-inline'" not in directives.get("default-src", [])
     assert "'unsafe-eval'" not in directives.get("default-src", [])
-    assert "script-src" not in directives  # default-src 'self' へ落ちる = inline script 不可
+    assert (
+        "script-src" not in directives
+    )  # default-src 'self' へ落ちる = inline script 不可
     assert directives["style-src"] == ["'self'", "'unsafe-inline'"]
     assert directives["img-src"] == ["'self'", "data:"]
     assert directives["font-src"] == ["'self'", "data:"]
@@ -544,6 +656,7 @@ def test_reject_logging_is_capped_per_reason(server, caplog):
     assert len(lines) == origin_guard._REJECT_LOG_LIMIT
     # 攻撃者の入れた値をそのままログへ出さない (制御文字での行偽装を防ぐ整形が効いている)。
     assert all("\n" not in r.getMessage() for r in lines)
+
 
 def _raw_head(port, request_bytes):
     """生ソケットで 1 往復し、応答ヘッダ部だけを小文字で返す。

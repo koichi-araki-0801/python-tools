@@ -4,6 +4,7 @@
 文字を 1 行持つ。不可視文字が `invisible` を持ち、書き出しでは未置換なら出ず・置換済みなら
 背景色の矩形 + 文字になることを確認する。
 """
+
 from __future__ import annotations
 
 import io
@@ -66,11 +67,15 @@ def test_unreplaced_invisible_text_is_transparent_in_annotate(ocr_layer_pdf):
     line = _line_with(svg, "Header Text")
     assert line.startswith("<text data-el=")
     assert 'fill-opacity="0"' in line
-    assert 'fill="' in line  # fill を残さないと当たり判定から外れる (クリック取り込みが効かなくなる)
-    assert 'fill-opacity' not in _line_with(svg, "visible text")
+    assert (
+        'fill="' in line
+    )  # fill を残さないと当たり判定から外れる (クリック取り込みが効かなくなる)
+    assert "fill-opacity" not in _line_with(svg, "visible text")
 
 
-def test_replaced_invisible_text_is_covered_with_sampled_colors(ocr_layer_pdf, tmp_path):
+def test_replaced_invisible_text_is_covered_with_sampled_colors(
+    ocr_layer_pdf, tmp_path
+):
     pg = load_document(str(ocr_layer_pdf)).pages[0]
     _replace(pg, tmp_path, "Header Text", "見出し")
     svg = page_to_svg(pg)
@@ -89,7 +94,9 @@ def test_replaced_invisible_text_on_white_uses_white(ocr_layer_pdf, tmp_path):
     assert 'fill="#ffffff"' in line.split("<text")[0]
 
 
-def test_replaced_invisible_text_annotate_puts_data_el_on_group(ocr_layer_pdf, tmp_path):
+def test_replaced_invisible_text_annotate_puts_data_el_on_group(
+    ocr_layer_pdf, tmp_path
+):
     pg = load_document(str(ocr_layer_pdf)).pages[0]
     _replace(pg, tmp_path, "Header Text", "見出し")
     el = _texts(pg)["見出し"]
@@ -102,7 +109,9 @@ def test_grayscale_converts_cover_colors(ocr_layer_pdf, tmp_path):
     pg = load_document(str(ocr_layer_pdf)).pages[0]
     _replace(pg, tmp_path, "Header Text", "見出し")
     line = _line_with(page_to_svg(pg, grayscale=True), "見出し")
-    assert not re.search(r'="#(?!([0-9a-f]{2})\1\1")[0-9a-f]{6}"', line)  # 有彩色が残らない
+    assert not re.search(
+        r'="#(?!([0-9a-f]{2})\1\1")[0-9a-f]{6}"', line
+    )  # 有彩色が残らない
 
 
 def test_grayscale_cover_matches_the_grayscaled_image(ocr_layer_pdf, tmp_path):
@@ -120,7 +129,9 @@ def test_grayscale_cover_matches_the_grayscaled_image(ocr_layer_pdf, tmp_path):
 
     # 期待値: 書き出しに乗るのと同じ灰色画像から、同じ領域を採色した色
     gray_bytes, gray_ext = to_gray_image(img.img_bytes, img.ext)
-    expected = cover.sample_colors(cover.decode_image(gray_bytes, gray_ext), img.rect, el.bbox)
+    expected = cover.sample_colors(
+        cover.decode_image(gray_bytes, gray_ext), img.rect, el.bbox
+    )
 
     line = _line_with(page_to_svg(pg, grayscale=True), "見出し")
     # トーンカーブ定数の変更時は自動的に値が変わり、修正差分として diff に現れるようにする。
@@ -140,7 +151,9 @@ def test_color_cover_is_unchanged_by_the_grayscale_fix(ocr_layer_pdf, tmp_path):
 def test_cover_fallback_is_counted(ocr_layer_pdf, tmp_path, monkeypatch):
     pg = load_document(str(ocr_layer_pdf)).pages[0]
     _replace(pg, tmp_path, "Header Text", "見出し")
-    monkeypatch.setattr(cover, "MAX_COVER_IMAGE_PIXELS", 10)  # 画像をデコードできない状況
+    monkeypatch.setattr(
+        cover, "MAX_COVER_IMAGE_PIXELS", 10
+    )  # 画像をデコードできない状況
     report = ExportReport()
     svg = page_to_svg(pg, report=report)
     line = _line_with(svg, "見出し")

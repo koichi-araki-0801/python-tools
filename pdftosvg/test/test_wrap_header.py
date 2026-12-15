@@ -3,6 +3,7 @@
 連結照合は連結由来 (`joined=True`) エントリのみに一致する: 連結取り込みで登録した
 語だけが 2 行畳み込みの対象で、単独行で登録した語は偶然連結形と一致しても畳まない。
 """
+
 import re
 
 from dictionary import apply as dict_apply
@@ -68,7 +69,12 @@ def test_wrapped_header_joined_with_space(tmp_path):
     assert rep.extras == [bottom]
     # 折返しは合成領域 new_bbox を持つ (SVG 出力で下揃え + 元の行揃えに据え直す)。
     assert rep.new_bbox is not None
-    assert (rep.new_bbox.x, rep.new_bbox.y, rep.new_bbox.w, rep.new_bbox.h) == (50.0, 28.0, 20.0, 24.0)
+    assert (rep.new_bbox.x, rep.new_bbox.y, rep.new_bbox.w, rep.new_bbox.h) == (
+        50.0,
+        28.0,
+        20.0,
+        24.0,
+    )
     assert rep.align == "left" and rep.baseline_y == 52.0
     store.close()
 
@@ -157,7 +163,7 @@ def test_wrap_align_detected_center(tmp_path):
 
 def test_wrap_align_detected_right(tmp_path):
     """行の右端が揃った折返しセルは右揃えとして検出される。"""
-    top = _text("Grand", x=40, oy=40, w=40)   # 右端 80
+    top = _text("Grand", x=40, oy=40, w=40)  # 右端 80
     bottom = _text("Total", x=60, oy=52, w=20)  # 右端 80
     pg = _page([top, bottom])
     store = DictionaryStore(tmp_path / "d.json")
@@ -183,9 +189,9 @@ def test_svg_joined_replacement_bottom_left(tmp_path):
     svg = page_to_svg(pg)
     line = next(ln for ln in svg.splitlines() if "品" in ln and "<text" in ln)
     assert f'x="{_fmt(50)}"' in line and f'y="{_fmt(52)}"' in line
-    assert "text-anchor" not in line          # 左揃えは既定 anchor (start)
-    assert "dominant-baseline" not in line    # 縦中央でなくベースライン下揃え
-    assert "textLength" not in line           # 全幅への引き伸ばしはしない
+    assert "text-anchor" not in line  # 左揃えは既定 anchor (start)
+    assert "dominant-baseline" not in line  # 縦中央でなくベースライン下揃え
+    assert "textLength" not in line  # 全幅への引き伸ばしはしない
 
 
 def test_svg_joined_replacement_bottom_center(tmp_path):
@@ -212,7 +218,10 @@ def test_joined_candidate_wrapped_no_separator():
     pg = _page([top, bottom])
 
     assert dict_apply.joined_candidate(pg, top, join_wrapped=True) == ("商品名称", True)
-    assert dict_apply.joined_candidate(pg, bottom, join_wrapped=True) == ("商品名称", True)
+    assert dict_apply.joined_candidate(pg, bottom, join_wrapped=True) == (
+        "商品名称",
+        True,
+    )
 
 
 def test_joined_candidate_wrapped_with_space():
@@ -221,7 +230,10 @@ def test_joined_candidate_wrapped_with_space():
     bottom = _text("Name", x=50, oy=52)
     pg = _page([top, bottom])
 
-    assert dict_apply.joined_candidate(pg, top, join_wrapped=True) == ("Product Name", True)
+    assert dict_apply.joined_candidate(pg, top, join_wrapped=True) == (
+        "Product Name",
+        True,
+    )
 
 
 def test_joined_candidate_off_returns_clicked_line():
@@ -296,8 +308,13 @@ def test_manual_cover_adjacent_to_text_is_not_folded_into_wrap_group(tmp_path):
     利用者が置いた上書きが盤面から消えたように見える)。"""
     top = _text("商品", x=50, oy=40)
     cover = TextElement(
-        bbox=Rect(50, 40, 20, 12), text="上書き", origin_x=50, origin_y=52,
-        font_size=12.0, invisible=True, manual_cover=True,
+        bbox=Rect(50, 40, 20, 12),
+        text="上書き",
+        origin_x=50,
+        origin_y=52,
+        font_size=12.0,
+        invisible=True,
+        manual_cover=True,
         dict_match=DictMatch(source="", target="上書き"),
     )
     pg = _page([top, cover])
@@ -411,7 +428,11 @@ def test_empty_target_renders_without_tspan():
 
 def test_wrapped_target_fewer_lines_is_bottom_aligned_with_k_lt_n(tmp_path):
     """3 行の折返しグループを 2 行で置換: 最後の行を元の最後の行に置く (y = 112, 124)。"""
-    els = [_text("あ", x=50, oy=100), _text("い", x=50, oy=112), _text("う", x=50, oy=124)]
+    els = [
+        _text("あ", x=50, oy=100),
+        _text("い", x=50, oy=112),
+        _text("う", x=50, oy=124),
+    ]
     pg = _page(els)
     store = DictionaryStore(tmp_path / "d.json")
     store.add("あいう", "A\nB", joined=True)
@@ -424,8 +445,14 @@ def test_wrapped_target_fewer_lines_is_bottom_aligned_with_k_lt_n(tmp_path):
 def test_manual_cover_two_lines_centered_on_bbox(tmp_path):
     """手動の上書きの 2 行は bbox の縦中央 cy を挟んで cy -/+ p/2 に置く。"""
     cover = TextElement(
-        bbox=Rect(50, 88, 20, 12), text="A\nB", original_text="", origin_x=50, origin_y=100,
-        font_size=12.0, invisible=True, manual_cover=True,
+        bbox=Rect(50, 88, 20, 12),
+        text="A\nB",
+        original_text="",
+        origin_x=50,
+        origin_y=100,
+        font_size=12.0,
+        invisible=True,
+        manual_cover=True,
         dict_match=DictMatch(source="", target="A\nB"),
     )
     line = _text_line(page_to_svg(_page([cover])), "<tspan")

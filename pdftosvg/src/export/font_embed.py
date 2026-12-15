@@ -10,6 +10,7 @@ Windows 標準フォントは閲覧環境にあるため名前参照のみで埋
 - 静的フォント (BIZ UDGothic): 実在ウェイト (Regular/Bold) ごとにサブセットし、@font-face を
   STATIC_WEIGHT_RANGE の範囲で宣言する。中間ウェイト要求は faux-bold 無しで最寄りへ解決される。
 """
+
 from __future__ import annotations
 
 import base64
@@ -35,8 +36,10 @@ def font_face_css(elements: Iterable[TextElement]) -> str:
             continue
         rules.append(_face(family, "100 900", data))
 
-    for (family, bucket) in sorted(static_usage):
-        data = _subset_woff2(fonts.BUNDLED_FONTS[(family, bucket)], static_usage[(family, bucket)])
+    for family, bucket in sorted(static_usage):
+        data = _subset_woff2(
+            fonts.BUNDLED_FONTS[(family, bucket)], static_usage[(family, bucket)]
+        )
         if data is None:
             continue
         rules.append(_face(family, fonts.STATIC_WEIGHT_RANGE[bucket], data))

@@ -8,6 +8,7 @@ exe を共有フォルダ・ネットワークドライブへ置いて複数人�
 `import app` に副作用は無い (同梱資産の読み込みは `main()`/初回 GET の遅延読込。
 `main()` は呼ばない)。
 """
+
 from __future__ import annotations
 
 import os
@@ -22,7 +23,9 @@ def _freeze(monkeypatch, exe_dir: Path) -> None:
     monkeypatch.setattr(app, "_app_base_dir", lambda: str(exe_dir))
 
 
-def test_frozen_build_keeps_mutable_state_out_of_the_program_directory(monkeypatch, tmp_path):
+def test_frozen_build_keeps_mutable_state_out_of_the_program_directory(
+    monkeypatch, tmp_path
+):
     """既定はユーザー専用領域。exe の隣には何も作らない。"""
     exe_dir = tmp_path / "LabelEditor"
     exe_dir.mkdir()
@@ -115,7 +118,9 @@ def test_import_has_no_side_effects_and_resources_load_lazily(monkeypatch):
 
     # 読めない環境では例外が呼び出し側 (main / do_GET) へ届く (黙って空配信しない)。
     monkeypatch.setattr(app, "UI_HTML", None)
-    monkeypatch.setattr(app, "resource_path", lambda rel: os.path.join("no-such-dir", rel))
+    monkeypatch.setattr(
+        app, "resource_path", lambda rel: os.path.join("no-such-dir", rel)
+    )
     try:
         app._load_resources()
     except OSError:

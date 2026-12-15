@@ -16,6 +16,7 @@ import）。サーバ起動・UI 操作などスクリプト固有の撮影本�
 使い方（`docs/_build` 以外から）: `sys.path.insert(0, str(<repo>/docs/_build))` 後に
 `import shot`。同階層の `svg2png.py` はそのまま `import shot` できる。
 """
+
 from __future__ import annotations
 
 import contextlib
@@ -67,9 +68,11 @@ def page_context(browser, width: int, height: int, *, allowed_schemes):
         allowed = frozenset(allowed_schemes)
         ctx.route(
             "**/*",
-            lambda route: route.continue_()
-            if _is_scheme_allowed(route.request.url, allowed)
-            else route.abort(),
+            lambda route: (
+                route.continue_()
+                if _is_scheme_allowed(route.request.url, allowed)
+                else route.abort()
+            ),
         )
     try:
         yield ctx.new_page()
@@ -77,8 +80,16 @@ def page_context(browser, width: int, height: int, *, allowed_schemes):
         ctx.close()
 
 
-def capture(browser, url: str, width: int, height: int,
-            out: pathlib.Path, selector: str | None = None, *, allowed_schemes) -> None:
+def capture(
+    browser,
+    url: str,
+    width: int,
+    height: int,
+    out: pathlib.Path,
+    selector: str | None = None,
+    *,
+    allowed_schemes,
+) -> None:
     """`url` を開き networkidle まで待って `out` へ PNG 撮影する一発ヘルパ。
     `selector` 指定時は要素単位（SVG 実寸ぴったりに切り出し、viewport の余白が混ざらない）。
     `allowed_schemes` は `page_context` と同じ**必須引数**（許可スキーム以外の取得を止める

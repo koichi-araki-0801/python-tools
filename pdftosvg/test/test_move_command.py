@@ -1,4 +1,5 @@
 """`MoveCommand`: 選んだ要素を座標ごと平行移動する (Undo 可)。"""
+
 import pytest
 from model.document import Page
 from model.elements import (
@@ -15,8 +16,14 @@ from web.undo_stack import UndoStack
 
 
 def _text(s, x, oy, size=12.0, w=20.0, z=0):
-    return TextElement(bbox=Rect(x, oy - size, w, size), text=s, font_size=size,
-                       origin_x=x, origin_y=oy, z=z)
+    return TextElement(
+        bbox=Rect(x, oy - size, w, size),
+        text=s,
+        font_size=size,
+        origin_x=x,
+        origin_y=oy,
+        z=z,
+    )
 
 
 def _page(*els):
@@ -28,7 +35,9 @@ def test_move_translates_each_kind():
     ln = LineElement(bbox=Rect(0, 0, 10, 10), x0=0, y0=0, x1=10, y1=10)
     rc = RectElement(bbox=Rect(1, 2, 3, 4), rect=Rect(1, 2, 3, 4))
     pa = PathElement(bbox=Rect(0, 0, 10, 0), d="M0,0 L10,0 Z")
-    im = ImageElement(bbox=Rect(5, 5, 10, 10), rect=Rect(5, 5, 10, 10), clip_d="M0,0 L1,1 Z")
+    im = ImageElement(
+        bbox=Rect(5, 5, 10, 10), rect=Rect(5, 5, 10, 10), clip_d="M0,0 L1,1 Z"
+    )
     page = _page(t, ln, rc, pa, im)
     MoveCommand(page, [t, ln, rc, pa, im], 5, 7).redo()
     assert (t.origin_x, t.origin_y, t.bbox) == (15, 27, Rect(15, 15, 20, 12))
@@ -62,17 +71,30 @@ def test_move_then_revert_stays_at_moved_place():
     bottom = _text("名称", 50, 52)
     page = _page(top, bottom)
     stack = UndoStack()
-    stack.push(ReplaceTextCommand(
-        top, "Product", DictMatch(source="商品名称", target="Product"),
-        new_bbox=Rect(50, 28, 20, 24), wrap_align="left", baseline_y=52.0, extras=[bottom],
-        line_pitch=12.0, first_baseline=40.0, line_count=2,
-    ))
+    stack.push(
+        ReplaceTextCommand(
+            top,
+            "Product",
+            DictMatch(source="商品名称", target="Product"),
+            new_bbox=Rect(50, 28, 20, 24),
+            wrap_align="left",
+            baseline_y=52.0,
+            extras=[bottom],
+            line_pitch=12.0,
+            first_baseline=40.0,
+            line_count=2,
+        )
+    )
     bottom.deleted = True
     stack.push(MoveCommand(page, [top], 5, 7))
     stack.push(RevertDictMatchCommand(top, [bottom]))
     bottom.deleted = False
     assert (top.bbox, top.origin_y) == (Rect(55, 35, 20, 12), 47)
-    assert (bottom.bbox, bottom.origin_x, bottom.origin_y) == (Rect(55, 47, 20, 12), 55, 59)
+    assert (bottom.bbox, bottom.origin_x, bottom.origin_y) == (
+        Rect(55, 47, 20, 12),
+        55,
+        59,
+    )
     assert top.wrap_first_baseline is None
 
 

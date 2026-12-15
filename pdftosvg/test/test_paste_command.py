@@ -1,4 +1,5 @@
 """`TransferCommand` / `PasteCopyCommand` / `clone_for_paste` / `fit_move` (ページを跨ぐ貼り付け)。"""
+
 from model.document import Page
 from model.elements import DictMatch, Rect, TextElement
 from web.commands import (
@@ -11,8 +12,14 @@ from web.commands import (
 
 
 def _text(s, x, oy, size=12.0, w=20.0, z=0):
-    return TextElement(bbox=Rect(x, oy - size, w, size), text=s, font_size=size,
-                       origin_x=x, origin_y=oy, z=z)
+    return TextElement(
+        bbox=Rect(x, oy - size, w, size),
+        text=s,
+        font_size=size,
+        origin_x=x,
+        origin_y=oy,
+        z=z,
+    )
 
 
 def _page(*els):
@@ -36,12 +43,25 @@ def test_transfer_carries_wrap_followers_and_revert_box():
     top, bottom = _text("商品", 50, 40), _text("名称", 50, 52)
     src, dst = _page(top, bottom), _page()
     ReplaceTextCommand(
-        top, "Product", DictMatch(source="商品名称", target="Product"),
-        new_bbox=Rect(50, 28, 20, 24), wrap_align="left", baseline_y=52.0, extras=[bottom],
-        line_pitch=12.0, first_baseline=40.0, line_count=2,
+        top,
+        "Product",
+        DictMatch(source="商品名称", target="Product"),
+        new_bbox=Rect(50, 28, 20, 24),
+        wrap_align="left",
+        baseline_y=52.0,
+        extras=[bottom],
+        line_pitch=12.0,
+        first_baseline=40.0,
+        line_count=2,
     ).redo()
     bottom.deleted = True
-    before = (top.bbox, top.origin_y, top.dict_revert.bbox, bottom.bbox, bottom.origin_x)
+    before = (
+        top.bbox,
+        top.origin_y,
+        top.dict_revert.bbox,
+        bottom.bbox,
+        bottom.origin_x,
+    )
     cmd = TransferCommand(src, dst, [top], 5, 7)
     cmd.redo()
     assert src.elements == [] and dst.elements == [top, bottom]
@@ -50,15 +70,22 @@ def test_transfer_carries_wrap_followers_and_revert_box():
     assert (bottom.bbox, bottom.origin_x) == (Rect(55, 47, 20, 12), 55)
     cmd.undo()
     assert src.elements == [top, bottom] and dst.elements == []
-    assert (top.bbox, top.origin_y, top.dict_revert.bbox, bottom.bbox, bottom.origin_x) == before
+    assert (
+        top.bbox,
+        top.origin_y,
+        top.dict_revert.bbox,
+        bottom.bbox,
+        bottom.origin_x,
+    ) == before
 
 
 def test_clone_for_paste_new_ids_and_no_revert():
     t = _text("後", 10, 20)
     t.original_text = "前"
     t.dict_match = DictMatch(source="前", target="後")
-    ReplaceTextCommand(t, "後", DictMatch(source="前", target="後"),
-                       extras=[_text("x", 0, 0)]).redo()
+    ReplaceTextCommand(
+        t, "後", DictMatch(source="前", target="後"), extras=[_text("x", 0, 0)]
+    ).redo()
     t.dict_revert.extra_ids = [99]
     [c] = clone_for_paste([t], 10, 10, top_z=5)
     assert c.id != t.id and c.dict_revert is None
@@ -101,11 +128,21 @@ def test_fit_move_larger_than_page_goes_top_left():
 
 
 def _wrapped_pair(top_x, z_top, z_bottom):
-    top, bottom = _text("商品", top_x, 40, z=z_top), _text("名称", top_x, 52, z=z_bottom)
+    top, bottom = (
+        _text("商品", top_x, 40, z=z_top),
+        _text("名称", top_x, 52, z=z_bottom),
+    )
     ReplaceTextCommand(
-        top, "Product", DictMatch(source="商品名称", target="Product"),
-        new_bbox=Rect(top_x, 28, 20, 24), wrap_align="left", baseline_y=52.0, extras=[bottom],
-        line_pitch=12.0, first_baseline=40.0, line_count=2,
+        top,
+        "Product",
+        DictMatch(source="商品名称", target="Product"),
+        new_bbox=Rect(top_x, 28, 20, 24),
+        wrap_align="left",
+        baseline_y=52.0,
+        extras=[bottom],
+        line_pitch=12.0,
+        first_baseline=40.0,
+        line_count=2,
     ).redo()
     bottom.deleted = True
     return top, bottom

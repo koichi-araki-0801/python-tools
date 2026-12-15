@@ -37,11 +37,26 @@ def _page(*elements) -> Page:
 
 
 def test_sanitize_color_accepts_only_the_allowlist():
-    for ok in ("#fff", "#ffff", "#112233", "#11223344", "rebeccapurple", "none", "currentColor"):
+    for ok in (
+        "#fff",
+        "#ffff",
+        "#112233",
+        "#11223344",
+        "rebeccapurple",
+        "none",
+        "currentColor",
+    ):
         assert sanitize_color(ok) == ok
     assert sanitize_color(None) is None
     # rgb()/hsl() は CSS 経路で宣言を増やせ、url() は外部参照と javascript: の入口。
-    for bad in (BREAKOUT, "rgb(0,0,0)", "hsl(0,0%,0%)", "url(#x)", "javascript:alert(1)", 1):
+    for bad in (
+        BREAKOUT,
+        "rgb(0,0,0)",
+        "hsl(0,0%,0%)",
+        "url(#x)",
+        "javascript:alert(1)",
+        1,
+    ):
         with pytest.raises(ValueError):
             sanitize_color(bad)
 
@@ -49,14 +64,25 @@ def test_sanitize_color_accepts_only_the_allowlist():
 def test_rect_stroke_breakout_is_rejected_at_the_exporter():
     """入口 (rpc) を迂回してモデルへ直接入れても、出口の ``_paint`` が止める。"""
     rect = Rect(x=10, y=10, w=50, h=20)
-    pg = _page(RectElement(bbox=rect, z=0, rect=rect, stroke=BREAKOUT, fill=None, stroke_width=1))
+    pg = _page(
+        RectElement(
+            bbox=rect, z=0, rect=rect, stroke=BREAKOUT, fill=None, stroke_width=1
+        )
+    )
     with pytest.raises(ValueError):
         page_to_svg(pg)
 
 
 def test_line_and_text_colors_are_guarded_too():
     line = LineElement(
-        bbox=Rect(x=0, y=0, w=10, h=1), z=0, x0=0, y0=0, x1=10, y1=0, color=BREAKOUT, width=1
+        bbox=Rect(x=0, y=0, w=10, h=1),
+        z=0,
+        x0=0,
+        y0=0,
+        x1=10,
+        y1=0,
+        color=BREAKOUT,
+        width=1,
     )
     with pytest.raises(ValueError):
         page_to_svg(_page(line))
@@ -122,14 +148,18 @@ def test_no_attribute_is_built_with_a_raw_f_string():
     # (``_attr`` 自身の定義は ``={quoteattr(...)}`` の形でこの正規表現に掛からない)。
     ALLOWED_LINES: set[str] = set()
 
-    scanned = [p for p in sorted(export_dir.glob("**/*.py")) if "__pycache__" not in p.parts]
+    scanned = [
+        p for p in sorted(export_dir.glob("**/*.py")) if "__pycache__" not in p.parts
+    ]
     # 0 件走査で「常に緑」になるのを防ぐ(パス変更・パッケージ移動の検知)。
     assert len(scanned) >= 3, f"走査対象が見つからない: {export_dir}"
 
     offenders = []
     for path in scanned:
         rel = path.relative_to(export_dir).as_posix()
-        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        for lineno, line in enumerate(
+            path.read_text(encoding="utf-8").splitlines(), start=1
+        ):
             if line.strip() in ALLOWED_LINES:
                 continue
             if pattern.search(line):

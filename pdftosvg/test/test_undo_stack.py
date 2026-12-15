@@ -3,6 +3,7 @@
 要点は「マクロを 1 ステップに畳む」こと (`QUndoStack` 互換)。これにより辞書の全再適用
 (N 件置換) が 1 回の undo で戻る。push 時の redo 実行・redo 分岐の破棄も検証する。
 """
+
 from __future__ import annotations
 
 from web.undo_stack import UndoStack
@@ -75,6 +76,7 @@ def test_new_push_truncates_redo_branch():
 def test_restore_command_is_mirror_of_delete_command():
     from model.elements import Rect, TextElement
     from web.commands import RestoreCommand
+
     el = TextElement(bbox=Rect(0, 0, 10, 10), text="x", origin_x=0, origin_y=10)
     el.deleted = True
     stack = UndoStack()

@@ -3,6 +3,7 @@
 `web/loader.open_document_bytes` は未解析のページを並べた `Document` を返し、
 `WebSession.page()` / `all_pages()` が未解析のページをその場で解析する (安全網)。
 """
+
 from __future__ import annotations
 
 import pymupdf
@@ -85,7 +86,12 @@ def test_reapply_dict_parses_all_first(session, tmp_path):
     path = tmp_path / "eager.pdf"
     path.write_bytes(data)
     eager = load_document(str(path))
-    expected = sum(1 for pg in eager.pages for e in pg.elements if getattr(e, "text", "") == "Alpha")
+    expected = sum(
+        1
+        for pg in eager.pages
+        for e in pg.elements
+        if getattr(e, "text", "") == "Alpha"
+    )
     assert res["count"] == expected == 3
 
 
@@ -118,7 +124,12 @@ def test_pdf_closed_after_all_pages_parsed(session):
     assert lazy._pdf.is_closed
     assert doc.lazy is None
     # 閉じた後も、解析済みのページは使える。ファイルも外せる。
-    assert "Line 2" in rpc_methods.dispatch(session, "pageSvg", {"fileIndex": 0, "pageInFile": 1})["svg"]
+    assert (
+        "Line 2"
+        in rpc_methods.dispatch(session, "pageSvg", {"fileIndex": 0, "pageInFile": 1})[
+            "svg"
+        ]
+    )
     rpc_methods.dispatch(session, "removeFile", {"fileIndex": 0})
     assert session.docs == []
 
@@ -148,6 +159,7 @@ def test_add_document_assigns_distinct_file_ids(session):
 
 
 # ---- parsePages ----
+
 
 def test_parse_pages_parses_in_order_and_reports_counts(session):
     doc = _open(session, _pdf_bytes(3))

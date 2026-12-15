@@ -138,7 +138,11 @@ def unexpected_pip_check_lines(output: str, pinned: set[str]) -> list[str]:
 
 
 def _installed_names() -> set[str]:
-    return {_normalize(d.metadata["Name"]) for d in importlib.metadata.distributions() if d.metadata["Name"]}
+    return {
+        _normalize(d.metadata["Name"])
+        for d in importlib.metadata.distributions()
+        if d.metadata["Name"]
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -165,7 +169,10 @@ def main(argv: list[str] | None = None) -> int:
     missing = unexpected_pip_check_lines(check.stdout, pinned)
 
     for name in extras:
-        print(f"[isolation] requirements に無い配布物が入っています: {name}", file=sys.stderr)
+        print(
+            f"[isolation] requirements に無い配布物が入っています: {name}",
+            file=sys.stderr,
+        )
     for line in missing:
         print(f"[isolation] 依存が足りません: {line}", file=sys.stderr)
     if extras or missing:

@@ -34,10 +34,12 @@ def main() -> int:
     reason = dev_venv.check(_ROOT)
     if reason is not None:
         print(f"[pre-commit] {reason}", file=sys.stderr)
-        print(f"[pre-commit] {dev_venv.setup_hint("root")}", file=sys.stderr)
+        print(f"[pre-commit] {dev_venv.setup_hint('root')}", file=sys.stderr)
         return 1
 
-    result = subprocess.run([sys.executable, str(_CHECK_COMMENTS), "--staged"], cwd=_ROOT)
+    result = subprocess.run(
+        [sys.executable, str(_CHECK_COMMENTS), "--staged"], cwd=_ROOT
+    )
     if result.returncode != 0:
         print(
             "[pre-commit] コメント規約検査で失敗しました。上記を修正して再度 commit してください。",

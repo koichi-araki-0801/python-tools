@@ -79,7 +79,9 @@ def test_large_pdf_opens_immediately_and_parses_in_background(e2e_page, big_pdf)
     page = e2e_page
     _fresh(page)
     _open(page, big_pdf)
-    expect(page.locator("#file-cards")).to_contain_text(f"{_PAGES} ページ", timeout=3_000)
+    expect(page.locator("#file-cards")).to_contain_text(
+        f"{_PAGES} ページ", timeout=3_000
+    )
     progress = page.locator("#parse-progress")
     expect(progress).to_be_visible(timeout=3_000)
     expect(progress).to_contain_text("ページを解析中")
@@ -98,7 +100,9 @@ def test_export_all_waits_for_parsing(e2e_page, big_pdf):
     _fresh(page)
     page.evaluate(_HOLD_PARSE_JS, 1)
     _open(page, big_pdf)
-    expect(page.locator("#file-cards")).to_contain_text(f"{_PAGES} ページ", timeout=3_000)
+    expect(page.locator("#file-cards")).to_contain_text(
+        f"{_PAGES} ページ", timeout=3_000
+    )
     page.click("#btn-next")
     expect(page.locator('[data-screen="2"]')).to_have_class(re.compile("on"))
     page.click("#btn-next")
@@ -118,9 +122,13 @@ def test_remove_file_during_parsing(e2e_page, big_pdf, small_pdf):
     errors = []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
     _open(page, [big_pdf, small_pdf])
-    expect(page.locator("#filelist-count")).to_contain_text("2 ファイル", timeout=10_000)
+    expect(page.locator("#filelist-count")).to_contain_text(
+        "2 ファイル", timeout=10_000
+    )
     page.click('[data-removefile="0"]')
-    expect(page.locator("#filelist-count")).to_contain_text("1 ファイル", timeout=10_000)
+    expect(page.locator("#filelist-count")).to_contain_text(
+        "1 ファイル", timeout=10_000
+    )
     expect(page.locator("#parse-progress")).to_be_hidden(timeout=120_000)
     parsed = page.evaluate("async () => (await window.rpc('state')).parsed")
     assert len(parsed) == 40 and all(parsed)
@@ -133,7 +141,9 @@ def test_page_parsed_by_display_does_not_stall_progress(e2e_page, big_pdf):
     _fresh(page)
     _open(page, big_pdf)
     expect(page.locator("#parse-progress")).to_be_visible(timeout=3_000)
-    page.evaluate(f"async () => {{ await window.rpc('pageSvg', {{fileIndex: 0, pageInFile: {_PAGES - 1}}}); }}")
+    page.evaluate(
+        f"async () => {{ await window.rpc('pageSvg', {{fileIndex: 0, pageInFile: {_PAGES - 1}}}); }}"
+    )
     expect(page.locator("#parse-progress")).to_be_hidden(timeout=120_000)
 
 
@@ -169,10 +179,14 @@ def test_parsing_does_not_remount_page_being_edited(e2e_page, big_pdf):
     page.click("#btn-next")
     expect(page.locator('[data-screen="3"]')).to_have_class(re.compile("on"))
     expect(page.locator("#trim-stage svg")).to_have_count(1, timeout=15_000)
-    page.evaluate("() => { window.__stageSvg = document.querySelector('#trim-stage svg'); }")
+    page.evaluate(
+        "() => { window.__stageSvg = document.querySelector('#trim-stage svg'); }"
+    )
     page.wait_for_timeout(2_500)
     connected = page.evaluate("() => window.__stageSvg.isConnected")
-    assert progress.is_visible(), "待つ間に解析が終わり、解析中の描き直しを確かめられていない"
+    assert progress.is_visible(), (
+        "待つ間に解析が終わり、解析中の描き直しを確かめられていない"
+    )
     assert connected is True
 
 
@@ -189,7 +203,9 @@ def test_parse_end_does_not_remount_page_being_edited(e2e_page, big_pdf):
     page.click("#btn-next")
     expect(page.locator('[data-screen="3"]')).to_have_class(re.compile("on"))
     expect(page.locator("#trim-stage svg")).to_have_count(1, timeout=15_000)
-    page.evaluate("() => { window.__stageSvg = document.querySelector('#trim-stage svg'); }")
+    page.evaluate(
+        "() => { window.__stageSvg = document.querySelector('#trim-stage svg'); }"
+    )
     assert progress.is_visible(), "SVG を覚える前に解析が終わっている"
     expect(progress).to_be_hidden(timeout=120_000)
     page.wait_for_timeout(500)
@@ -210,7 +226,9 @@ def test_overlapping_waits_keep_wait_screen_until_last(e2e_page, big_pdf):
     }""")
     wait_box = page.locator("#parse-wait")
     expect(wait_box).to_be_visible()
-    assert page.evaluate("() => window.__w1") is True  # 100 ページ解析された時点で先の待ちが済む
+    assert (
+        page.evaluate("() => window.__w1") is True
+    )  # 100 ページ解析された時点で先の待ちが済む
     expect(page.locator("#parse-progress")).to_be_visible()
     expect(wait_box).to_be_visible()
     page.click("#parse-wait-cancel")

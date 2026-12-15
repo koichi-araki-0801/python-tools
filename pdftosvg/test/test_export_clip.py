@@ -3,6 +3,7 @@
 既定 (両方 OFF) は ``grayscale=False, clip=None`` を明示した場合と同一の出力になる。ON の出力は
 決定的で、グレーは有彩色 hex を 1 つも残さず、clip は viewBox と要素の取捨に効く。
 """
+
 from __future__ import annotations
 
 import io
@@ -34,11 +35,38 @@ def _png(color) -> bytes:
 def _page() -> Page:
     pg = Page(index=0, width_pt=300, height_pt=200)
     pg.elements = [
-        TextElement(bbox=Rect(10, 10, 60, 12), text="Hello", origin_x=10, origin_y=20, color="#3333cc", z=0),
-        LineElement(bbox=Rect(10, 30, 100, 0), x0=10, y0=30, x1=110, y1=30, color="#ff0000", z=1),
-        RectElement(bbox=Rect(200, 150, 50, 30), rect=Rect(200, 150, 50, 30), fill="#00ff00", stroke="#0000ff", z=2),
-        PathElement(bbox=Rect(120, 120, 40, 40), d="M120 120 C 130 100 150 160 160 160", stroke="#ff8800", fill=None, z=3),
-        ImageElement(bbox=Rect(20, 100, 40, 40), rect=Rect(20, 100, 40, 40), img_bytes=_png((255, 0, 0)), ext="png", z=4),
+        TextElement(
+            bbox=Rect(10, 10, 60, 12),
+            text="Hello",
+            origin_x=10,
+            origin_y=20,
+            color="#3333cc",
+            z=0,
+        ),
+        LineElement(
+            bbox=Rect(10, 30, 100, 0), x0=10, y0=30, x1=110, y1=30, color="#ff0000", z=1
+        ),
+        RectElement(
+            bbox=Rect(200, 150, 50, 30),
+            rect=Rect(200, 150, 50, 30),
+            fill="#00ff00",
+            stroke="#0000ff",
+            z=2,
+        ),
+        PathElement(
+            bbox=Rect(120, 120, 40, 40),
+            d="M120 120 C 130 100 150 160 160 160",
+            stroke="#ff8800",
+            fill=None,
+            z=3,
+        ),
+        ImageElement(
+            bbox=Rect(20, 100, 40, 40),
+            rect=Rect(20, 100, 40, 40),
+            img_bytes=_png((255, 0, 0)),
+            ext="png",
+            z=4,
+        ),
     ]
     return pg
 
@@ -58,12 +86,15 @@ def test_grayscale_leaves_no_chromatic_hex():
 
 def test_grayscale_converts_images_and_background():
     pg = _page()
-    pg.background = RasterBackground(png_bytes=_png((0, 0, 255)), rect=Rect(0, 0, 300, 200))
+    pg.background = RasterBackground(
+        png_bytes=_png((0, 0, 255)), rect=Rect(0, 0, 300, 200)
+    )
     svg = page_to_svg(pg, grayscale=True)
     # 画像は 2 枚 (背景 + ImageElement) とも PNG の data URI で、中身は L モード
     hrefs = re.findall(r'xlink:href="data:image/png;base64,([^"]+)"', svg)
     assert len(hrefs) == 2
     import base64
+
     for b64 in hrefs:
         with Image.open(io.BytesIO(base64.b64decode(b64))) as im:
             assert im.mode == "L"
@@ -79,8 +110,8 @@ def test_clip_sets_viewbox_and_drops_outside_elements():
     svg = page_to_svg(_page(), clip=Rect(0, 0, 100, 100))
     assert 'viewBox="0 0 106 106"' in svg
     assert 'width="106"' in svg and 'height="106"' in svg
-    assert "Hello" in svg                      # (10,10) は clip 内
-    assert 'x="200"' not in svg               # (200,150) の矩形は clip 外
+    assert "Hello" in svg  # (10,10) は clip 内
+    assert 'x="200"' not in svg  # (200,150) の矩形は clip 外
     # id は clip 矩形ごとに決定的 (座標を含む)。複数ページを 1 文書に inline しても衝突しない。
     assert '<clipPath id="clip-0-0-106-106">' in svg
     assert '<rect x="0" y="0" width="106" height="106"/>' in svg
@@ -90,9 +121,9 @@ def test_clip_sets_viewbox_and_drops_outside_elements():
 
 def test_clip_offset_origin():
     svg = page_to_svg(_page(), clip=Rect(100, 100, 100, 100))
-    assert 'viewBox="94 94 112 106"' in svg     # 下辺はページ高さ (200) でクランプ
-    assert "Hello" not in svg                  # clip 外
-    assert 'd="M120 120' in svg                # 曲線は clip 内
+    assert 'viewBox="94 94 112 106"' in svg  # 下辺はページ高さ (200) でクランプ
+    assert "Hello" not in svg  # clip 外
+    assert 'd="M120 120' in svg  # 曲線は clip 内
     assert '<clipPath id="clip-94-94-112-106">' in svg
     assert '<g clip-path="url(#clip-94-94-112-106)">' in svg
 
@@ -108,8 +139,12 @@ def test_margin_does_not_pull_in_elements_outside_the_clip():
     """要素の取捨は余白を足す前の clip で決まる (余白に図の外の本文が映り込まない)。"""
     pg = Page(index=0, width_pt=300, height_pt=200)
     pg.elements = [
-        TextElement(bbox=Rect(10, 10, 20, 10), text="inside", origin_x=10, origin_y=20, z=0),
-        TextElement(bbox=Rect(52, 10, 20, 10), text="outside", origin_x=52, origin_y=20, z=1),
+        TextElement(
+            bbox=Rect(10, 10, 20, 10), text="inside", origin_x=10, origin_y=20, z=0
+        ),
+        TextElement(
+            bbox=Rect(52, 10, 20, 10), text="outside", origin_x=52, origin_y=20, z=1
+        ),
     ]
     svg = page_to_svg(pg, clip=Rect(0, 0, 50, 50))
     assert ">inside<" in svg
@@ -221,17 +256,23 @@ def test_zero_height_line_on_the_clip_edge_is_kept():
     """
     pg = Page(index=0, width_pt=300, height_pt=200)
     pg.elements = [
-        LineElement(bbox=Rect(10, 50, 40, 0), x0=10, y0=50, x1=50, y1=50, color="#111111", z=0),
-        LineElement(bbox=Rect(50, 10, 0, 30), x0=50, y0=10, x1=50, y1=40, color="#222222", z=1),
+        LineElement(
+            bbox=Rect(10, 50, 40, 0), x0=10, y0=50, x1=50, y1=50, color="#111111", z=0
+        ),
+        LineElement(
+            bbox=Rect(50, 10, 0, 30), x0=50, y0=10, x1=50, y1=40, color="#222222", z=1
+        ),
     ]
     svg = page_to_svg(pg, clip=Rect(0, 0, 50, 50))
-    assert 'stroke="#111111"' in svg      # 下辺に乗る水平線
-    assert 'stroke="#222222"' in svg      # 右辺に乗る垂直線
+    assert 'stroke="#111111"' in svg  # 下辺に乗る水平線
+    assert 'stroke="#222222"' in svg  # 右辺に乗る垂直線
 
 
 def test_degenerate_element_outside_the_clip_is_still_dropped():
     pg = Page(index=0, width_pt=300, height_pt=200)
     pg.elements = [
-        LineElement(bbox=Rect(10, 60, 40, 0), x0=10, y0=60, x1=50, y1=60, color="#333333", z=0),
+        LineElement(
+            bbox=Rect(10, 60, 40, 0), x0=10, y0=60, x1=50, y1=60, color="#333333", z=0
+        ),
     ]
     assert 'stroke="#333333"' not in page_to_svg(pg, clip=Rect(0, 0, 50, 50))

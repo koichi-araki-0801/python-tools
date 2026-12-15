@@ -3,6 +3,7 @@
 `load_document` がページをスキャン扱いし `background` を持つこと、`page_to_svg` が
 背景を base64 PNG の `<image>` として埋め込むことを確認する。
 """
+
 from engine.pdf_engine import load_document
 from export.svg_exporter import page_to_svg
 

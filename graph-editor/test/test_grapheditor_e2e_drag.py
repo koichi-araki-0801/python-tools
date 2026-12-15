@@ -20,10 +20,18 @@ EPS = 0.5  # 実 `getBBox` とパス文字列の丸めを吸収する許容誤�
 
 def on_frame(p, box):
     """点 `p` が外枠 `box` の辺/角上(=境界距離≈0 かつ矩形範囲内)にあるか。"""
-    within = (p["x"] >= box["left"] - EPS and p["x"] <= box["right"] + EPS and
-              p["y"] >= box["top"] - EPS and p["y"] <= box["bottom"] + EPS)
-    on_edge = (abs(p["x"] - box["left"]) < EPS or abs(p["x"] - box["right"]) < EPS or
-               abs(p["y"] - box["top"]) < EPS or abs(p["y"] - box["bottom"]) < EPS)
+    within = (
+        p["x"] >= box["left"] - EPS
+        and p["x"] <= box["right"] + EPS
+        and p["y"] >= box["top"] - EPS
+        and p["y"] <= box["bottom"] + EPS
+    )
+    on_edge = (
+        abs(p["x"] - box["left"]) < EPS
+        or abs(p["x"] - box["right"]) < EPS
+        or abs(p["y"] - box["top"]) < EPS
+        or abs(p["y"] - box["bottom"]) < EPS
+    )
     return within and on_edge
 
 
@@ -45,7 +53,9 @@ def _load_fixture(e2e_page):
         SVG,
     )
     # ラベル (`labels`) が構築されるまで待つ
-    page.wait_for_function("() => window.__editor.labels && window.__editor.labels.length >= 2")
+    page.wait_for_function(
+        "() => window.__editor.labels && window.__editor.labels.length >= 2"
+    )
 
 
 def test_move_label_around_pie_endpoint_always_on_frame_manual_leader(e2e_page):
@@ -85,20 +95,29 @@ def test_move_label_around_pie_endpoint_always_on_frame_manual_leader(e2e_page):
         endpoint = smp["pts"][-1]
         prev = smp["pts"][-2]
         # 端点は外枠上にある
-        assert on_frame(endpoint, smp["box"]), f"endpoint {endpoint} not on frame {smp['box']}"
+        assert on_frame(endpoint, smp["box"]), (
+            f"endpoint {endpoint} not on frame {smp['box']}"
+        )
         # 端点 = 手前の点を外枠へクランプした点
         expected = clamp(prev, smp["box"])
         assert endpoint["x"] == pytest.approx(expected["x"], abs=0.05)
         assert endpoint["y"] == pytest.approx(expected["y"], abs=0.05)
         # DOM のパス末尾も同じ端点 (描画まで結線されている)
         assert smp["dAttr"] is not None
-        nums = [float(n) for n in re.findall(r"-?\d*\.?\d+(?:e[-+]?\d+)?", smp["dAttr"], re.IGNORECASE)]
+        nums = [
+            float(n)
+            for n in re.findall(
+                r"-?\d*\.?\d+(?:e[-+]?\d+)?", smp["dAttr"], re.IGNORECASE
+            )
+        ]
         dom_end = {"x": nums[-2], "y": nums[-1]}
         assert dom_end["x"] == pytest.approx(endpoint["x"], abs=0.05)
         assert dom_end["y"] == pytest.approx(endpoint["y"], abs=0.05)
 
 
-def test_auto_leader_outside_pie_endpoint_on_frame_and_removed_when_back_inside(e2e_page):
+def test_auto_leader_outside_pie_endpoint_on_frame_and_removed_when_back_inside(
+    e2e_page,
+):
     page = e2e_page
     result = page.evaluate("""
         () => {
@@ -142,15 +161,18 @@ def test_auto_leader_outside_pie_endpoint_on_frame_and_removed_when_back_inside(
     assert len(result["outside"]["pts"]) >= 2
     assert result["outside"]["visible"] is True
     ep = result["outside"]["pts"][-1]
-    assert on_frame(ep, result["outside"]["box"]), \
+    assert on_frame(ep, result["outside"]["box"]), (
         f"auto endpoint {ep} not on frame {result['outside']['box']}"
+    )
 
     # 円内へ戻すと自動 leader は除去
     assert result["back"]["len"] == 0
     assert result["back"]["visible"] is False
 
 
-def test_label_frame_change_by_line_count_and_condense_endpoint_returns_to_frame(e2e_page):
+def test_label_frame_change_by_line_count_and_condense_endpoint_returns_to_frame(
+    e2e_page,
+):
     # Alpha は円外・leader 付きのラベル。行数 (1⇄2) と長体はラベルの外枠を変えるので、
     # 端点をそのままにすると外枠から外れる (枠の内側に浮く / 遠くへ取り残される)。
     page = e2e_page
@@ -191,11 +213,18 @@ def test_label_frame_change_by_line_count_and_condense_endpoint_returns_to_frame
         assert len(smp["pts"]) >= 2
         endpoint = smp["pts"][-1]
         prev = smp["pts"][-2]
-        assert on_frame(endpoint, smp["box"]), f"endpoint {endpoint} not on frame {smp['box']}"
+        assert on_frame(endpoint, smp["box"]), (
+            f"endpoint {endpoint} not on frame {smp['box']}"
+        )
         expected = clamp(prev, smp["box"])
         assert endpoint["x"] == pytest.approx(expected["x"], abs=0.05)
         assert endpoint["y"] == pytest.approx(expected["y"], abs=0.05)
         # DOM のパス末尾も同じ端点 (描画まで結線されている)
-        nums = [float(n) for n in re.findall(r"-?\d*\.?\d+(?:e[-+]?\d+)?", smp["dAttr"], re.IGNORECASE)]
+        nums = [
+            float(n)
+            for n in re.findall(
+                r"-?\d*\.?\d+(?:e[-+]?\d+)?", smp["dAttr"], re.IGNORECASE
+            )
+        ]
         assert nums[-2] == pytest.approx(endpoint["x"], abs=0.05)
         assert nums[-1] == pytest.approx(endpoint["y"], abs=0.05)

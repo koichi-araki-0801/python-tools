@@ -75,20 +75,25 @@ const VARIANTS = [
 
 
 def test_stateequals_matches_legacy_serialize_compare_against_initial_snapshot(utils):
-    body = _STATE_HELPERS + """
+    body = (
+        _STATE_HELPERS
+        + """
 const initial = snapshot(baseState());
 return VARIANTS.map(([label, state]) => ({
   label,
   ok: window.__u.stateEquals(state, initial) === legacyEquals(state, initial),
 }));
 """
+    )
     result = js(utils, _iife(body))
     for entry in result:
         assert entry["ok"], entry["label"]
 
 
 def test_stateequals_equal_states_equal_any_single_field_diff_not_equal(utils):
-    body = _STATE_HELPERS + """
+    body = (
+        _STATE_HELPERS
+        + """
 const initial = snapshot(baseState());
 return {
   baseEqualsInitial: window.__u.stateEquals(baseState(), initial),
@@ -100,6 +105,7 @@ return {
   })),
 };
 """
+    )
     result = js(utils, _iife(body))
     assert result["baseEqualsInitial"] is True
     assert result["snapshotEqualsInitial"] is True
@@ -125,7 +131,9 @@ return [
 
 def test_stateequals_fill_null_on_both_sides_equal_one_side_only_not_equal(utils):
     # `fill` は `originalFill=null` の `<text>` がありうる (`label-state.js`)。
-    body = _STATE_HELPERS + """
+    body = (
+        _STATE_HELPERS
+        + """
 const a = mutate({ fill: null });
 const b = mutate({ fill: null });
 return [
@@ -134,18 +142,22 @@ return [
   window.__u.stateEquals(baseState(), snapshot(a)),
 ];
 """
+    )
     result = js(utils, _iife(body))
     assert result == [True, False, False]
 
 
 def test_stateequals_auto_field_is_in_state_fields_and_roundtrips_via_snapshot(utils):
-    body = _STATE_HELPERS + """
+    body = (
+        _STATE_HELPERS
+        + """
 return {
   hasAuto: Object.keys(window.__u.STATE_FIELDS).includes("_auto"),
   snapAuto: snapshot(mutate({ _auto: true }))._auto,
   eq: window.__u.stateEquals(mutate({ _auto: true }), snapshot(baseState())),
 };
 """
+    )
     result = js(utils, _iife(body))
     assert result["hasAuto"] is True
     assert result["snapAuto"] is True
@@ -189,7 +201,11 @@ def test_acceptsshortcut_no_scope_accepted_while_input_focused(utils):
 
 def test_acceptsshortcut_document_scope_accepted_only_at_phase2(utils):
     body_el = {"tagName": "BODY", "isContentEditable": False}
-    cases = [[body_el, 1, "document"], [body_el, 2, "document"], [body_el, 3, "document"]]
+    cases = [
+        [body_el, 1, "document"],
+        [body_el, 2, "document"],
+        [body_el, 3, "document"],
+    ]
     result = js(
         utils,
         "cases => cases.map(([el, phase, scope]) => window.__u.acceptsShortcut(el, phase, scope))",
@@ -253,18 +269,23 @@ def test_extractpercenttext_two_row_uses_displayed_percent_row_verbatim(utils):
 
 
 def test_extractpercenttext_one_row_drops_name_prefix_and_keeps_percent(utils):
-    body = _REBUILT_HELPER + """
+    body = (
+        _REBUILT_HELPER
+        + """
 return [
   window.__u.extractPercentText([{hasX:true,text:'その他 4.0%'}], 'その他', '4.0'),
   window.__u.extractPercentText(rebuilt('その他', '4.0%', false), 'その他', '4.0'),
 ];
 """
+    )
     result = js(utils, _iife(body))
     assert result == ["4.0%", "4.0%"]
 
 
 def test_extractpercenttext_stable_across_1_and_2_row_roundtrip(utils):
-    body = _REBUILT_HELPER + """
+    body = (
+        _REBUILT_HELPER
+        + """
 const name = "外国投資信託証券";
 const source = [{ hasX: true, text: name }, { hasX: true, text: "100.8%" }];
 let pct = window.__u.extractPercentText(source, name, "99.2");
@@ -276,6 +297,7 @@ for (const [two, longBody] of steps) {
 }
 return results;
 """
+    )
     result = js(utils, _iife(body))
     assert result == ["100.8%"] * 4
 
@@ -283,13 +305,21 @@ return results;
 def test_extractpercenttext_no_percent_displayed_returns_empty(utils):
     # 引出線なし・円内のラベルは名前だけを出すことがある。ここで `50%` を生やすと、
     # 行数を変えただけで画面に無かった数値が現れる。
-    result = js(utils, "window.__u.extractPercentText([{hasX:true,text:'Beta'}], 'Beta', '50')")
+    result = js(
+        utils, "window.__u.extractPercentText([{hasX:true,text:'Beta'}], 'Beta', '50')"
+    )
     assert result == ""
 
 
 def test_extractpercenttext_falls_back_to_data_percent_only_when_unreadable(utils):
     # `data-name` と表示テキストが食い違う SVG (生成側以外の入力) 向けの退避経路。
-    assert js(utils, "window.__u.extractPercentText([{hasX:true,text:'Gamma 12%'}], 'Delta', '12')") == "12%"
+    assert (
+        js(
+            utils,
+            "window.__u.extractPercentText([{hasX:true,text:'Gamma 12%'}], 'Delta', '12')",
+        )
+        == "12%"
+    )
     assert js(utils, "window.__u.extractPercentText([], 'Delta', '12')") == "12%"
     assert js(utils, "window.__u.extractPercentText([], 'Delta', null)") == ""
     assert js(utils, "window.__u.extractPercentText([], 'Delta', '')") == ""

@@ -15,7 +15,9 @@ import os
 _APP_PATH = os.path.join(os.path.dirname(__file__), "..", "app.py")
 _spec = importlib.util.spec_from_file_location("grapheditor_app", _APP_PATH)
 _app = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_app)  # import 時に副作用が無いことは drift テストが保証している
+_spec.loader.exec_module(
+    _app
+)  # import 時に副作用が無いことは drift テストが保証している
 
 WEB_ROOT = os.path.join(os.path.dirname(__file__), "..", "resources", "web")
 

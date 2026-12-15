@@ -37,7 +37,9 @@ from build_venv import build_venv  # noqa: E402
 # exe に入れない依存。PyMuPDF フル版の依存 (レイアウト解析の一式) で、`--no-deps` で入れていれば
 # `.venv-build` に無いはずのもの。配布物の名前で見る (`pymupdf/layout` は wheel 本体の下位
 # ディレクトリで、配布物の pymupdf_layout とは別物なので、ここでは禁じない)。
-_FORBIDDEN_BUNDLE_RE = re.compile(r"^(onnxruntime|numpy|pymupdf4llm|pymupdf_layout)([-._]|$)", re.IGNORECASE)
+_FORBIDDEN_BUNDLE_RE = re.compile(
+    r"^(onnxruntime|numpy|pymupdf4llm|pymupdf_layout)([-._]|$)", re.IGNORECASE
+)
 
 # PYZ に入れないモジュール。PyMuPDF フル版の wheel が同梱するが、依存が無く exe では使えない
 # ので spec の excludes で外す。excludes が消えたときに気づけるよう、ビルドの後に PYZ で確かめる。
@@ -87,7 +89,7 @@ def find_forbidden_data(internal_dir: Path) -> list[str]:
     return sorted(rel for rel in _FORBIDDEN_DATA_DIRS if (internal_dir / rel).exists())
 
 
-def _pause(message: str ="続行するには Enter キーを押してください . . . ") -> None:
+def _pause(message: str = "続行するには Enter キーを押してください . . . ") -> None:
     # 旧 `build.bat` の `cmd /c pause` に相当。ダブルクリック起動でウィンドウが
     # 即閉じしないよう待つ。
     try:
@@ -98,9 +100,13 @@ def _pause(message: str ="続行するには Enter キーを押してくださ�
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", nargs="?", default=None, help="`clean` を渡すと venv を作り直す")
     parser.add_argument(
-        "--no-pause", action="store_true", help="完了/失敗時の一時停止を抑止する (CI・自動実行用)"
+        "action", nargs="?", default=None, help="`clean` を渡すと venv を作り直す"
+    )
+    parser.add_argument(
+        "--no-pause",
+        action="store_true",
+        help="完了/失敗時の一時停止を抑止する (CI・自動実行用)",
     )
     args = parser.parse_args(argv)
 

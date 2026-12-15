@@ -17,6 +17,7 @@ fontTools と標準ライブラリだけに依存し、PyMuPDF には触れな�
 システムのフォントの一覧は初回に 1 回だけ作る。埋め込みフォントは信頼できない入力なので、
 バイト列の大きさと cmap の件数 (fontTools に展開させる前に生のバイト列で数える) に上限を設け、fontTools の例外はすべて「表なし」にする。
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -33,7 +34,9 @@ from fontTools.ttLib import TTCollection, TTFont
 
 _MAX_FONT_BYTES = 32 * 1024 * 1024  # 埋め込みフォントのバイト列の上限
 _MAX_CMAP_ENTRIES = 65_536  # 1 フォントで読む cmap の件数の上限
-_MAX_CMAP_SUBTABLES = 32  # 位置の異なる cmap の副表の数の上限 (Windows のフォントは多くて 4)
+_MAX_CMAP_SUBTABLES = (
+    32  # 位置の異なる cmap の副表の数の上限 (Windows のフォントは多くて 4)
+)
 # 全副表で数える字数の合計の上限。Windows の和文・中文フォントは多くて 6 万字台 (2026-12-14 実測)。
 _MAX_CMAP_SCAN = 4 * _MAX_CMAP_ENTRIES
 _MAX_TABLE_CACHE = 64  # 埋め込みフォントの表のキャッシュ件数 (SHA-1 ごと)
@@ -72,7 +75,9 @@ _CMAP_DIR_HEAD = ">HH"  # cmap の版と副表の数
 _CMAP_RECORD = ">HHL"  # 副表の項目 (platformID, encodingID, offset)
 _FMT4_HEAD = ">HHHH"  # format, length, language, segCountX2
 _FMT4_ARRAYS_AT = 14  # format 4 の endCode の位置 (searchRange 等の 3 項目の後)
-_GROUPS_HEAD = ">HHLLL"  # format 12 / 13 の format, reserved, length, language, numGroups
+_GROUPS_HEAD = (
+    ">HHLLL"  # format 12 / 13 の format, reserved, length, language, numGroups
+)
 _GROUP = ">LLL"  # format 12 / 13 のグループ (先頭, 末尾, GID)
 _SEGMENT_FORMAT = 4  # 範囲をセグメントで持つ副表 (BMP)
 _GROUP_FORMATS = (12, 13)  # 範囲をグループで持つ副表 (全面)
@@ -170,7 +175,8 @@ def _cmap_too_large(raw: bytes) -> bool:
         count = struct.unpack_from(_CMAP_DIR_HEAD, raw, 0)[1]
         record_size = struct.calcsize(_CMAP_RECORD)
         offsets = {
-            struct.unpack_from(_CMAP_RECORD, raw, 4 + i * record_size)[2] for i in range(count)
+            struct.unpack_from(_CMAP_RECORD, raw, 4 + i * record_size)[2]
+            for i in range(count)
         }
         if len(offsets) > _MAX_CMAP_SUBTABLES:
             return True
@@ -205,7 +211,10 @@ def _read_cmaps(font: TTFont) -> Tuple[Dict[int, int], Dict[int, int]]:
     symbol_codes: Dict[int, int] = {}
     seen = 0
     for sub in font["cmap"].tables:
-        is_symbol = (sub.platformID, sub.platEncID) == (_SYMBOL_PLATFORM, _SYMBOL_ENCODING)
+        is_symbol = (sub.platformID, sub.platEncID) == (
+            _SYMBOL_PLATFORM,
+            _SYMBOL_ENCODING,
+        )
         if sub.format == _VARIATION_FORMAT or not (sub.isUnicode() or is_symbol):
             continue
         for code, glyph_name in sub.cmap.items():
@@ -459,6 +468,8 @@ def outlines_match(emb: bytes, sys_name: str, gids: Iterable[int]) -> bool:
     if hit is None:
         return False
     try:
-        return _same_outlines(TTFont(io.BytesIO(emb), lazy=True), _open_font(*hit), gids)
+        return _same_outlines(
+            TTFont(io.BytesIO(emb), lazy=True), _open_font(*hit), gids
+        )
     except Exception:  # noqa: BLE001 - 上限超えも壊れたフォントも「一致しない」にする
         return False

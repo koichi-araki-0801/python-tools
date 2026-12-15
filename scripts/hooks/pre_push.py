@@ -57,7 +57,12 @@ _GitRunner = Callable[[list[str]], subprocess.CompletedProcess]
 
 def _git(args: list[str]) -> subprocess.CompletedProcess:
     return subprocess.run(
-        ["git", *args], cwd=_ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace"
+        ["git", *args],
+        cwd=_ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
     )
 
 
@@ -102,7 +107,9 @@ def plan_steps(projects: list[str]) -> list[tuple[str, tuple[str, ...]]]:
     return units + e2es
 
 
-def run_pytest_steps(steps: list[tuple[str, tuple[str, ...]]], *, root: Path = _ROOT) -> int:
+def run_pytest_steps(
+    steps: list[tuple[str, tuple[str, ...]]], *, root: Path = _ROOT
+) -> int:
     """各段をそのプロジェクトの venv の Python で回す。所要を出力し、失敗したら即座に返す。"""
     for name, extra in steps:
         cmd = [str(dev_venv.venv_python(root, name)), "-m", "pytest", *extra]
@@ -142,7 +149,9 @@ def run_local_checks(*, checks_dir: Path = _LOCAL_CHECKS_DIR, cwd: Path = _ROOT)
     """
     if not checks_dir.is_dir():
         return 0
-    scripts = sorted(p for p in checks_dir.glob("*.py") if not p.name.startswith("test_"))
+    scripts = sorted(
+        p for p in checks_dir.glob("*.py") if not p.name.startswith("test_")
+    )
     for script in scripts:
         cmd = [sys.executable, str(script)]
         print(f"[pre-push] $ {' '.join(cmd)}")
@@ -226,7 +235,10 @@ def main(stdin_text: str | None = None) -> int:
     elapsed = time.monotonic() - started
     print(f"[pre-push] 検証一式 合計 {elapsed:.1f}s (exit {code})")
     if code != 0:
-        print("[pre-push] 検証が失敗しました。上記を修正してから push してください。", file=sys.stderr)
+        print(
+            "[pre-push] 検証が失敗しました。上記を修正してから push してください。",
+            file=sys.stderr,
+        )
     return code
 
 

@@ -28,13 +28,38 @@ def policy(edge_page, web_root_url):
 # ── isAllowedElement ──
 
 
-def test_isallowedelement_active_content_capable_elements_never_allowed_even_in_svg_ns(policy):
+def test_isallowedelement_active_content_capable_elements_never_allowed_even_in_svg_ns(
+    policy,
+):
     names = [
-        "script", "foreignObject", "animate", "set", "animateTransform", "animateMotion",
-        "discard", "a", "image", "use", "feImage", "handler", "iframe", "audio", "video",
-        "switch", "filter", "pattern", "marker", "mask", "clipPath", "linearGradient",
+        "script",
+        "foreignObject",
+        "animate",
+        "set",
+        "animateTransform",
+        "animateMotion",
+        "discard",
+        "a",
+        "image",
+        "use",
+        "feImage",
+        "handler",
+        "iframe",
+        "audio",
+        "video",
+        "switch",
+        "filter",
+        "pattern",
+        "marker",
+        "mask",
+        "clipPath",
+        "linearGradient",
     ]
-    result = js(policy, "names => names.map(n => window.__pol.isAllowedElement(n, window.__pol.SVG_NS))", names)
+    result = js(
+        policy,
+        "names => names.map(n => window.__pol.isAllowedElement(n, window.__pol.SVG_NS))",
+        names,
+    )
     assert result == [False] * len(names)
 
 
@@ -46,13 +71,21 @@ def test_isallowedelement_allowed_spelling_wrong_namespace_not_allowed(policy):
         ["g", None],
         ["svg", XHTML_NS],
     ]
-    result = js(policy, "cases => cases.map(([n, ns]) => window.__pol.isAllowedElement(n, ns))", cases)
+    result = js(
+        policy,
+        "cases => cases.map(([n, ns]) => window.__pol.isAllowedElement(n, ns))",
+        cases,
+    )
     assert result == [False] * len(cases)
 
 
 def test_isallowedelement_does_not_fold_case(policy):
     names = ["G", "SVG", "Path"]
-    result = js(policy, "names => names.map(n => window.__pol.isAllowedElement(n, window.__pol.SVG_NS))", names)
+    result = js(
+        policy,
+        "names => names.map(n => window.__pol.isAllowedElement(n, window.__pol.SVG_NS))",
+        names,
+    )
     assert result == [False] * len(names)
 
 
@@ -77,13 +110,30 @@ def test_isallowedattr_namespaced_attrs_dropped_by_uri_only_no_prefix_compare(po
         ["space", XML_NS, "text"],
         ["xlink:href", None, "path"],
     ]
-    result = js(policy, "cases => cases.map(([n, ns, el]) => window.__pol.isAllowedAttr(n, ns, el))", cases)
+    result = js(
+        policy,
+        "cases => cases.map(([n, ns, el]) => window.__pol.isAllowedAttr(n, ns, el))",
+        cases,
+    )
     assert result == [False] * len(cases)
 
 
 def test_isallowedattr_url_and_event_attrs_not_in_allowed_set(policy):
-    names = ["href", "src", "xlink:href", "onload", "onLoad", "ONLOAD", "onclick", "style"]
-    result = js(policy, "names => names.map(n => window.__pol.isAllowedAttr(n, null, 'path'))", names)
+    names = [
+        "href",
+        "src",
+        "xlink:href",
+        "onload",
+        "onLoad",
+        "ONLOAD",
+        "onclick",
+        "style",
+    ]
+    result = js(
+        policy,
+        "names => names.map(n => window.__pol.isAllowedAttr(n, null, 'path'))",
+        names,
+    )
     assert result == [False] * len(names)
 
 
@@ -94,7 +144,11 @@ def test_isallowedattr_exact_spelling_match(policy):
         ["textLength", None, "tspan"],
         ["textlength", None, "tspan"],
     ]
-    result = js(policy, "cases => cases.map(([n, ns, el]) => window.__pol.isAllowedAttr(n, ns, el))", cases)
+    result = js(
+        policy,
+        "cases => cases.map(([n, ns, el]) => window.__pol.isAllowedAttr(n, ns, el))",
+        cases,
+    )
     assert result == [True, False, True, False]
 
 
@@ -105,7 +159,11 @@ def test_isallowedattr_data_star_allowed_except_editor_reserved_names(policy):
         ["data-editor", None, "g"],
         ["data-editor-hit", None, "rect"],
     ]
-    result = js(policy, "cases => cases.map(([n, ns, el]) => window.__pol.isAllowedAttr(n, ns, el))", cases)
+    result = js(
+        policy,
+        "cases => cases.map(([n, ns, el]) => window.__pol.isAllowedAttr(n, ns, el))",
+        cases,
+    )
     assert result == [True, True, False, False]
 
 
@@ -125,37 +183,82 @@ def test_sanitizeattrvalue_paint_rejects_schemed_values_and_url_refs(policy):
         ["path", "fill", "url(#grad)"],
         ["path", "stroke", 'red" onload="alert(1)'],
     ]
-    result = js(policy, "cases => cases.map(([el, attr, v]) => window.__pol.sanitizeAttrValue(el, attr, v))", cases)
+    result = js(
+        policy,
+        "cases => cases.map(([el, attr, v]) => window.__pol.sanitizeAttrValue(el, attr, v))",
+        cases,
+    )
     assert result == [None] * len(cases)
 
 
 def test_sanitizeattrvalue_pie_chart_output_paint_values_accepted(policy):
     values = ["#d1d2d4", "#ffffff", "#111111", "none", "currentColor"]
-    result = js(policy, "vs => vs.map(v => window.__pol.sanitizeAttrValue('path', 'fill', v))", values)
+    result = js(
+        policy,
+        "vs => vs.map(v => window.__pol.sanitizeAttrValue('path', 'fill', v))",
+        values,
+    )
     assert result == values
 
 
 def test_sanitizeattrvalue_style_type_only_text_css(policy):
-    assert js(policy, "window.__pol.sanitizeAttrValue('style', 'type', 'text/css')") == "text/css"
-    assert js(policy, "v => window.__pol.sanitizeAttrValue('style', 'type', v)", " TEXT/CSS ") == "text/css"
-    assert js(policy, "window.__pol.sanitizeAttrValue('style', 'type', 'text/javascript')") is None
+    assert (
+        js(policy, "window.__pol.sanitizeAttrValue('style', 'type', 'text/css')")
+        == "text/css"
+    )
+    assert (
+        js(
+            policy,
+            "v => window.__pol.sanitizeAttrValue('style', 'type', v)",
+            " TEXT/CSS ",
+        )
+        == "text/css"
+    )
+    assert (
+        js(policy, "window.__pol.sanitizeAttrValue('style', 'type', 'text/javascript')")
+        is None
+    )
 
 
 def test_sanitizeattrvalue_control_chars_and_too_long_values_dropped(policy):
-    assert js(policy, "v => window.__pol.sanitizeAttrValue('text', 'font-family', v)", "sans\x00serif") is None
-    assert js(policy, "v => window.__pol.sanitizeAttrValue('text', 'font-family', v)", "x" * 5000) is None
+    assert (
+        js(
+            policy,
+            "v => window.__pol.sanitizeAttrValue('text', 'font-family', v)",
+            "sans\x00serif",
+        )
+        is None
+    )
+    assert (
+        js(
+            policy,
+            "v => window.__pol.sanitizeAttrValue('text', 'font-family', v)",
+            "x" * 5000,
+        )
+        is None
+    )
     # 座標列 (`d` / `points`) だけは長さの別枠を持つ。
     d_value = "M0,0 " + ("L1,1 " * 2000)
-    assert js(policy, "v => window.__pol.sanitizeAttrValue('path', 'd', v)", d_value) is not None
+    assert (
+        js(policy, "v => window.__pol.sanitizeAttrValue('path', 'd', v)", d_value)
+        is not None
+    )
 
 
 def test_sanitizeattrvalue_other_attrs_pass_through(policy):
     # URL 属性が 1 つも残らないため、それ以外の属性値は素通しする。
     assert (
-        js(policy, "v => window.__pol.sanitizeAttrValue('text', 'font-family', v)", '"BIZ UDPGothic", sans-serif')
+        js(
+            policy,
+            "v => window.__pol.sanitizeAttrValue('text', 'font-family', v)",
+            '"BIZ UDPGothic", sans-serif',
+        )
         == '"BIZ UDPGothic", sans-serif'
     )
-    assert js(policy, "v => window.__pol.sanitizeAttrValue('g', 'data-name', v)", "A & B") == "A & B"
+    assert (
+        js(policy, "v => window.__pol.sanitizeAttrValue('g', 'data-name', v)", "A & B")
+        == "A & B"
+    )
     assert js(policy, "window.__pol.sanitizeAttrValue('g', 'data-name', 42)") is None
 
 
@@ -181,8 +284,17 @@ def test_safecsscolor_drops_declaration_splice_markup_escape_and_function_calls(
 
 def test_safecsscolor_accepts_only_valid_color_syntax(policy):
     values = [
-        "#4e79a7", "#fff", "#ffff", "#4e79a7cc", "rgb(1,2,3)", "rgba(1, 2, 3, 0.5)",
-        "hsl(120deg 50% 50%)", "var(--sunk)", "currentColor", "rebeccapurple", " #fff ",
+        "#4e79a7",
+        "#fff",
+        "#ffff",
+        "#4e79a7cc",
+        "rgb(1,2,3)",
+        "rgba(1, 2, 3, 0.5)",
+        "hsl(120deg 50% 50%)",
+        "var(--sunk)",
+        "currentColor",
+        "rebeccapurple",
+        " #fff ",
     ]
     result = js(policy, "vs => vs.map(v => window.__pol.safeCssColor(v))", values)
     assert all(v is not None for v in result)
@@ -199,11 +311,15 @@ def test_sanitizefontfacecss_rejects_all_css_that_sets_up_external_fetch(policy)
         "@font-face{src:url(data:text/html;base64,AAAA)}",
         "@font-face{src:url('/local.woff2')}",
     ]
-    result = js(policy, "vs => vs.map(v => window.__pol.sanitizeFontFaceCss(v))", inputs)
+    result = js(
+        policy, "vs => vs.map(v => window.__pol.sanitizeFontFaceCss(v))", inputs
+    )
     assert result == [""] * len(inputs)
 
 
-def test_sanitizefontfacecss_full_consume_match_catches_what_denylist_would_miss(policy):
+def test_sanitizefontfacecss_full_consume_match_catches_what_denylist_would_miss(
+    policy,
+):
     inputs = [
         # CSS エスケープでの綴り替え。バックスラッシュを含む入力は入口で捨てる。
         "@\\69mport url(https://example.invalid/x.css);",
@@ -213,62 +329,104 @@ def test_sanitizefontfacecss_full_consume_match_catches_what_denylist_would_miss
         ".btn{display:none}",
         "@font-face{font-weight:400}.btn{display:none}",
     ]
-    result = js(policy, "vs => vs.map(v => window.__pol.sanitizeFontFaceCss(v))", inputs)
+    result = js(
+        policy, "vs => vs.map(v => window.__pol.sanitizeFontFaceCss(v))", inputs
+    )
     assert result == [""] * len(inputs)
 
 
 def test_sanitizefontfacecss_discards_whole_input_if_even_one_byte_remains(policy):
     ok = '@font-face{src:url(data:font/woff2;base64,AAAA) format("woff2");}'
     assert js(policy, "v => window.__pol.sanitizeFontFaceCss(v)", ok) != ""
-    assert js(policy, "v => window.__pol.sanitizeFontFaceCss(v)", f"{ok}]]><script>x</script>") == ""
+    assert (
+        js(
+            policy,
+            "v => window.__pol.sanitizeFontFaceCss(v)",
+            f"{ok}]]><script>x</script>",
+        )
+        == ""
+    )
     assert js(policy, "v => window.__pol.sanitizeFontFaceCss(v)", f"{ok}x") == ""
-    assert js(policy, "v => window.__pol.sanitizeFontFaceCss(v)", "@font-face{src:url(data:font/woff2;base64,AAAA)") == ""
+    assert (
+        js(
+            policy,
+            "v => window.__pol.sanitizeFontFaceCss(v)",
+            "@font-face{src:url(data:font/woff2;base64,AAAA)",
+        )
+        == ""
+    )
 
 
-def test_sanitizefontfacecss_constrains_base64_charset_blocks_early_close_via_paren(policy):
+def test_sanitizefontfacecss_constrains_base64_charset_blocks_early_close_via_paren(
+    policy,
+):
     inputs = [
         "@font-face{src:url(data:font/woff2;base64,AA)AA)}",
         "@font-face{src:url(data:font/woff2;base64,AA<AA)}",
     ]
-    result = js(policy, "vs => vs.map(v => window.__pol.sanitizeFontFaceCss(v))", inputs)
+    result = js(
+        policy, "vs => vs.map(v => window.__pol.sanitizeFontFaceCss(v))", inputs
+    )
     assert result == [""] * len(inputs)
 
 
-def test_sanitizefontfacecss_discards_whole_block_if_any_declaration_unrecognized(policy):
+def test_sanitizefontfacecss_discards_whole_block_if_any_declaration_unrecognized(
+    policy,
+):
     inputs = [
         "@font-face{font-weight:400;behavior:url(x.htc)}",
         "@font-face{font-weight:heavy}",
         "@font-face{@media{}}",
     ]
-    result = js(policy, "vs => vs.map(v => window.__pol.sanitizeFontFaceCss(v))", inputs)
+    result = js(
+        policy, "vs => vs.map(v => window.__pol.sanitizeFontFaceCss(v))", inputs
+    )
     assert result == [""] * len(inputs)
 
 
-def test_sanitizefontfacecss_declaration_names_from_prototype_words_rejected_not_thrown(policy):
+def test_sanitizefontfacecss_declaration_names_from_prototype_words_rejected_not_thrown(
+    policy,
+):
     # 宣言名は攻撃者が綴れる文字列で、そのまま許可表のキーになる。素のオブジェクト表だと
     # `constructor` / `__proto__` が継承値を返し「未知プロパティ = 拒否」ではなく
     # `re.test` の TypeError になっていた。ここでは**投げないこと**まで主張する
     # (page.evaluate 中に JS が例外を投げれば、この呼び出し自体が Python 側の例外になる)。
     props = [
-        "constructor", "__proto__", "toString", "hasOwnProperty", "valueOf",
-        "isPrototypeOf", "propertyIsEnumerable", "toLocaleString",
+        "constructor",
+        "__proto__",
+        "toString",
+        "hasOwnProperty",
+        "valueOf",
+        "isPrototypeOf",
+        "propertyIsEnumerable",
+        "toLocaleString",
     ]
     for prop in props:
         solo = f"@font-face{{{prop}:a}}"
         mixed = f"@font-face{{src:url(data:font/woff2;base64,AAAA);{prop}:a}}"
-        result = js(policy, "vs => vs.map(v => window.__pol.sanitizeFontFaceCss(v))", [solo, mixed])
+        result = js(
+            policy,
+            "vs => vs.map(v => window.__pol.sanitizeFontFaceCss(v))",
+            [solo, mixed],
+        )
         assert result == ["", ""], prop
 
 
-def test_sanitizefontfacecss_pie_chart_output_accepted_byte_for_byte_and_idempotent(policy):
+def test_sanitizefontfacecss_pie_chart_output_accepted_byte_for_byte_and_idempotent(
+    policy,
+):
     # 出典: `pie-chart/out/svg_js/asset_4slice_simple.svg` の `<style>` 内容
     # (base64 のみ先頭 64 文字へ短縮)。`out/` は git 未追跡なのでフィクスチャに固定する。
     css_path = Path(__file__).parent / "fixtures" / "pie_font_face.css"
     css = css_path.read_text(encoding="utf-8")
     # 冪等断言は JS 側の `===` で行う(Python 側で再構築した文字列同士の比較で代用しない)。
-    assert js(policy, "css => window.__pol.sanitizeFontFaceCss(css) === css", css) is True
+    assert (
+        js(policy, "css => window.__pol.sanitizeFontFaceCss(css) === css", css) is True
+    )
     out = js(policy, "css => window.__pol.sanitizeFontFaceCss(css)", css)
-    assert js(policy, "out => window.__pol.sanitizeFontFaceCss(out) === out", out) is True
+    assert (
+        js(policy, "out => window.__pol.sanitizeFontFaceCss(out) === out", out) is True
+    )
     assert "data:font/woff2;base64," in out
     assert "@import" not in out
 
@@ -293,7 +451,9 @@ def test_sanitizefontfacecss_valid_font_family_still_passes(policy):
         "Helvetica Neue, Arial, sans-serif",
     ]
     inputs = [f"@font-face{{font-family:{ok};{src}}}" for ok in oks]
-    result = js(policy, "vs => vs.map(v => window.__pol.sanitizeFontFaceCss(v))", inputs)
+    result = js(
+        policy, "vs => vs.map(v => window.__pol.sanitizeFontFaceCss(v))", inputs
+    )
     assert all(v != "" for v in result), list(zip(oks, result))
 
 

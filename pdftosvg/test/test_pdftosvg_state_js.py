@@ -66,7 +66,9 @@ def test_applystate_resets_current_page_when_page_count_shrinks(st):
     assert js(st, "window.__st.S.page") == 0
 
 
-def test_applystate_discards_rail_selection_and_file_collapse_when_page_list_changes(st):
+def test_applystate_discards_rail_selection_and_file_collapse_when_page_list_changes(
+    st,
+):
     js(st, "window.__st.S.collapsed['2:1'] = true")
     js(
         st,
@@ -138,6 +140,7 @@ def test_transition_advancephase_resets_selection_and_tool(st):
     assert js(st, "window.__st.S.tool") is None
     assert js(st, "window.__st.S.dragMoved") is False
 
+
 # ── 書き出し範囲 ──
 
 _PARSE_SPEC_STUB = 'const parseSpecStub = (spec, max) => (spec === "1-2" ? [1, 2].filter((n) => n <= max) : []);'
@@ -159,7 +162,8 @@ def test_export_range_spec_mode_returns_pages_in_target_file_with_file_index(st)
       return window.__st.exportPageList("1-2", parseSpecStub);
     }})()"""
     assert js(st, expr) == [
-        {"fileIndex": 1, "pageInFile": 0}, {"fileIndex": 1, "pageInFile": 1},
+        {"fileIndex": 1, "pageInFile": 0},
+        {"fileIndex": 1, "pageInFile": 1},
     ]
     js(st, "window.__st.S.expFile = 9")
     assert js(st, expr) == []
@@ -175,8 +179,14 @@ def test_export_range_expcount_is_one_in_page_mode_when_pages_exist(st):
 
 
 def test_export_range_zipname_keeps_source_name_or_generic_when_mixed(st):
-    assert js(st, "window.__st.zipName([{ fileIndex: 0 }, { fileIndex: 0 }])") == "a_svg.zip"
-    assert js(st, "window.__st.zipName([{ fileIndex: 0 }, { fileIndex: 1 }])") == "svg_export.zip"
+    assert (
+        js(st, "window.__st.zipName([{ fileIndex: 0 }, { fileIndex: 0 }])")
+        == "a_svg.zip"
+    )
+    assert (
+        js(st, "window.__st.zipName([{ fileIndex: 0 }, { fileIndex: 1 }])")
+        == "svg_export.zip"
+    )
 
 
 # ── ZIP 送信の分割 ──
@@ -213,14 +223,24 @@ def test_gray_defaults_off_and_normal_transitions(st):
     assert js(st, "window.__st.S.gray") is False
     assert js(st, "window.__st.phaseAfterLoad()") == 2
     assert js(st, "window.__st.phaseBeforeExport()") == 3
-    assert js(st, "[1,2,3,4].map(n => window.__st.stepAllowed(n))") == [True, True, True, True]
+    assert js(st, "[1,2,3,4].map(n => window.__st.stepAllowed(n))") == [
+        True,
+        True,
+        True,
+        True,
+    ]
 
 
 def test_gray_skips_steps_2_and_3(st):
     js(st, "window.__st.S.gray = true")
     assert js(st, "window.__st.phaseAfterLoad()") == 4
     assert js(st, "window.__st.phaseBeforeExport()") == 1
-    assert js(st, "[1,2,3,4].map(n => window.__st.stepAllowed(n))") == [True, False, False, True]
+    assert js(st, "[1,2,3,4].map(n => window.__st.stepAllowed(n))") == [
+        True,
+        False,
+        False,
+        True,
+    ]
 
 
 def test_svg_cache_key_includes_gray(st):
@@ -244,7 +264,11 @@ def test_seed_fig_sel_adopts_candidates_only_once(st):
 def test_export_figure_list_for_all_and_page(st):
     a = {"x": 1, "y": 2, "w": 3, "h": 4}
     b = {"x": 5, "y": 6, "w": 7, "h": 8}
-    js(st, "([a, b]) => { window.__st.figSelOf(0).push(a); window.__st.figSelOf(3).push(a, b); }", [a, b])
+    js(
+        st,
+        "([a, b]) => { window.__st.figSelOf(0).push(a); window.__st.figSelOf(3).push(a, b); }",
+        [a, b],
+    )
     js(st, "window.__st.S.gray = true; window.__st.S.expMode = 'all'")
     assert js(st, "window.__st.exportFigureList()") == [
         {"fileIndex": 0, "pageInFile": 0, "clip": a, "figIndex": 1, "grayscale": True},
@@ -265,10 +289,16 @@ def test_zip_name_gets_gray_suffix(st):
 
 
 def test_apply_state_with_new_page_list_drops_fig_state(st):
-    js(st, "window.__st.figSelOf(0).push({x:1,y:1,w:1,h:1}); window.__st.S.figCand['0:0'] = []")
-    js(st, """window.__st.applyState({
+    js(
+        st,
+        "window.__st.figSelOf(0).push({x:1,y:1,w:1,h:1}); window.__st.S.figCand['0:0'] = []",
+    )
+    js(
+        st,
+        """window.__st.applyState({
         files: [{ name: "c.pdf", pages: 1 }], pages: [{ fileIndex: 0, pageInFile: 0 }], total: 1,
-        matches2: [[0, 0]], edits3: [[0, 0, 0]], scanned: [false] })""")
+        matches2: [[0, 0]], edits3: [[0, 0, 0]], scanned: [false] })""",
+    )
     assert js(st, "Object.keys(window.__st.S.figSel)") == []
     assert js(st, "Object.keys(window.__st.S.figCand)") == []
 
@@ -302,8 +332,14 @@ def test_svg_key_delegates_to_svg_keys(st):
 def test_adopted_figures_lists_all_pages_regardless_of_exp_mode(st):
     a = {"x": 1, "y": 2, "w": 3, "h": 4}
     b = {"x": 5, "y": 6, "w": 7, "h": 8}
-    js(st, "([a, b]) => { window.__st.figSelOf(0).push(a); window.__st.figSelOf(3).push(a, b); }", [a, b])
-    js(st, "window.__st.S.expMode = 'page'; window.__st.S.page = 0")  # 一覧は expMode に関係なく全ページ
+    js(
+        st,
+        "([a, b]) => { window.__st.figSelOf(0).push(a); window.__st.figSelOf(3).push(a, b); }",
+        [a, b],
+    )
+    js(
+        st, "window.__st.S.expMode = 'page'; window.__st.S.page = 0"
+    )  # 一覧は expMode に関係なく全ページ
     assert js(st, "window.__st.adoptedFigures()") == [
         {"fileIndex": 0, "pageInFile": 0, "figIndex": 1, "rect": a},
         {"fileIndex": 1, "pageInFile": 1, "figIndex": 1, "rect": a},
@@ -319,23 +355,34 @@ def test_adopted_figures_is_empty_before_any_adoption(st):
 
 
 def _apply(st, scanned, matches2=None, edits3=None):
-    js(st, """(a) => window.__st.applyState({
+    js(
+        st,
+        """(a) => window.__st.applyState({
         files: [{ name: "a.pdf", pages: 2 }, { name: "b.pdf", pages: 3 }],
         pages: [
           { fileIndex: 0, pageInFile: 0 }, { fileIndex: 0, pageInFile: 1 },
           { fileIndex: 1, pageInFile: 0 }, { fileIndex: 1, pageInFile: 1 }, { fileIndex: 1, pageInFile: 2 },
         ],
         total: 5, matches2: a.matches2, edits3: a.edits3, scanned: a.scanned,
-    })""", {"scanned": scanned,
+    })""",
+        {
+            "scanned": scanned,
             "matches2": matches2 or [[1, 0], [0, 0], [2, 1], [0, 1], [0, 0]],
-            "edits3": edits3 or [[0, 0, 0], [1, 0, 0], [0, 0, 0], [0, 2, 1], [0, 0, 0]]})
+            "edits3": edits3 or [[0, 0, 0], [1, 0, 0], [0, 0, 0], [0, 2, 1], [0, 0, 0]],
+        },
+    )
 
 
 def test_gray_mode_wins_over_skipsphase2(st):
     _apply(st, [True, True, True, True, True])
     js(st, "window.__st.S.gray = true")
     assert js(st, "window.__st.phaseAfterLoad()") == 4
-    assert js(st, "[1,2,3,4].map(n => window.__st.stepAllowed(n))") == [True, False, False, True]
+    assert js(st, "[1,2,3,4].map(n => window.__st.stepAllowed(n))") == [
+        True,
+        False,
+        False,
+        True,
+    ]
 
 
 # ── 件数ベースの状態モデル ──
@@ -343,7 +390,11 @@ def test_gray_mode_wins_over_skipsphase2(st):
 
 def test_applystate_keeps_counts_and_scanned_per_page(st):
     assert js(st, "window.__st.S.matches2[2]") == {"applied": 2, "pending": 1}
-    assert js(st, "window.__st.S.edits3[3]") == {"removed": 0, "borders": 2, "covers": 1}
+    assert js(st, "window.__st.S.edits3[3]") == {
+        "removed": 0,
+        "borders": 2,
+        "covers": 1,
+    }
     assert js(st, "window.__st.S.scanned") == [False] * 5
     assert js(st, "window.__st.S.svgCache") == {}
     assert js(st, "window.__st.S.elSel") == {}
@@ -353,11 +404,20 @@ def test_applystate_keeps_counts_and_scanned_per_page(st):
 
 def test_applystate_tolerates_missing_or_short_columns(st):
     # 旧形式 (列なし) や短い列は 0 件・非スキャン扱いへ倒す (例外にしない)
-    js(st, """window.__st.applyState({
+    js(
+        st,
+        """window.__st.applyState({
         files: [{ name: "a.pdf", pages: 2 }], pages: [{ fileIndex: 0, pageInFile: 0 }, { fileIndex: 0, pageInFile: 1 }],
-        total: 2, matches2: [[1, 1]], scanned: [true] })""")
-    assert js(st, "window.__st.S.matches2") == [{"applied": 1, "pending": 1}, {"applied": 0, "pending": 0}]
-    assert js(st, "window.__st.S.edits3") == [{"removed": 0, "borders": 0, "covers": 0}] * 2
+        total: 2, matches2: [[1, 1]], scanned: [true] })""",
+    )
+    assert js(st, "window.__st.S.matches2") == [
+        {"applied": 1, "pending": 1},
+        {"applied": 0, "pending": 0},
+    ]
+    assert (
+        js(st, "window.__st.S.edits3")
+        == [{"removed": 0, "borders": 0, "covers": 0}] * 2
+    )
     assert js(st, "window.__st.S.scanned") == [True, False]
 
 
@@ -365,16 +425,29 @@ def test_applystate_drops_collapse_and_figures_only_when_page_list_changes(st):
     js(st, "window.__st.S.collapsed['2:1'] = true")
     _apply(st, [False] * 5)
     assert js(st, "window.__st.S.collapsed") == {"2:1": True}
-    js(st, """window.__st.applyState({ files: [{ name: "a.pdf", pages: 1 }], pages: [{ fileIndex: 0, pageInFile: 0 }],
-        total: 1, matches2: [[0, 0]], edits3: [[0, 0, 0]], scanned: [false] })""")
+    js(
+        st,
+        """window.__st.applyState({ files: [{ name: "a.pdf", pages: 1 }], pages: [{ fileIndex: 0, pageInFile: 0 }],
+        total: 1, matches2: [[0, 0]], edits3: [[0, 0, 0]], scanned: [false] })""",
+    )
     assert js(st, "window.__st.S.collapsed") == {}
 
 
 def test_matchcount_editcount_and_totals(st):
     assert js(st, "[0,1,2,3,4].map(g => window.__st.matchCount(g))") == [1, 0, 3, 1, 0]
     assert js(st, "[0,1,2,3,4].map(g => window.__st.editCount(g))") == [0, 1, 0, 3, 0]
-    assert js(st, "window.__st.matchTotals()") == {"applied": 3, "pending": 2, "pages": 3, "scanned": 0}
-    assert js(st, "window.__st.editTotals()") == {"pages": 2, "removed": 1, "borders": 2, "covers": 1}
+    assert js(st, "window.__st.matchTotals()") == {
+        "applied": 3,
+        "pending": 2,
+        "pages": 3,
+        "scanned": 0,
+    }
+    assert js(st, "window.__st.editTotals()") == {
+        "pages": 2,
+        "removed": 1,
+        "borders": 2,
+        "covers": 1,
+    }
 
 
 def test_railpages_phase2_matched_default_and_all_never_include_scanned(st):
@@ -382,7 +455,12 @@ def test_railpages_phase2_matched_default_and_all_never_include_scanned(st):
     assert js(st, "window.__st.S.filterFor[2]") == "matched"
     assert js(st, "window.__st.railPages(2)") == [0, 2, 3]
     js(st, "window.__st.S.filterFor[2] = 'all'")
-    assert js(st, "window.__st.railPages(2)") == [0, 2, 3, 4]   # 1 はスキャンなので出ない
+    assert js(st, "window.__st.railPages(2)") == [
+        0,
+        2,
+        3,
+        4,
+    ]  # 1 はスキャンなので出ない
 
 
 def test_railpages_phase3_all_default_includes_scanned_and_edited_filters(st):
@@ -394,8 +472,10 @@ def test_railpages_phase3_all_default_includes_scanned_and_edited_filters(st):
 
 def test_nextmatched_searches_ahead_then_wraps_and_skips_scanned(st):
     _apply(st, [False, False, True, False, False])
-    assert js(st, "window.__st.nextMatched(0)") == 3     # 2 は一致があるがスキャンなので飛ばす
-    assert js(st, "window.__st.nextMatched(3)") == 0     # 末尾まで無ければ先頭から
+    assert (
+        js(st, "window.__st.nextMatched(0)") == 3
+    )  # 2 は一致があるがスキャンなので飛ばす
+    assert js(st, "window.__st.nextMatched(3)") == 0  # 末尾まで無ければ先頭から
     _apply(st, [False] * 5, [[0, 0]] * 5)
     assert js(st, "window.__st.nextMatched(0)") == -1
 
@@ -411,31 +491,43 @@ def test_skipsphase2_only_when_every_page_is_scanned(st):
     assert js(st, "window.__st.skipsPhase2()") is True
     assert js(st, "window.__st.phaseAfterLoad()") == 3
     assert js(st, "window.__st.phaseBeforeTrim()") == 1
-    assert js(st, "[1,2,3,4].map(n => window.__st.stepAllowed(n))") == [True, False, True, True]
+    assert js(st, "[1,2,3,4].map(n => window.__st.stepAllowed(n))") == [
+        True,
+        False,
+        True,
+        True,
+    ]
     _apply(st, [True, True, True, True, False])
     assert js(st, "window.__st.skipsPhase2()") is False
     assert js(st, "window.__st.phaseAfterLoad()") == 2
 
 
 def test_skipsphase2_is_false_with_no_pages(st):
-    js(st, "window.__st.applyState({ files: [], pages: [], total: 0, matches2: [], edits3: [], scanned: [] })")
+    js(
+        st,
+        "window.__st.applyState({ files: [], pages: [], total: 0, matches2: [], edits3: [], scanned: [] })",
+    )
     assert js(st, "window.__st.skipsPhase2()") is False
 
 
 def test_firsteditablepage2_prefers_a_matched_page_then_a_non_scanned_one(st):
     assert js(st, "window.__st.firstEditablePage2()") == 0
-    _apply(st, [True, False, False, False, False], [[0, 0], [0, 0], [0, 0], [1, 0], [0, 0]])
+    _apply(
+        st, [True, False, False, False, False], [[0, 0], [0, 0], [0, 0], [1, 0], [0, 0]]
+    )
     assert js(st, "window.__st.firstEditablePage2()") == 3
     _apply(st, [True, False, False, False, False], [[0, 0]] * 5)
     assert js(st, "window.__st.firstEditablePage2()") == 1
 
 
 def test_landonphase2_moves_off_a_scanned_page_only(st):
-    _apply(st, [True, True, False, True, False], [[0, 0], [0, 0], [0, 0], [0, 0], [1, 0]])
+    _apply(
+        st, [True, True, False, True, False], [[0, 0], [0, 0], [0, 0], [0, 0], [1, 0]]
+    )
     js(st, "window.__st.S.page = 0; window.__st.landOnPhase2()")
     assert js(st, "window.__st.S.page") == 4
     js(st, "window.__st.S.page = 2; window.__st.landOnPhase2()")
-    assert js(st, "window.__st.S.page") == 2   # 対象ページに居るときは動かさない
+    assert js(st, "window.__st.S.page") == 2  # 対象ページに居るときは動かさない
 
 
 def test_advancephase_moves_2_to_3_to_4_and_resets_ui(st):
@@ -450,7 +542,7 @@ def test_advancephase_moves_2_to_3_to_4_and_resets_ui(st):
 
 def test_export_modes_are_page_all_spec_only(st):
     js(st, "window.__st.S.expMode = 'noskip'")
-    assert js(st, "window.__st.exportPageList('', () => [])") == []   # 未知のモードは空
+    assert js(st, "window.__st.exportPageList('', () => [])") == []  # 未知のモードは空
     assert js(st, "typeof window.__st.counts") == "undefined"
     assert js(st, "typeof window.__st.nextPending") == "undefined"
 
@@ -482,9 +574,12 @@ def test_apply_state_reads_parsed(st):
 def test_apply_parsed_updates_only_given_pages(st):
     js(st, UNPARSED)
     js(st, "window.__st.S.svgCache['0:2'] = {svg: 'x'}")
-    js(st, """window.__st.applyParsed({fileId: 7, fileIndex: 0, parsed: 2, total: 3, pages: [
+    js(
+        st,
+        """window.__st.applyParsed({fileId: 7, fileIndex: 0, parsed: 2, total: 3, pages: [
       {pageInFile: 0, matches2: [1, 2], edits3: [0, 0, 0], scanned: false, moveBlocked: false},
-      {pageInFile: 1, matches2: [0, 0], edits3: [0, 0, 0], scanned: true, moveBlocked: true}]})""")
+      {pageInFile: 1, matches2: [0, 0], edits3: [0, 0, 0], scanned: true, moveBlocked: true}]})""",
+    )
     assert js(st, "window.__st.S.parsed") == [True, True, False]
     assert js(st, "window.__st.S.matches2[0]") == {"applied": 1, "pending": 2}
     assert js(st, "window.__st.S.scanned") == [False, True, False]
@@ -512,42 +607,57 @@ def test_apply_parsed_places_pages_by_file_id(st):
     """サーバで先頭のファイルが外れた直後 (画面はまだ取り直していない) の応答でも、`fileIndex`
     ではなく `fileId` でファイルを探すので、別のファイルの位置へ書き込まない。"""
     js(st, TWO_FILES)
-    js(st, """window.__st.applyParsed({fileId: 9, fileIndex: 0, parsed: 1, total: 2, pages: [
-      {pageInFile: 1, matches2: [4, 0], edits3: [0, 0, 0], scanned: false, moveBlocked: false}]})""")
+    js(
+        st,
+        """window.__st.applyParsed({fileId: 9, fileIndex: 0, parsed: 1, total: 2, pages: [
+      {pageInFile: 1, matches2: [4, 0], edits3: [0, 0, 0], scanned: false, moveBlocked: false}]})""",
+    )
     assert js(st, "window.__st.S.parsed") == [False, False, True]
     assert js(st, "window.__st.S.matches2[2]") == {"applied": 4, "pending": 0}
 
 
 def test_apply_parsed_ignores_unknown_file_id(st):
     js(st, TWO_FILES)
-    js(st, """window.__st.applyParsed({fileId: 5, fileIndex: 0, parsed: 1, total: 1, pages: [
-      {pageInFile: 0, matches2: [1, 0], edits3: [0, 0, 0], scanned: false, moveBlocked: false}]})""")
+    js(
+        st,
+        """window.__st.applyParsed({fileId: 5, fileIndex: 0, parsed: 1, total: 1, pages: [
+      {pageInFile: 0, matches2: [1, 0], edits3: [0, 0, 0], scanned: false, moveBlocked: false}]})""",
+    )
     assert js(st, "window.__st.S.parsed") == [False, False, False]
 
 
 def test_phase_after_load_goes_to_2_when_a_parsed_page_is_text(st):
     js(st, UNPARSED)
     js(st, "window.__st.S.gray = false")
-    js(st, """window.__st.applyParsed({fileId: 7, fileIndex: 0, parsed: 1, total: 3, pages: [
-      {pageInFile: 0, matches2: [0, 0], edits3: [0, 0, 0], scanned: false, moveBlocked: false}]})""")
+    js(
+        st,
+        """window.__st.applyParsed({fileId: 7, fileIndex: 0, parsed: 1, total: 3, pages: [
+      {pageInFile: 0, matches2: [0, 0], edits3: [0, 0, 0], scanned: false, moveBlocked: false}]})""",
+    )
     assert js(st, "window.__st.phaseAfterLoad()") == 2
 
 
 def test_phase_after_load_waits_when_parsed_pages_are_all_scanned(st):
     js(st, UNPARSED)
     js(st, "window.__st.S.gray = false")
-    js(st, """window.__st.applyParsed({fileId: 7, fileIndex: 0, parsed: 1, total: 3, pages: [
-      {pageInFile: 0, matches2: [0, 0], edits3: [0, 0, 0], scanned: true, moveBlocked: true}]})""")
+    js(
+        st,
+        """window.__st.applyParsed({fileId: 7, fileIndex: 0, parsed: 1, total: 3, pages: [
+      {pageInFile: 0, matches2: [0, 0], edits3: [0, 0, 0], scanned: true, moveBlocked: true}]})""",
+    )
     assert js(st, "window.__st.phaseAfterLoad()") == "wait"
 
 
 def test_phase_after_load_skips_2_when_all_parsed_and_scanned(st):
     js(st, UNPARSED)
     js(st, "window.__st.S.gray = false")
-    js(st, """window.__st.applyParsed({fileId: 7, fileIndex: 0, parsed: 3, total: 3, pages: [
+    js(
+        st,
+        """window.__st.applyParsed({fileId: 7, fileIndex: 0, parsed: 3, total: 3, pages: [
       {pageInFile: 0, matches2: [0, 0], edits3: [0, 0, 0], scanned: true, moveBlocked: true},
       {pageInFile: 1, matches2: [0, 0], edits3: [0, 0, 0], scanned: true, moveBlocked: true},
-      {pageInFile: 2, matches2: [0, 0], edits3: [0, 0, 0], scanned: true, moveBlocked: true}]})""")
+      {pageInFile: 2, matches2: [0, 0], edits3: [0, 0, 0], scanned: true, moveBlocked: true}]})""",
+    )
     assert js(st, "window.__st.phaseAfterLoad()") == 3
 
 
@@ -559,7 +669,9 @@ def test_sync_parsed_copies_pages_parsed_elsewhere(st):
     """表示のついでにサーバが解析したページを、`state` から件数ごと写す (svgCache は消さない)。"""
     js(st, UNPARSED)
     js(st, "window.__st.S.svgCache['0:0'] = {svg: 'x'}")
-    js(st, """window.__st.syncParsed({
+    js(
+        st,
+        """window.__st.syncParsed({
       files: [{ name: "a.pdf", pages: 3, fileId: 7, parsed: 1 }],
       pages: [{ fileIndex: 0, pageInFile: 0 }, { fileIndex: 0, pageInFile: 1 }, { fileIndex: 0, pageInFile: 2 }],
       total: 3,
@@ -567,9 +679,14 @@ def test_sync_parsed_copies_pages_parsed_elsewhere(st):
       edits3: [[0, 0, 0], [0, 0, 0], [1, 0, 0]],
       scanned: [false, false, false], moveBlocked: [false, false, true],
       parsed: [false, false, true],
-    })""")
+    })""",
+    )
     assert js(st, "window.__st.S.parsed") == [False, False, True]
     assert js(st, "window.__st.S.matches2[2]") == {"applied": 3, "pending": 1}
-    assert js(st, "window.__st.S.edits3[2]") == {"removed": 1, "borders": 0, "covers": 0}
+    assert js(st, "window.__st.S.edits3[2]") == {
+        "removed": 1,
+        "borders": 0,
+        "covers": 0,
+    }
     assert js(st, "window.__st.S.moveBlocked[2]") is True
     assert js(st, "window.__st.S.svgCache['0:0'].svg") == "x"

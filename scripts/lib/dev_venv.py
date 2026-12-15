@@ -76,10 +76,16 @@ def _normalized_lines(text: str) -> list[str]:
     return lines
 
 
-def requirements_digest(root: Path, files: Sequence[str] | None = None) -> dict[str, str]:
+def requirements_digest(
+    root: Path, files: Sequence[str] | None = None
+) -> dict[str, str]:
     """相対パス → 正規化して並べ替えた行の SHA256。無いファイルは `"missing"`。"""
     digest: dict[str, str] = {}
-    for rel in files if files is not None else dev_projects.all_requirements() + dev_projects.all_pins():
+    for rel in (
+        files
+        if files is not None
+        else dev_projects.all_requirements() + dev_projects.all_pins()
+    ):
         path = root / rel
         if not path.is_file():
             digest[rel] = "missing"
@@ -93,7 +99,9 @@ def _stamp_path(root: Path, project: str) -> Path:
     return venv_dir(root, project) / STAMP_NAME
 
 
-def write_stamp(root: Path, project: str = "root", files: Sequence[str] | None = None) -> None:
+def write_stamp(
+    root: Path, project: str = "root", files: Sequence[str] | None = None
+) -> None:
     """stamp を書く。`files` を省くとそのプロジェクトの requirements と pin。"""
     tracked = files if files is not None else _project_files(project)
     data = {"files": requirements_digest(root, tracked)}
@@ -138,9 +146,14 @@ def check(root: Path, project: str = "root") -> str | None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", required=True, help="venv の鮮度を検査する")
     parser.add_argument(
-        "--project", default="root", choices=[p.name for p in dev_projects.PROJECTS], help="対象のプロジェクト"
+        "--check", action="store_true", required=True, help="venv の鮮度を検査する"
+    )
+    parser.add_argument(
+        "--project",
+        default="root",
+        choices=[p.name for p in dev_projects.PROJECTS],
+        help="対象のプロジェクト",
     )
     args = parser.parse_args(argv)
     reason = check(ROOT, args.project)

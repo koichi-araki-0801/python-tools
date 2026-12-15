@@ -3,6 +3,7 @@
 大きな PDF を開くときに全ページを解析せず、ページ数だけ数えて返し、ページは必要に
 なったときに解析する。解析結果は全ページ一括の `load_document` と同じでなければならない。
 """
+
 from __future__ import annotations
 
 import pymupdf
@@ -30,7 +31,12 @@ def _pdf_bytes(pages: int) -> bytes:
 
 def _signature(page: Page) -> list:
     return [
-        (type(e).__name__, getattr(e, "text", None), (e.bbox.x, e.bbox.y, e.bbox.w, e.bbox.h), e.z)
+        (
+            type(e).__name__,
+            getattr(e, "text", None),
+            (e.bbox.x, e.bbox.y, e.bbox.w, e.bbox.h),
+            e.z,
+        )
         for e in page.elements
     ]
 

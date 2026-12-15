@@ -55,7 +55,9 @@ _EDGE_INSTALL_ENV_DIRS = ("ProgramFiles(x86)", "ProgramFiles", "LocalAppData")
 # ルート直下へ収録: `scripts/build.ps1` の --add-data 配置先を参照)、開発実行時は Web 資産を
 # 集約した `resources/web/`(`pdftosvg` と同じ構成)。
 _RESOURCE_BASE = getattr(
-    sys, "_MEIPASS", os.path.join(os.path.dirname(os.path.abspath(__file__)), "resources", "web")
+    sys,
+    "_MEIPASS",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "resources", "web"),
 )
 
 
@@ -139,7 +141,9 @@ def _load_resources():
 # プリフライトは必ず失敗する (`text/plain;charset=UTF-8` の simple request 抜け道を Origin 検査
 # とは独立に閉じる)。graph-editor の現行 UI は本文付き POST を送らないので実質使われないが、
 # **表は削らない**: 2 プロジェクトで判定表を同一に保つことが drift 防止の要。
-_ALLOWED_REQUEST_CONTENT_TYPES = frozenset({"application/json", "application/octet-stream"})
+_ALLOWED_REQUEST_CONTENT_TYPES = frozenset(
+    {"application/json", "application/octet-stream"}
+)
 
 # Origin を要求しないメソッド。Fetch 仕様上、GET/HEAD 以外にはブラウザが必ず Origin を
 # 付けるので、非安全メソッドで Origin が無い = ブラウザ以外とみなして拒否できる。
@@ -167,9 +171,11 @@ _TOKEN_QUERY = "token"
 # 値・順序を逐語で揃え、片方を変えたら必ず両方を変えること。
 _SECURITY_HEADERS = (
     ("X-Frame-Options", "DENY"),
-    ("Content-Security-Policy",
-     "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
-     "font-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"),
+    (
+        "Content-Security-Policy",
+        "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+        "font-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+    ),
     ("X-Content-Type-Options", "nosniff"),
     ("Cross-Origin-Resource-Policy", "same-origin"),
 )
@@ -246,7 +252,11 @@ class _GuardedHandler(http.server.BaseHTTPRequestHandler):
         # タイムアウトしか持たないため、ドリップに弱い (`_DeadlineSocketIO` / `_MAX_REQUEST_SECONDS`)。
         super().setup()
         self._request_deadline = time.monotonic() + _MAX_REQUEST_SECONDS
-        size = self.rbufsize if self.rbufsize and self.rbufsize > 0 else io.DEFAULT_BUFFER_SIZE
+        size = (
+            self.rbufsize
+            if self.rbufsize and self.rbufsize > 0
+            else io.DEFAULT_BUFFER_SIZE
+        )
         self.rfile = io.BufferedReader(_DeadlineSocketIO(self.connection, self), size)
 
     def handle_one_request(self):
@@ -279,7 +289,9 @@ class _GuardedHandler(http.server.BaseHTTPRequestHandler):
         origin = self._single_header("Origin")
         if origin is None:
             return
-        if origin.strip().lower() in (getattr(self.server, "guard_origins", None) or ()):
+        if origin.strip().lower() in (
+            getattr(self.server, "guard_origins", None) or ()
+        ):
             self.server.last_seen = time.monotonic()
 
     def _guard_reason(self):
@@ -349,7 +361,9 @@ class _GuardedHandler(http.server.BaseHTTPRequestHandler):
         if supplied is None:
             return "token"
         try:
-            ok = hmac.compare_digest(supplied.strip().encode("utf-8"), expected.encode("utf-8"))
+            ok = hmac.compare_digest(
+                supplied.strip().encode("utf-8"), expected.encode("utf-8")
+            )
         except UnicodeError:
             return "token"  # サロゲート等でエンコードできない値は一致しえない。
         return None if ok else "token"
@@ -363,7 +377,10 @@ class _GuardedHandler(http.server.BaseHTTPRequestHandler):
             return None
         if len(raw) != 1:
             return "content-type"
-        if raw[0].split(";", 1)[0].strip().lower() not in _ALLOWED_REQUEST_CONTENT_TYPES:
+        if (
+            raw[0].split(";", 1)[0].strip().lower()
+            not in _ALLOWED_REQUEST_CONTENT_TYPES
+        ):
             return "content-type"
         return None
 
@@ -485,7 +502,8 @@ class _GuardedHandler(http.server.BaseHTTPRequestHandler):
             "rejected request reason=%s host=%s origin=%s",
             reason,
             _log_safe(self.headers.get("Host")),
-            _log_safe(self.headers.get("Origin")))
+            _log_safe(self.headers.get("Origin")),
+        )
 
 
 def _log_safe(value):
@@ -592,8 +610,11 @@ class _Handler(_GuardedHandler):
             except OSError:
                 # 同梱資産が読めない (破損配布・共有フォルダの瞬断)。プロセスは落とさず
                 # 応答で伝える (再試行すれば復旧後に読める)。
-                self._send(500, "同梱リソースを読み込めません".encode("utf-8"),
-                           "text/plain; charset=utf-8")
+                self._send(
+                    500,
+                    "同梱リソースを読み込めません".encode("utf-8"),
+                    "text/plain; charset=utf-8",
+                )
                 return
         if path in ("/", "/index.html", "/ui.html"):
             self._send(200, UI_HTML, "text/html; charset=utf-8")
@@ -633,7 +654,9 @@ class _Handler(_GuardedHandler):
         if path == "/quit":
             self._send(204)
             self.server.quit_event.set()
-        elif path == "/ping":  # 生存ハートビート (`/ping`。フォールバック経路の watchdog 用)
+        elif (
+            path == "/ping"
+        ):  # 生存ハートビート (`/ping`。フォールバック経路の watchdog 用)
             self._send(204)
         else:
             self._send(404, b"not found")
@@ -779,7 +802,9 @@ def _setup_logging():
     if log.handlers:  # 二重起動防止 (テスト等で複数回呼ばれても重複させない)
         return log
     try:
-        handler = logging.FileHandler(os.path.join(_log_dir(), "startup.log"), encoding="utf-8")
+        handler = logging.FileHandler(
+            os.path.join(_log_dir(), "startup.log"), encoding="utf-8"
+        )
         handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
         log.addHandler(handler)
     except OSError:
@@ -908,8 +933,11 @@ def _watch_proc(proc, log):
     早期終了を記録するだけにすることで初回から成功させる。"""
     started = time.monotonic()
     code = proc.wait()
-    log.info("spawned edge proc exited code=%s after %.1fs (server kept alive)",
-             code, time.monotonic() - started)
+    log.info(
+        "spawned edge proc exited code=%s after %.1fs (server kept alive)",
+        code,
+        time.monotonic() - started,
+    )
 
 
 # ── エントリポイント ──
@@ -1006,10 +1034,11 @@ def create_server(port=0, token=None, max_connections=None):
     発行後の値は `server.guard_token` から読める (`--app=` の URL へ載せる用)。
     `max_connections` の既定 (`None`) は `_MAX_CONNECTIONS`。差し替えるのは上限が効くことを
     見るテストだけで、本番経路は既定に任せる。"""
-    server = _BoundedThreadingHTTPServer(("127.0.0.1", port), _Handler,
-                                        max_connections=max_connections)
+    server = _BoundedThreadingHTTPServer(
+        ("127.0.0.1", port), _Handler, max_connections=max_connections
+    )
     server.quit_event = threading.Event()  # `/quit` ビーコン or watchdog で立てる
-    server.last_seen = time.monotonic()    # 最終リクエスト時刻 (watchdog 用)
+    server.last_seen = time.monotonic()  # 最終リクエスト時刻 (watchdog 用)
     _configure_guard(server, server.server_address[1], token or _new_session_token())
     return server
 
@@ -1031,8 +1060,11 @@ def main():
     # 隣に残り、ポートを知りたい攻撃者が最初に読む場所なので、そこへトークンを置いたら
     # 認可を自分で無効化することになる。
     url = f"http://127.0.0.1:{port}/?token={quote(server.guard_token, safe='')}"
-    log.info("server listening on http://127.0.0.1:%s/ (frozen=%s)",
-             port, getattr(sys, "frozen", False))
+    log.info(
+        "server listening on http://127.0.0.1:%s/ (frozen=%s)",
+        port,
+        getattr(sys, "frozen", False),
+    )
 
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
@@ -1068,8 +1100,11 @@ def main():
         server.quit_event.wait()
         # `/quit` ビーコン (窓閉鎖) か watchdog (ハートビート途絶) かを `last_seen` から推定。
         idle = time.monotonic() - server.last_seen
-        log.info("shutting down (reason=%s, idle=%.1fs)",
-                 "idle-timeout" if idle > _IDLE_TIMEOUT else "quit-beacon", idle)
+        log.info(
+            "shutting down (reason=%s, idle=%.1fs)",
+            "idle-timeout" if idle > _IDLE_TIMEOUT else "quit-beacon",
+            idle,
+        )
     finally:
         server.shutdown()
         server.server_close()

@@ -5,6 +5,7 @@
 **読めなかった/他者更新された辞書を上書きで消さないこと** (ネットワークドライブ共有
 運用のゲート) を確認する。
 """
+
 import json
 
 import dictionary.store as store_module
@@ -66,8 +67,8 @@ def test_lookup_wrap_matches_joined_entries_only(tmp_path):
     s.add("商品名称", "Product", joined=True)
     s.add("備考", "Note")  # 手入力相当 (非連結)
     assert s.lookup_wrap("商品名称") == "Product"
-    assert s.lookup_wrap("備考") is None       # 非連結エントリは連結照合に使わない
-    assert s.lookup("備考") == "Note"          # 単独照合では従来どおり引ける
+    assert s.lookup_wrap("備考") is None  # 非連結エントリは連結照合に使わない
+    assert s.lookup("備考") == "Note"  # 単独照合では従来どおり引ける
     s.close()
 
 
@@ -100,6 +101,7 @@ def test_legacy_json_without_joined_key(tmp_path):
 
 
 # ── 壊れた辞書ファイルで起動不能にしない ──────────────────────────────────
+
 
 def test_broken_entry_is_skipped_instead_of_crashing_startup(tmp_path):
     """リストに dict 以外が混ざっても `__init__` を例外 (AttributeError) で抜けない。
@@ -147,8 +149,9 @@ def test_missing_file_is_not_reported_as_a_failure(tmp_path):
 def test_import_reports_skipped_broken_entries(tmp_path):
     """取り込みでも壊れた要素は捨てて件数を返す (画面が件数を出す)。"""
     src = tmp_path / "shared.json"
-    src.write_text('[{"source": "A", "target": "あ"}, "oops", {"target": "空"}]',
-                   encoding="utf-8")
+    src.write_text(
+        '[{"source": "A", "target": "あ"}, "oops", {"target": "空"}]', encoding="utf-8"
+    )
     s = DictionaryStore(tmp_path / "d.json")
 
     result = s.import_json(src)
@@ -158,6 +161,7 @@ def test_import_reports_skipped_broken_entries(tmp_path):
 
 
 # ── ネットワークドライブ共有運用のゲート: 読めない/古い状態からの全件上書きを止める ──
+
 
 def test_transient_read_failure_blocks_saving(tmp_path, monkeypatch):
     """瞬断等で読めなかった辞書は `load_failed` を立て、保存 (全件書き直し) を拒む。
@@ -194,8 +198,8 @@ def test_concurrent_update_by_another_user_is_not_overwritten(tmp_path):
     s1 = DictionaryStore(path)
     s1.add("A", "あ")
 
-    s2 = DictionaryStore(path)   # この時点の状態を記憶
-    s1.add("B", "い")            # 他利用者に相当する更新
+    s2 = DictionaryStore(path)  # この時点の状態を記憶
+    s1.add("B", "い")  # 他利用者に相当する更新
 
     with pytest.raises(ValueError, match="他の利用者"):
         s2.add("C", "う")
@@ -258,7 +262,9 @@ def test_store_version_changes_on_add_delete_import(tmp_path):
     v2 = store.version
     assert v2 > v1
     src = tmp_path / "in.json"
-    src.write_text(json.dumps([{"source": "beta", "target": "ベータ"}]), encoding="utf-8")
+    src.write_text(
+        json.dumps([{"source": "beta", "target": "ベータ"}]), encoding="utf-8"
+    )
     store.import_json(src)
     assert store.version > v2
     store.close()

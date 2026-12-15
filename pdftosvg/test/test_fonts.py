@@ -1,4 +1,5 @@
 """フォント名マッピング (model.fonts) のユニットテスト。Qt 不要。"""
+
 from model import fonts
 from model.fonts import MappedFont, estimate_text_width, is_width_overflow, map_font
 
@@ -12,17 +13,21 @@ def test_estimate_text_width_wide_and_narrow():
 
 def test_is_width_overflow_boundary():
     # 推定 24pt。許容 1.05 倍まで OK
-    assert is_width_overflow("品番", 12.0, 20.0) is True    # 24 > 21
-    assert is_width_overflow("品番", 12.0, 40.0) is False   # 24 <= 42
-    assert is_width_overflow("品番", 12.0, 0.0) is False     # 箱幅不明は警告しない
+    assert is_width_overflow("品番", 12.0, 20.0) is True  # 24 > 21
+    assert is_width_overflow("品番", 12.0, 40.0) is False  # 24 <= 42
+    assert is_width_overflow("品番", 12.0, 0.0) is False  # 箱幅不明は警告しない
 
 
 def test_standard14_mapping():
     assert map_font("Times-Roman") == MappedFont("Times New Roman")
     assert map_font("Times-Bold") == MappedFont("Times New Roman", weight=700)
-    assert map_font("Times-BoldItalic") == MappedFont("Times New Roman", weight=700, italic=True)
+    assert map_font("Times-BoldItalic") == MappedFont(
+        "Times New Roman", weight=700, italic=True
+    )
     assert map_font("Helvetica") == MappedFont("Arial")
-    assert map_font("Helvetica-BoldOblique") == MappedFont("Arial", weight=700, italic=True)
+    assert map_font("Helvetica-BoldOblique") == MappedFont(
+        "Arial", weight=700, italic=True
+    )
     assert map_font("Courier") == MappedFont("Courier New")
     assert map_font("Courier-Oblique") == MappedFont("Courier New", italic=True)
     assert map_font("Symbol") == MappedFont("Segoe UI Symbol")
@@ -55,13 +60,27 @@ def test_paid_font_substitution():
 
 def test_morisawa_ud_fonts():
     """モリサワ UD 系 (交付運用報告書等で頻出) は明朝/ゴシックとウェイトを正しく判別する。"""
-    assert map_font("UDReiminPr6N-Light", "あ") == MappedFont("Noto Serif JP", weight=300)
-    assert map_font("UDReiminPr6N-Regular", "あ") == MappedFont("Noto Serif JP", weight=400)
-    assert map_font("UDShinGoNTPr6N-Reg", "あ") == MappedFont("BIZ UDPGothic", weight=400)
-    assert map_font("UDShinGoNTPr6N-Light", "あ") == MappedFont("BIZ UDPGothic", weight=300)
-    assert map_font("UDShinGoNTPr6N-Medium", "あ") == MappedFont("BIZ UDPGothic", weight=500)
-    assert map_font("UDShinGoNTPr6N-DeBold", "あ") == MappedFont("BIZ UDPGothic", weight=600)
-    assert map_font("RyuminPro-Regular", "あ") == MappedFont("Noto Serif JP", weight=400)
+    assert map_font("UDReiminPr6N-Light", "あ") == MappedFont(
+        "Noto Serif JP", weight=300
+    )
+    assert map_font("UDReiminPr6N-Regular", "あ") == MappedFont(
+        "Noto Serif JP", weight=400
+    )
+    assert map_font("UDShinGoNTPr6N-Reg", "あ") == MappedFont(
+        "BIZ UDPGothic", weight=400
+    )
+    assert map_font("UDShinGoNTPr6N-Light", "あ") == MappedFont(
+        "BIZ UDPGothic", weight=300
+    )
+    assert map_font("UDShinGoNTPr6N-Medium", "あ") == MappedFont(
+        "BIZ UDPGothic", weight=500
+    )
+    assert map_font("UDShinGoNTPr6N-DeBold", "あ") == MappedFont(
+        "BIZ UDPGothic", weight=600
+    )
+    assert map_font("RyuminPro-Regular", "あ") == MappedFont(
+        "Noto Serif JP", weight=400
+    )
     assert map_font("ShinGoPro-DB", "あ") == MappedFont("BIZ UDPGothic", weight=600)
 
 
@@ -89,13 +108,25 @@ def test_contains_japanese():
 
 
 def test_fallback_chain():
-    assert fonts.fallback_chain("Times New Roman", "Report") == ["Times New Roman", "serif"]
-    assert fonts.fallback_chain("Times New Roman", "売上 Report") == [
-        "Times New Roman", "Noto Serif JP", "serif",
+    assert fonts.fallback_chain("Times New Roman", "Report") == [
+        "Times New Roman",
+        "serif",
     ]
-    assert fonts.fallback_chain("Arial", "売上") == ["Arial", "BIZ UDPGothic", "sans-serif"]
+    assert fonts.fallback_chain("Times New Roman", "売上 Report") == [
+        "Times New Roman",
+        "Noto Serif JP",
+        "serif",
+    ]
+    assert fonts.fallback_chain("Arial", "売上") == [
+        "Arial",
+        "BIZ UDPGothic",
+        "sans-serif",
+    ]
     # 先頭が和文フォントなら重複挿入しない
-    assert fonts.fallback_chain("BIZ UDPGothic", "売上") == ["BIZ UDPGothic", "sans-serif"]
+    assert fonts.fallback_chain("BIZ UDPGothic", "売上") == [
+        "BIZ UDPGothic",
+        "sans-serif",
+    ]
     assert fonts.fallback_chain("Yu Mincho", "売上") == ["Yu Mincho", "serif"]
 
 

@@ -101,7 +101,10 @@ PROJECTS: tuple[_Project, ...] = (
     _Project(
         name="graph-editor",
         venv="graph-editor/.venv",
-        requirements=("graph-editor/requirements.txt", "graph-editor/dev-requirements.txt"),
+        requirements=(
+            "graph-editor/requirements.txt",
+            "graph-editor/dev-requirements.txt",
+        ),
         pins=(),
         unit_steps=(("graph-editor",),),
         e2e_steps=(("graph-editor", "-m", "e2e"),),
@@ -112,7 +115,13 @@ PROJECTS: tuple[_Project, ...] = (
 )
 
 # 触れたら全プロジェクトを検査するパス。
-_SHARED: tuple[str, ...] = ("scripts/", ".github/", "setup-dev.bat", ".gitignore", ".gitattributes")
+_SHARED: tuple[str, ...] = (
+    "scripts/",
+    ".github/",
+    "setup-dev.bat",
+    ".gitignore",
+    ".gitattributes",
+)
 
 # 触れても root だけを検査する直下のファイル (どのプロジェクトのテストも読まない)。
 _ROOT_ONLY: tuple[str, ...] = ("README.md",)
@@ -182,7 +191,12 @@ def projects_for_changes(paths: Iterable[str] | None) -> list[str]:
 
 def _git(args: list[str]) -> subprocess.CompletedProcess:
     return subprocess.run(
-        ["git", *args], cwd=_ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace"
+        ["git", *args],
+        cwd=_ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
     )
 
 
@@ -194,7 +208,18 @@ def diff_names(base: str, head: str, *, git=_git) -> list[str] | None:
       - `--no-renames`: 移動を見つけると `--name-only` は移動先しか出さず、移動元のプロジェクトを飛ばす。
       - `-z`: 区切りを NUL にし、パスの中の文字に左右されない。
     """
-    result = git(["-c", "core.quotepath=off", "diff", "--name-only", "--no-renames", "-z", base, head])
+    result = git(
+        [
+            "-c",
+            "core.quotepath=off",
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "-z",
+            base,
+            head,
+        ]
+    )
     if result.returncode != 0:
         return None
     return [name for name in result.stdout.split("\0") if name]
@@ -208,8 +233,12 @@ def _changed_between(base: str, head: str) -> list[str] | None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--all", action="store_true", help="差分を見ずに全プロジェクトを対象にする")
-    parser.add_argument("--base", default="", help="比べる元のコミット (空・全 0 なら全部)")
+    parser.add_argument(
+        "--all", action="store_true", help="差分を見ずに全プロジェクトを対象にする"
+    )
+    parser.add_argument(
+        "--base", default="", help="比べる元のコミット (空・全 0 なら全部)"
+    )
     parser.add_argument("--head", default="HEAD", help="比べる先のコミット")
     args = parser.parse_args(argv)
 

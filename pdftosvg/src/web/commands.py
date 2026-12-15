@@ -5,6 +5,7 @@
 ``redo()`` で巻き戻す。``redo()`` / ``undo()`` の本体とコンストラクタ・シグネチャは
 従来と不変 (rpc_methods 側は無改変)。
 """
+
 from __future__ import annotations
 
 import copy
@@ -114,9 +115,13 @@ class ReplaceTextCommand:
         self.old_revert = el.dict_revert
         # 箇所単位の「戻す」が復元に使う置換前状態。後続行 (extras) は id で持つ。
         self.revert_info = DictRevertInfo(
-            text=el.text, bbox=el.bbox, wrap_align=el.wrap_align, origin_y=el.origin_y,
+            text=el.text,
+            bbox=el.bbox,
+            wrap_align=el.wrap_align,
+            origin_y=el.origin_y,
             extra_ids=[e.id for e in (extras or [])],
-            line_pitch=el.line_pitch, wrap_first_baseline=el.wrap_first_baseline,
+            line_pitch=el.line_pitch,
+            wrap_first_baseline=el.wrap_first_baseline,
             wrap_line_count=el.wrap_line_count,
         )
 
@@ -216,7 +221,13 @@ class UpdateCoverCommand:
     書き出し時に新しい bbox から採り直されるので、ここでは持たない。
     """
 
-    def __init__(self, el: TextElement, rect: Optional[Rect], text: Optional[str], font_size: Optional[float]):
+    def __init__(
+        self,
+        el: TextElement,
+        rect: Optional[Rect],
+        text: Optional[str],
+        font_size: Optional[float],
+    ):
         self.label = "上書きの変更"
         self.pages: tuple = ()
         self.el = el
@@ -233,7 +244,9 @@ class UpdateCoverCommand:
     def redo(self) -> None:
         if self.new_bbox is not None:
             self.el.bbox = self.new_bbox
-            self.el.origin_x, self.el.origin_y = cover_origin(self.new_bbox, self.el.rotation)
+            self.el.origin_x, self.el.origin_y = cover_origin(
+                self.new_bbox, self.el.rotation
+            )
         if self.new_font_size is not None:
             self.el.font_size = self.new_font_size
         if self.new_text is not None:
@@ -258,7 +271,13 @@ class UpdateBorderCommand:
     書き出しの見た目と、範囲削除の交差判定が食い違うので、必ず対で書き換える。
     """
 
-    def __init__(self, el: RectElement, rect: Optional[Rect], color: Optional[str], width: Optional[float]):
+    def __init__(
+        self,
+        el: RectElement,
+        rect: Optional[Rect],
+        color: Optional[str],
+        width: Optional[float],
+    ):
         self.label = "枠線の変更"
         self.pages: tuple = ()
         self.el = el
@@ -294,7 +313,10 @@ _Change = Tuple[object, str, object, object]  # (対象, 属性名, 元の値, �
 
 
 def _plan_translate(
-    picked: Sequence[Element], by_id: dict, dx: float, dy: float,
+    picked: Sequence[Element],
+    by_id: dict,
+    dx: float,
+    dy: float,
 ) -> List[_Change]:
     """要素と、折返し置換の復元情報・削除済みの後続行を (dx, dy) 動かす変更表を作る。
 
@@ -321,14 +343,18 @@ def _add(changes: List[_Change], obj, attr: str, new) -> None:
     changes.append((obj, attr, getattr(obj, attr), new))
 
 
-def _plan_revert(changes: List[_Change], info: DictRevertInfo, dx: float, dy: float) -> None:
+def _plan_revert(
+    changes: List[_Change], info: DictRevertInfo, dx: float, dy: float
+) -> None:
     _add(changes, info, "bbox", _shift_rect(info.bbox, dx, dy))
     _add(changes, info, "origin_y", info.origin_y + dy)
     if info.wrap_first_baseline is not None:
         _add(changes, info, "wrap_first_baseline", info.wrap_first_baseline + dy)
 
 
-def _plan_element(changes: List[_Change], el: Element, dx: float, dy: float, done: set) -> None:
+def _plan_element(
+    changes: List[_Change], el: Element, dx: float, dy: float, done: set
+) -> None:
     if el.id in done:
         return
     done.add(el.id)
@@ -398,7 +424,9 @@ class TransferCommand:
     挿し戻すので、並び (描画順) も元どおりになる。
     """
 
-    def __init__(self, src: Page, dst: Page, elements: List[Element], dx: float, dy: float):
+    def __init__(
+        self, src: Page, dst: Page, elements: List[Element], dx: float, dy: float
+    ):
         self.label = "貼り付け"
         self.pages = (src, dst)
         self._src = src
@@ -408,7 +436,11 @@ class TransferCommand:
         self._changes: List[_Change] = _plan_translate(picked, by_id, dx, dy)
         # 移す集合 = 選んだ要素 + その後続行 (変更表に出た要素のうち重複を除いた順)
         moved: List[Element] = list(picked)
-        for ex in (o for o, a, _o, _n in self._changes if a == "bbox" and isinstance(o, Element)):
+        for ex in (
+            o
+            for o, a, _o, _n in self._changes
+            if a == "bbox" and isinstance(o, Element)
+        ):
             if all(ex is not m for m in moved):
                 moved.append(ex)
         self._moved = moved
@@ -416,12 +448,12 @@ class TransferCommand:
         self._src_index = sorted((pos[id(e)], e) for e in moved if id(e) in pos)
         top = max((e.z for e in dst.elements), default=0)
         # z は「親 → その後続行」の順に振る (後続行が貼り先の既存要素より下に残らないように)
-        followers = {e.id: e for e in moved[len(picked):]}
+        followers = {e.id: e for e in moved[len(picked) :]}
         order: List[Element] = []
         for el in picked:
             order.append(el)
             revert = getattr(el, "dict_revert", None)
-            for fid in (revert.extra_ids if revert else ()):
+            for fid in revert.extra_ids if revert else ():
                 if fid in followers:
                     order.append(followers.pop(fid))
         order.extend(followers.values())
@@ -460,7 +492,10 @@ class PasteCopyCommand:
 
 
 def clone_for_paste(
-    snapshot: Sequence[Element], dx: float, dy: float, top_z: int,
+    snapshot: Sequence[Element],
+    dx: float,
+    dy: float,
+    top_z: int,
 ) -> List[Element]:
     """要素を複製して (dx, dy) 動かし、z を ``top_z + 1`` から元の順で振り直す。
 
@@ -473,7 +508,8 @@ def clone_for_paste(
         src = copy.deepcopy(el)
         fields = {
             f.name: getattr(src, f.name)
-            for f in dataclasses.fields(src) if f.init and f.name != "id"
+            for f in dataclasses.fields(src)
+            if f.init and f.name != "id"
         }
         clone = type(src)(**fields)
         if isinstance(clone, TextElement):

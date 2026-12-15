@@ -3,6 +3,7 @@
 ライセンス注意: PyMuPDF は AGPL。社内配布前提のため採用しているが、外部配布が
 必要になった場合はこのモジュールだけを BSD エンジン (pypdfium2) 等へ差し替える。
 """
+
 from __future__ import annotations
 
 import logging
@@ -51,7 +52,7 @@ _MAX_PAGES = 2_500  # 受け付けるページ数の上限
 # (`dictionary/apply.py`) など後段すべての係数になるため、抽出の時点で頭を押さえる。
 # 上限に当たったページは要素を切り捨てて `Page.truncated` を立てる (無言で固まるより、
 # 可視な劣化のほうがまし = ラスタ背景の degrade と同じ判断)。
-MAX_PAGE_ELEMENTS = 12_000     # 1 ページに積む要素数 (実運用の密なページで 1〜2 千)
+MAX_PAGE_ELEMENTS = 12_000  # 1 ページに積む要素数 (実運用の密なページで 1〜2 千)
 # 開いている全 PDF の解析済みページの合計 (上限内のページを大量に並べる形を止める)。
 # 2,500 ページ x 平均 192 要素 (実 PDF の実測) = 48 万に余裕を見た値。
 _MAX_TOTAL_ELEMENTS = 600_000
@@ -95,7 +96,12 @@ def _invisible_seqnos(traces: List[dict]) -> "set[int]":
 
 
 # 表示上の文字の進む向き (SVG 座標の単位ベクトル) と `TextElement.rotation` の対応。
-_DIR_ROTATIONS = (((1.0, 0.0), 0), ((0.0, 1.0), 90), ((-1.0, 0.0), 180), ((0.0, -1.0), 270))
+_DIR_ROTATIONS = (
+    ((1.0, 0.0), 0),
+    ((0.0, 1.0), 90),
+    ((-1.0, 0.0), 180),
+    ((0.0, -1.0), 270),
+)
 _DIR_TOL = 1e-3  # 向きの各成分の許容誤差
 
 
@@ -311,7 +317,9 @@ def _scan_inputs(page: "pymupdf.Page") -> Tuple[int, float, float]:
 
 
 def _extract_page(
-    page: "pymupdf.Page", index: int, budget: "RasterBudget | None" = None,
+    page: "pymupdf.Page",
+    index: int,
+    budget: "RasterBudget | None" = None,
     elements: "ElementBudget | None" = None,
 ) -> Page:
     """1 ページを Page へ抽出する。スキャン判定ならラスタ背景のみ、ベクターなら
@@ -372,7 +380,9 @@ def _extract_page(
     try:
         repairs = _page_repairs(page, traces)
     except Exception:  # noqa: BLE001 - 壊れたフォント名を集められなくてもページは出す
-        _log.warning("ページ %d: 読み取れない文字を探せなかった", index + 1, exc_info=True)
+        _log.warning(
+            "ページ %d: 読み取れない文字を探せなかった", index + 1, exc_info=True
+        )
         repairs = {}
         p.unreadable_text = True
     for block in text_dict.get("blocks", []):
@@ -405,9 +415,13 @@ def _extract_page(
                     seqno = matched if matched is not None else prev_seqno
                     for part in _split_span(span):
                         el = _text_element(
-                            part, seqno * _Z_TIER + seq,
-                            invisible=(matched is not None and matched in invisible_seqnos),
-                            rot=rot, rotation=rotation,
+                            part,
+                            seqno * _Z_TIER + seq,
+                            invisible=(
+                                matched is not None and matched in invisible_seqnos
+                            ),
+                            rot=rot,
+                            rotation=rotation,
                         )
                         if el is not None:
                             prev_seqno = seqno
@@ -440,7 +454,10 @@ def _overlap_area(a: Rect, b: Rect) -> float:
 
 
 def _best_seqno(
-    bbox: Rect, entries: "Iterator[Tuple[int, int, Rect]]", default: Optional[int], limit: int
+    bbox: Rect,
+    entries: "Iterator[Tuple[int, int, Rect]]",
+    default: Optional[int],
+    limit: int,
 ) -> Optional[int]:
     """`(元の並び順, seqno, Rect)` の列から IoU 最大の seqno を選ぶ (走査上限 `limit`)。
 
@@ -561,7 +578,10 @@ def _render_background(
     """
     r = page.rect
     scale = _SCAN_RENDER_SCALE
-    while scale > MIN_RENDER_SCALE and r.width * scale * r.height * scale > MAX_RASTER_PIXELS:
+    while (
+        scale > MIN_RENDER_SCALE
+        and r.width * scale * r.height * scale > MAX_RASTER_PIXELS
+    ):
         scale /= 2
     pixels = int(r.width * scale * r.height * scale)
     if pixels > MAX_RASTER_PIXELS:
@@ -575,8 +595,11 @@ def _render_background(
 
 
 def _text_element(
-    span: dict, z: int, invisible: bool = False,
-    rot: "pymupdf.Matrix | None" = None, rotation: int = 0,
+    span: dict,
+    z: int,
+    invisible: bool = False,
+    rot: "pymupdf.Matrix | None" = None,
+    rotation: int = 0,
 ) -> Optional[TextElement]:
     """get_text("dict") の span 1 個を TextElement へ変換する。空白のみは None。
     フォントは同梱 2 書体へマッピングし、ウェイトは名前優先 + bold フラグで補正。
@@ -732,7 +755,7 @@ def _span_text_box(span: dict) -> Tuple[str, tuple, tuple]:
     kept = [i for i, c in enumerate(chars) if not c["c"].isspace()]
     if not kept:
         return text, bbox, origin
-    body = chars[kept[0]:kept[-1] + 1]
+    body = chars[kept[0] : kept[-1] + 1]
     box = (
         min(c["bbox"][0] for c in body),
         min(c["bbox"][1] for c in body),
@@ -781,13 +804,17 @@ _TRUNCATED_LEN = sys_fonts._MAX_NAME_LEN - len("ABCDEF+")
 # 記号のフォントの文字を戻したときに描く書体。名前の照合 (`model/fonts.py`) では替えず、
 # 戻した文字にだけ使う (ToUnicode を持つ普通の PDF の出力は変えない)。
 _SYMBOL_FAMILY = "Segoe UI Symbol"
-_MATH_FONT_KEY = "cambriamath"  # 名前の正規形がこれで始まるフォント (`CambriaMath,Bold` も)
+_MATH_FONT_KEY = (
+    "cambriamath"  # 名前の正規形がこれで始まるフォント (`CambriaMath,Bold` も)
+)
 
 
 class _Repair(NamedTuple):
     """1 つのフォントの文字の戻し方。"""
 
-    table: Dict[int, int]  # GID → Unicode (フォントの表のキャッシュと共有。読むだけにする)
+    table: Dict[
+        int, int
+    ]  # GID → Unicode (フォントの表のキャッシュと共有。読むだけにする)
     family: Optional[str]  # 戻した文字を描く書体。`None` は名前で選んだ書体のまま
 
 
@@ -797,7 +824,9 @@ _UNTOUCHED: _Verdict = (False, None)
 _UNRESTORABLE: _Verdict = (True, None)
 
 
-def _page_repairs(page: "pymupdf.Page", traces: List[dict]) -> Dict[str, Optional[_Repair]]:
+def _page_repairs(
+    page: "pymupdf.Page", traces: List[dict]
+) -> Dict[str, Optional[_Repair]]:
     """ページで文字が壊れているフォントごとの戻し方。戻せないフォントは `None`。
 
     鍵は texttrace のフォント名そのまま (rawdict の span の `font` と同じ文字列)。壊れていない
@@ -813,12 +842,17 @@ def _page_repairs(page: "pymupdf.Page", traces: List[dict]) -> Dict[str, Optiona
     try:
         return _repairs_for(page, broken)
     except Exception:  # noqa: BLE001 - 判定の失敗でページを白紙にしない
-        _log.warning("ページ %d: 読み取れない文字の戻し方を決められなかった", page.number + 1,
-                     exc_info=True)
+        _log.warning(
+            "ページ %d: 読み取れない文字の戻し方を決められなかった",
+            page.number + 1,
+            exc_info=True,
+        )
         return dict.fromkeys(broken)
 
 
-def _repairs_for(page: "pymupdf.Page", broken: Dict[str, Set[int]]) -> Dict[str, Optional[_Repair]]:
+def _repairs_for(
+    page: "pymupdf.Page", broken: Dict[str, Set[int]]
+) -> Dict[str, Optional[_Repair]]:
     doc = page.parent
     page_fonts = _page_font_names(doc, page)
     verdicts: Dict[int, _Verdict] = {}
@@ -896,26 +930,32 @@ def _bind_font(name: str, page_fonts: Dict[int, tuple]) -> List[int]:
     if not keys:
         return []
     exact = [
-        xref for xref, (_, names) in page_fonts.items()
+        xref
+        for xref, (_, names) in page_fonts.items()
         if any(keys & sys_fonts._font_keys(n) for n in names)
     ]
     if exact or len(name) < _TRUNCATED_LEN:
         return exact
     head = max(keys, key=len)
     return [
-        xref for xref, (_, names) in page_fonts.items()
+        xref
+        for xref, (_, names) in page_fonts.items()
         if any(k.startswith(head) for n in names for k in sys_fonts._font_keys(n))
     ]
 
 
-def _font_verdict(doc: "pymupdf.Document", xref: int, font: tuple, gids: Set[int]) -> _Verdict:
+def _font_verdict(
+    doc: "pymupdf.Document", xref: int, font: tuple, gids: Set[int]
+) -> _Verdict:
     try:
         return _judge_font(doc, xref, font, gids)
     except (RuntimeError, ValueError):
         return _UNRESTORABLE  # 辞書を読めないフォントは戻さず印を立てる
 
 
-def _judge_font(doc: "pymupdf.Document", xref: int, font: tuple, gids: Set[int]) -> _Verdict:
+def _judge_font(
+    doc: "pymupdf.Document", xref: int, font: tuple, gids: Set[int]
+) -> _Verdict:
     """1 つのフォントが戻す対象か、戻すならどの表で戻すかを決める。"""
     entry, names = font
     if entry[2] != "Type0" or entry[5] not in _IDENTITY_ENCODINGS:
@@ -950,7 +990,9 @@ def _judge_font(doc: "pymupdf.Document", xref: int, font: tuple, gids: Set[int])
         if not _widths_agree(widths, table, gids):
             return _UNRESTORABLE
         listed = {cid for cid in widths if cid is not None}
-        if not _many_widths(widths) and not sys_fonts.outlines_match(font_bytes, name, listed | gids):
+        if not _many_widths(widths) and not sys_fonts.outlines_match(
+            font_bytes, name, listed | gids
+        ):
             return _UNRESTORABLE
         return _restorable(_unicode_map(table), _symbol_family(names, table.ps_name))
     return _UNRESTORABLE
@@ -972,7 +1014,9 @@ def _symbol_family(names: List[str], ps_name: str) -> Optional[str]:
 
 def _many_widths(widths: Dict[Optional[int], float]) -> bool:
     """`/W` の幅の種類が、幅だけで同じフォントとみなせるほど多いか。"""
-    return len({w for cid, w in widths.items() if cid is not None}) >= _MIN_DISTINCT_WIDTHS
+    return (
+        len({w for cid, w in widths.items() if cid is not None}) >= _MIN_DISTINCT_WIDTHS
+    )
 
 
 def _unicode_map(table: "sys_fonts.GlyphTable") -> Optional[Dict[int, int]]:
@@ -981,12 +1025,16 @@ def _unicode_map(table: "sys_fonts.GlyphTable") -> Optional[Dict[int, int]]:
     chart = _SYMBOL_CHARTS.get(table.ps_name)
     if chart is None or not table.symbol_codes:
         return table.to_unicode or None
-    merged = {gid: chart[code] for gid, code in table.symbol_codes.items() if code in chart}
+    merged = {
+        gid: chart[code] for gid, code in table.symbol_codes.items() if code in chart
+    }
     merged.update(table.to_unicode)
     return merged or None
 
 
-def _widths_agree(widths: Dict[Optional[int], float], table: "sys_fonts.GlyphTable", gids: Set[int]) -> bool:
+def _widths_agree(
+    widths: Dict[Optional[int], float], table: "sys_fonts.GlyphTable", gids: Set[int]
+) -> bool:
     """`/W` の全項目と使った GID のすべてで、PDF の幅とシステムのフォントの送り幅が許容差に
     収まるか。"""
     listed = {cid: w for cid, w in widths.items() if cid is not None}
@@ -998,7 +1046,9 @@ def _widths_agree(widths: Dict[Optional[int], float], table: "sys_fonts.GlyphTab
     return True
 
 
-def _pdf_widths(doc: "pymupdf.Document", xref: int) -> Optional[Dict[Optional[int], float]]:
+def _pdf_widths(
+    doc: "pymupdf.Document", xref: int
+) -> Optional[Dict[Optional[int], float]]:
     """Type0 フォントの子孫の `/W` → {CID: 幅}。`/DW` は鍵 `None` に入れる。
 
     `/W` は信頼できない入力なので、形が崩れているか件数が上限を超えるときは `None` を返す。
@@ -1007,7 +1057,9 @@ def _pdf_widths(doc: "pymupdf.Document", xref: int) -> Optional[Dict[Optional[in
     if desc is None:
         return None
     kind, value = doc.xref_get_key(desc, "DW")
-    widths: Dict[Optional[int], float] = {None: float(value) if kind in ("int", "float") else _DEFAULT_DW}
+    widths: Dict[Optional[int], float] = {
+        None: float(value) if kind in ("int", "float") else _DEFAULT_DW
+    }
     kind, value = doc.xref_get_key(desc, "W")
     if kind == "null":
         return widths
@@ -1064,7 +1116,7 @@ def _parse_w(text: str) -> Optional[Dict[int, float]]:
                 end = tokens.index("]", i + 2)
             except ValueError:
                 return None
-            run = tokens[i + 2:end]
+            run = tokens[i + 2 : end]
             # 空の配列も 1 件と数える (数えないと `0 []` の繰り返しが上限をすり抜ける)。
             budget -= max(len(run), 1)
             if "[" in run or budget < 0:
@@ -1164,7 +1216,11 @@ def _drawing_elements(
     rect_b = drawing.get("rect")
     if rect_b:
         rect_b = _to_display(rect_b, rot)
-    bbox = Rect.from_xyxy(rect_b.x0, rect_b.y0, rect_b.x1, rect_b.y1) if rect_b else Rect(0, 0, 0, 0)
+    bbox = (
+        Rect.from_xyxy(rect_b.x0, rect_b.y0, rect_b.x1, rect_b.y1)
+        if rect_b
+        else Rect(0, 0, 0, 0)
+    )
 
     # 単純形状は専用要素に (選択・編集しやすい)
     if len(items) == 1:
@@ -1173,17 +1229,26 @@ def _drawing_elements(
             p0, p1 = _to_display(it[1], rot), _to_display(it[2], rot)
             return [
                 LineElement(
-                    bbox=bbox, z=z, x0=p0.x, y0=p0.y, x1=p1.x, y1=p1.y,
-                    width=width, color=stroke or "#000000",
+                    bbox=bbox,
+                    z=z,
+                    x0=p0.x,
+                    y0=p0.y,
+                    x1=p1.x,
+                    y1=p1.y,
+                    width=width,
+                    color=stroke or "#000000",
                 )
             ]
         if it[0] == "re":
             r = _to_display(it[1], rot)
             return [
                 RectElement(
-                    bbox=bbox, z=z,
+                    bbox=bbox,
+                    z=z,
                     rect=Rect.from_xyxy(r.x0, r.y0, r.x1, r.y1),
-                    stroke=stroke, fill=fill, stroke_width=width,
+                    stroke=stroke,
+                    fill=fill,
+                    stroke_width=width,
                 )
             ]
 
@@ -1192,12 +1257,19 @@ def _drawing_elements(
         return []
     return [
         PathElement(
-            bbox=bbox, z=z, d=d, stroke=stroke, fill=fill, stroke_width=width,
+            bbox=bbox,
+            z=z,
+            d=d,
+            stroke=stroke,
+            fill=fill,
+            stroke_width=width,
         )
     ]
 
 
-def _items_to_path_d(items: list, close: bool, rot: "pymupdf.Matrix | None" = None) -> str:
+def _items_to_path_d(
+    items: list, close: bool, rot: "pymupdf.Matrix | None" = None
+) -> str:
     """描画 items (l/c/re/qu) を SVG path の d 文字列へ直列化する。連続セグメントは
     始点一致なら M を挟まず繋ぎ、re/qu は独立サブパスとして出力する。
 
@@ -1230,15 +1302,12 @@ def _items_to_path_d(items: list, close: bool, rot: "pymupdf.Matrix | None" = No
         elif op == "re":
             r = _to_display(it[1], rot)
             parts.append(
-                f"M{_fmt(r.x0)},{_fmt(r.y0)}"
-                f"H{_fmt(r.x1)}V{_fmt(r.y1)}H{_fmt(r.x0)}Z"
+                f"M{_fmt(r.x0)},{_fmt(r.y0)}H{_fmt(r.x1)}V{_fmt(r.y1)}H{_fmt(r.x0)}Z"
             )
             last = None
         elif op == "qu":
             q = _to_display(it[1], rot)
-            parts.append(
-                f"M{_pt(q.ul)}L{_pt(q.ur)}L{_pt(q.lr)}L{_pt(q.ll)}Z"
-            )
+            parts.append(f"M{_pt(q.ul)}L{_pt(q.ur)}L{_pt(q.lr)}L{_pt(q.ll)}Z")
             last = None
 
     d = " ".join(parts)
@@ -1273,8 +1342,10 @@ def _clip_index(drawings: list) -> dict:
         if scissor is None:
             continue
         key = (
-            round(scissor.x0, 1), round(scissor.y0, 1),
-            round(scissor.x1, 1), round(scissor.y1, 1),
+            round(scissor.x0, 1),
+            round(scissor.y0, 1),
+            round(scissor.x1, 1),
+            round(scissor.y1, 1),
         )
         index.setdefault(key, []).append(drw)
     return index

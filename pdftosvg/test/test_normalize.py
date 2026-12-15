@@ -2,6 +2,7 @@
 
 NFKC 正規化 (全角→半角)・trim + 連続空白圧縮・大文字小文字とカナの非変換を確認する。
 """
+
 from dictionary.normalize import normalize
 
 

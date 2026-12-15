@@ -5,6 +5,7 @@
 依存である。graph-editor のテストが pdftosvg の依存に頼り始めると (たとえば pdftosvg の
 `src` を読み込む)、それに気づく場所がここになる。
 """
+
 from __future__ import annotations
 
 import importlib

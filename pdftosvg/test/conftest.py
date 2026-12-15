@@ -3,6 +3,7 @@
 ベクタ/バナー/擬似スキャンの 3 種を session スコープで提供し、`engine` や
 `export` 層のテストへ渡す。
 """
+
 import functools
 import http.server
 import io
@@ -42,7 +43,12 @@ def _build_vector_pdf(path: Path, n_pages: int) -> Path:
         page.insert_text((50, 50), "Header A", fontsize=14, color=(0, 0, 0))
         page.insert_text((50, 80), "Value 123", fontsize=11, color=(0.2, 0.2, 0.8))
         page.draw_line((40, 100), (260, 100), color=(0, 0, 0), width=1.5)
-        page.draw_rect(pymupdf.Rect(40, 120, 260, 170), color=(0, 0, 0), fill=(0.9, 0.9, 0.9), width=1)
+        page.draw_rect(
+            pymupdf.Rect(40, 120, 260, 170),
+            color=(0, 0, 0),
+            fill=(0.9, 0.9, 0.9),
+            width=1,
+        )
     doc.save(str(path))
     doc.close()
     return path
@@ -78,7 +84,9 @@ def qr_cells_pdf() -> Path:
         for col in range(7):
             if (row + col) % 2 == 0:
                 x, y = 20 + col * cell, 20 + row * cell
-                page.draw_rect(pymupdf.Rect(x, y, x + cell, y + cell), color=None, fill=(0, 0, 0))
+                page.draw_rect(
+                    pymupdf.Rect(x, y, x + cell, y + cell), color=None, fill=(0, 0, 0)
+                )
     doc.save(str(path))
     doc.close()
     return path
@@ -202,7 +210,9 @@ def web_root_url():
     ポート 0 を `ThreadingHTTPServer` へ直接束縛し OS に選定させる（空きポートを
     先に probe してから同じ番号で再バインドする方式は、probe のクローズと実バインドの
     間に他プロセスが同じポートを奪える TOCTOU を持つ）。"""
-    handler = functools.partial(_QuietStaticHandler, directory=os.path.abspath(WEB_ROOT))
+    handler = functools.partial(
+        _QuietStaticHandler, directory=os.path.abspath(WEB_ROOT)
+    )
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, daemon=True)

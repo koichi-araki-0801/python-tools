@@ -48,7 +48,9 @@ _DOWNLOAD_TIMEOUT_SECONDS = 120
 _CHUNK = 1024 * 1024
 
 
-def asset_url(owner: str = _OWNER, repo: str = _REPO, tag: str = _TAG, asset: str = _ASSET_NAME) -> str:
+def asset_url(
+    owner: str = _OWNER, repo: str = _REPO, tag: str = _TAG, asset: str = _ASSET_NAME
+) -> str:
     return f"https://github.com/{owner}/{repo}/releases/download/{tag}/{asset}"
 
 
@@ -96,7 +98,9 @@ def _http_download(url: str, dest: Path) -> None:
             shutil.copyfileobj(response, fh)
 
 
-def _extract_expected_members(tar_path: Path, dest_dir: Path, expected: dict[str, str]) -> None:
+def _extract_expected_members(
+    tar_path: Path, dest_dir: Path, expected: dict[str, str]
+) -> None:
     """manifest に載る通常ファイルだけを `dest_dir` へ展開する。
 
     メンバ名を許可リストと**完全一致**で照合するため、絶対パスや `..` を含む名前はそもそも
@@ -109,7 +113,9 @@ def _extract_expected_members(tar_path: Path, dest_dir: Path, expected: dict[str
             if member.name not in allowed:
                 raise RuntimeError(f"想定外のメンバを含みます: {member.name!r}")
             if not member.isfile():
-                raise RuntimeError(f"通常ファイルでないメンバを含みます: {member.name!r}")
+                raise RuntimeError(
+                    f"通常ファイルでないメンバを含みます: {member.name!r}"
+                )
         missing = allowed - {member.name for member in members}
         if missing:
             raise RuntimeError(f"必要なファイルが足りません: {sorted(missing)}")
@@ -123,7 +129,9 @@ def _verify_extracted(dest_dir: Path, expected: dict[str, str]) -> None:
             raise RuntimeError(f"展開後に見つかりません: {name}")
         actual = _sha256_file(path)
         if actual != digest:
-            raise RuntimeError(f"sha256 が一致しません: {name} (期待 {digest} / 実際 {actual})")
+            raise RuntimeError(
+                f"sha256 が一致しません: {name} (期待 {digest} / 実際 {actual})"
+            )
 
 
 def _place(stage_dir: Path, vendor_dir: Path, expected: dict[str, str]) -> None:
@@ -161,11 +169,16 @@ def fetch(
         print(f"[vendor] manifest を読めません: {exc}", file=sys.stderr)
         return False
     if not expected:
-        print(f"[vendor] manifest に有効な行がありません: {manifest_path}", file=sys.stderr)
+        print(
+            f"[vendor] manifest に有効な行がありません: {manifest_path}",
+            file=sys.stderr,
+        )
         return False
 
     if vendor_is_current(vendor_dir, expected):
-        print(f"[vendor] 配置済み ({len(expected)} 件が manifest と一致) のため取得を省略します")
+        print(
+            f"[vendor] 配置済み ({len(expected)} 件が manifest と一致) のため取得を省略します"
+        )
         return True
 
     try:

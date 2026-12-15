@@ -19,6 +19,7 @@ pre-push と CI の判定表 (`scripts/lib/dev_projects.py`) が、それらを�
 graph-editor は実行時依存ゼロ (標準ライブラリのみ) なので、相手側の読み込みに追加の依存は
 要らない (同梱資産の読み込みは `main()`/初回 GET の遅延読込で、import に副作用は無い)。
 """
+
 from __future__ import annotations
 
 import importlib.util
@@ -35,7 +36,10 @@ GRAPH_EDITOR_DIR = _REPO_ROOT / "graph-editor"
 PDF_TO_SVG_DIR = Path(__file__).resolve().parents[1]
 
 # この検査が読む graph-editor のファイル (リポジトリ直下からの相対)。判定表と照合する。
-GRAPH_EDITOR_FILES_READ: tuple[str, ...] = ("graph-editor/app.py", "graph-editor/resources/web/js/utils.js")
+GRAPH_EDITOR_FILES_READ: tuple[str, ...] = (
+    "graph-editor/app.py",
+    "graph-editor/resources/web/js/utils.js",
+)
 _GE_APP, _GE_UTILS_JS = (_REPO_ROOT / rel for rel in GRAPH_EDITOR_FILES_READ)
 
 # graph-editor 側の `app.py` を読み込むときの別名。こちらにも `src/app.py` があり、素の
@@ -90,7 +94,7 @@ def _js_escape_map(js_path: Path, func_name: str) -> dict:
                 break
     assert body_end is not None, f"{func_name} の閉じ括弧が見つからない"
     body = text[body_start:body_end]
-    pairs = re.findall(r'''(["'])(.)\1\s*:\s*(["'])((?:\\.|[^"'\\])*)\3''', body)
+    pairs = re.findall(r"""(["'])(.)\1\s*:\s*(["'])((?:\\.|[^"'\\])*)\3""", body)
     return {key: value for _q1, key, _q2, value in pairs}
 
 
@@ -109,7 +113,13 @@ def test_html_escape_map_matches():
     pdf_map = _js_escape_map(PDF_TO_SVG_DIR / "resources" / "web" / "dom.js", "esc")
     ge_map = _js_escape_map(_GE_UTILS_JS, "escapeHtml")
     assert pdf_map == ge_map
-    assert pdf_map == {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}
+    assert pdf_map == {
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;",
+    }
 
 
 # ── 認可・防御ヘッダ ──
@@ -174,7 +184,10 @@ def test_session_token_is_minted_and_compared_the_same_way():
 def test_guard_decision_table_matches():
     """判定表 (許可 Content-Type・Origin 不要メソッド) とログ・読み捨ての上限が一致すること。"""
     other = _graph_editor_app()
-    assert origin_guard._ALLOWED_REQUEST_CONTENT_TYPES == other._ALLOWED_REQUEST_CONTENT_TYPES
+    assert (
+        origin_guard._ALLOWED_REQUEST_CONTENT_TYPES
+        == other._ALLOWED_REQUEST_CONTENT_TYPES
+    )
     assert origin_guard._SAFE_METHODS == other._SAFE_METHODS
     assert origin_guard._REJECT_LOG_LIMIT == other._REJECT_LOG_LIMIT
     assert origin_guard._DRAIN_LIMIT == other._DRAIN_LIMIT
@@ -211,14 +224,14 @@ def test_connection_resource_limits_match():
     # 応答後にクライアントの FIN を待つ期限と実装。片側だけ先に閉じる形へ戻ると、その側だけ
     # 大きな要求の直後に SYN が無視される (2026-09-29 実測) 退行が黙って成立する。
     assert server._CLIENT_CLOSE_WAIT == other._CLIENT_CLOSE_WAIT
-    assert inspect.getsource(server._BoundedThreadingHTTPServer.shutdown_request) == inspect.getsource(
-        other._BoundedThreadingHTTPServer.shutdown_request
-    )
+    assert inspect.getsource(
+        server._BoundedThreadingHTTPServer.shutdown_request
+    ) == inspect.getsource(other._BoundedThreadingHTTPServer.shutdown_request)
     # 上限超過・スレッド起動失敗で閉じる経路は accept スレッド上なので待たない (待つと accept
     # ループが止まる)。片側だけ `self.shutdown_request` へ戻る退行をここで落とす。
-    assert inspect.getsource(server._BoundedThreadingHTTPServer.process_request) == inspect.getsource(
-        other._BoundedThreadingHTTPServer.process_request
-    )
+    assert inspect.getsource(
+        server._BoundedThreadingHTTPServer.process_request
+    ) == inspect.getsource(other._BoundedThreadingHTTPServer.process_request)
 
 
 # ── Edge の起動引数 ──
@@ -238,10 +251,18 @@ def test_edge_launch_args_match_and_carry_no_logging_flags_by_default():
     other = _graph_editor_app()
     url = "http://127.0.0.1:5180/?token=SECRET-TOKEN"
 
-    mine, theirs = ours._edge_launch_args("msedge.exe", url), other._edge_launch_args(
-        "msedge.exe", url)
+    mine, theirs = (
+        ours._edge_launch_args("msedge.exe", url),
+        other._edge_launch_args("msedge.exe", url),
+    )
     assert mine == theirs
-    for flag in ("--enable-logging", "--log-file", "--v=", "--user-data-dir", "--disable-gpu"):
+    for flag in (
+        "--enable-logging",
+        "--log-file",
+        "--v=",
+        "--user-data-dir",
+        "--disable-gpu",
+    ):
         assert flag not in " ".join(mine)
 
     # opt-in 時に足す 3 フラグの並びも揃える (片側だけ `--v=2` 等になると診断の量が食い違う)。

@@ -9,6 +9,7 @@ SQLite からの移行: バックエンドのみ差し替え、公開 API は据
 実装方針: 起動時にファイルを読み込みメモリ上で操作し、変更のたびにアトミック保存する。
 単一ユーザーのデスクトップ用途のため、これで十分かつ堅牢。
 """
+
 from __future__ import annotations
 
 import json
@@ -176,8 +177,11 @@ class DictionaryStore:
                 src, target, enabled, joined = entry
                 self._mappings.append(
                     _Mapping(
-                        id=self._next_id, source_raw=src, target=target,
-                        enabled=enabled, joined=joined,
+                        id=self._next_id,
+                        source_raw=src,
+                        target=target,
+                        enabled=enabled,
+                        joined=joined,
                     )
                 )
                 self._next_id += 1
@@ -200,7 +204,12 @@ class DictionaryStore:
             return None
         if not isinstance(target, str):
             return None
-        return src, normalize_newlines(target), bool(item.get("enabled", True)), bool(item.get("joined", False))
+        return (
+            src,
+            normalize_newlines(target),
+            bool(item.get("enabled", True)),
+            bool(item.get("joined", False)),
+        )
 
     def _rebuild_index(self) -> None:
         """lookup 用 (enabled のみ・後勝ち) と同一性判定用 (全件・先勝ち) の索引を作り直す。
@@ -241,8 +250,12 @@ class DictionaryStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._check_lost_update()
         data = [
-            {"source": m.source_raw, "target": m.target, "enabled": m.enabled,
-             "joined": m.joined}
+            {
+                "source": m.source_raw,
+                "target": m.target,
+                "enabled": m.enabled,
+                "joined": m.joined,
+            }
             for m in self._mappings
         ]
         text = json.dumps(data, ensure_ascii=False, indent=2)
@@ -315,8 +328,11 @@ class DictionaryStore:
                 "不要な語を削除してください。"
             )
         m = _Mapping(
-            id=self._next_id, source_raw=source_raw, target=target,
-            enabled=enabled, joined=joined,
+            id=self._next_id,
+            source_raw=source_raw,
+            target=target,
+            enabled=enabled,
+            joined=joined,
         )
         self._next_id += 1
         self._mappings.append(m)
@@ -418,7 +434,10 @@ class DictionaryStore:
                 existing.joined = joined
                 continue
             m = _Mapping(
-                id=self._next_id, source_raw=src, target=target, joined=joined,
+                id=self._next_id,
+                source_raw=src,
+                target=target,
+                joined=joined,
             )
             self._next_id += 1
             self._mappings.append(m)

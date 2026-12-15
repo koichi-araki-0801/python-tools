@@ -11,6 +11,7 @@
 pdftosvg の `test/test_resource_limits.py`「接続の資源上限」節と**同一仕様の複製**
 である (並行実装)。2 実装の値が揃っていることは `test_parallel_impl_drift.py` が検証する。
 """
+
 from __future__ import annotations
 
 import concurrent.futures
@@ -59,7 +60,9 @@ def test_silent_connection_is_closed_by_the_handler_timeout(monkeypatch):
     monkeypatch.setattr(app._Handler, "timeout", 0.5)
     server = _serve()
     try:
-        sock = socket.create_connection(("127.0.0.1", server.server_address[1]), timeout=10)
+        sock = socket.create_connection(
+            ("127.0.0.1", server.server_address[1]), timeout=10
+        )
         sock.settimeout(10)
         # 1 バイトも送らない。期限が効いていれば向こうから閉じる (recv が EOF を返す)。
         assert sock.recv(1) == b""
@@ -81,11 +84,15 @@ def test_dripping_connection_is_closed_by_the_request_deadline(monkeypatch):
     monkeypatch.setattr(app, "_MAX_REQUEST_SECONDS", 1.0)
     server = _serve()
     try:
-        sock = socket.create_connection(("127.0.0.1", server.server_address[1]), timeout=10)
+        sock = socket.create_connection(
+            ("127.0.0.1", server.server_address[1]), timeout=10
+        )
         sock.settimeout(0.3)
         start = time.monotonic()
         closed_by_server = False
-        wall = start + 6.0  # 安全弁 (期限が効かなければここまで回り続けて False で落ちる)
+        wall = (
+            start + 6.0
+        )  # 安全弁 (期限が効かなければここまで回り続けて False で落ちる)
         while time.monotonic() < wall:
             try:
                 sock.sendall(b"a")  # 改行なし = リクエスト行は完成しない
@@ -127,14 +134,18 @@ def test_connection_cap_accepts_exactly_the_cap_and_refuses_the_next(monkeypatch
     try:
         for taken in range(1, cap + 1):  # 無言接続で枠を 1 つずつ埋める
             hogs.append(socket.create_connection(("127.0.0.1", port), timeout=10))
-            _wait_until(lambda taken=taken: server.available_slots == cap - taken,
-                        f"{taken} 本目の接続が受理されていない (上限が過小)")
+            _wait_until(
+                lambda taken=taken: server.available_slots == cap - taken,
+                f"{taken} 本目の接続が受理されていない (上限が過小)",
+            )
 
         extra = socket.create_connection(("127.0.0.1", port), timeout=10)
         extra.settimeout(10)
         started = time.monotonic()
         assert extra.recv(1) == b""  # 枠が無いので応答せず切断される
-        assert time.monotonic() - started < 1.0, "拒否で _CLIENT_CLOSE_WAIT を待っている"
+        assert time.monotonic() - started < 1.0, (
+            "拒否で _CLIENT_CLOSE_WAIT を待っている"
+        )
         extra.close()
         # 拒否は枠を消費しない (`process_request` が acquire に失敗した側で return する)。
         assert server.available_slots == 0
@@ -163,7 +174,9 @@ def test_connection_slots_are_released_after_each_request(monkeypatch):
     server = _serve(max_connections=cap)
     port = server.server_address[1]
     try:
-        for i in range(cap + 3):  # 上限より多い回数を逐次に (枠が片道で減れば途中で詰まる)
+        for i in range(
+            cap + 3
+        ):  # 上限より多い回数を逐次に (枠が片道で減れば途中で詰まる)
             assert _get_ok(port) == 200, f"{i + 1} 回目のリクエストが通らない"
         _wait_until(lambda: server.available_slots == cap, "処理後に枠が返っていない")
     finally:
@@ -220,7 +233,9 @@ def test_connection_slot_is_released_when_the_handler_thread_cannot_start(monkey
         sock.settimeout(10)
         started = time.monotonic()
         assert sock.recv(1) == b""  # 起動できないので応答せず閉じられる
-        assert time.monotonic() - started < 1.0, "スレッド起動失敗で _CLIENT_CLOSE_WAIT を待っている"
+        assert time.monotonic() - started < 1.0, (
+            "スレッド起動失敗で _CLIENT_CLOSE_WAIT を待っている"
+        )
         sock.close()
         _wait_until(lambda: server.available_slots == cap, "例外経路で枠が漏れている")
     finally:
@@ -289,8 +304,10 @@ def test_server_lets_the_client_close_first():
         with pytest.raises(TimeoutError):
             sock.recv(1)  # サーバはまだ閉じていない
         sock.close()
-        _wait_until(lambda: server.available_slots == app._MAX_CONNECTIONS,
-                    "クライアントが閉じた後に枠が返っていない")
+        _wait_until(
+            lambda: server.available_slots == app._MAX_CONNECTIONS,
+            "クライアントが閉じた後に枠が返っていない",
+        )
     finally:
         server.shutdown()
         server.server_close()
@@ -309,8 +326,10 @@ def test_server_closes_after_the_wait_limit_when_the_client_stays(monkeypatch):
         assert sock.recv(1) == b""
         assert time.monotonic() - started < 3
         sock.close()
-        _wait_until(lambda: server.available_slots == app._MAX_CONNECTIONS,
-                    "期限で閉じた後に枠が返っていない")
+        _wait_until(
+            lambda: server.available_slots == app._MAX_CONNECTIONS,
+            "期限で閉じた後に枠が返っていない",
+        )
     finally:
         server.shutdown()
         server.server_close()
@@ -376,7 +395,9 @@ def test_reconnect_from_the_same_port_after_a_large_request_is_not_ignored():
             try:
                 again.connect(("127.0.0.1", port))
             except TimeoutError:
-                pytest.fail(f"接続元ポート {src} からの再接続が無視された (サーバ側の TIME_WAIT)")
+                pytest.fail(
+                    f"接続元ポート {src} からの再接続が無視された (サーバ側の TIME_WAIT)"
+                )
             except OSError:
                 pass  # Windows: 同じ 4 タプルが TIME_WAIT で使用中として 10048 で即座に断られる
             finally:

@@ -4,6 +4,7 @@
 
     python run.py            # アプリ起動 (要 PYTHONPATH=src か editable install)
 """
+
 import os
 import sys
 

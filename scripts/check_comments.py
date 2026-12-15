@@ -215,7 +215,9 @@ def _check_ps1(errors: list[str], restrict_to: frozenset[str] | None = None) -> 
             if r not in exceptions and not r.endswith(".Tests.ps1"):
                 bat = f.with_suffix(".bat")
                 if not bat.exists():
-                    errors.append(f"{r}: 同名 .bat ランチャが無い (.ps1 には .bat を併設する)")
+                    errors.append(
+                        f"{r}: 同名 .bat ランチャが無い (.ps1 には .bat を併設する)"
+                    )
         return
 
     raise ValueError(f"unknown ps1_mode: {mode!r}")
@@ -348,7 +350,9 @@ def _comment_lines(text: str, syntax: dict) -> list[tuple[int, str]]:
             continue
         # 行末コメント (`code  # 説明`)。文字列中の `#`/`//` を拾う誤検知は、所見番号の形が
         # 文字列に現れないこと (URL・色コードは英字+数字の並びが違う) で実用上避けられる。
-        trailing_positions = [p for p in (raw.find(f" {t2}") for t2 in syntax["line"]) if p >= 0]
+        trailing_positions = [
+            p for p in (raw.find(f" {t2}") for t2 in syntax["line"]) if p >= 0
+        ]
         if trailing_positions:
             at = min(trailing_positions)
             out.append((i + 1, raw[at:]))
@@ -358,13 +362,17 @@ def _comment_lines(text: str, syntax: dict) -> list[tuple[int, str]]:
             if at < 0:
                 continue
             out.append((i + 1, raw))
-            if end not in raw[at + len(start) :]:  # 同じ行で閉じていなければ開いたまま次行へ
+            if (
+                end not in raw[at + len(start) :]
+            ):  # 同じ行で閉じていなければ開いたまま次行へ
                 open_end = end
             break
     return out
 
 
-def _check_finding_ids(errors: list[str], r: str, text: str, syntax_key: str, patterns: list) -> None:
+def _check_finding_ids(
+    errors: list[str], r: str, text: str, syntax_key: str, patterns: list
+) -> None:
     syntax = _COMMENT_SYNTAX[syntax_key]
     for ln, line in _comment_lines(text, syntax):
         hit = next((p for p in patterns if p.search(line)), None)

@@ -1,4 +1,5 @@
 """図形の座標を書き換える純粋関数。"""
+
 from __future__ import annotations
 
 import re

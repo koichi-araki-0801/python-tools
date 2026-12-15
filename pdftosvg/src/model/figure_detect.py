@@ -13,6 +13,7 @@
   約 1.6 秒。既存の資源上限 `MAX_PAGE_ELEMENTS` の件数まで外挿すると約 6.5 秒)。
   必ず終了するため、上限を超えて回り続けることはない。
 """
+
 from __future__ import annotations
 
 import unicodedata
@@ -40,11 +41,13 @@ STEWARDSHIP_LABELS: Tuple[str, ...] = (
     "フィデューシャリー",
     "stewardship_initiatives",
 )
-MIN_LABEL_HITS = 3            # これ未満なら「図が無い / 文言が変わった」と判断して None
-_FIGURE_EXPAND_TOL = 16.0      # 近傍として取り込む距離 (pt)
-_LABEL_MAX_WIDTH_RATIO = 0.5   # ラベルとみなす文字要素の最大幅 (ページ幅比)。本文段落は 0.8 超
-_BACKGROUND_AREA_RATIO = 0.5   # これ以上の面積の図形はページ背景とみなして取り込まない
-_BAND_WIDTH_RATIO = 0.9        # これ以上の幅の図形はヘッダ帯・区切り罫とみなして取り込まない
+MIN_LABEL_HITS = 3  # これ未満なら「図が無い / 文言が変わった」と判断して None
+_FIGURE_EXPAND_TOL = 16.0  # 近傍として取り込む距離 (pt)
+_LABEL_MAX_WIDTH_RATIO = (
+    0.5  # ラベルとみなす文字要素の最大幅 (ページ幅比)。本文段落は 0.8 超
+)
+_BACKGROUND_AREA_RATIO = 0.5  # これ以上の面積の図形はページ背景とみなして取り込まない
+_BAND_WIDTH_RATIO = 0.9  # これ以上の幅の図形はヘッダ帯・区切り罫とみなして取り込まない
 
 _SHAPE_TYPES = (RectElement, PathElement, LineElement, ImageElement)
 
@@ -55,7 +58,9 @@ def normalize_label_text(s: str) -> str:
 
 
 def _union(a: Rect, b: Rect) -> Rect:
-    return Rect.from_xyxy(min(a.x, b.x), min(a.y, b.y), max(a.x1, b.x1), max(a.y1, b.y1))
+    return Rect.from_xyxy(
+        min(a.x, b.x), min(a.y, b.y), max(a.x1, b.x1), max(a.y1, b.y1)
+    )
 
 
 def _grow(r: Rect, tol: float) -> Rect:
@@ -68,7 +73,12 @@ def _overlaps(a: Rect, b: Rect) -> bool:
 
 
 def _contains(outer: Rect, inner: Rect) -> bool:
-    return outer.x <= inner.x and outer.y <= inner.y and inner.x1 <= outer.x1 and inner.y1 <= outer.y1
+    return (
+        outer.x <= inner.x
+        and outer.y <= inner.y
+        and inner.x1 <= outer.x1
+        and inner.y1 <= outer.y1
+    )
 
 
 def detect_stewardship_figure(page: Page) -> Optional[Rect]:
@@ -76,7 +86,11 @@ def detect_stewardship_figure(page: Page) -> Optional[Rect]:
     width, height = page.width_pt, page.height_pt
     page_area = width * height
     elements: List[Element] = page.live_elements()
-    texts = [(normalize_label_text(e.text), e) for e in elements if isinstance(e, TextElement)]
+    texts = [
+        (normalize_label_text(e.text), e)
+        for e in elements
+        if isinstance(e, TextElement)
+    ]
 
     heads = [e for t, e in texts if _STEWARDSHIP_HEADING in t]
     if not heads:
@@ -85,8 +99,11 @@ def detect_stewardship_figure(page: Page) -> Optional[Rect]:
 
     max_label_w = width * _LABEL_MAX_WIDTH_RATIO
     labels = [
-        e for t, e in texts
-        if e.bbox.y > head_y and e.bbox.w < max_label_w and any(k in t for k in STEWARDSHIP_LABELS)
+        e
+        for t, e in texts
+        if e.bbox.y > head_y
+        and e.bbox.w < max_label_w
+        and any(k in t for k in STEWARDSHIP_LABELS)
     ]
     if len(labels) < MIN_LABEL_HITS:
         return None
@@ -100,7 +117,8 @@ def detect_stewardship_figure(page: Page) -> Optional[Rect]:
     # 実測: 図形 6,000 件で約 1.6 秒、`MAX_PAGE_ELEMENTS` まで外挿しても約 6.5 秒で
     # 必ず終了する (docstring 参照)。
     pending = [
-        e for e in elements
+        e
+        for e in elements
         if isinstance(e, _SHAPE_TYPES)
         and e.bbox.w * e.bbox.h < page_area * _BACKGROUND_AREA_RATIO
         and e.bbox.w < width * _BAND_WIDTH_RATIO
@@ -121,6 +139,10 @@ def detect_stewardship_figure(page: Page) -> Optional[Rect]:
 
     # 領域に掛かる短い文字行 (ラベルの説明文) を取り込む
     for _t, e in texts:
-        if e.bbox.w < max_label_w and _overlaps(e.bbox, box) and not _contains(box, e.bbox):
+        if (
+            e.bbox.w < max_label_w
+            and _overlaps(e.bbox, box)
+            and not _contains(box, e.bbox)
+        ):
             box = _union(box, e.bbox)
     return box

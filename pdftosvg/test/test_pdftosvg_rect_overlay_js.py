@@ -57,7 +57,10 @@ def ro(edge_page):
 
 
 def _box_ids(page):
-    return js(page, "[...window.__ro.host.querySelectorAll('.t-box')].map(b => b.dataset.elId)")
+    return js(
+        page,
+        "[...window.__ro.host.querySelectorAll('.t-box')].map(b => b.dataset.elId)",
+    )
 
 
 def test_draw_does_nothing_but_clear_when_not_active(ro):
@@ -70,7 +73,10 @@ def test_draw_does_nothing_but_clear_when_not_active(ro):
         # 追跡する必要が無く、積むと後続テストの `promises[0]` / `promises[1]` の添字がずれる
         # (後続テストが読む一覧 RPC の応答 (`pending`) の対応がずれ、永久に解決しない Promise を
         # 待つことになる)
-        n = js(ro, "(() => { const c = window.__ro; c.ov.draw(c.host); return c.pending.length; })()")
+        n = js(
+            ro,
+            "(() => { const c = window.__ro; c.ov.draw(c.host); return c.pending.length; })()",
+        )
         # RPC は呼ばれない (pending が増えない)
         assert n == js(ro, "window.__ro.pending.length")
         assert _box_ids(ro) == []
@@ -84,14 +90,25 @@ def test_draw_discards_a_stale_list_that_arrives_after_a_newer_one(ro):
     """同じページで draw() が 2 回重なり、先に出した要求の応答が後から届いても、
     古い一覧で箱を作り直さない。"""
     # 2 回続けて draw() を始める。どちらも一覧 RPC の応答待ちで止まる
-    n = js(ro, "(() => { const c = window.__ro; c.promises.push(c.ov.draw(c.host)); c.promises.push(c.ov.draw(c.host)); return c.pending.length; })()")
+    n = js(
+        ro,
+        "(() => { const c = window.__ro; c.promises.push(c.ov.draw(c.host)); c.promises.push(c.ov.draw(c.host)); return c.pending.length; })()",
+    )
     assert n == 2
     # 2 回目 (新しい方) の応答を先に届ける → 箱は elId 2
-    js(ro, "(() => { window.__ro.pending[1]({ covers: [{ elId: 2, rect: %s, text: 'b' }] }); return 0; })()" % json.dumps(RECT))
+    js(
+        ro,
+        "(() => { window.__ro.pending[1]({ covers: [{ elId: 2, rect: %s, text: 'b' }] }); return 0; })()"
+        % json.dumps(RECT),
+    )
     js(ro, "window.__ro.promises[1]")  # 2 回目の draw() の完了を待つ
     assert _box_ids(ro) == ["2"]
     # 1 回目 (古い方) の応答を後から届ける → 世代が古いので捨てられ、箱は elId 2 のまま
-    js(ro, "(() => { window.__ro.pending[0]({ covers: [{ elId: 1, rect: %s, text: 'a' }] }); return 0; })()" % json.dumps(RECT))
+    js(
+        ro,
+        "(() => { window.__ro.pending[0]({ covers: [{ elId: 1, rect: %s, text: 'a' }] }); return 0; })()"
+        % json.dumps(RECT),
+    )
     js(ro, "window.__ro.promises[0]")  # 1 回目の draw() の完了を待つ
     assert _box_ids(ro) == ["2"]
 
@@ -100,9 +117,15 @@ def test_draw_syncs_the_delete_button_even_when_the_svg_is_missing(ro):
     """host に svg が無いとき draw() は早期 return するが、押下可否の同期は飛ばさない
     (「選択が変わる全経路から呼ぶ」に穴を作らない)。"""
     before = js(ro, "window.__ro.ui.syncCalls")
-    js(ro, "(() => { const c = window.__ro; c.host.querySelector('svg').remove(); return 0; })()")
+    js(
+        ro,
+        "(() => { const c = window.__ro; c.host.querySelector('svg').remove(); return 0; })()",
+    )
     js(ro, "window.__ro.ov.draw(window.__ro.host)")
     after = js(ro, "window.__ro.ui.syncCalls")
     assert after == before + 1
     # svg を戻す (後続のテストのため)
-    js(ro, "(() => { window.__ro.host.innerHTML = '<svg viewBox=\"0 0 300 200\" width=\"300\" height=\"200\"></svg>'; return 0; })()")
+    js(
+        ro,
+        '(() => { window.__ro.host.innerHTML = \'<svg viewBox="0 0 300 200" width="300" height="200"></svg>\'; return 0; })()',
+    )
