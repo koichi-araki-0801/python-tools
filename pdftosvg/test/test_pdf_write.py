@@ -5,6 +5,7 @@
 場所は空のフォルダに差し替え、書体が同梱の和文フォント (BIZ UDPGothic) だけで決まるようにする。
 """
 
+import dataclasses
 import io
 
 import pymupdf
@@ -511,3 +512,34 @@ def test_nbsp_inside_range_becomes_space():
 def test_cmap_with_space_is_unchanged():
     text = _CMAP.replace("<0041>", "<0020>")
     assert _space_cmap(text) == text
+
+
+_MONO_TEXT = "現金a現"
+
+
+def _char_xs(page):
+    return [
+        c["origin"][0]
+        for block in page.get_text("rawdict")["blocks"]
+        for line in block.get("lines", [])
+        for span in line["spans"]
+        for c in span["chars"]
+    ]
+
+
+def test_mono_flagged_font_keeps_advances(tmp_path):
+    # 等幅フラグ (post.isFixedPitch) の立った書体でも、字送りは書体の送り幅どおりになる。
+    base = _face(_MONO_TEXT)
+    font = TTFont(base.path)
+    font["post"].isFixedPitch = 1
+    path = tmp_path / "mono.ttf"
+    font.save(str(path))
+    face = dataclasses.replace(base, path=str(path))
+    size = 20.0
+    op = TextOp([(_MONO_TEXT, face)], 20, 50, size, _BLACK, 1.0, 0, (20, 50))
+    pdf = _write(tmp_path, [op], size=(200.0, 100.0))
+    xs = _char_xs(pdf[0])
+    pdf.close()
+    assert len(xs) == len(_MONO_TEXT)
+    for ch, x0, x1 in zip(_MONO_TEXT, xs, xs[1:]):
+        assert x1 - x0 == pytest.approx(face.advance(ch) * size, abs=0.1)

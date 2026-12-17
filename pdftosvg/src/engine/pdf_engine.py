@@ -1550,6 +1550,11 @@ class _SpecPage:
                     pos, text, font=self._writer._font(face), fontsize=op.size
                 )
         mat = pymupdf.Matrix(first.scale_x, 1) * pymupdf.Matrix(-first.rotation)
+        # `write_text` は最後に、`used_fonts` (等幅フラグの立った書体だけが入る) の書体へ
+        # `repair_mono_font` を掛け、`/W` を「全字が空白の幅」で上書きする。MS ゴシックの
+        # ような等幅フラグの和文書体では漢字の字送りが半分になるので、空にして掛けさせない
+        # (`used_fonts` を読むのはこの修理だけ)。
+        tw.used_fonts.clear()
         tw.write_text(
             self._page,
             color=first.color[:3],
