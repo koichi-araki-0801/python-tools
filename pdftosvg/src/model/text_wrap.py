@@ -28,6 +28,9 @@ _NO_LINE_START = frozenset(
 # 行末に置かない文字 (開き括弧)。
 _NO_LINE_END = frozenset("（「『【〔")
 
+# 折返しで 1 まとまりに保つ括弧 (開き -> 閉じ)。
+_BRACKET_PAIRS = {"(": ")", "（": "）", "［": "］", "[": "]", "【": "】", "「": "」"}
+
 # 1 文字ずつ詰める文字。`dictionary/apply.py` の `_CJK` と同じ範囲に、半角カナ (`ｦ-ﾟ`) を足す。
 _CJK = re.compile(r"[぀-ヿ㐀-䶿一-鿿豈-﫿ｦ-ﾟ]")
 
@@ -54,11 +57,43 @@ def _is_char_unit(ch: str) -> bool:
     return bool(_CJK.match(ch)) or unicodedata.east_asian_width(ch) in ("W", "F")
 
 
+def _bracket_end(para: str, start: int) -> int:
+    """`para[start]` の開き括弧に対応する閉じの位置。入れ子は外側で閉じる。無ければ -1。"""
+    opener = para[start]
+    closer = _BRACKET_PAIRS[opener]
+    depth = 0
+    for i in range(start, len(para)):
+        if para[i] == opener:
+            depth += 1
+        elif para[i] == closer:
+            depth -= 1
+            if depth == 0:
+                return i
+    return -1
+
+
 def _tokenize(para: str) -> List[str]:
-    """段を「和文 1 文字」「欧文の語」「空白 1 文字」のトークンに分ける。"""
+    """段を「和文 1 文字」「欧文の語」「空白 1 文字」「括弧のまとまり」のトークンに分ける。
+
+    閉じのある括弧は、中身ごと 1 トークンにして途中で折らない (例 `（US＄）`)。
+    欧文の語の途中の半角の開き括弧 (`f(x)`) はまとめず、語のまま扱う。
+    """
     tokens: List[str] = []
     word = ""
-    for ch in para:
+    i = 0
+    while i < len(para):
+        ch = para[i]
+        end = -1
+        if ch in _BRACKET_PAIRS and (not word or _is_char_unit(ch)):
+            end = _bracket_end(para, i)
+        if end > i:
+            if word:
+                tokens.append(word)
+                word = ""
+            tokens.append(para[i : end + 1])
+            i = end + 1
+            continue
+        i += 1
         if _is_char_unit(ch) or ch.isspace():
             if word:
                 tokens.append(word)

@@ -34,6 +34,21 @@ def test_wrap_line_end_kinsoku_pushes_forward():
     assert wrap_lines("あい（う）", 10, 30, auto=True) == ["あい", "（う）"]
 
 
+def test_wrap_keeps_fullwidth_paren_unit():
+    # 「時価（US＄）」が括弧の途中で折れない (p269 の不具合と同じ形)
+    assert wrap_lines("時価（US＄）", 9.0, 40.0, auto=True) == ["時価", "（US＄）"]
+
+
+def test_wrap_keeps_ascii_paren_unit():
+    # (US$) の推定幅は 22.5pt
+    assert wrap_lines("時価(US$)", 9.0, 23.0, auto=True) == ["時価", "(US$)"]
+
+
+def test_unclosed_paren_falls_back():
+    # 閉じが無いと今までどおり 1 文字単位
+    assert wrap_lines("時価（US", 9.0, 30.0, auto=True) == ["時価", "（US"]
+
+
 def test_wrap_latin_by_space():
     assert wrap_lines("Net operating income", 10, 60, auto=True) == [
         "Net",
