@@ -9,7 +9,7 @@ import { clientToPage, parseSpec, rectFromDrag, pageSizeOf } from "./geometry.js
 import {
   S, curElSel,
   applyState, applyParsed, syncParsed, parseProgress, resetPhaseUi, advancePhase,
-  exportPageList, expCount, zipName, chunkBySize,
+  exportPageList, expCount, zipName, chunkBySize, pdfJobs,
   figKey, svgKey, svgKeys, figSelOf, figSelPeek, figCount, seedFigSel, exportFigureList, adoptedFigures,
   phaseAfterLoad, phaseBeforeExport, phaseBeforeTrim, stepAllowed, skipsPhase2, firstEditablePage2, landOnPhase2,
   matchCount, nextMatched, scannedCountOf, scannedTotal, matchTotals, editTotals,
@@ -1035,17 +1035,23 @@ import {
     var skip2 = !S.gray && skipsPhase2();
     stepbar.classList.toggle("skip2", skip2);
     document.getElementById("scan-skipnote").hidden = !skip2;
-    document.getElementById("step4-label").textContent = S.gray ? "図をグレーで書き出す" : "SVGに書き出す";
+    // 書き出す形式 (SVG / PDF) で替わる文言。グレーモードの見出しは形式によらない
+    var fmt = S.expFormat === "pdf" ? "PDF" : "SVG";
+    document.getElementById("step4-label").textContent = S.gray ? "図をグレーで書き出す" : fmt + "に書き出す";
     var screen4 = app.querySelector('[data-screen="4"]');
     screen4.classList.toggle("gray", S.gray);
     document.getElementById("pagenav-4").hidden = !S.gray;
     document.getElementById("fig-editor").hidden = !S.gray;
     document.getElementById("exp-modes-gray").hidden = !S.gray;
     document.getElementById("fig-selist-box").hidden = !S.gray;
-    document.getElementById("export-title").textContent = S.gray ? "図をグレーで書き出す" : "SVG に書き出す";
-    document.getElementById("exp-name-hint").textContent = S.gray
-      ? "元ファイル名_p8_fig1_gray.svg …（複数は元ファイル名_gray_svg.zip）"
-      : "元ファイル名_p1.svg, _p2.svg …（複数は元ファイル名_svg.zip にまとめます）";
+    document.getElementById("export-title").textContent = S.gray ? "図をグレーで書き出す" : fmt + " に書き出す";
+    document.getElementById("export-lead").textContent = "内容を確かめて、右下の「" + fmt + " に書き出す」を押します。";
+    document.getElementById("btn-export-label").textContent = fmt + "に書き出す";
+    document.getElementById("exp-unit").textContent = fmt === "PDF" ? "ページ" : "個のSVG";
+    app.querySelectorAll("#exp-format [data-format]").forEach(function (b) {
+      b.setAttribute("aria-pressed", b.dataset.format === S.expFormat ? "true" : "false");
+    });
+    document.getElementById("exp-name-hint").textContent = exportNameHint();
     document.getElementById("mode-normal-box").classList.toggle("on", !S.gray);
     document.getElementById("mode-gray-box").classList.toggle("on", S.gray);
     document.getElementById("flow-step2").classList.toggle("skip", skip2);
@@ -1486,6 +1492,14 @@ import {
     });
     document.getElementById("exp-file").addEventListener("change", function () { S.expFile = +this.value; refreshExport(); });
     document.getElementById("exp-spec").addEventListener("input", refreshExport);
+    app.querySelectorAll("#exp-format [data-format]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        if (S.expFormat === b.dataset.format) { return; }
+        S.expFormat = b.dataset.format;
+        pdfNameKey = null;  // 形式を切り替えたら名前の入力欄を既定値に戻す
+        render();
+      });
+    });
     document.getElementById("btn-export").addEventListener("click", doExport);
     // ショートカット。ページが 1 つも無い間は後処理が現在ページを前提にできないので撃たず、
     // 入力欄でのキー操作はブラウザ標準の取り消しへ譲る。押さえた時だけ既定動作を止める。
@@ -1520,6 +1534,46 @@ import {
   // 書き出し範囲テキスト入力の現在値 (state.js は DOM 非依存のため引数で渡す)
   function expSpecValue() { var el = document.getElementById("exp-spec"); return el ? el.value : ""; }
 
+  // 「ファイル名：」の案内 (名前の入力欄を出さないとき)。形式とグレーモードで替わる
+  function exportNameHint() {
+    if (S.expFormat === "pdf") {
+      return S.gray ? "元ファイル名_抽出_gray.pdf（元が複数なら pdf_export_gray.zip にまとめます）"
+        : "元ファイル名_抽出.pdf（元が複数なら pdf_export.zip にまとめます）";
+    }
+    return S.gray ? "元ファイル名_p8_fig1_gray.svg …（複数は元ファイル名_gray_svg.zip）"
+      : "元ファイル名_p1.svg, _p2.svg …（複数は元ファイル名_svg.zip にまとめます）";
+  }
+
+  // 今の設定で書き出す一覧 ([{fileIndex, pageInFile}]、グレーモードは図ごとに clip 付き)。
+  // PDF 書き出しは「表示中のページのみ」も同じ一覧の経路で扱う。
+  function exportItems() {
+    if (S.gray) { return exportFigureList(); }
+    if (S.expMode === "page") {
+      var pg = S.PAGES[S.page];
+      return pg ? [{ fileIndex: pg.fileIndex, pageInFile: pg.pageInFile }] : [];
+    }
+    return exportPageList(expSpecValue(), parseSpec);
+  }
+
+  // PDF の名前の入力欄に既定値を入れたときの「元ファイル:グレー」。これと今の対象が違えば
+  // 既定値に戻す (対象の元ファイル・グレーの切り替え・形式の切り替えで利用者の入力を持ち越さない)。
+  var pdfNameKey = null;
+
+  // PDF を選んでいて対象の元ファイルが 1 本のときだけ、名前の入力欄を案内の代わりに出す。
+  function syncPdfName(jobs) {
+    var input = document.getElementById("exp-pdf-name");
+    var show = S.expFormat === "pdf" && jobs.length === 1;
+    input.hidden = !show;
+    document.getElementById("exp-name-hint").hidden = show;
+    if (!show) { pdfNameKey = null; return; }
+    var fi = jobs[0].fileIndex;
+    var key = fi + ":" + S.gray;
+    if (key === pdfNameKey) { return; }
+    pdfNameKey = key;
+    var stem = S.FILES[fi] ? S.FILES[fi].name.replace(/\.pdf$/i, "") : "";
+    input.value = stem + (S.gray ? "_抽出_gray" : "_抽出");
+  }
+
   function refreshExport() {
     app.querySelectorAll(".segment [data-mode]").forEach(function (b) {
       b.setAttribute("aria-pressed", b.dataset.mode === S.expMode ? "true" : "false");
@@ -1536,10 +1590,16 @@ import {
     }
     var num = S.gray ? (S.expMode === "page" ? figSelOf(S.page).length : figCount()) : expCount(expSpecValue(), parseSpec);
     document.getElementById("exp-num").textContent = num;
+    var jobs = pdfJobs(exportItems());
+    syncPdfName(jobs);
     // 書き出す個数はフッターの案内にも出す。範囲のボタン・ファイル選択・ページ指定の
     // 入力は `render()` を通らずここだけを呼ぶため、案内の文言もここで作らないと古い件数が残る。
     // グレーモードの案内は採用した図の数を出す別の文言なので、`render()` 側に置いたままにする。
-    if (S.phase === 4 && !S.gray) {
+    if (S.phase === 4 && !S.gray && S.expFormat === "pdf") {
+      setHint(num === 0 ? "書き出すページがありません"
+        : jobs.length <= 1 ? num + " ページを 1 個の PDF に保存します"
+        : jobs.length + " 個の PDF を zip にまとめて保存します");
+    } else if (S.phase === 4 && !S.gray) {
       setHint(num === 0 ? "書き出すページがありません"
         : num === 1 ? "1 個の SVG を保存します"
         : num + " 個の SVG を zip にまとめて保存します");
@@ -1567,6 +1627,10 @@ import {
     var btn = document.getElementById("btn-export");
     var prog = document.getElementById("exp-progress");
     try {
+      if (S.expFormat === "pdf") {
+        await exportPdf(btn, prog);
+        return;
+      }
       if (S.gray) {
         var figs = exportFigureList();
         if (!figs.length) { setHint("採用した図がありません。ページ上の候補をクリックしてください。"); return; }
@@ -1649,6 +1713,62 @@ import {
     var suffix = chunks.length === 1 ? " ZIP でダウンロード開始しました。" : " ZIP " + chunks.length + " 本に分けてダウンロード開始しました。";
     setHint('<b style="color:var(--good-ink)">' + total + "個のSVGを" + suffix + "</b>");
     toast(total + "個のSVGを" + (chunks.length === 1 ? " ZIP 1 ファイルで" : " ZIP " + chunks.length + " ファイルに分けて") + "ダウンロード開始しました" + coverSuffix(coverFallbackTotal));
+  }
+
+  // 1 回の `exportPdfAdd` で送るページ (図) の数。サーバは書き出しの間ロックを握るので、
+  // 文字の多いページが続くと 1 回で数十秒かかり、その間ほかの操作がすべて待たされる。
+  // 少しずつ送ってロックを手放す間をつくり、進捗も細かく刻む。
+  var PDF_ADD_BATCH = 20;
+
+  // PDF 書き出し: 開始 → 元ファイルごとにページを少しずつ足す (最後の回に `last`) → 完了。
+  // PDF はサーバの一時フォルダに溜まり、完了で 1 本の PDF (元が複数なら ZIP) が返る。
+  async function exportPdf(btn, prog) {
+    var list = exportItems();
+    if (!list.length) {
+      setHint(S.gray ? "採用した図がありません。ページ上の候補をクリックしてください。" : "書き出す対象のページがありません。");
+      return;
+    }
+    // 複数ページの書き出しは解析が終わるまで待つ (SVG の書き出しと同じ)
+    if (!S.gray && S.expMode !== "page" && !(await waitParsed(allParsed))) { return; }
+    var jobs = pdfJobs(list);
+    // 名前の入力欄は元が 1 本のときだけ出ている。サーバは元が 2 本以上なら名前を読まない
+    var name = jobs.length === 1 ? document.getElementById("exp-pdf-name").value : null;
+    if (btn) { btn.disabled = true; }
+    if (prog) { prog.hidden = false; prog.max = list.length; prog.value = 0; }
+    var jobId = (await rpc("exportPdfBegin", { grayscale: S.gray })).jobId;
+    var done = 0;
+    var coverFallbackTotal = 0;
+    var end;
+    try {
+      for (var j = 0; j < jobs.length; j++) {
+        var items = jobs[j].items;
+        for (var k = 0; k < items.length; k += PDF_ADD_BATCH) {
+          setHint("書き出し中 " + (done + 1) + "/" + list.length);
+          var last = k + PDF_ADD_BATCH >= items.length;
+          var args = { jobId: jobId, fileIndex: jobs[j].fileIndex, items: items.slice(k, k + PDF_ADD_BATCH), last: last };
+          if (last && name !== null) { args.name = name; }
+          var r = await rpc("exportPdfAdd", args);
+          done += r.pages;
+          coverFallbackTotal += r.coverFallback || 0;
+          if (prog) { prog.value = done; }
+        }
+      }
+      end = await rpc("exportPdfEnd", { jobId: jobId });
+    } catch (e) {
+      // 書きかけの PDF をサーバに残さない。捨てる処理の失敗は元の失敗を隠さないよう無視する
+      try { await rpc("exportPdfAbort", { jobId: jobId }); } catch (_ignored) { /* 無視 */ }
+      throw e;
+    }
+    var zip = /\.zip$/i.test(end.name);
+    downloadBlob(end.name, b64ToBytes(end.base64), zip ? "application/zip" : "application/pdf");
+    // `downloadBlob` は保存の成否を検知できないので、SVG と同じく完了を断定しない文言にする
+    if (!zip) {
+      setHint('<b style="color:var(--good-ink)">1個のPDFのダウンロードを開始しました。</b>');
+      toast("1個のPDFのダウンロードを開始しました" + coverSuffix(coverFallbackTotal));
+      return;
+    }
+    setHint('<b style="color:var(--good-ink)">' + end.count + "個のPDFを ZIP でダウンロード開始しました。</b>");
+    toast(end.count + "個のPDFを ZIP 1 ファイルでダウンロード開始しました" + coverSuffix(coverFallbackTotal));
   }
 
   // ── 16. ライフサイクル (サーバ常駐管理) ──

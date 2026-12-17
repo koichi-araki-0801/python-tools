@@ -41,6 +41,7 @@ var S = {
   clipboard: null,      // 切り取り・コピーの置き場 (`state` の `clipboard`。null = 空 / {kind:"cut"|"copy", fileIndex, pageInFile, elIds})
   expMode: "all",       // 書き出しモード: page/all/spec
   expFile: 0,           // spec モードの対象ファイル
+  expFormat: "svg",     // 書き出す形式: "svg" | "pdf"
   lastChanges: [],       // 直近の `planPage` 結果 (`renderConfirm` と SVG 差替え後の再描画で共有)
   // ── グレーモード (図だけをグレースケールで書き出す) ──
   gray: false,          // 手順 1 のチェック。ON で手順 2・3 を飛ばし、手順 4 が図の選択画面になる
@@ -366,11 +367,31 @@ function zipName(list) {
   return S.gray ? "svg_export_gray.zip" : "svg_export.zip";
 }
 
+/** PDF 書き出しの仕事の割り振り: 書き出す一覧を元ファイル (`fileIndex`) ごとにまとめる。
+ *  ファイルの並びは最初に現れた順、ファイルの中はページ (図) の並びのまま。サーバは 1 ファイルを
+ *  書き終えてから次へ進み、書き終えたファイルへは戻れないため、先にまとめておく。
+ *  各項目は `exportPdfAdd` の `items` の形 (`pageInFile` と、図なら `clip` / `figIndex`)。 */
+function pdfJobs(list) {
+  var jobs = [];
+  var byFile = {};
+  list.forEach(function (it) {
+    var job = byFile[it.fileIndex];
+    if (!job) {
+      job = byFile[it.fileIndex] = { fileIndex: it.fileIndex, items: [] };
+      jobs.push(job);
+    }
+    var item = { pageInFile: it.pageInFile };
+    if (it.clip) { item.clip = it.clip; item.figIndex = it.figIndex; }
+    job.items.push(item);
+  });
+  return jobs;
+}
+
 export {
   S, pkey, curElSel,
   figKey, svgKey, svgKeys, figSelOf, figSelPeek, figCount, seedFigSel, exportFigureList, adoptedFigures,
   matchCount, editCount, railPages, nextMatched, scannedCountOf, scannedTotal, matchTotals, editTotals,
   phaseAfterLoad, phaseBeforeExport, phaseBeforeTrim, stepAllowed, skipsPhase2, firstEditablePage2, landOnPhase2,
   applyState, applyParsed, syncParsed, parseProgress, resetPhaseUi, advancePhase,
-  exportPageList, expCount, zipName, chunkBySize,
+  exportPageList, expCount, zipName, chunkBySize, pdfJobs,
 };

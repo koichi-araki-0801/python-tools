@@ -2144,3 +2144,251 @@ def test_delete_region_without_text_shows_hint(e2e_page, vector_pdf):
     _drag_region(page, 30, 95, 280, 110)
     expect(page.locator("#nav-hint")).to_contain_text("文字がありません")
     assert len(_page_element_tags(page)) == n
+
+
+# ── 書き出しの形式 (SVG / PDF) ──
+
+_MANY_PAGES = 22  # PDF 書き出しの 1 回の送信 (20 ページ) を超え、2 回に分かれるページ数
+
+
+@pytest.fixture(scope="module")
+def many_page_pdf(tmp_path_factory):
+    """各ページに「Page n」を置いた 22 ページの PDF。ページ指定と送信の分割を確かめる。"""
+    import pymupdf
+
+    path = tmp_path_factory.mktemp("many-pages") / "many_pages.pdf"
+    doc = pymupdf.open()
+    for n in range(1, _MANY_PAGES + 1):
+        pg = doc.new_page(width=300, height=200)
+        pg.insert_text((50, 50), f"Page {n}", fontsize=14)
+    doc.save(str(path))
+    doc.close()
+    return path
+
+
+def _goto_step4(page, *pdf_paths):
+    """PDF を読み込み、手順 2・3 をそのまま進めて手順 4 を開く。"""
+    page.goto(f"/?token={TOKEN}")
+    reset_session(page)
+    with page.expect_file_chooser() as fc_info:
+        page.click("#btn-pick")
+    fc_info.value.set_files([str(p) for p in pdf_paths])
+    expect(page.locator("#filelist-count")).to_contain_text(
+        f"{len(pdf_paths)} ファイル", timeout=30_000
+    )
+    page.click("#btn-next")
+    expect(page.locator('[data-screen="2"]')).to_have_class(re.compile("on"))
+    page.click("#btn-next")
+    expect(page.locator('[data-screen="3"]')).to_have_class(re.compile("on"))
+    _advance_step3_to_step4(page)
+
+
+def _log_rpc_calls(page):
+    """`rpc` を包み、呼んだメソッドと引数を `window.__rpcCalls` に記録する。"""
+    page.evaluate("""() => {
+        const w = window;
+        w.__rpcCalls = [];
+        const orig = w.rpc;
+        w.rpc = function (method, args) {
+            w.__rpcCalls.push({ method, args });
+            return orig(method, args);
+        };
+    }""")
+
+
+def _pdf_page_texts(path):
+    """書き出した PDF の各ページの文字。読み直すと空白が NBSP で返るので空白に戻す
+    (埋め込んだ書体で空白と NBSP が同じ字形を指し、どちらで読まれるかは書体次第)。"""
+    import pymupdf
+
+    with pymupdf.open(str(path)) as doc:
+        return [pg.get_text().replace("\xa0", " ").strip() for pg in doc]
+
+
+def _download_pdf(page):
+    with page.expect_download(timeout=60_000) as dl_info:
+        page.click("#btn-export")
+    download = dl_info.value
+    path = download.path()
+    assert Path(path).read_bytes()[:4] == b"%PDF"
+    return download.suggested_filename, path
+
+
+def test_pdf_export_all_pages_uses_default_name(e2e_page, many_page_pdf):
+    """PDF を選ぶと文言が PDF 用に替わり、全ページを 1 個の PDF に既定の名前で保存する。"""
+    page = e2e_page
+    _goto_step4(page, many_page_pdf)
+    expect(page.locator("#exp-format [data-format]")).to_have_count(2)
+    expect(page.locator('#exp-format [data-format="svg"]')).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    expect(page.locator("#exp-pdf-name")).to_be_hidden()
+
+    page.click('#exp-format [data-format="pdf"]')
+    expect(page.locator('#exp-format [data-format="pdf"]')).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    expect(page.locator("#step4-label")).to_have_text("PDFに書き出す")
+    expect(page.locator("#export-title")).to_have_text("PDF に書き出す")
+    expect(page.locator("#btn-export")).to_have_text("PDFに書き出す")
+    expect(page.locator("#nav-hint")).to_contain_text(
+        f"{_MANY_PAGES} ページを 1 個の PDF に保存します"
+    )
+    expect(page.locator("#exp-pdf-name")).to_be_visible()
+    expect(page.locator("#exp-pdf-name")).to_have_value("many_pages_抽出")
+
+    _log_rpc_calls(page)
+    name, path = _download_pdf(page)
+    assert name == "many_pages_抽出.pdf"
+    texts = _pdf_page_texts(path)
+    assert texts == [f"Page {n}" for n in range(1, _MANY_PAGES + 1)]
+    adds = page.evaluate(
+        "() => window.__rpcCalls.filter(c => c.method === 'exportPdfAdd')"
+        ".map(c => [c.args.items.length, !!c.args.last])"
+    )
+    assert adds == [[20, False], [2, True]]
+    expect(page.locator("#toast")).to_contain_text("1個のPDF")
+
+
+def test_pdf_export_uses_the_name_typed_in_the_input(e2e_page, many_page_pdf):
+    """ファイル名の入力欄で名前を変えると、その名前で保存する。形式を切り替えると既定に戻る。"""
+    page = e2e_page
+    _goto_step4(page, many_page_pdf)
+    page.click('#exp-format [data-format="pdf"]')
+    page.fill("#exp-pdf-name", "月報まとめ")
+    name, _path = _download_pdf(page)
+    assert name == "月報まとめ.pdf"
+
+    page.click('#exp-format [data-format="svg"]')
+    page.click('#exp-format [data-format="pdf"]')
+    expect(page.locator("#exp-pdf-name")).to_have_value("many_pages_抽出")
+
+
+def test_pdf_export_of_specified_pages(e2e_page, many_page_pdf):
+    """ページ指定「1, 3-5」で、その 4 ページだけの PDF を作る。"""
+    page = e2e_page
+    _goto_step4(page, many_page_pdf)
+    page.click('#exp-format [data-format="pdf"]')
+    page.click("#exp-spec-btn")
+    page.fill("#exp-spec", "1, 3-5")
+    expect(page.locator("#nav-hint")).to_contain_text(
+        "4 ページを 1 個の PDF に保存します"
+    )
+    _name, path = _download_pdf(page)
+    assert _pdf_page_texts(path) == ["Page 1", "Page 3", "Page 4", "Page 5"]
+
+
+def test_pdf_export_of_the_shown_page_only(e2e_page, many_page_pdf):
+    """「表示中のページのみ」も同じ経路で 1 ページの PDF をダウンロードする。"""
+    page = e2e_page
+    _goto_step4(page, many_page_pdf)
+    page.click('#exp-format [data-format="pdf"]')
+    page.click("#exp-page")
+    name, path = _download_pdf(page)
+    assert name == "many_pages_抽出.pdf"
+    assert _pdf_page_texts(path) == ["Page 1"]
+
+
+def test_pdf_export_of_two_sources_is_a_zip(e2e_page, vector_pdf, many_page_pdf):
+    """元が 2 本なら名前の入力欄を出さず、元ごとの PDF を pdf_export.zip にまとめる。"""
+    page = e2e_page
+    _goto_step4(page, vector_pdf, many_page_pdf)
+    page.click('#exp-format [data-format="pdf"]')
+    expect(page.locator("#exp-pdf-name")).to_be_hidden()
+    expect(page.locator("#exp-name-hint")).to_have_text(
+        "元ファイル名_抽出.pdf（元が複数なら pdf_export.zip にまとめます）"
+    )
+    expect(page.locator("#nav-hint")).to_contain_text(
+        "2 個の PDF を zip にまとめて保存します"
+    )
+    with page.expect_download(timeout=60_000) as dl_info:
+        page.click("#btn-export")
+    download = dl_info.value
+    assert download.suggested_filename == "pdf_export.zip"
+    with zipfile.ZipFile(download.path()) as z:
+        assert sorted(z.namelist()) == [
+            "many_pages_抽出.pdf",
+            "vector_sample_抽出.pdf",
+        ]
+
+
+def test_pdf_export_failure_aborts_the_job(e2e_page, many_page_pdf):
+    """途中で失敗したら仕事を捨ててから失敗を知らせ、ボタンを押せる状態へ戻す。"""
+    page = e2e_page
+    _goto_step4(page, many_page_pdf)
+    page.click('#exp-format [data-format="pdf"]')
+    page.evaluate("""() => {
+        const w = window;
+        w.__rpcCalls = [];
+        const orig = w.rpc;
+        w.rpc = function (method, args) {
+            w.__rpcCalls.push({ method, args });
+            if (method === "exportPdfAdd") return Promise.reject(new Error("PDF 失敗テスト"));
+            return orig(method, args);
+        };
+    }""")
+    page.click("#btn-export")
+    expect(page.locator("#toast")).to_contain_text("PDF 失敗テスト")
+    expect(page.locator("#btn-export")).to_be_enabled()
+    methods = page.evaluate("() => window.__rpcCalls.map(c => c.method)")
+    assert methods == ["exportPdfBegin", "exportPdfAdd", "exportPdfAbort"]
+
+
+def test_switching_back_to_svg_exports_svg_as_before(e2e_page, many_page_pdf):
+    """PDF から SVG に戻すと、文言も書き出しも従来どおり (ZIP の名前も変わらない)。"""
+    page = e2e_page
+    _goto_step4(page, many_page_pdf)
+    page.click('#exp-format [data-format="pdf"]')
+    page.click('#exp-format [data-format="svg"]')
+    expect(page.locator("#step4-label")).to_have_text("SVGに書き出す")
+    expect(page.locator("#export-title")).to_have_text("SVG に書き出す")
+    expect(page.locator("#btn-export")).to_have_text("SVGに書き出す")
+    expect(page.locator("#exp-pdf-name")).to_be_hidden()
+    expect(page.locator("#exp-name-hint")).to_have_text(
+        "元ファイル名_p1.svg, _p2.svg …（複数は元ファイル名_svg.zip にまとめます）"
+    )
+    page.click("#exp-spec-btn")
+    page.fill("#exp-spec", "1-2")
+    expect(page.locator("#nav-hint")).to_contain_text(
+        "2 個の SVG を zip にまとめて保存します"
+    )
+    with page.expect_download(timeout=60_000) as dl_info:
+        page.click("#btn-export")
+    download = dl_info.value
+    assert download.suggested_filename == "many_pages_svg.zip"
+    with zipfile.ZipFile(download.path()) as z:
+        assert sorted(z.namelist()) == ["many_pages_p1.svg", "many_pages_p2.svg"]
+
+
+def test_gray_figures_export_to_one_pdf(e2e_page, stewardship_pdf):
+    """グレーモードでも PDF を選べ、採用した図を 1 図 1 ページの PDF にする。"""
+    page = e2e_page
+    page.goto(f"/?token={TOKEN}")
+    reset_session(page)
+    page.check("#mode-gray")
+    with page.expect_file_chooser() as fc_info:
+        page.click("#btn-pick")
+    fc_info.value.set_files(stewardship_pdf)
+    expect(page.locator("#filelist-count")).to_contain_text(
+        "1 ファイル", timeout=30_000
+    )
+    page.click("#btn-next")
+    expect(page.locator("#exp-num")).to_have_text("1", timeout=15_000)
+
+    page.click('#exp-format [data-format="pdf"]')
+    expect(page.locator("#step4-label")).to_have_text("図をグレーで書き出す")
+    expect(page.locator("#export-title")).to_have_text("図をグレーで書き出す")
+    expect(page.locator("#btn-export")).to_have_text("PDFに書き出す")
+    expect(page.locator("#fig-selist .serow")).to_contain_text(
+        "stewardship_sample_抽出_gray.pdf（p2 図1）"
+    )
+    expect(page.locator("#exp-pdf-name")).to_have_value("stewardship_sample_抽出_gray")
+    name, path = _download_pdf(page)
+    assert name == "stewardship_sample_抽出_gray.pdf"
+    texts = _pdf_page_texts(path)
+    assert len(texts) == 1
+    assert "投資リターンの最大化" in texts[0]
+    assert "自社ESGスコア" not in texts[0]
+
+    page.click("#btn-back")
+    page.check("#mode-normal")

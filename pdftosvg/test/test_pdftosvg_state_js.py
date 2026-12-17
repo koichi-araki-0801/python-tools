@@ -27,7 +27,7 @@ window.__reset = () => {
   });
   m.S.phase = 2; m.S.page = 0;
   m.S.filterFor = { 2: "matched", 3: "all" };
-  m.S.expMode = "all"; m.S.expFile = 0;
+  m.S.expMode = "all"; m.S.expFile = 0; m.S.expFormat = "svg";
   m.S.gray = false; m.S.figCand = {}; m.S.figSel = {};
   m.S.tool = null; m.S.coverSel = null; m.S.borderSel = null; m.S.elSel = {}; m.S.dragMoved = false;
 };
@@ -187,6 +187,39 @@ def test_export_range_zipname_keeps_source_name_or_generic_when_mixed(st):
         js(st, "window.__st.zipName([{ fileIndex: 0 }, { fileIndex: 1 }])")
         == "svg_export.zip"
     )
+
+
+def test_pdf_jobs_groups_by_file_keeping_order(st):
+    lst = [
+        {"fileIndex": 1, "pageInFile": 2},
+        {"fileIndex": 0, "pageInFile": 0},
+        {"fileIndex": 1, "pageInFile": 0},
+        {"fileIndex": 0, "pageInFile": 1},
+    ]
+    assert js(st, "l => window.__st.pdfJobs(l)", lst) == [
+        {"fileIndex": 1, "items": [{"pageInFile": 2}, {"pageInFile": 0}]},
+        {"fileIndex": 0, "items": [{"pageInFile": 0}, {"pageInFile": 1}]},
+    ]
+
+
+def test_pdf_jobs_keeps_figure_clip_and_drops_grayscale(st):
+    clip = {"x": 1, "y": 2, "w": 3, "h": 4}
+    lst = [
+        {
+            "fileIndex": 0,
+            "pageInFile": 1,
+            "clip": clip,
+            "figIndex": 2,
+            "grayscale": True,
+        }
+    ]
+    assert js(st, "l => window.__st.pdfJobs(l)", lst) == [
+        {"fileIndex": 0, "items": [{"pageInFile": 1, "clip": clip, "figIndex": 2}]},
+    ]
+
+
+def test_pdf_jobs_of_empty_list_is_empty(st):
+    assert js(st, "window.__st.pdfJobs([])") == []
 
 
 # ── ZIP 送信の分割 ──

@@ -255,11 +255,15 @@
       <div class="center-scroll" id="export-center">
         <div class="sheet">
           <h1 id="export-title">SVG に書き出す</h1>
-          <p class="lead lines"><span>内容を確かめて、右下の「SVG に書き出す」を押します。</span><span>ファイルはダウンロードフォルダーに保存されます。</span></p>
+          <p class="lead lines"><span id="export-lead">内容を確かめて、右下の「SVG に書き出す」を押します。</span><span>ファイルはダウンロードフォルダーに保存されます。</span></p>
 
           <div class="opt" style="display:flex;align-items:flex-start;gap:24px">
-            <div class="big-tally"><span class="num" id="exp-num">0</span><span class="u">個のSVG</span></div>
+            <div class="big-tally"><span class="num" id="exp-num">0</span><span class="u" id="exp-unit">個のSVG</span></div>
             <table class="sum-table" id="export-summary"></table>
+          </div>
+
+          <div class="opt">
+            <div class="segment" id="exp-format"><button data-format="svg" aria-pressed="true">SVG</button><button data-format="pdf" aria-pressed="false">PDF</button></div>
           </div>
 
           <div class="opt">
@@ -279,7 +283,7 @@
               <span style="font-size:12px;color:var(--muted)">ページ</span>
             </div>
             <div class="opt-note" id="exp-range-note">一部のページだけ書き出すときは「ページを指定」で範囲（例: 1-5, 8）を入れます。</div>
-            <div style="font-size:12px;color:var(--muted);margin-top:10px">ファイル名：<b id="exp-name-hint" style="color:var(--ink)">元ファイル名_p1.svg, _p2.svg …</b></div>
+            <div style="font-size:12px;color:var(--muted);margin-top:10px">ファイル名：<b id="exp-name-hint" style="color:var(--ink)">元ファイル名_p1.svg, _p2.svg …</b><input id="exp-pdf-name" class="input" hidden style="width:280px;height:30px;margin-left:4px"></div>
           </div>
 
           <div class="opt" id="fig-selist-box" hidden>
@@ -302,7 +306,7 @@
     <button class="btn primary" id="btn-next">次へ<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m10 6 6 6-6 6"></path></svg></button>
     <!-- 書き出しの determinate 進捗 (i/N はフッター文字 nav-hint にも出す)。 -->
     <progress class="exp-progress" id="exp-progress" hidden></progress>
-    <button class="btn good lg" id="btn-export"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4"></path><path d="m8 8 4-4 4 4"></path><path d="M4 14v4.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V14"></path></svg>SVGに書き出す</button>
+    <button class="btn good lg" id="btn-export"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4"></path><path d="m8 8 4-4 4 4"></path><path d="M4 14v4.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V14"></path></svg><span id="btn-export-label">SVGに書き出す</span></button>
   </div>
 </div>
 
