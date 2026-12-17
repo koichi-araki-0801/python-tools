@@ -139,7 +139,8 @@ def test_replaced_word_inside_original_box(written):
     ]
     box = el.bbox
     text = pdf[0].get_text()
-    assert "純資産比率" in text and "（％）" in text
+    # 折り位置は置換の折り方に任せ、文字が欠けずに読めることだけを見る。
+    assert _TARGET in text.replace("\n", "")
     spans = [
         s
         for ln in _lines(pdf[0])

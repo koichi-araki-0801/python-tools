@@ -1,7 +1,8 @@
 """折返し連結の置換を字を小さくして元の行数に収める (`element_layout`)。
 
-元の大きさで行数が収まり語も割れていなければ出力を変えない。元の行数を超えるときと、
-和文の語・括弧のまとまりの内側で折れているときだけ、語の単位を保つ折り方で縮める。
+元の大きさで行数が収まり語も割れていなければ出力を変えない。行数は収まるが語・括弧の
+まとまりの内側で折れているときは、元の大きさのまま語の単位を保つ折り方を試す。縮めるのは
+元の行数を超えるときだけ。漢字の連なりとカタカナの連なりの境目は語の境目とみなす。
 """
 
 from dictionary import apply as dict_apply
@@ -11,7 +12,6 @@ from model.document import Page
 from model.elements import Rect, TextElement
 from model.text_wrap import (
     FIT_MIN_SCALE,
-    FIT_SPLIT_MIN_SCALE,
     FIT_STEP,
     element_layout,
     element_overflow,
@@ -65,10 +65,22 @@ def test_fit_prefers_word_units_ascii():
     assert lines == ["純資産比率", "(%)"]
 
 
-def test_fit_when_fits_but_word_split():  # 2 行で割れている -> 縮めて直る
-    lines, size = element_layout(_wrapped_el("純資産比率（％）", 36.5))
-    assert lines == ["純資産比率", "（％）"]
-    assert _fitted(size, 9.0, FIT_SPLIT_MIN_SCALE)
+def test_split_only_does_not_shrink():  # 2 行で割れている -> 元の大きさのまま
+    el = _wrapped_el("純資産比率（％）", 36.5)
+    assert element_layout(el) == (["純資産比", "率（％）"], 9.0)
+
+
+def test_kanji_katakana_boundary_is_not_split():  # 境目で折れた行は縮めない
+    el = _wrapped_el("為替ヘッジ付き外国債券インデックスファンド", 100.0)
+    assert element_layout(el) == (
+        ["為替ヘッジ付き外国債券", "インデックスファンド"],
+        9.0,
+    )
+
+
+def test_split_refolds_at_original_size():  # カタカナの途中 -> 境目で折り直す
+    el = _wrapped_el("外国債券インデックスファンド", 90.0)
+    assert element_layout(el) == (["外国債券", "インデックスファンド"], 9.0)
 
 
 def test_split_only_keeps_when_needs_too_much():  # 1 行 6pt にはしない

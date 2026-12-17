@@ -1,7 +1,10 @@
 """行分割の純粋関数 (model.text_wrap) のユニットテスト。Qt 不要。"""
 
+import pytest
 from model.elements import Rect, TextElement
 from model.text_wrap import (
+    _join_runs,
+    _tokenize,
     element_lines,
     normalize_newlines,
     overflow_kind,
@@ -168,3 +171,34 @@ def test_single_line_word_with_newline_is_height_overflow():
         == "height_overflow"
     )
     assert target_overflow("AB", 12, box, None, auto=False, max_lines=1) is None
+
+
+# 語の単位を保つ折り方の連なり。漢字の連なりとカタカナの連なりは境目で分かれる。
+# ヶ・ヵ は漢字側。々・ー・ヽ・ヾ・ｰ は直前の字の連なりに付く (先頭なら 々 は漢字、
+# ほかはカタカナ)。
+@pytest.mark.parametrize(
+    ("text", "runs"),
+    [
+        (
+            "為替ヘッジ付き外国債券インデックスファンド",
+            ["為替", "ヘッジ", "付", "き", "外国債券", "インデックスファンド"],
+        ),
+        ("省エネ", ["省", "エネ"]),
+        ("ウラン鉱", ["ウラン", "鉱"]),
+        ("ｲﾝﾃﾞｯｸｽ債券", ["ｲﾝﾃﾞｯｸｽ", "債券"]),
+        ("3ヶ月", ["3", "ヶ月"]),
+        ("数ヵ月先", ["数ヵ月先"]),
+        ("関ケ原", ["関", "ケ", "原"]),
+        ("佐々木", ["佐々木"]),
+        ("スーパー", ["スーパー"]),
+        ("コヽロ", ["コヽロ"]),
+        ("漢ーカ", ["漢ー", "カ"]),
+        ("カ々漢", ["カ々", "漢"]),
+        ("日本ｰ米国", ["日本ｰ米国"]),
+        ("ーカタ", ["ーカタ"]),
+        ("々々", ["々々"]),
+        ("々カ", ["々", "カ"]),
+    ],
+)
+def test_join_runs_splits_kanji_and_katakana(text, runs):
+    assert _join_runs(_tokenize(text)) == runs

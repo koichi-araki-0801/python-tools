@@ -7,15 +7,16 @@
   (連続は追わない)、行末が行末禁則ならその文字を次行へ送る。
 - 欧文は空白で区切って語単位で詰め、1 語が枠幅を超えるときだけ文字単位に落とす。
 - 1 行には最低 1 文字置く (`box_w <= 0` でも必ず進む)。
-- 語の単位を保つ折り方 (`keep_runs`) では、漢字・カタカナの連なりも 1 語として詰める。
-  折返し連結の置換を字を小さくして元の行数へ収めるとき (`_fit_lines`) にだけ使う。
+- 語の単位を保つ折り方 (`keep_runs`) では、漢字の連なりとカタカナの連なりもそれぞれ
+  1 語として詰める (境目では折れてよい)。折返し連結の置換を元の行数へ収めるとき
+  (`_fit_lines`) にだけ使う。
 """
 
 from __future__ import annotations
 
 import re
 import unicodedata
-from typing import List, Optional, Tuple
+from typing import List, Literal, Optional, Tuple
 
 from .elements import Rect, TextElement, local_box
 from .fonts import WIDTH_OVERFLOW_TOL, estimate_text_width, is_width_overflow
@@ -34,15 +35,20 @@ _NO_LINE_END = frozenset("（「『【〔")
 _BRACKET_PAIRS = {"(": ")", "（": "）", "［": "］", "[": "]", "【": "】", "「": "」"}
 
 # 字を小さくして元の行数へ収めるときの下限 (元の大きさに対する倍率) と刻み。
-# 元の行数を超えるときは FIT_MIN_SCALE まで、行数は収まり語が割れているだけのときは
-# FIT_SPLIT_MIN_SCALE まで縮める (割れているだけで字を大きく縮めると読みにくくなるため)。
+# 縮めるのは元の行数を超えるときだけ (語が割れているだけでは縮めない)。
 FIT_MIN_SCALE = 0.55
-FIT_SPLIT_MIN_SCALE = 0.75
 FIT_STEP = 0.05
 
-# 語の単位を保つ折り方で 1 語にまとめる文字 (漢字・カタカナ・長音・半角カナ)。
-# ひらがな・中黒・句読点はここに入れず、1 文字ずつ置いてその前後で折れるようにする。
-_RUN_CHAR = re.compile(r"[㐀-䶿一-鿿豈-﫿々ァ-ヺーヽヾｦ-ﾟ]")
+# 語の単位を保つ折り方で 1 語にまとめる文字。漢字の連なりとカタカナの連なりは別の語にする
+# (「外国債券 / インデックスファンド」の境目は語の境目)。ひらがな・中黒・句読点はどちらにも
+# 入れず、1 文字ずつ置いてその前後で折れるようにする。
+# ヶ・ヵ は「3ヶ月」のように漢字と続けて読むので漢字側に置く。
+_KANJI_CHAR = re.compile(r"[㐀-䶿一-鿿豈-﫿ヵヶ]")
+_KANA_CHAR = re.compile(r"[ァ-ヴヷ-ヺｦ-ﾟ]")
+# 直前の字の連なりに付く記号 (繰り返し記号と長音)。先頭なら 々 は漢字、ほかはカタカナ。
+_FOLLOW_CHAR = frozenset("々ーヽヾｰ")
+
+_RunKind = Literal["kanji", "kana"]
 
 # 1 文字ずつ詰める文字。`dictionary/apply.py` の `_CJK` と同じ範囲に、半角カナ (`ｦ-ﾟ`) を足す。
 _CJK = re.compile(r"[぀-ヿ㐀-䶿一-鿿豈-﫿ｦ-ﾟ]")
@@ -121,20 +127,37 @@ def _tokenize(para: str) -> List[str]:
     return tokens
 
 
+def _run_kind(ch: str, prev: Optional[_RunKind]) -> Optional[_RunKind]:
+    """`ch` が属する連なりの種類。`prev` は直前の字の種類。連なりの字でなければ None。"""
+    if ch in _FOLLOW_CHAR:
+        return prev or ("kanji" if ch == "々" else "kana")
+    if _KANJI_CHAR.match(ch):
+        return "kanji"
+    if _KANA_CHAR.match(ch):
+        return "kana"
+    return None
+
+
 def _join_runs(tokens: List[str]) -> List[str]:
-    """続く漢字・カタカナの 1 文字トークンを 1 トークン (連なり) にまとめる。"""
+    """続く同じ種類 (漢字かカタカナ) の 1 文字トークンを 1 トークン (連なり) にまとめる。
+
+    例: 「為替ヘッジ付き」は 為替 / ヘッジ / 付 / き になる。
+    """
     out: List[str] = []
+    prev: Optional[_RunKind] = None
     for tok in tokens:
-        if _is_run(tok) and out and _is_run(out[-1]):
+        kind = _run_kind(tok, prev) if len(tok) == 1 else None
+        if kind is not None and kind == prev:
             out[-1] += tok
         else:
             out.append(tok)
+        prev = kind
     return out
 
 
 def _is_run(tok: str) -> bool:
-    """漢字・カタカナだけのトークンか。"""
-    return all(_RUN_CHAR.match(c) for c in tok)
+    """漢字・カタカナ (と付く記号) だけのトークンか。"""
+    return all(_run_kind(c, None) is not None for c in tok)
 
 
 def _is_bracket_group(tok: str) -> bool:
@@ -147,7 +170,7 @@ def _is_bracket_group(tok: str) -> bool:
 class _Wrapper:
     """1 段を `box_w` 以内の行へ詰める状態機械。
 
-    `keep_runs` なら漢字・カタカナの連なりも 1 語として詰める。語 (連なり・欧文の語・
+    `keep_runs` なら漢字の連なり・カタカナの連なりも 1 語として詰める。語 (連なり・欧文の語・
     括弧のまとまり) が 1 行に入らず文字単位へ落ちたら `split_unit` を立てる。
     """
 
@@ -281,7 +304,7 @@ def _line_breaks(para: str, lines: List[str]) -> List[int]:
 
 
 def _unit_spans(para: str) -> List[Tuple[int, int]]:
-    """漢字・カタカナの連なりと括弧のまとまりの範囲 [start, end)。欧文の語は含めない。"""
+    """漢字の連なり・カタカナの連なりと括弧のまとまりの範囲 [start, end)。欧文の語は含めない。"""
     spans: List[Tuple[int, int]] = []
     pos = 0
     for tok in _join_runs(_tokenize(para)):
@@ -295,7 +318,8 @@ def _has_split_word(text: str, font_size: float, box_w: float) -> bool:
     """元の大きさ・今の折り方で、行の境目が連なりか括弧のまとまりの内側にある段があるか。
 
     許容倍率の内側で折らなかった段は割れていない。例: 「営業外収 / 益合計」は割れている、
-    「売上高・ / 営業利益」は中黒の後ろで折れているので割れていない。
+    「売上高・ / 営業利益」は中黒の後ろで、「外国債券 / インデックス」は漢字とカタカナの
+    境目で折れているので割れていない。
     """
     for para in text.split("\n"):
         if not is_width_overflow(para, font_size, box_w):
@@ -336,7 +360,8 @@ def _fit_lines(
     """折返し連結の置換語を元の行数 `max_lines` へ収める行と字の大きさ。
 
     1. 元の大きさで行数が収まり語が割れていなければ、そのまま (出力を変えない)。
-    2. 行数は収まるが語が割れていれば、語の単位を保つ折り方で FIT_SPLIT_MIN_SCALE 倍まで。
+    2. 行数は収まるが語が割れていれば、元の大きさのまま語の単位を保つ折り方を試す。
+       行数が収まり語を割らずに済めばそれを使い、だめなら 1. の折り方のまま (縮めない)。
     3. 行数を超えれば、語の単位を保つ折り方、次に 1 文字単位の折り方で FIT_MIN_SCALE 倍まで。
     どれでも収まらないとき・明示の改行の段数が元の行数を超えるときは元の大きさのまま
     (上揃えで行を増やし、高さ超過の警告になる)。収めた結果の行数は元より少なくてよい。
@@ -347,10 +372,10 @@ def _fit_lines(
     if len(base) <= max_lines:
         if not _has_split_word(text, font_size, box_w):
             return base, font_size
-        found = _shrink(
-            text, font_size, box_w, max_lines, FIT_SPLIT_MIN_SCALE, keep_runs=True
-        )
-        return found or (base, font_size)
+        kept, split = _layout_lines(text, font_size, box_w, auto=True, keep_runs=True)
+        if len(kept) <= max_lines and not split:
+            return kept, font_size
+        return base, font_size
     found = _shrink(
         text, font_size, box_w, max_lines, FIT_MIN_SCALE, keep_runs=True
     ) or _shrink(text, font_size, box_w, max_lines, FIT_MIN_SCALE, keep_runs=False)
