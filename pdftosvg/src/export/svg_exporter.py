@@ -337,24 +337,7 @@ def _cover_svg(el: TextElement, colors: cover.CoverColors) -> str:
     複数行で描くときは、矩形を描く行の範囲と元の bbox の和へ広げる (行が bbox の外へ
     出ると、そこにある元の字面が透けるため)。
     """
-    box = el.bbox
-    lines, size = element_layout(el) if el.text else ([], el.font_size)
-    if len(lines) > 1:
-        if el.rotation:
-            # 向きのある文字は回転前の箱で行の範囲を測り、表示の向きへ回して元の bbox と合わせる。
-            local = _local_copy(el)
-            top, bottom = _lines_ink_span(local, len(lines), size)
-            span = Rect.from_xyxy(local.bbox.x, top, local.bbox.x1, bottom)
-            span = _turn_box(span, el.rotation, *_center(el.bbox))
-            box = Rect.from_xyxy(
-                min(box.x, span.x),
-                min(box.y, span.y),
-                max(box.x1, span.x1),
-                max(box.y1, span.y1),
-            )
-        else:
-            top, bottom = _lines_ink_span(el, len(lines), size)
-            box = Rect.from_xyxy(box.x, min(box.y, top), box.x1, max(box.y1, bottom))
+    box = _cover_box(el)
     rect = (
         "<rect "
         + _attr("x", _fmt(box.x))
@@ -374,6 +357,29 @@ def _cover_svg(el: TextElement, colors: cover.CoverColors) -> str:
         else ""
     )
     return "<g>" + rect + text + "</g>"
+
+
+def _cover_box(el: TextElement) -> Rect:
+    """上書き矩形の箱。元の bbox を、複数行で描くときは行の範囲との和へ広げる。"""
+    box = el.bbox
+    lines, size = element_layout(el) if el.text else ([], el.font_size)
+    if len(lines) > 1:
+        if el.rotation:
+            # 向きのある文字は回転前の箱で行の範囲を測り、表示の向きへ回して元の bbox と合わせる。
+            local = _local_copy(el)
+            top, bottom = _lines_ink_span(local, len(lines), size)
+            span = Rect.from_xyxy(local.bbox.x, top, local.bbox.x1, bottom)
+            span = _turn_box(span, el.rotation, *_center(el.bbox))
+            box = Rect.from_xyxy(
+                min(box.x, span.x),
+                min(box.y, span.y),
+                max(box.x1, span.x1),
+                max(box.y1, span.y1),
+            )
+        else:
+            top, bottom = _lines_ink_span(el, len(lines), size)
+            box = Rect.from_xyxy(box.x, min(box.y, top), box.x1, max(box.y1, bottom))
+    return box
 
 
 def _cover_sampler(
@@ -850,3 +856,18 @@ def _image_tag(
         + turn
         + "/>"
     )
+
+
+# PDF 書き出し (`pdf_layout.py`) が SVG と同じ置き方をするための公開名。原稿が `_` 付きの名前で
+# 指しているので、関数そのものは改名せず別名を足す。
+with_margin = _with_margin
+intersects_export = _intersects_export
+center = _center
+cover_box = _cover_box
+cover_sampler = _cover_sampler
+mergeable_fill = _mergeable_fill
+fullwidth_punct_anchor = _fullwidth_punct_anchor
+local_copy = _local_copy
+turn_box = _turn_box
+line_ys = _line_ys
+identity_image = _identity_image
