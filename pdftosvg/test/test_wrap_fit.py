@@ -9,7 +9,13 @@ from dictionary.store import DictionaryStore
 from export.svg_exporter import page_to_svg
 from model.document import Page
 from model.elements import Rect, TextElement
-from model.text_wrap import element_layout, element_overflow
+from model.text_wrap import (
+    FIT_MIN_SCALE,
+    FIT_SPLIT_MIN_SCALE,
+    FIT_STEP,
+    element_layout,
+    element_overflow,
+)
 
 
 def _wrapped_el(text, box_w, n=2, fs=9.0):
@@ -43,9 +49,15 @@ def _page(elements):
     return pg
 
 
+def _fitted(size, fs, min_scale):
+    # 元の大きさより小さく、下限の倍率以上で、FIT_STEP 刻みの大きさ
+    shrink = (1 - size / fs) / FIT_STEP
+    return fs * min_scale <= size < fs and abs(shrink - round(shrink)) < 1e-6
+
+
 def test_fit_prefers_word_units():  # 3 行 -> 縮めて 2 行 (受け入れ基準)
     lines, size = element_layout(_wrapped_el("純資産比率（％）", 29.0))
-    assert lines == ["純資産比率", "（％）"] and 9.0 * 0.55 <= size < 9.0
+    assert lines == ["純資産比率", "（％）"] and _fitted(size, 9.0, FIT_MIN_SCALE)
 
 
 def test_fit_prefers_word_units_ascii():
@@ -53,9 +65,10 @@ def test_fit_prefers_word_units_ascii():
     assert lines == ["純資産比率", "(%)"]
 
 
-def test_fit_when_fits_but_word_split():  # 2 行で割れている -> 0.75 倍以内で直る
+def test_fit_when_fits_but_word_split():  # 2 行で割れている -> 縮めて直る
     lines, size = element_layout(_wrapped_el("純資産比率（％）", 36.5))
-    assert lines == ["純資産比率", "（％）"] and 9.0 * 0.75 <= size < 9.0
+    assert lines == ["純資産比率", "（％）"]
+    assert _fitted(size, 9.0, FIT_SPLIT_MIN_SCALE)
 
 
 def test_split_only_keeps_when_needs_too_much():  # 1 行 6pt にはしない

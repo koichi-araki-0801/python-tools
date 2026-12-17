@@ -411,7 +411,7 @@ def find_system(name: str) -> Optional[GlyphTable]:
 
 # ── PDF 書き出しの書体 ──
 @dataclass(frozen=True)
-class FaceInfo:
+class _FaceInfo:
     """書体を選ぶのに使う値。寸法は 1em あたり (descender は負)。
 
     `weight_axis` は wght 軸の (最小, 最大)。軸を持たなければ `None`。
@@ -426,7 +426,7 @@ class FaceInfo:
 
 
 @lru_cache(maxsize=None)
-def face_info(path: str, idx: int) -> FaceInfo:
+def face_info(path: str, idx: int) -> _FaceInfo:
     """フォントファイル (TTC は `idx` 番目) から書体を選ぶのに使う値を読む。"""
     font = _open_font(path, idx)
     upem = font["head"].unitsPerEm
@@ -436,7 +436,7 @@ def face_info(path: str, idx: int) -> FaceInfo:
         for a in font["fvar"].axes:
             if a.axisTag == _WEIGHT_AXIS:
                 axis = (a.minValue, a.maxValue)
-    return FaceInfo(
+    return _FaceInfo(
         os2.fsType,
         frozenset(font.getBestCmap() or {}),
         font["hhea"].ascent / upem,
