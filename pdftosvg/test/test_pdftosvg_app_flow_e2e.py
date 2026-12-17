@@ -2197,12 +2197,11 @@ def _log_rpc_calls(page):
 
 
 def _pdf_page_texts(path):
-    """書き出した PDF の各ページの文字。読み直すと空白が NBSP で返るので空白に戻す
-    (埋め込んだ書体で空白と NBSP が同じ字形を指し、どちらで読まれるかは書体次第)。"""
+    """書き出した PDF の各ページの文字。"""
     import pymupdf
 
     with pymupdf.open(str(path)) as doc:
-        return [pg.get_text().replace("\xa0", " ").strip() for pg in doc]
+        return [pg.get_text().strip() for pg in doc]
 
 
 def _download_pdf(page):

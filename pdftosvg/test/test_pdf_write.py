@@ -12,12 +12,14 @@ import pytest
 from dictionary import apply as dict_apply
 from dictionary.store import DictionaryStore
 from engine import sys_fonts
-from engine.pdf_engine import PdfWriter, load_document
+from engine.pdf_engine import PdfWriter, _space_cmap, load_document
 from export import pdf_fonts
 from export.pdf_layout import page_to_pdf_spec
+from fontTools.fontBuilder import FontBuilder
+from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTFont
 from model.elements import Rect, TextElement
-from model.pdf_ops import ImageOp, LineOp, PathOp, PdfPageSpec, RectOp, TextOp
+from model.pdf_ops import FontFace, ImageOp, LineOp, PathOp, PdfPageSpec, RectOp, TextOp
 from PIL import Image
 
 _SIZES = [(400.0, 300.0), (300.0, 200.0), (250.0, 350.0)]
@@ -435,3 +437,77 @@ def test_same_scale_lines_share_one_write(tmp_path, monkeypatch):
     ]
     _write(tmp_path, ops, size=(300.0, 300.0)).close()
     assert len(calls) == 1
+
+
+_SPACED = "Page 1 a b"
+_NBSP = 0xA0
+
+
+def _spaced_font(path, *, shared_nbsp):
+    """`_SPACED` の字と NBSP を持つ合成フォント。`shared_nbsp` なら NBSP は空白と同じ字形。"""
+    chars = sorted(set(_SPACED))
+    names = [".notdef"] + [f"g{ord(c):04X}" for c in chars] + ["nbsp"]
+    cmap = {ord(c): f"g{ord(c):04X}" for c in chars}
+    cmap[_NBSP] = "g0020" if shared_nbsp else "nbsp"
+    fb = FontBuilder(1000, isTTF=True)
+    fb.setupGlyphOrder(names)
+    fb.setupCharacterMap(cmap)
+    pen = TTGlyphPen(None)
+    pen.moveTo((0, 0))
+    pen.lineTo((0, 100))
+    pen.lineTo((100, 100))
+    pen.closePath()
+    glyph = pen.glyph()
+    fb.setupGlyf({n: glyph for n in names})
+    fb.setupHorizontalMetrics({n: (500, 0) for n in names})
+    fb.setupHorizontalHeader(ascent=800, descent=-200)
+    fb.setupNameTable({"familyName": "Spaced", "styleName": "Regular"})
+    fb.setupOS2()
+    fb.setupPost()
+    fb.font.save(str(path))
+    return FontFace(str(path), 0, 400, False, False, 0.8, -0.2)
+
+
+def _written_text(tmp_path, text, face):
+    op = TextOp([(text, face)], 20, 50, 12.0, _BLACK, 1.0, 0, (20, 50))
+    pdf = _write(tmp_path, [op], size=(200.0, 100.0))
+    got = pdf[0].get_text().strip()
+    pdf.close()
+    return got
+
+
+def test_space_shared_with_nbsp_reads_as_space(tmp_path):
+    # 空白と NBSP が同じ字形を指す書体でも、読み直した空白は U+0020 になる。
+    face = _spaced_font(tmp_path / "shared.ttf", shared_nbsp=True)
+    assert _written_text(tmp_path, _SPACED, face) == _SPACED
+
+
+def test_distinct_nbsp_glyph_is_kept(tmp_path):
+    # NBSP が別の字形の書体では、空白は空白、NBSP は NBSP のまま読める。
+    face = _spaced_font(tmp_path / "distinct.ttf", shared_nbsp=False)
+    text = "Page\xa01 a b"
+    assert _written_text(tmp_path, text, face) == text
+
+
+def test_serif_font_space_reads_as_space(tmp_path):
+    # 明朝系 (同梱の Noto Serif JP) は空白と NBSP が同じ字形を指す。
+    ((_, face),) = pdf_fonts.pick_runs("Noto Serif JP", 400, False, _SPACED)
+    assert face.path.endswith("NotoSerifJP-VF.ttf")
+    assert _written_text(tmp_path, _SPACED, face) == _SPACED
+
+
+_CMAP = (
+    "1 beginbfchar\n<0005> <0041>\nendbfchar\n"
+    "1 beginbfrange\n<0002> <0004> <009f>\nendbfrange\n"
+)
+
+
+def test_nbsp_inside_range_becomes_space():
+    fixed = _space_cmap(_CMAP)
+    assert "<0002> <0004> [<009f> <0020> <00a1>]" in fixed
+    assert "1 beginbfrange" in fixed and "<0005> <0041>" in fixed
+
+
+def test_cmap_with_space_is_unchanged():
+    text = _CMAP.replace("<0041>", "<0020>")
+    assert _space_cmap(text) == text

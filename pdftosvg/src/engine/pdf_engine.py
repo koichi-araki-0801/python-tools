@@ -1434,6 +1434,7 @@ class PdfWriter:
     def finish(self, path: Path) -> int:
         """使った字だけにフォントを絞って `path` へ書き、ページ数を返す。"""
         self._doc.subset_fonts()
+        _fix_space_unicode(self._doc)
         self._doc.save(str(path), garbage=3, deflate=True)
         return self._doc.page_count
 
@@ -1652,3 +1653,104 @@ def _finish(
         fill_opacity=fill[3] if fill is not None else 1,
         stroke_opacity=stroke[3] if stroke is not None else 1,
     )
+
+
+# ToUnicode (CMap) の bfchar / bfrange の区画と、その中の 1 項目。
+_BFCHAR = re.compile(r"beginbfchar(.*?)endbfchar", re.S)
+_BFRANGE = re.compile(r"beginbfrange(.*?)endbfrange", re.S)
+_CHAR_ENTRY = re.compile(r"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>")
+_RANGE_ENTRY = re.compile(
+    r"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*(<[0-9A-Fa-f]+>|\[[^\]]*\])"
+)
+_HEX_ITEM = re.compile(r"<([0-9A-Fa-f]+)>")
+_SPACE = 0x20
+_NBSP = 0xA0
+_BMP_HEX_LEN = 4  # 1 つの UTF-16 符号単位 (基本多言語面の 1 字) の 16 進の桁数
+
+
+def _fix_space_unicode(doc: "pymupdf.Document") -> None:
+    """空白の字形が NBSP として読まれる書体の ToUnicode を直す。
+
+    MuPDF は書体を埋め込むとき、字形から Unicode を逆に引いて ToUnicode を作る。空白
+    (U+0020) と NBSP (U+00A0) が同じ字形を指す書体 (明朝系の Noto Serif JP、多くの欧文の
+    システムのフォント) では NBSP の方が選ばれ、コピー・検索で空白が NBSP になる:
+
+        <0003> <00a0>   ->   <0003> <0020>
+
+    どの字形も U+0020 に対応していないのに U+00A0 に対応する字形があれば、それは空白と
+    共有の字形なので U+0020 に書き換える (NBSP が別の字形の書体では空白の字形が U+0020 に
+    対応しているので、何も変えない)。
+    """
+    seen: Set[int] = set()
+    for page in doc:
+        for xref, *_rest in page.get_fonts(full=True):
+            if xref in seen:
+                continue
+            seen.add(xref)
+            kind, ref = doc.xref_get_key(xref, "ToUnicode")
+            if kind != "xref":
+                continue
+            cmap_xref = int(ref.split()[0])
+            text = doc.xref_stream(cmap_xref).decode("latin-1")
+            fixed = _space_cmap(text)
+            if fixed != text:
+                doc.update_stream(cmap_xref, fixed.encode("latin-1"))
+
+
+def _space_cmap(text: str) -> str:
+    """ToUnicode の本文で、空白と共有の字形の U+00A0 を U+0020 にした本文を返す。"""
+    chars = [m for body in _BFCHAR.findall(text) for m in _CHAR_ENTRY.findall(body)]
+    ranges = [m for body in _BFRANGE.findall(text) for m in _RANGE_ENTRY.findall(body)]
+    codes = [_bmp(dst) for _src, dst in chars]
+    for lo, hi, dst in ranges:
+        codes += _range_codes(int(lo, 16), int(hi, 16), dst)
+    if _SPACE in codes or _NBSP not in codes:
+        return text
+    text = _BFCHAR.sub(lambda m: _CHAR_ENTRY.sub(_char_fix, m.group(0)), text)
+    return _BFRANGE.sub(lambda m: _RANGE_ENTRY.sub(_range_fix, m.group(0)), text)
+
+
+def _bmp(hex_text: str) -> Optional[int]:
+    """1 字 (基本多言語面) の 16 進の値。2 符号単位以上の列は `None`。"""
+    return int(hex_text, 16) if len(hex_text) == _BMP_HEX_LEN else None
+
+
+def _range_codes(lo: int, hi: int, dst: str) -> List[Optional[int]]:
+    """bfrange 1 項目の各 CID が指す字の値。"""
+    if dst.startswith("["):
+        return [_bmp(h) for h in _HEX_ITEM.findall(dst)]
+    start = _bmp(dst[1:-1])
+    if start is None:
+        return []
+    return [start + i for i in range(hi - lo + 1)]
+
+
+def _hex4(code: int) -> str:
+    return f"<{code:04x}>"
+
+
+def _char_fix(m: "re.Match[str]") -> str:
+    if _bmp(m.group(2)) != _NBSP:
+        return m.group(0)
+    return f"<{m.group(1)}> {_hex4(_SPACE)}"
+
+
+def _range_fix(m: "re.Match[str]") -> str:
+    """NBSP を含む bfrange は配列の形に開いて、その 1 字だけを空白にする (行数は変えない
+    ので、区画の先頭の件数を直さずに済む)。"""
+    lo, hi, dst = m.group(1), m.group(2), m.group(3)
+    codes = _range_codes(int(lo, 16), int(hi, 16), dst)
+    if _NBSP not in codes:
+        return m.group(0)
+    items = []
+    for code, raw in zip(codes, _range_raw(dst, len(codes))):
+        items.append(_hex4(_SPACE) if code == _NBSP else raw)
+    return f"<{lo}> <{hi}> [{' '.join(items)}]"
+
+
+def _range_raw(dst: str, n: int) -> List[str]:
+    """bfrange の宛先を各 CID の `<hex>` の列にする。"""
+    if dst.startswith("["):
+        return [f"<{h}>" for h in _HEX_ITEM.findall(dst)]
+    start = int(dst[1:-1], 16)
+    return [_hex4(start + i) for i in range(n)]
