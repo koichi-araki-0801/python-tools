@@ -17,16 +17,22 @@ import json
 import logging
 import math
 import os
+import re
+import shutil
 import tempfile
 import time
+import uuid
 import zipfile
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
+import config
 from dictionary import apply as dict_apply
 from dictionary.store import DictionaryStore
 from engine import pdf_engine
-from engine.pdf_engine import ElementBudget, RasterBudget
+from engine.pdf_engine import ElementBudget, PdfWriter, RasterBudget
+from export import pdf_fonts
+from export.pdf_layout import page_to_pdf_spec
 from export.svg_exporter import ExportReport, page_to_svg
 from model import fonts
 from model.document import Document, Page
@@ -74,6 +80,33 @@ class _Clipboard:
     snapshot: List[Element]
 
 
+@dataclasses.dataclass
+class _PdfJob:
+    """PDF 書き出しの仕事 1 本。元ファイルごとに 1 本の PDF を ``folder`` へ書く。
+
+    ``writer`` は書きかけのファイル (``file_index``) の書き手で、``last`` で閉じる。
+    ``done`` は書き終えた PDF の (置き場のパス, 元ファイル名の stem, 利用者の名前) の並び。
+    """
+
+    job_id: str
+    grayscale: bool
+    folder: Path
+    done: List[Tuple[Path, str, Optional[str]]] = dataclasses.field(
+        default_factory=list
+    )
+    used_files: set = dataclasses.field(default_factory=set)
+    file_index: Optional[int] = None
+    writer: Optional[PdfWriter] = None
+    pages: int = 0
+
+    def discard(self) -> None:
+        """書き手を閉じてから置き場を消す (Windows は開いたファイルを消せないため、この順)。"""
+        if self.writer is not None:
+            self.writer.close()
+            self.writer = None
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+
 class WebSession:
     """Web UI 1 セッション分の状態。"""
 
@@ -97,10 +130,19 @@ class WebSession:
         # file_id -> まだ解析していないページの数。0 になったら開いたままの PDF を閉じる。
         self._unparsed: Dict[int, int] = {}
         self.clipboard: Optional[_Clipboard] = None
+        # PDF 書き出しの仕事 (1 本だけ)。ファイルの増減で fileIndex がずれるので、そのときは捨てる。
+        self.pdf_job: Optional[_PdfJob] = None
+
+    def drop_pdf_job(self) -> None:
+        """PDF 書き出しの仕事があれば捨て、置き場を消す。"""
+        if self.pdf_job is not None:
+            self.pdf_job.discard()
+            self.pdf_job = None
 
     # ---- 参照ヘルパ ----
     def add_document(self, doc: Document) -> None:
         """開いた PDF を一覧の末尾へ足す。ファイルごとの固定の番号を振る。"""
+        self.drop_pdf_job()
         doc.file_id = self._next_file_id
         self._next_file_id += 1
         self.docs.append(doc)
@@ -148,6 +190,7 @@ class WebSession:
 
     def close(self) -> None:
         """終了時に、開いたままの PDF をすべて閉じる。"""
+        self.drop_pdf_job()
         for d in self.docs:
             if d.lazy is not None:
                 d.lazy.close()
@@ -183,6 +226,7 @@ class WebSession:
 
     def remove_document(self, file_index: int) -> None:
         """PDF を一覧から外し、開いたままの文書を閉じて、解析済みの分の予算を戻す。"""
+        self.drop_pdf_job()
         d = self.docs.pop(file_index)
         if self.clipboard is not None and self.clipboard.file_id == d.file_id:
             self.clipboard = None
@@ -1310,6 +1354,170 @@ def _rpc_zipEntries(_s: WebSession, args: dict) -> dict:
     }
 
 
+# ---- PDF 書き出し (開始 -> ページ追加 -> 完了。PDF はサーバの一時フォルダに置く) ----
+#
+# PDF はブラウザから送り返させない (RPC の本文上限 `server.MAX_RPC_BYTES` を超えるため)。
+# 1 回の `exportPdfAdd` は `server.lock` を握ったまま書くので、件数を絞って他の RPC を
+# 長く待たせない。
+
+_PDF_ITEMS_MAX = 200  # 1 回の exportPdfAdd で受け付けるページの数
+_PDF_NAME_MAX = 116  # 利用者の名前の上限 (".pdf" を足して 120 文字)
+_PDF_NAME_BAD = re.compile(r'[\\/:*?"<>|\x00-\x1f\x7f]')
+# Windows がファイル名に使わせない装置名 (大文字小文字を問わない)。
+_PDF_RESERVED = frozenset(
+    ["CON", "PRN", "AUX", "NUL"]
+    + [f"COM{i}" for i in range(1, 10)]
+    + [f"LPT{i}" for i in range(1, 10)]
+)
+
+
+def _trim_name(s: str) -> str:
+    """前後の空白と末尾のピリオドを落とす (Windows は末尾のピリオドと空白を黙って消す)。"""
+    s = s.strip()
+    while s.endswith("."):
+        s = s[:-1].rstrip()
+    return s
+
+
+def _clean_name(s: str) -> str:
+    s = _trim_name(s)  # 前後の空白で ".pdf" の判定を外さないよう、先に落とす
+    if s.lower().endswith(".pdf"):
+        s = s[: -len(".pdf")]
+    s = _trim_name(_PDF_NAME_BAD.sub("_", s))
+    return _trim_name(s[:_PDF_NAME_MAX])
+
+
+def _pdf_file_name(user: Optional[str], stem: str, grayscale: bool) -> str:
+    """書き出す PDF のファイル名。利用者の名前を整え、空なら ``<stem>_抽出`` にする。"""
+    name = _clean_name(user or "")
+    if not name:
+        name = _clean_name(f"{stem}_抽出_gray" if grayscale else f"{stem}_抽出")
+    if name.upper() in _PDF_RESERVED:
+        name = "_" + name
+    return name + ".pdf"
+
+
+def _pdf_job_arg(s: WebSession, args: dict) -> _PdfJob:
+    """``args["jobId"]`` が今の仕事を指すことを確かめて返す。"""
+    job = s.pdf_job
+    if job is None or args.get("jobId") != job.job_id:
+        raise ValueError("PDF の書き出しが見つかりません。もう一度書き出してください。")
+    return job
+
+
+def _rpc_exportPdfBegin(s: WebSession, args: dict) -> dict:
+    """PDF 書き出しの仕事を始める。前の仕事は捨てる。"""
+    s.drop_pdf_job()
+    folder = Path(tempfile.mkdtemp(prefix="pdf-export-", dir=config.run_tmp_dir()))
+    s.pdf_job = _PdfJob(uuid.uuid4().hex, bool(args.get("grayscale")), folder)
+    return {"jobId": s.pdf_job.job_id}
+
+
+def _pdf_items_arg(args: dict) -> list:
+    items = args.get("items")
+    if not isinstance(items, list) or not 1 <= len(items) <= _PDF_ITEMS_MAX:
+        raise ValueError(
+            f"書き出すページの指定が正しくありません（1〜{_PDF_ITEMS_MAX} 件）。"
+        )
+    for it in items:
+        if not isinstance(it, dict):
+            raise ValueError("書き出すページの指定が正しくありません。")
+    return items
+
+
+def _pdf_file_arg(s: WebSession, job: _PdfJob, args: dict) -> int:
+    """``fileIndex`` を確かめる。書きかけの別ファイルや、書き終えたファイルへの追加は誤り。"""
+    fi = _int_arg(args.get("fileIndex"))
+    if not 0 <= fi < len(s.docs):
+        raise ValueError(f"ファイルの指定が正しくありません: {fi}")
+    if job.file_index is not None and fi != job.file_index:
+        raise ValueError("前のファイルを書き終える前に、別のファイルが指定されました。")
+    if job.file_index is None and fi in job.used_files:
+        raise ValueError("書き終えたファイルが、もう一度指定されました。")
+    return fi
+
+
+def _rpc_exportPdfAdd(s: WebSession, args: dict) -> dict:
+    """1 つの元ファイルのページを PDF へ足す。``last`` でそのファイルの PDF を書き終える。
+
+    同じファイルの続きは同じ書き手へ足す。ページの指定は全件を描画命令にしてから足すので、
+    途中の指定が誤っていれば 1 ページも足さない。``pages`` と ``coverFallback`` はこの回の分。
+    ``name`` は ``last`` の回だけ読み、名前を決めるのは元ファイルの本数が分かる
+    ``exportPdfEnd`` (2 本以上なら既定の名前)。
+    """
+    job = _pdf_job_arg(s, args)
+    fi = _pdf_file_arg(s, job, args)
+    items = _pdf_items_arg(args)
+    if job.pages + len(items) > pdf_engine.MAX_PAGES:
+        raise ValueError(
+            f"1 つの PDF に書き出せるのは {pdf_engine.MAX_PAGES} ページまでです。"
+        )
+    report = ExportReport()
+    specs = []
+    for it in items:
+        pi = _int_arg(it.get("pageInFile"))
+        if not 0 <= pi < len(s.doc(fi).pages):
+            raise ValueError(f"ページの指定が正しくありません: {pi + 1}")
+        pg = s.page(fi, pi)
+        clip = _parse_clip(it, pg)
+        specs.append(
+            page_to_pdf_spec(pg, grayscale=job.grayscale, clip=clip, report=report)
+        )
+    if job.writer is None:
+        job.writer = PdfWriter(pdf_fonts.font_bytes)
+        job.file_index = fi
+        job.used_files.add(fi)
+    job.writer.add_pages(specs)
+    job.pages += len(specs)
+    if args.get("last"):
+        path = job.folder / f"{len(job.done)}.pdf"
+        job.writer.finish(path)
+        job.writer.close()
+        job.writer = None
+        job.file_index = None
+        job.pages = 0
+        name = args.get("name")
+        stem = Path(s.doc(fi).source_path).stem
+        job.done.append((path, stem, name if isinstance(name, str) else None))
+    return {"pages": len(specs), "coverFallback": report.cover_fallback}
+
+
+def _rpc_exportPdfEnd(s: WebSession, args: dict) -> dict:
+    """書き終えた PDF を返して仕事を終える。1 本ならその PDF、複数なら ZIP。"""
+    job = _pdf_job_arg(s, args)
+    if job.writer is not None or not job.done:
+        raise ValueError("PDF の書き出しが終わっていません。")
+    try:
+        if len(job.done) == 1:
+            path, stem, user = job.done[0]
+            data = path.read_bytes()
+            name = _pdf_file_name(user, stem, job.grayscale)
+        else:
+            buf = io.BytesIO()
+            used: set[str] = set()
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+                for path, stem, _user in job.done:
+                    entry = _pdf_file_name(None, stem, job.grayscale)
+                    zf.write(path, _unique_entry_name(entry, used))
+            data = buf.getvalue()
+            name = "pdf_export_gray.zip" if job.grayscale else "pdf_export.zip"
+        count = len(job.done)
+    finally:
+        s.drop_pdf_job()
+    return {
+        "base64": base64.b64encode(data).decode("ascii"),
+        "name": name,
+        "count": count,
+    }
+
+
+def _rpc_exportPdfAbort(s: WebSession, args: dict) -> dict:
+    """途中の失敗・取り消しで仕事を捨てる。``jobId`` が今の仕事でなければ何もしない。"""
+    if s.pdf_job is not None and args.get("jobId") == s.pdf_job.job_id:
+        s.drop_pdf_job()
+    return {}
+
+
 # ---- 辞書 JSON (文字列ベース。ファイル保存/読込はブラウザの FSA が行う) ----
 
 
@@ -1422,6 +1630,10 @@ _HANDLERS: Dict[str, Callable[[WebSession, dict], dict]] = {
     "dictImportJson": _rpc_dictImportJson,
     "exportSvg": _rpc_exportSvg,
     "zipEntries": _rpc_zipEntries,
+    "exportPdfBegin": _rpc_exportPdfBegin,
+    "exportPdfAdd": _rpc_exportPdfAdd,
+    "exportPdfEnd": _rpc_exportPdfEnd,
+    "exportPdfAbort": _rpc_exportPdfAbort,
     "setSuggestJoin": _rpc_setSuggestJoin,
     "reapplyDict": _rpc_reapplyDict,
     "reapplyDictPage": _rpc_reapplyDictPage,

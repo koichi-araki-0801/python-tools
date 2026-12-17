@@ -89,9 +89,13 @@ _SVG_SPACES = re.compile(r"[ \t\r\n]+")
 
 
 def page_to_pdf_spec(
-    page: Page, *, grayscale: bool = False, clip: Optional[Rect] = None
+    page: Page,
+    *,
+    grayscale: bool = False,
+    clip: Optional[Rect] = None,
+    report: Optional[svg.ExportReport] = None,
 ) -> PdfPageSpec:
-    """Page を PDF の 1 ページ分の描画命令にする。`grayscale` と `clip` は `page_to_svg` と同じ。
+    """Page を PDF の 1 ページ分の描画命令にする。`grayscale` `clip` `report` は `page_to_svg` と同じ。
 
     ページの大きさと `origin` は SVG の viewBox と同じ矩形 (`clip` があれば余白を足した矩形)。
     未置換の透明な OCR 文字は SVG と同じく描かない (PDF の上では検索できない)。
@@ -132,7 +136,10 @@ def page_to_pdf_spec(
         flush()
         if isinstance(el, TextElement) and el.invisible:
             if el.dict_match is not None:
-                ops.extend(_cover_ops(el, sampler(el)))
+                colors = sampler(el)
+                if colors.fallback and report is not None:
+                    report.cover_fallback += 1
+                ops.extend(_cover_ops(el, colors))
             continue
         ops.extend(_element_ops(el, color_fn, image_fn))
     flush()

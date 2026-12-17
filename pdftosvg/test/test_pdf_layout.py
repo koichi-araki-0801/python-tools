@@ -315,6 +315,22 @@ def test_manual_cover_draws_rect_then_lines():
         assert op.y == pytest.approx(y + _MID * 12)
 
 
+def test_cover_fallback_counted_like_svg():
+    el = _text(
+        "ab",
+        bbox=Rect(10, 80, 30, 12),
+        original_text="zz",
+        invisible=True,
+        dict_match=DictMatch("zz", "ab"),
+    )
+    svg_report = svg_exporter.ExportReport()
+    svg_exporter.page_to_svg(_page(el), report=svg_report)
+    report = svg_exporter.ExportReport()
+    pdf_layout.page_to_pdf_spec(_page(el), report=report)
+    assert report.cover_fallback == svg_report.cover_fallback == 1
+    pdf_layout.page_to_pdf_spec(_page(el))  # report を渡さなくてもよい
+
+
 def test_unreplaced_ocr_text_is_not_drawn():
     assert _ops(_text("abc", invisible=True)) == []
 
