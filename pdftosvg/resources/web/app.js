@@ -1555,7 +1555,7 @@ import {
     return exportPageList(expSpecValue(), parseSpec);
   }
 
-  // PDF の名前の入力欄に既定値を入れたときの「元ファイル:グレー」。これと今の対象が違えば
+  // PDF の名前の入力欄に既定値を入れたときの「番号:元ファイル名:グレー」。これと今の対象が違えば
   // 既定値に戻す (対象の元ファイル・グレーの切り替え・形式の切り替えで利用者の入力を持ち越さない)。
   var pdfNameKey = null;
 
@@ -1567,7 +1567,8 @@ import {
     document.getElementById("exp-name-hint").hidden = show;
     if (!show) { pdfNameKey = null; return; }
     var fi = jobs[0].fileIndex;
-    var key = fi + ":" + S.gray;
+    // 元ファイルを外すと後ろのファイルが同じ番号に来るので、名前も鍵に入れる
+    var key = fi + ":" + (S.FILES[fi] ? S.FILES[fi].name : "") + ":" + S.gray;
     if (key === pdfNameKey) { return; }
     pdfNameKey = key;
     var stem = S.FILES[fi] ? S.FILES[fi].name.replace(/\.pdf$/i, "") : "";

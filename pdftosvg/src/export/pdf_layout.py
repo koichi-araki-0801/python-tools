@@ -148,7 +148,7 @@ def page_to_pdf_spec(
 
 def _rgba(value: Optional[str]) -> Optional[Rgba]:
     """`sanitize_color` を通した色を Rgba にする。塗らない色は `None`。"""
-    if value is None or value in _NO_PAINT:
+    if value is None or value.lower() in _NO_PAINT:
         return None
     if value == "currentColor":
         return _BLACK  # 色の指定が無い SVG の currentColor は黒

@@ -2308,6 +2308,29 @@ def test_pdf_export_uses_the_name_typed_in_the_input(e2e_page, many_page_pdf):
     expect(page.locator("#exp-pdf-name")).to_have_value("many_pages_抽出")
 
 
+def test_pdf_name_follows_the_source_file_after_removal(
+    e2e_page, vector_pdf, many_page_pdf
+):
+    """先頭の元ファイルを外し、同じ番号に別の元ファイルが来たら、名前の既定値もそれに替わる。"""
+    page = e2e_page
+    _goto_step4(page, vector_pdf, many_page_pdf)
+    page.click('#exp-format [data-format="pdf"]')
+    page.click("#exp-page")
+    expect(page.locator("#exp-pdf-name")).to_have_value("vector_sample_抽出")
+
+    page.click('#stepbar .step[data-step="1"]')
+    expect(page.locator('[data-screen="1"]')).to_have_class(re.compile("on"))
+    page.click('[data-removefile="0"]')
+    expect(page.locator("#filelist-count")).to_contain_text("1 ファイル")
+    page.click("#btn-next")
+    expect(page.locator('[data-screen="2"]')).to_have_class(re.compile("on"))
+    page.click("#btn-next")
+    expect(page.locator('[data-screen="3"]')).to_have_class(re.compile("on"))
+    _advance_step3_to_step4(page)
+    page.click("#exp-page")
+    expect(page.locator("#exp-pdf-name")).to_have_value("many_pages_抽出")
+
+
 def test_pdf_export_of_specified_pages(e2e_page, many_page_pdf):
     """ページ指定「1, 3-5」で、その 4 ページだけの PDF を作る。"""
     page = e2e_page

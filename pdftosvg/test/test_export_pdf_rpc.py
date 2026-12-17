@@ -252,6 +252,43 @@ def test_close_drops_job(session, run_tmp):
     assert list(run_tmp.iterdir()) == []
 
 
+def test_failed_add_drops_job(session, run_tmp, monkeypatch):
+    # 書き手の途中の例外で仕事を残さない (残ると次の Add が前のファイルの続きとして拒まれる)。
+    def broken(_self, _specs):
+        raise RuntimeError("broken")
+
+    job = _begin(session)
+    monkeypatch.setattr(pdf_engine.PdfWriter, "add_pages", broken)
+    with pytest.raises(RuntimeError):
+        _add(session, job, 0, _items(0))
+    assert session.pdf_job is None
+    assert list(run_tmp.iterdir()) == []
+
+
+def test_failed_close_still_drops_job(session, run_tmp, monkeypatch):
+    # 書き手を閉じるときの例外でも仕事と置き場を捨て、次の書き出しを始められる。
+    original = pdf_engine.PdfWriter.close
+    calls = []
+
+    def close_once(self):
+        calls.append(self)
+        if len(calls) == 1:
+            original(self)
+            raise RuntimeError("close")
+        original(self)
+
+    job = _begin(session)
+    _add(session, job, 0, _items(0), last=False)
+    monkeypatch.setattr(pdf_engine.PdfWriter, "close", close_once)
+    with pytest.raises(RuntimeError):
+        _begin(session)
+    assert session.pdf_job is None
+    assert list(run_tmp.iterdir()) == []
+    job = _begin(session)
+    _add(session, job, 1, _items(0))
+    assert _rpc(session, "exportPdfEnd", jobId=job)["count"] == 1
+
+
 @pytest.mark.parametrize(
     ("user", "expected"),
     [

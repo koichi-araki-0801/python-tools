@@ -125,6 +125,15 @@ def test_rect_fill_and_stroke():
     assert op.stroke_width == 2
 
 
+def test_no_paint_color_ignores_case():
+    # SVG の色名は大文字小文字を区別しない。`Transparent` も塗らない色として扱う。
+    el = RectElement(
+        rect=Rect(5, 6, 70, 8), fill="Transparent", stroke="none", stroke_width=2
+    )
+    (op,) = _ops(el)
+    assert op.fill is None and op.stroke is None
+
+
 def test_path_h_v_become_l():
     d = "M10,20H30V40H10Z M0,0C1,2 3,4 5,6 m1,1l2,0z"
     (op,) = _ops(PathElement(bbox=Rect(0, 0, 40, 40), d=d, fill="#000", stroke=None))

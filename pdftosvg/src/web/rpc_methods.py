@@ -100,11 +100,16 @@ class _PdfJob:
     pages: int = 0
 
     def discard(self) -> None:
-        """書き手を閉じてから置き場を消す (Windows は開いたファイルを消せないため、この順)。"""
-        if self.writer is not None:
-            self.writer.close()
+        """書き手を閉じてから置き場を消す (Windows は開いたファイルを消せないため、この順)。
+
+        閉じるときに例外が出ても、書き手を外して置き場を消す (例外はそのまま上げる)。
+        """
+        try:
+            if self.writer is not None:
+                self.writer.close()
+        finally:
             self.writer = None
-        shutil.rmtree(self.folder, ignore_errors=True)
+            shutil.rmtree(self.folder, ignore_errors=True)
 
 
 class WebSession:
@@ -135,9 +140,9 @@ class WebSession:
 
     def drop_pdf_job(self) -> None:
         """PDF 書き出しの仕事があれば捨て、置き場を消す。"""
-        if self.pdf_job is not None:
-            self.pdf_job.discard()
-            self.pdf_job = None
+        job, self.pdf_job = self.pdf_job, None
+        if job is not None:
+            job.discard()
 
     # ---- 参照ヘルパ ----
     def add_document(self, doc: Document) -> None:
@@ -1467,11 +1472,17 @@ def _rpc_exportPdfAdd(s: WebSession, args: dict) -> dict:
         job.writer = PdfWriter(pdf_fonts.font_bytes)
         job.file_index = fi
         job.used_files.add(fi)
-    job.writer.add_pages(specs)
+    path = job.folder / f"{len(job.done)}.pdf"
+    try:
+        job.writer.add_pages(specs)
+        if args.get("last"):
+            job.writer.finish(path)
+    except Exception:
+        # 書きかけの書き手は中身が半端なので、仕事ごと捨てる (残すと続きを足せてしまう)。
+        s.drop_pdf_job()
+        raise
     job.pages += len(specs)
     if args.get("last"):
-        path = job.folder / f"{len(job.done)}.pdf"
-        job.writer.finish(path)
         job.writer.close()
         job.writer = None
         job.file_index = None
