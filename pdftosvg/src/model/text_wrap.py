@@ -75,7 +75,8 @@ def _bracket_end(para: str, start: int) -> int:
 def _tokenize(para: str) -> List[str]:
     """段を「和文 1 文字」「欧文の語」「空白 1 文字」「括弧のまとまり」のトークンに分ける。
 
-    閉じのある括弧は、中身ごと 1 トークンにして途中で折らない (例 `（US＄）`)。
+    閉じがあり中身に空白を含まない括弧は、中身ごと 1 トークンにして途中で折らない
+    (例 `（US＄）`)。
     欧文の語の途中の半角の開き括弧 (`f(x)`) はまとめず、語のまま扱う。
     """
     tokens: List[str] = []
@@ -86,7 +87,8 @@ def _tokenize(para: str) -> List[str]:
         end = -1
         if ch in _BRACKET_PAIRS and (not word or _is_char_unit(ch)):
             end = _bracket_end(para, i)
-        if end > i:
+        # 空白を含む括弧書きは折れる余地を残すため、まとめない。
+        if end > i and not any(c.isspace() for c in para[i:end]):
             if word:
                 tokens.append(word)
                 word = ""

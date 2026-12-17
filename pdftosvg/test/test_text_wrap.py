@@ -49,6 +49,31 @@ def test_unclosed_paren_falls_back():
     assert wrap_lines("時価（US", 9.0, 30.0, auto=True) == ["時価", "（US"]
 
 
+def test_paren_with_space_is_not_grouped_latin():
+    # 空白を含む括弧書きは今までどおり空白で折る
+    assert wrap_lines("(see section three for details)", 9, 60, auto=True) == [
+        "(see section",
+        "three for",
+        "details)",
+    ]
+
+
+def test_paren_with_space_is_not_grouped_cjk():
+    assert wrap_lines("決算（連結 単体 合算 注記）", 9, 40, auto=True) == [
+        "決算（連",
+        "結 単体",
+        "合算 注",
+        "記）",
+    ]
+
+
+def test_wrap_keeps_nested_paren_unit():
+    assert wrap_lines("時価（（US）＄）", 9.0, 50.0, auto=True) == [
+        "時価",
+        "（（US）＄）",
+    ]
+
+
 def test_wrap_latin_by_space():
     assert wrap_lines("Net operating income", 10, 60, auto=True) == [
         "Net",
