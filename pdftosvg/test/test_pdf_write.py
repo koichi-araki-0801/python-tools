@@ -13,7 +13,7 @@ import pytest
 from dictionary import apply as dict_apply
 from dictionary.store import DictionaryStore
 from engine import sys_fonts
-from engine.pdf_engine import PdfWriter, _space_cmap, load_document
+from engine.pdf_engine import PdfWriter, _remap_cmap, load_document
 from export import pdf_fonts
 from export.pdf_layout import page_to_pdf_spec
 from fontTools.fontBuilder import FontBuilder
@@ -503,15 +503,14 @@ _CMAP = (
 )
 
 
-def test_nbsp_inside_range_becomes_space():
-    fixed = _space_cmap(_CMAP)
+def test_remap_inside_range_opens_array():
+    fixed = _remap_cmap(_CMAP, {3: "0020", 5: "002d"})
     assert "<0002> <0004> [<009f> <0020> <00a1>]" in fixed
-    assert "1 beginbfrange" in fixed and "<0005> <0041>" in fixed
+    assert "1 beginbfrange" in fixed and "<0005> <002d>" in fixed
 
 
-def test_cmap_with_space_is_unchanged():
-    text = _CMAP.replace("<0041>", "<0020>")
-    assert _space_cmap(text) == text
+def test_cmap_already_written_is_unchanged():
+    assert _remap_cmap(_CMAP, {3: "00a0", 5: "0041", 9: "0042"}) == _CMAP
 
 
 _MONO_TEXT = "現金a現"
@@ -543,3 +542,12 @@ def test_mono_flagged_font_keeps_advances(tmp_path):
     assert len(xs) == len(_MONO_TEXT)
     for ch, x0, x1 in zip(_MONO_TEXT, xs, xs[1:]):
         assert x1 - x0 == pytest.approx(face.advance(ch) * size, abs=0.1)
+
+
+_SHARED_GLYPHS = "現金 -1,234"
+
+
+def test_written_chars_read_back_as_written(tmp_path):
+    # 字形を共有する文字 (金と互換漢字、- と U+2011) でも、読み直すと書いた文字になる。
+    ((_, face),) = pdf_fonts.pick_runs("Noto Serif JP", 400, False, _SHARED_GLYPHS)
+    assert _written_text(tmp_path, _SHARED_GLYPHS, face) == _SHARED_GLYPHS

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import bisect
 import logging
 import math
 import re
@@ -1407,6 +1408,8 @@ def _clip_path_for(index: dict, bbox: Rect, rot: "pymupdf.Matrix | None" = None)
 # --- 描画命令 (`model.pdf_ops`) から PDF を書く ---------------------------------------------
 
 _FontBytes = Callable[[FontFace], bytes]
+# 書体の名前ごとの「字形番号 -> 書いた文字の ToUnicode の宛先 (16 進)」。
+_Written = Dict[str, Dict[int, str]]
 _RIGHT_ANGLE = 90
 
 
@@ -1425,6 +1428,8 @@ class PdfWriter:
         self._font_bytes = font_bytes
         self._fonts: Dict[FontFace, "pymupdf.Font"] = {}
         self._doc: "pymupdf.Document" = pymupdf.open()
+        self._written: _Written = {}
+        self._noted: Dict[str, Set[str]] = {}
 
     def add_pages(self, specs: Sequence[PdfPageSpec]) -> None:
         """`specs` を順にページとして足す。"""
@@ -1434,12 +1439,28 @@ class PdfWriter:
     def finish(self, path: Path) -> int:
         """使った字だけにフォントを絞って `path` へ書き、ページ数を返す。"""
         self._doc.subset_fonts()
-        _fix_space_unicode(self._doc)
+        _fix_tounicode(self._doc, self._written)
         self._doc.save(str(path), garbage=3, deflate=True)
         return self._doc.page_count
 
     def close(self) -> None:
         self._doc.close()
+
+    def _note(self, font: "pymupdf.Font", text: str) -> None:
+        """書いた文字を書体の名前・字形番号ごとに覚える (`finish` で ToUnicode を直すため)。
+
+        同じ字形に 2 種類の文字が来たら先に書いた方を採る。名前で束ねるので、同じ名前になる
+        可変フォントのインスタンス (太さ違い) の記録は合わさる (字形番号は共通)。
+        """
+        glyphs = self._written.setdefault(font.name, {})
+        noted = self._noted.setdefault(font.name, set())
+        for ch in text:
+            if ch in noted:
+                continue
+            noted.add(ch)
+            gid = font.has_glyph(ord(ch))
+            if gid:
+                glyphs.setdefault(gid, _unicode_hex(ch))
 
     def _font(self, face: FontFace) -> "pymupdf.Font":
         font = self._fonts.get(face)
@@ -1546,9 +1567,9 @@ class _SpecPage:
                 big_p.x + (o.x - p.x + ux) / op.scale_x, big_p.y + (o.y - p.y + uy)
             )
             for text, face in op.runs:
-                _rect, pos = tw.append(
-                    pos, text, font=self._writer._font(face), fontsize=op.size
-                )
+                font = self._writer._font(face)
+                self._writer._note(font, text)
+                _rect, pos = tw.append(pos, text, font=font, fontsize=op.size)
         mat = pymupdf.Matrix(first.scale_x, 1) * pymupdf.Matrix(-first.rotation)
         # `write_text` は最後に、`used_fonts` (等幅フラグの立った書体だけが入る) の書体へ
         # `repair_mono_font` を掛け、`/W` を「全字が空白の幅」で上書きする。MS ゴシックの
@@ -1668,89 +1689,74 @@ _RANGE_ENTRY = re.compile(
     r"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*(<[0-9A-Fa-f]+>|\[[^\]]*\])"
 )
 _HEX_ITEM = re.compile(r"<([0-9A-Fa-f]+)>")
-_SPACE = 0x20
-_NBSP = 0xA0
-_BMP_HEX_LEN = 4  # 1 つの UTF-16 符号単位 (基本多言語面の 1 字) の 16 進の桁数
 
 
-def _fix_space_unicode(doc: "pymupdf.Document") -> None:
-    """空白の字形が NBSP として読まれる書体の ToUnicode を直す。
+def _unicode_hex(ch: str) -> str:
+    """ToUnicode の宛先に書く 1 字の 16 進 (UTF-16BE。基本多言語面の外はサロゲート対)。"""
+    return ch.encode("utf-16-be").hex()
 
-    MuPDF は書体を埋め込むとき、字形から Unicode を逆に引いて ToUnicode を作る。空白
-    (U+0020) と NBSP (U+00A0) が同じ字形を指す書体 (明朝系の Noto Serif JP、多くの欧文の
-    システムのフォント) では NBSP の方が選ばれ、コピー・検索で空白が NBSP になる:
 
-        <0003> <00a0>   ->   <0003> <0020>
+def _fix_tounicode(doc: "pymupdf.Document", written: _Written) -> None:
+    """書いた文字が別の文字として読まれないよう、各書体の ToUnicode を直す。
 
-    どの字形も U+0020 に対応していないのに U+00A0 に対応する字形があれば、それは空白と
-    共有の字形なので U+0020 に書き換える (NBSP が別の字形の書体では空白の字形が U+0020 に
-    対応しているので、何も変えない)。
+    MuPDF は書体を埋め込むとき、字形番号から Unicode を逆に引いて ToUnicode を作る。いくつか
+    の文字が 1 つの字形を共有する書体では、書いた文字でない方が選ばれうる (空白 -> NBSP、
+    `-` -> U+2011、`金` -> 互換漢字 U+F90A など)。そのままではコピー・検索で別の文字になる
+    ので、書いた字形の CID (Identity-H なので元の書体の字形番号) の宛先を書いた文字にする:
+
+        <000e> <2011>   ->   <000e> <002d>
+
+    書体は BaseFont の `+` より後ろ (サブセットの印を除いた名前) で `written` と引き当てる。
     """
     seen: Set[int] = set()
     for page in doc:
-        for xref, *_rest in page.get_fonts(full=True):
+        for xref, _ext, _kind, basefont, *_rest in page.get_fonts(full=True):
             if xref in seen:
                 continue
             seen.add(xref)
+            wanted = written.get(basefont.split("+", 1)[-1])
+            if not wanted:
+                continue
             kind, ref = doc.xref_get_key(xref, "ToUnicode")
             if kind != "xref":
                 continue
             cmap_xref = int(ref.split()[0])
             text = doc.xref_stream(cmap_xref).decode("latin-1")
-            fixed = _space_cmap(text)
+            fixed = _remap_cmap(text, wanted)
             if fixed != text:
                 doc.update_stream(cmap_xref, fixed.encode("latin-1"))
 
 
-def _space_cmap(text: str) -> str:
-    """ToUnicode の本文で、空白と共有の字形の U+00A0 を U+0020 にした本文を返す。"""
-    chars = [m for body in _BFCHAR.findall(text) for m in _CHAR_ENTRY.findall(body)]
-    ranges = [m for body in _BFRANGE.findall(text) for m in _RANGE_ENTRY.findall(body)]
-    codes = [_bmp(dst) for _src, dst in chars]
-    for lo, hi, dst in ranges:
-        codes += _range_codes(int(lo, 16), int(hi, 16), dst)
-    if _SPACE in codes or _NBSP not in codes:
-        return text
-    text = _BFCHAR.sub(lambda m: _CHAR_ENTRY.sub(_char_fix, m.group(0)), text)
-    return _BFRANGE.sub(lambda m: _RANGE_ENTRY.sub(_range_fix, m.group(0)), text)
+def _remap_cmap(text: str, wanted: Dict[int, str]) -> str:
+    """ToUnicode の本文で、`wanted` の CID の宛先を `wanted` の値 (16 進) にした本文を返す。
 
+    宛先の違う CID を含む bfrange は配列の形に開いて、その字だけを替える (行数は変えない
+    ので、区画の先頭の件数を直さずに済む)。
+    """
+    cids = sorted(wanted)
 
-def _bmp(hex_text: str) -> Optional[int]:
-    """1 字 (基本多言語面) の 16 進の値。2 符号単位以上の列は `None`。"""
-    return int(hex_text, 16) if len(hex_text) == _BMP_HEX_LEN else None
+    def char_fix(m: "re.Match[str]") -> str:
+        dst = wanted.get(int(m.group(1), 16))
+        if dst is None or dst == m.group(2).lower():
+            return m.group(0)
+        return f"<{m.group(1)}> <{dst}>"
 
+    def range_fix(m: "re.Match[str]") -> str:
+        lo, hi = int(m.group(1), 16), int(m.group(2), 16)
+        k = bisect.bisect_left(cids, lo)
+        if k == len(cids) or cids[k] > hi:
+            return m.group(0)
+        raws = _range_raw(m.group(3), hi - lo + 1)
+        items = [
+            f"<{wanted[lo + i]}>" if lo + i in wanted else raw
+            for i, raw in enumerate(raws)
+        ]
+        if [x.lower() for x in items] == [x.lower() for x in raws]:
+            return m.group(0)
+        return f"<{m.group(1)}> <{m.group(2)}> [{' '.join(items)}]"
 
-def _range_codes(lo: int, hi: int, dst: str) -> List[Optional[int]]:
-    """bfrange 1 項目の各 CID が指す字の値。"""
-    if dst.startswith("["):
-        return [_bmp(h) for h in _HEX_ITEM.findall(dst)]
-    start = _bmp(dst[1:-1])
-    if start is None:
-        return []
-    return [start + i for i in range(hi - lo + 1)]
-
-
-def _hex4(code: int) -> str:
-    return f"<{code:04x}>"
-
-
-def _char_fix(m: "re.Match[str]") -> str:
-    if _bmp(m.group(2)) != _NBSP:
-        return m.group(0)
-    return f"<{m.group(1)}> {_hex4(_SPACE)}"
-
-
-def _range_fix(m: "re.Match[str]") -> str:
-    """NBSP を含む bfrange は配列の形に開いて、その 1 字だけを空白にする (行数は変えない
-    ので、区画の先頭の件数を直さずに済む)。"""
-    lo, hi, dst = m.group(1), m.group(2), m.group(3)
-    codes = _range_codes(int(lo, 16), int(hi, 16), dst)
-    if _NBSP not in codes:
-        return m.group(0)
-    items = []
-    for code, raw in zip(codes, _range_raw(dst, len(codes))):
-        items.append(_hex4(_SPACE) if code == _NBSP else raw)
-    return f"<{lo}> <{hi}> [{' '.join(items)}]"
+    text = _BFCHAR.sub(lambda m: _CHAR_ENTRY.sub(char_fix, m.group(0)), text)
+    return _BFRANGE.sub(lambda m: _RANGE_ENTRY.sub(range_fix, m.group(0)), text)
 
 
 def _range_raw(dst: str, n: int) -> List[str]:
@@ -1758,4 +1764,4 @@ def _range_raw(dst: str, n: int) -> List[str]:
     if dst.startswith("["):
         return [f"<{h}>" for h in _HEX_ITEM.findall(dst)]
     start = int(dst[1:-1], 16)
-    return [_hex4(start + i) for i in range(n)]
+    return [f"<{start + i:04x}>" for i in range(n)]
