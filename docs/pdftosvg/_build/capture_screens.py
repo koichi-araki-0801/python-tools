@@ -272,7 +272,7 @@ def main():
                 page.wait_for_selector('[data-pane="dict"].on', timeout=5000)
                 time.sleep(0.5)
                 _shot(page, "step2b_dict.png")
-                # 辞書共有ボタン (JSON書き出し/読み込み) の拡大。8章「辞書の共有」用。
+                # 辞書共有ボタン (辞書の保存/辞書の取込) の拡大。8章「辞書の共有」用。
                 page.locator('[data-pane="dict"] .panel-foot').screenshot(
                     path=str(_OUT / "step2c_dict_share.png")
                 )
@@ -356,6 +356,13 @@ def main():
                 page.wait_for_selector('.screen[data-screen="4"].on', timeout=10000)
                 time.sleep(0.6)
                 _shot(page, "step4_export.png")
+
+                # ---- ステップ4: 形式を PDF に切り替えた画面 (6.2 節「PDF にして保存する」) ----
+                page.click('#exp-format [data-format="pdf"]')
+                page.wait_for_selector("#exp-pdf-name:not([hidden])", timeout=5000)
+                time.sleep(0.4)
+                _shot(page, "step4d_export_pdf.png")
+                page.click('#exp-format [data-format="svg"]')  # SVG に戻す
 
             # ---- グレーモード (別ページで同じサーバ・ブラウザを使い回す) ----
             _capture_gray(browser, url, stewardship_pdf)
