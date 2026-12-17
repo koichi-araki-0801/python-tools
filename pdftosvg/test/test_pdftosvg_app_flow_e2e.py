@@ -2427,35 +2427,45 @@ def test_switching_back_to_svg_exports_svg_as_before(e2e_page, many_page_pdf):
         assert sorted(z.namelist()) == ["many_pages_p1.svg", "many_pages_p2.svg"]
 
 
-def test_gray_figures_export_to_one_pdf(e2e_page, stewardship_pdf):
-    """グレーモードでも PDF を選べ、採用した図を 1 図 1 ページの PDF にする。"""
+def test_gray_mode_hides_format_and_exports_svg(e2e_page, stewardship_pdf):
+    """グレーモードでは形式の切り替えを隠して SVG で書き出し、通常モードへ戻ると PDF の
+    選択が残る。"""
     page = e2e_page
-    page.goto(f"/?token={TOKEN}")
-    reset_session(page)
+    _goto_step4(page, stewardship_pdf)
+    page.click('#exp-format [data-format="pdf"]')
+    expect(page.locator("#btn-export")).to_have_text("PDFに書き出す")
+
+    for screen in ("3", "2", "1"):
+        page.click("#btn-back")
+        expect(page.locator(f'[data-screen="{screen}"]')).to_have_class(
+            re.compile("on")
+        )
     page.check("#mode-gray")
-    with page.expect_file_chooser() as fc_info:
-        page.click("#btn-pick")
-    fc_info.value.set_files(stewardship_pdf)
-    expect(page.locator("#filelist-count")).to_contain_text(
-        "1 ファイル", timeout=30_000
-    )
     page.click("#btn-next")
     expect(page.locator("#exp-num")).to_have_text("1", timeout=15_000)
-
-    page.click('#exp-format [data-format="pdf"]')
     expect(page.locator("#step4-label")).to_have_text("図をグレーで書き出す")
     expect(page.locator("#export-title")).to_have_text("図をグレーで書き出す")
-    expect(page.locator("#btn-export")).to_have_text("PDFに書き出す")
+    expect(page.locator("#exp-format")).to_be_hidden()
+    expect(page.locator("#btn-export")).to_have_text("SVGに書き出す")
+    expect(page.locator("#exp-pdf-name")).to_be_hidden()
+    expect(page.locator("#exp-name-hint")).to_contain_text("_fig1_gray.svg")
     expect(page.locator("#fig-selist .serow")).to_contain_text(
-        "stewardship_sample_抽出_gray.pdf（p2 図1）"
+        "stewardship_sample_p2_fig1_gray.svg"
     )
-    expect(page.locator("#exp-pdf-name")).to_have_value("stewardship_sample_抽出_gray")
-    name, path = _download_pdf(page)
-    assert name == "stewardship_sample_抽出_gray.pdf"
-    texts = _pdf_page_texts(path)
-    assert len(texts) == 1
-    assert "投資リターンの最大化" in texts[0]
-    assert "自社ESGスコア" not in texts[0]
+    with page.expect_download(timeout=60_000) as dl_info:
+        page.click("#btn-export")
+    assert dl_info.value.suggested_filename == "stewardship_sample_p2_fig1_gray.svg"
 
     page.click("#btn-back")
+    expect(page.locator('[data-screen="1"]')).to_have_class(re.compile("on"))
     page.check("#mode-normal")
+    page.click("#btn-next")
+    expect(page.locator('[data-screen="2"]')).to_have_class(re.compile("on"))
+    page.click("#btn-next")
+    expect(page.locator('[data-screen="3"]')).to_have_class(re.compile("on"))
+    _advance_step3_to_step4(page)
+    expect(page.locator("#exp-format")).to_be_visible()
+    expect(page.locator('#exp-format [data-format="pdf"]')).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    expect(page.locator("#btn-export")).to_have_text("PDFに書き出す")

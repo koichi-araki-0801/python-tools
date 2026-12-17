@@ -9,7 +9,7 @@ import { clientToPage, parseSpec, rectFromDrag, pageSizeOf } from "./geometry.js
 import {
   S, curElSel,
   applyState, applyParsed, syncParsed, parseProgress, resetPhaseUi, advancePhase,
-  exportPageList, expCount, zipName, chunkBySize, pdfJobs,
+  exportPageList, expCount, zipName, chunkBySize, pdfJobs, exportFormat,
   figKey, svgKey, svgKeys, figSelOf, figSelPeek, figCount, seedFigSel, exportFigureList, adoptedFigures,
   phaseAfterLoad, phaseBeforeExport, phaseBeforeTrim, stepAllowed, skipsPhase2, firstEditablePage2, landOnPhase2,
   matchCount, nextMatched, scannedCountOf, scannedTotal, matchTotals, editTotals,
@@ -1036,13 +1036,15 @@ import {
     stepbar.classList.toggle("skip2", skip2);
     document.getElementById("scan-skipnote").hidden = !skip2;
     // 書き出す形式 (SVG / PDF) で替わる文言。グレーモードの見出しは形式によらない
-    var fmt = S.expFormat === "pdf" ? "PDF" : "SVG";
+    var fmt = exportFormat() === "pdf" ? "PDF" : "SVG";
     document.getElementById("step4-label").textContent = S.gray ? "図をグレーで書き出す" : fmt + "に書き出す";
     var screen4 = app.querySelector('[data-screen="4"]');
     screen4.classList.toggle("gray", S.gray);
     document.getElementById("pagenav-4").hidden = !S.gray;
     document.getElementById("fig-editor").hidden = !S.gray;
     document.getElementById("exp-modes-gray").hidden = !S.gray;
+    // グレーモードは SVG だけなので、形式の切り替えを出さない
+    document.getElementById("exp-format-box").hidden = S.gray;
     document.getElementById("fig-selist-box").hidden = !S.gray;
     document.getElementById("export-title").textContent = S.gray ? "図をグレーで書き出す" : fmt + " に書き出す";
     document.getElementById("export-lead").textContent = "内容を確かめて、右下の「" + fmt + " に書き出す」を押します。";
@@ -1536,9 +1538,8 @@ import {
 
   // 「ファイル名：」の案内 (名前の入力欄を出さないとき)。形式とグレーモードで替わる
   function exportNameHint() {
-    if (S.expFormat === "pdf") {
-      return S.gray ? "元ファイル名_抽出_gray.pdf（元が複数なら pdf_export_gray.zip にまとめます）"
-        : "元ファイル名_抽出.pdf（元が複数なら pdf_export.zip にまとめます）";
+    if (exportFormat() === "pdf") {
+      return "元ファイル名_抽出.pdf（元が複数なら pdf_export.zip にまとめます）";
     }
     return S.gray ? "元ファイル名_p8_fig1_gray.svg …（複数は元ファイル名_gray_svg.zip）"
       : "元ファイル名_p1.svg, _p2.svg …（複数は元ファイル名_svg.zip にまとめます）";
@@ -1555,24 +1556,24 @@ import {
     return exportPageList(expSpecValue(), parseSpec);
   }
 
-  // PDF の名前の入力欄に既定値を入れたときの「番号:元ファイル名:グレー」。これと今の対象が違えば
-  // 既定値に戻す (対象の元ファイル・グレーの切り替え・形式の切り替えで利用者の入力を持ち越さない)。
+  // PDF の名前の入力欄に既定値を入れたときの「番号:元ファイル名」。これと今の対象が違えば
+  // 既定値に戻す (対象の元ファイル・形式の切り替えで利用者の入力を持ち越さない)。
   var pdfNameKey = null;
 
   // PDF を選んでいて対象の元ファイルが 1 本のときだけ、名前の入力欄を案内の代わりに出す。
   function syncPdfName(jobs) {
     var input = document.getElementById("exp-pdf-name");
-    var show = S.expFormat === "pdf" && jobs.length === 1;
+    var show = exportFormat() === "pdf" && jobs.length === 1;
     input.hidden = !show;
     document.getElementById("exp-name-hint").hidden = show;
     if (!show) { pdfNameKey = null; return; }
     var fi = jobs[0].fileIndex;
     // 元ファイルを外すと後ろのファイルが同じ番号に来るので、名前も鍵に入れる
-    var key = fi + ":" + (S.FILES[fi] ? S.FILES[fi].name : "") + ":" + S.gray;
+    var key = fi + ":" + (S.FILES[fi] ? S.FILES[fi].name : "");
     if (key === pdfNameKey) { return; }
     pdfNameKey = key;
     var stem = S.FILES[fi] ? S.FILES[fi].name.replace(/\.pdf$/i, "") : "";
-    input.value = stem + (S.gray ? "_抽出_gray" : "_抽出");
+    input.value = stem + "_抽出";
   }
 
   function refreshExport() {
@@ -1596,7 +1597,7 @@ import {
     // 書き出す個数はフッターの案内にも出す。範囲のボタン・ファイル選択・ページ指定の
     // 入力は `render()` を通らずここだけを呼ぶため、案内の文言もここで作らないと古い件数が残る。
     // グレーモードの案内は採用した図の数を出す別の文言なので、`render()` 側に置いたままにする。
-    if (S.phase === 4 && !S.gray && S.expFormat === "pdf") {
+    if (S.phase === 4 && exportFormat() === "pdf") {
       setHint(num === 0 ? "書き出すページがありません"
         : jobs.length <= 1 ? num + " ページを 1 個の PDF に保存します"
         : jobs.length + " 個の PDF を zip にまとめて保存します");
@@ -1628,7 +1629,7 @@ import {
     var btn = document.getElementById("btn-export");
     var prog = document.getElementById("exp-progress");
     try {
-      if (S.expFormat === "pdf") {
+      if (exportFormat() === "pdf") {
         await exportPdf(btn, prog);
         return;
       }
@@ -1725,18 +1726,15 @@ import {
   // PDF はサーバの一時フォルダに溜まり、完了で 1 本の PDF (元が複数なら ZIP) が返る。
   async function exportPdf(btn, prog) {
     var list = exportItems();
-    if (!list.length) {
-      setHint(S.gray ? "採用した図がありません。ページ上の候補をクリックしてください。" : "書き出す対象のページがありません。");
-      return;
-    }
+    if (!list.length) { setHint("書き出す対象のページがありません。"); return; }
     // 複数ページの書き出しは解析が終わるまで待つ (SVG の書き出しと同じ)
-    if (!S.gray && S.expMode !== "page" && !(await waitParsed(allParsed))) { return; }
+    if (S.expMode !== "page" && !(await waitParsed(allParsed))) { return; }
     var jobs = pdfJobs(list);
     // 名前の入力欄は元が 1 本のときだけ出ている。サーバは元が 2 本以上なら名前を読まない
     var name = jobs.length === 1 ? document.getElementById("exp-pdf-name").value : null;
     if (btn) { btn.disabled = true; }
     if (prog) { prog.hidden = false; prog.max = list.length; prog.value = 0; }
-    var jobId = (await rpc("exportPdfBegin", { grayscale: S.gray })).jobId;
+    var jobId = (await rpc("exportPdfBegin", {})).jobId;
     var done = 0;
     var coverFallbackTotal = 0;
     var end;

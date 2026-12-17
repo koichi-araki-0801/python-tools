@@ -321,6 +321,16 @@ def test_zip_name_gets_gray_suffix(st):
     assert js(st, "l => window.__st.zipName(l)", mixed) == "svg_export_gray.zip"
 
 
+def test_export_format_is_svg_in_gray_mode_keeping_choice(st):
+    js(st, "window.__st.S.expFormat = 'pdf'")
+    assert js(st, "window.__st.exportFormat()") == "pdf"
+    js(st, "window.__st.S.gray = true")
+    assert js(st, "window.__st.exportFormat()") == "svg"
+    assert js(st, "window.__st.S.expFormat") == "pdf"
+    js(st, "window.__st.S.gray = false")
+    assert js(st, "window.__st.exportFormat()") == "pdf"
+
+
 def test_apply_state_with_new_page_list_drops_fig_state(st):
     js(
         st,

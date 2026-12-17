@@ -367,6 +367,11 @@ function zipName(list) {
   return S.gray ? "svg_export_gray.zip" : "svg_export.zip";
 }
 
+/** 実際に書き出す形式 ("svg" | "pdf")。グレーモードは図ごとの SVG だけを書き出すので、
+ *  選んだ形式 (`S.expFormat`) によらず "svg"。`S.expFormat` は書き換えないので、通常モードへ
+ *  戻れば元の選択が効く。 */
+function exportFormat() { return S.gray ? "svg" : S.expFormat; }
+
 /** PDF 書き出しの仕事の割り振り: 書き出す一覧を元ファイル (`fileIndex`) ごとにまとめる。
  *  ファイルの並びは最初に現れた順、ファイルの中はページ (図) の並びのまま。サーバは 1 ファイルを
  *  書き終えてから次へ進み、書き終えたファイルへは戻れないため、先にまとめておく。
@@ -393,5 +398,5 @@ export {
   matchCount, editCount, railPages, nextMatched, scannedCountOf, scannedTotal, matchTotals, editTotals,
   phaseAfterLoad, phaseBeforeExport, phaseBeforeTrim, stepAllowed, skipsPhase2, firstEditablePage2, landOnPhase2,
   applyState, applyParsed, syncParsed, parseProgress, resetPhaseUi, advancePhase,
-  exportPageList, expCount, zipName, chunkBySize, pdfJobs,
+  exportPageList, expCount, zipName, chunkBySize, pdfJobs, exportFormat,
 };

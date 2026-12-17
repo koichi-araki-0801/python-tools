@@ -59,10 +59,8 @@ function buildFigSelist(elId) {
   el.innerHTML = list.map(function (it) {
     var f = S.FILES[it.fileIndex];
     var stem = f ? f.name.replace(/\.pdf$/i, "") : "";
-    // PDF は元ファイルごとに 1 本へまとめ、図が 1 ページずつになるので、元のページと図の番号を添える
-    var name = S.expFormat === "pdf"
-      ? stem + "_抽出_gray.pdf（p" + (it.pageInFile + 1) + " 図" + it.figIndex + "）"
-      : stem + "_p" + (it.pageInFile + 1) + "_fig" + it.figIndex + "_gray.svg";
+    // グレーモードは図ごとの SVG だけを書き出す (形式の切り替えは出さない)
+    var name = stem + "_p" + (it.pageInFile + 1) + "_fig" + it.figIndex + "_gray.svg";
     var g = (S.FILE_START[it.fileIndex] || 0) + it.pageInFile;
     return '<div class="serow" data-g="' + g + '"><span class="sw"></span><span class="fn">' + esc(name) +
       '</span><span class="dim">' + Math.round(it.rect.w) + " × " + Math.round(it.rect.h) + "</span></div>";
