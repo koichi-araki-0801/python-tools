@@ -6,7 +6,6 @@
 """
 
 import io
-import time
 
 import pymupdf
 import pytest
@@ -395,24 +394,44 @@ def test_mixed_scale_and_rotation_lines(tmp_path):
     pdf.close()
 
 
-_DENSE_OPS = 1000
-_DENSE_SECONDS = 3.0
+_ALTERNATING_OPS = 200
+_SAME_KEY_LINES = 50
 
 
-def test_dense_page_is_fast(tmp_path):
-    # 線と文字が交互に並ぶ密なページ。命令ごとに全内容を走査すると二乗で遅くなる。
+def _no_wrap(_page):
+    raise AssertionError("wrap_contents が呼ばれた")
+
+
+def test_alternating_page_never_rescans_contents(tmp_path, monkeypatch):
+    # 末尾へ足す (overlay=True) と、足すたびに wrap_contents がページの内容全体を走査し、
+    # 密なページで時間が命令数の二乗で伸びる。先頭へ差し込む書き方ではこれが呼ばれない。
+    monkeypatch.setattr(pymupdf.Page, "wrap_contents", _no_wrap)
     face = _face("0123456789,")
+    red = _png(1, 1, [_RED])
     ops = []
-    for i in range(_DENSE_OPS // 2):
+    for i in range(_ALTERNATING_OPS // 4):
         x, y = 10 + (i % 10) * 50, 10 + (i // 10) * 5
         ops.append(TextOp([("12,345", face)], x, y, 4.0, _BLACK, 1.0, 0, (x, y)))
         ops.append(LineOp(0, i * 0.5, 500, i * 0.5, 0.5, _BLACK))
-    writer = PdfWriter(pdf_fonts.font_bytes)
-    try:
-        writer._font(face)  # 書体の読み込みは測らない
-        start = time.perf_counter()
-        writer.add_pages([PdfPageSpec(600.0, 800.0, (0.0, 0.0), ops)])
-        elapsed = time.perf_counter() - start
-    finally:
-        writer.close()
-    assert elapsed < _DENSE_SECONDS
+        ops.append(ImageOp(Rect(x, y, 4, 4), red, 0, None))
+        ops.append(RectOp(Rect(x, y, 2, 2), _BLUE_F, None, 0.0))
+    _write(tmp_path, ops, size=(600.0, 800.0)).close()
+
+
+def test_same_scale_lines_share_one_write(tmp_path, monkeypatch):
+    # 縮め率・回転・色の同じ続く行は TextWriter 1 個・write_text 1 回にまとめる
+    # (1 回ごとにページの /Font 辞書を全走査するため、行ごとに書くと二乗で伸びる)。
+    calls = []
+    original = pymupdf.TextWriter.write_text
+
+    def counting(self, *args, **kwargs):
+        calls.append(1)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(pymupdf.TextWriter, "write_text", counting)
+    ops = [
+        _text_op("abcdefgh", 10 + (i % 5) * 50, 20 + (i // 5) * 25, 0.7)
+        for i in range(_SAME_KEY_LINES)
+    ]
+    _write(tmp_path, ops, size=(300.0, 300.0)).close()
+    assert len(calls) == 1
