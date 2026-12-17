@@ -383,6 +383,11 @@ def _lookup(name: str) -> Optional[Tuple[str, int]]:
     return hits.pop() if len(hits) == 1 else None
 
 
+def find_font_file(name: str) -> Optional[Tuple[str, int]]:
+    """名前からシステムのフォントのファイルの場所と TTC の番号を引く。無ければ `None`。"""
+    return _lookup(name)
+
+
 def find_system(name: str) -> Optional[GlyphTable]:
     """名前 (サブセット接頭辞つきでもよい) からシステムのフォントの表を引く。無ければ `None`。"""
     hit = _lookup(name)
