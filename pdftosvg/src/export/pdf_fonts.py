@@ -9,21 +9,17 @@ SVG はブラウザが字ごとに `font-family` の候補を前から試して�
 cmap に持ち、埋め込みを禁じていない (OS/2 `fsType` の bit 1 が立っていない) 最初の書体を使う。
 どれにも無い字は総称名に応じて同梱の和文フォントで描く。
 
-fontTools だけを使い、PyMuPDF には触れない (PDF を組むのは `engine/pdf_engine.py`)。
+フォントファイルを開く・読むのは `engine/sys_fonts.py` で、ここは選び方の論理だけを持つ。
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import lru_cache
-from io import BytesIO
-from pathlib import Path
 from typing import Dict, FrozenSet, List, Optional, Tuple
 
 import config
 from engine import sys_fonts
-from fontTools.ttLib import TTCollection, TTFont
-from fontTools.varLib import instancer
 from model import fonts
 from model.pdf_ops import FontFace
 
@@ -34,7 +30,6 @@ _SANS_FALLBACK = "BIZ UDPGothic"  # それ以外の総称名の最後の書体 (
 # この太さ以上は太字の名前で引く (`fonts.STATIC_WEIGHT_RANGE` と同じ境目)
 _BOLD_FROM = 600
 _FS_TYPE_RESTRICTED = 0x0002  # OS/2 fsType の bit 1: 埋め込み禁止
-_WEIGHT_AXIS = "wght"
 
 
 @dataclass(frozen=True)
@@ -51,7 +46,6 @@ _FACE_CACHE: Dict[Tuple[str, int, bool], Optional[_Found]] = {}
 def _reset() -> None:
     """書体の探索のキャッシュを消す (テスト用)。"""
     _FACE_CACHE.clear()
-    _font_info.cache_clear()
 
 
 def pick_runs(
@@ -138,33 +132,6 @@ def _find_system(name: str, weight: int, italic: bool) -> Optional[_Found]:
     return None
 
 
-@lru_cache(maxsize=None)
-def _font_info(path: str, index: int):
-    """書体の (fsType, cmap の文字コード, ascender, descender, 太さ, wght 軸の範囲)。
-
-    寸法は 1em あたり。wght 軸を持たなければ軸の範囲は `None`。
-    """
-    if path.lower().endswith(".ttc"):
-        font = TTCollection(path, lazy=True).fonts[index]
-    else:
-        font = TTFont(path, lazy=True)
-    upem = font["head"].unitsPerEm
-    os2 = font["OS/2"]
-    axis = None
-    if "fvar" in font:
-        for a in font["fvar"].axes:
-            if a.axisTag == _WEIGHT_AXIS:
-                axis = (a.minValue, a.maxValue)
-    return (
-        os2.fsType,
-        frozenset(font.getBestCmap() or {}),
-        font["hhea"].ascent / upem,
-        font["hhea"].descent / upem,
-        os2.usWeightClass,
-        axis,
-    )
-
-
 def _make_found(
     path: str, index: int, weight: int, italic: bool, *, use_font_weight=False
 ) -> Optional[_Found]:
@@ -173,15 +140,18 @@ def _make_found(
     可変フォントは要求の太さを軸の範囲に丸めて使う。静的な書体の太さは、`use_font_weight` が
     真なら書体の OS/2 の値、偽なら `weight` (同梱のバケット) にする。
     """
-    fs_type, codes, ascender, descender, own_weight, axis = _font_info(path, index)
-    if fs_type & _FS_TYPE_RESTRICTED:
+    info = sys_fonts.face_info(path, index)
+    if info.fs_type & _FS_TYPE_RESTRICTED:
         return None
+    axis = info.weight_axis
     if axis is not None:
         weight = int(min(max(weight, axis[0]), axis[1]))
     elif use_font_weight:
-        weight = own_weight
-    face = FontFace(path, index, weight, italic, axis is not None, ascender, descender)
-    return _Found(face, codes)
+        weight = info.weight_class
+    face = FontFace(
+        path, index, weight, italic, axis is not None, info.ascender, info.descender
+    )
+    return _Found(face, info.codes)
 
 
 @lru_cache(maxsize=None)
@@ -193,16 +163,5 @@ def font_bytes(face: FontFace) -> bytes:
     TTC の番号を受け取れず、可変フォントを既定の太さで描くため、ここで単体の静的な TTF にする。
     同じ書体には同じバイト列を返す。書き出しを何回に分けても PDF の書体が 1 組に畳まれる。
     """
-    is_ttc = face.path.lower().endswith(".ttc")
-    if not face.variable and not is_ttc:
-        return Path(face.path).read_bytes()
-    if is_ttc:
-        font = TTCollection(face.path).fonts[face.index]
-    else:
-        font = TTFont(face.path)
-    if face.variable:
-        font = instancer.instantiateVariableFont(font, {_WEIGHT_AXIS: face.weight})
-    font.recalcTimestamp = False  # 時刻を混ぜず、同じ入力から同じバイト列を作る
-    buf = BytesIO()
-    font.save(buf)
-    return buf.getvalue()
+    weight = face.weight if face.variable else None
+    return sys_fonts.standalone_ttf(face.path, face.index, weight)

@@ -1,6 +1,8 @@
 """システムのフォントと埋め込みフォントから、グリフ番号 (GID) と文字・送り幅の表を作る。
 
 ToUnicode の無い Type0 / Identity フォントの文字を戻すために、`engine/pdf_engine.py` が使う。
+PDF 書き出しの書体を選ぶ `export/pdf_fonts.py` も、フォントファイルの場所・書体の値・送り幅・
+埋め込む単体の TTF をここから得る (フォントファイルを開くのはこのモジュールだけ)。
 fontTools と標準ライブラリだけに依存し、PyMuPDF には触れない。
 
 表の作り方:
@@ -27,10 +29,12 @@ import re
 import struct
 from collections import OrderedDict
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Set, Tuple
+from typing import Callable, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 
 from fontTools.ttLib import TTCollection, TTFont
+from fontTools.varLib import instancer
 
 _MAX_FONT_BYTES = 32 * 1024 * 1024  # 埋め込みフォントのバイト列の上限
 _MAX_CMAP_ENTRIES = 65_536  # 1 フォントで読む cmap の件数の上限
@@ -84,6 +88,8 @@ _GROUP_FORMATS = (12, 13)  # 範囲をグループで持つ副表 (全面)
 _VARIATION_FORMAT = 14  # 異体字の表。文字の割り当てを持たないので読まない
 _FONT_SUFFIXES = ("mt", "ps", "regular")
 _FONT_EXTS = (".ttf", ".otf", ".ttc")
+_WEIGHT_AXIS = "wght"  # 可変フォントの太さの軸
+_NOTDEF = ".notdef"
 
 
 @dataclass(frozen=True)
@@ -305,12 +311,14 @@ def _reset() -> None:
     _SYS_INDEX = None
     _SYS_TABLES.clear()
     _TABLE_CACHE.clear()
+    face_info.cache_clear()
+    _width_table.cache_clear()
 
 
-def _open_font(path: str, idx: int) -> TTFont:
+def _open_font(path: str, idx: int, lazy: bool = True) -> TTFont:
     if path.lower().endswith(".ttc"):
-        return TTCollection(path, lazy=True).fonts[idx]
-    return TTFont(path, lazy=True)
+        return TTCollection(path, lazy=lazy).fonts[idx]
+    return TTFont(path, lazy=lazy)
 
 
 def _font_names(font: TTFont) -> List[str]:
@@ -399,6 +407,92 @@ def find_system(name: str) -> Optional[GlyphTable]:
         except Exception:  # noqa: BLE001 - 読めなければ「表なし」
             _SYS_TABLES[hit] = None
     return _SYS_TABLES[hit]
+
+
+# ── PDF 書き出しの書体 ──
+@dataclass(frozen=True)
+class FaceInfo:
+    """書体を選ぶのに使う値。寸法は 1em あたり (descender は負)。
+
+    `weight_axis` は wght 軸の (最小, 最大)。軸を持たなければ `None`。
+    """
+
+    fs_type: int
+    codes: FrozenSet[int]
+    ascender: float
+    descender: float
+    weight_class: int
+    weight_axis: Optional[Tuple[float, float]]
+
+
+@lru_cache(maxsize=None)
+def face_info(path: str, idx: int) -> FaceInfo:
+    """フォントファイル (TTC は `idx` 番目) から書体を選ぶのに使う値を読む。"""
+    font = _open_font(path, idx)
+    upem = font["head"].unitsPerEm
+    os2 = font["OS/2"]
+    axis = None
+    if "fvar" in font:
+        for a in font["fvar"].axes:
+            if a.axisTag == _WEIGHT_AXIS:
+                axis = (a.minValue, a.maxValue)
+    return FaceInfo(
+        os2.fsType,
+        frozenset(font.getBestCmap() or {}),
+        font["hhea"].ascent / upem,
+        font["hhea"].descent / upem,
+        os2.usWeightClass,
+        axis,
+    )
+
+
+def text_advance(path: str, idx: int, weight: Optional[int], text: str) -> float:
+    """`text` の送り幅の合計 (1em あたり)。書体に無い字は `.notdef` の幅で数える。
+
+    `weight` を渡すと可変フォントの wght のその位置で測る (`None` は静的な書体)。
+    """
+    width_of = _width_table(path, idx, weight)
+    return sum(width_of(ord(ch)) for ch in text)
+
+
+@lru_cache(maxsize=None)
+def _width_table(path: str, idx: int, weight: Optional[int]) -> Callable[[int], float]:
+    """文字コードから送り幅 (1em あたり) を引く関数。字ごとに測った値を覚える。
+
+    可変フォントは全体をインスタンス化せず、wght の位置で字形の幅だけを補間する。
+    """
+    font = _open_font(path, idx)
+    location = None if weight is None else {_WEIGHT_AXIS: weight}
+    glyphs = font.getGlyphSet(location=location)
+    cmap = font.getBestCmap() or {}
+    upem = font["head"].unitsPerEm
+    memo: Dict[int, float] = {}
+
+    def width_of(code: int) -> float:
+        if code not in memo:
+            name = cmap.get(code, _NOTDEF)
+            memo[code] = glyphs[name].width / upem if name in glyphs else 0.0
+        return memo[code]
+
+    return width_of
+
+
+def standalone_ttf(path: str, idx: int, weight: Optional[int]) -> bytes:
+    """フォントファイルを単体の TTF のバイト列にする。字は絞らない。
+
+    TTC は `idx` 番目を取り出す。`weight` を渡すと可変フォントを wght のその位置で全体を
+    インスタンス化する (初回は 10 秒ほどかかる)。単体の静的な TTF はファイルをそのまま返す。
+    """
+    is_ttc = path.lower().endswith(".ttc")
+    if weight is None and not is_ttc:
+        return Path(path).read_bytes()
+    font = _open_font(path, idx, lazy=False)
+    if weight is not None:
+        font = instancer.instantiateVariableFont(font, {_WEIGHT_AXIS: weight})
+    font.recalcTimestamp = False  # 時刻を混ぜず、同じ入力から同じバイト列を作る
+    buf = io.BytesIO()
+    font.save(buf)
+    return buf.getvalue()
 
 
 # ── 輪郭の比較 ──
