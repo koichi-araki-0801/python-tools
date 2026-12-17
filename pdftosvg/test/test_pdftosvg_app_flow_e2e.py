@@ -2095,3 +2095,52 @@ def test_zoomed_page_keeps_white_ground_under_the_whole_svg(e2e_page, vector_pdf
     expect(page.locator('[data-screen="2"]')).to_have_class(re.compile("on"))
     host, svg = _zoom_in_and_measure(page, 2, "#doc-master")
     assert host[0] >= svg[0] - 1 and host[1] >= svg[1] - 1
+
+
+def _drag_region(page, x0, y0, x1, y1):
+    page.mouse.move(*_page_to_client(page, x0, y0))
+    page.mouse.down()
+    page.mouse.move(*_page_to_client(page, x1, y1), steps=5)
+    page.mouse.up()
+
+
+def _page_element_tags(page):
+    return page.evaluate(
+        "() => Array.from(document.querySelectorAll('#trim-stage svg [data-el]'))"
+        ".map(e => e.tagName.toLowerCase())"
+    )
+
+
+def test_delete_region_keeps_rules_by_default(e2e_page, vector_pdf):
+    """範囲削除は既定で文字だけを消し、範囲内の罫線や矩形は残す。"""
+    page = e2e_page
+    _goto_step3(page, vector_pdf)
+    page.click('[data-tool="crop"]')
+    expect(page.locator("#crop-opts")).to_be_visible()
+    assert "text" in _page_element_tags(page)
+    before = [t for t in _page_element_tags(page) if t != "text"]
+    assert before  # 罫線・矩形がある
+    _drag_region(page, 30, 30, 280, 175)
+    expect(page.locator("#trim-stage svg text")).to_have_count(0)
+    assert [t for t in _page_element_tags(page) if t != "text"] == before
+
+
+def test_delete_region_with_all_checked_removes_rules_too(e2e_page, vector_pdf):
+    """「線や図形も消す」にチェックを入れると、範囲内の線や矩形も消える。"""
+    page = e2e_page
+    _goto_step3(page, vector_pdf)
+    page.click('[data-tool="crop"]')
+    page.check("#crop-all")
+    _drag_region(page, 30, 30, 280, 175)
+    expect(page.locator("#trim-stage svg [data-el]")).to_have_count(0)
+
+
+def test_delete_region_without_text_shows_hint(e2e_page, vector_pdf):
+    """文字の無い範囲を既定で囲むと、何も消えず、チェックを促す案内が出る。"""
+    page = e2e_page
+    _goto_step3(page, vector_pdf)
+    page.click('[data-tool="crop"]')
+    n = len(_page_element_tags(page))
+    _drag_region(page, 30, 95, 280, 110)
+    expect(page.locator("#nav-hint")).to_contain_text("文字がありません")
+    assert len(_page_element_tags(page)) == n

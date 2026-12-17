@@ -33,6 +33,7 @@ var S = {
   zoomFor: { 2: 1, 3: 1, 4: 1 },        // 手順2/3/4 のキャンバス内ズーム倍率
   borderColor: "#000000",       // 枠線ツールの色 (未選択のとき = 次に置く枠線の色)
   borderWidth: 1,       // 枠線ツールの太さ (pt。未選択のとき = 次に置く枠線の太さ)
+  cropAll: false,       // 範囲削除ツールで線や図形も消すか (false = 文字だけ。ページ・手順の移動では保つ)
   borderSel: null,      // 枠線ツールで選んでいる要素 id (null = 未選択。入力欄は次に置く値)
   borderDrag: null,     // 枠線の移動・伸縮中の状態 (`border.js` が使う)
   moveSel: null,        // 移動ツールで選んだ要素 {elIds, bbox:{x,y,w,h}} (null = 未選択。`move.js` が使う)

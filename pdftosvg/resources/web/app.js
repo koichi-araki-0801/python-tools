@@ -786,19 +786,23 @@ import {
       // (範囲削除) はページ外の矩形でも要素との交差判定にしか使わないので無害、border は
       // 矩形自体が SVG に残るのでページ内へ収まっている方が正しい (cover は元々ページ内が
       // サーバ検証の前提)。
+      var noText = false;
       try {
         if (d.mode === "border") {
           await rpc("addBorder", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, rect: rect, color: S.borderColor, width: S.borderWidth });
         } else if (d.mode === "cover") {
           await rpc("addCover", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, rect: rect, text: S.coverText });
         } else {
-          await rpc("deleteRegion", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, rect: rect });
+          var del = await rpc("deleteRegion", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, rect: rect, textOnly: !S.cropAll });
+          noText = !S.cropAll && del && del.deleted === 0;
         }
       } catch (err) {
         toast(String((err && err.message) || "操作に失敗しました"), "error");
         return;
       }
       await afterEdit();
+      // 既定 (文字だけ) で何も消えなかったときの案内。描き直しがヒントを書き換えるので後で出す
+      if (noText) { setHint("文字がありません（線や図形も消すときはチェックを入れてください）"); }
     });
   }
 
@@ -1114,6 +1118,8 @@ import {
       app.querySelectorAll(".float-tools [data-tool]").forEach(function (x) { x.setAttribute("aria-pressed", x.dataset.tool === S.tool ? "true" : "false"); });
       var bo = document.getElementById("border-opts");
       if (bo) { bo.hidden = S.tool !== "border"; }
+      var cro = document.getElementById("crop-opts");
+      if (cro) { cro.hidden = S.tool !== "crop"; }
       var co = document.getElementById("cover-opts");
       if (co) { co.hidden = S.tool !== "cover"; }
       var mo = document.getElementById("move-opts");
@@ -1310,6 +1316,9 @@ import {
     // `input` は未選択のときだけ「次に置く枠線」の値を直接更新する (選択中は触れない —
     // 触れると、選択を解いたあとに置く枠線へ編集中の値が紛れ込む)。確定 (`change`/Enter) は
     // `border.js` の `commitBorderStyle` へ渡し、選択の有無での書き分けもそちら 1 箇所に持たせる。
+    var cropAll = document.getElementById("crop-all");
+    cropAll.checked = S.cropAll;
+    cropAll.addEventListener("change", function () { S.cropAll = this.checked; });
     var colorInput = document.getElementById("border-color");
     colorInput.addEventListener("input", function () { if (S.borderSel === null) { S.borderColor = this.value;  }});
     colorInput.addEventListener("change", function () { commitBorderStyle({ color: this.value }); });

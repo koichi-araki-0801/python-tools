@@ -387,6 +387,82 @@ def test_delete_region(session):
     assert len(page.live_elements()) == before
 
 
+def _table_page_with_rules(session):
+    """セルの文字 1 つと、そのセルを横切る罫線・細い矩形・線分のパスを足したページ。"""
+    from model.elements import PathElement, RectElement
+
+    page = session.page(0, 0)
+    text = TextElement(
+        bbox=Rect(10, 100, 40, 12), text="セル", origin_x=10, origin_y=110
+    )
+    line = LineElement(bbox=Rect(0, 105, 100, 0), x0=0, y0=105, x1=100, y1=105)
+    thin = RectElement(bbox=Rect(30, 95, 1, 30), rect=Rect(30, 95, 1, 30), fill="#000")
+    seg = PathElement(bbox=Rect(40, 95, 0, 30), d="M40 95 L40 125")
+    page.elements.extend([text, line, thin, seg])
+    return page, text, line, thin, seg
+
+
+_CELL = {"x": 5, "y": 98, "w": 80, "h": 20}
+_PAGE0 = {"fileIndex": 0, "pageInFile": 0}
+
+
+def test_delete_region_keeps_rules_by_default(session):
+    _, text, line, thin, seg = _table_page_with_rules(session)
+    rpc_methods.dispatch(session, "deleteRegion", {**_PAGE0, "rect": _CELL})
+    assert text.deleted
+    assert not line.deleted and not thin.deleted and not seg.deleted
+
+
+def test_delete_region_all_when_text_only_false(session):
+    _, text, line, thin, seg = _table_page_with_rules(session)
+    rpc_methods.dispatch(
+        session, "deleteRegion", {**_PAGE0, "rect": _CELL, "textOnly": False}
+    )
+    assert text.deleted and line.deleted and thin.deleted and seg.deleted
+
+
+def test_delete_region_rejects_non_bool_text_only(session):
+    with pytest.raises(ValueError):
+        rpc_methods.dispatch(
+            session, "deleteRegion", {**_PAGE0, "rect": _CELL, "textOnly": "false"}
+        )
+
+
+def test_delete_region_text_only_removes_manual_cover_keeps_border(session):
+    from model.elements import RectElement
+
+    page = session.page(0, 0)
+    cover = TextElement(
+        bbox=Rect(10, 150, 40, 12),
+        text="上書き",
+        invisible=True,
+        manual_cover=True,
+        dict_match=DictMatch(source="", target="上書き"),
+    )
+    border = RectElement(
+        bbox=Rect(8, 148, 50, 16),
+        rect=Rect(8, 148, 50, 16),
+        manual_border=True,
+    )
+    page.elements.extend([cover, border])
+    rpc_methods.dispatch(
+        session,
+        "deleteRegion",
+        {**_PAGE0, "rect": {"x": 0, "y": 140, "w": 100, "h": 40}},
+    )
+    assert cover.deleted and not border.deleted
+
+
+def test_delete_region_no_text_pushes_nothing(session):
+    _table_page_with_rules(session)
+    rpc_methods.dispatch(
+        session,
+        "deleteRegion",
+        {**_PAGE0, "rect": {"x": 28, "y": 120, "w": 20, "h": 4}},
+    )
+    assert not session.undo.canUndo()
+
+
 def test_remove_file(session):
     session.docs.append(_make_doc("図面.pdf"))
     assert len(session.docs) == 2

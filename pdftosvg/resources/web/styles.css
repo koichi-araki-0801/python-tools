@@ -630,8 +630,9 @@ textarea.multiline {
 .float-tools .ft-div { width: 1px; align-self: stretch; background: var(--border); margin: 3px 2px; }
 .float-tools .btn { height: 34px; }
 /* 枠線ツールの色・太さ */
-.border-opts { display: flex; align-items: center; gap: 8px; }
-.border-opts[hidden] { display: none; }
+.border-opts, .crop-opts { display: flex; align-items: center; gap: 8px; }
+.border-opts[hidden], .crop-opts[hidden] { display: none; }
+.crop-opts label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink); white-space: nowrap; cursor: pointer; }
 .cover-opts { display: flex; align-items: center; gap: 8px; }
 .cover-opts[hidden] { display: none; }
 /* 移動ツールの切り取り・コピー・貼り付け */

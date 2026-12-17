@@ -771,15 +771,26 @@ def _bbox_hits(bbox: Rect, rect: Rect) -> bool:
 
 
 def _rpc_deleteRegion(s: WebSession, args: dict) -> dict:
-    """ドラッグした矩形に重なる live 要素をまとめて削除する (範囲削除)。"""
+    """ドラッグした矩形に重なる live 要素をまとめて削除する (範囲削除)。
+
+    ``textOnly`` (省略時 true) が true なら文字 (TextElement) だけを消し、罫線・図形・
+    手動の枠線は残す。false なら範囲内の全要素を消す。
+    """
     pg = s.page(args["fileIndex"], args["pageInFile"])
     rect = _parse_rect_arg(args, "rect", pg, inside_page=False)
     if rect is None:
         raise ValueError("範囲を指定してください。")
-    els = [e for e in pg.live_elements() if _bbox_hits(e.bbox, rect)]
+    text_only = args.get("textOnly", True)
+    if not isinstance(text_only, bool):
+        raise ValueError("textOnly は true か false で指定してください。")
+    els = [
+        e
+        for e in pg.live_elements()
+        if _bbox_hits(e.bbox, rect) and (not text_only or isinstance(e, TextElement))
+    ]
     if els:
         s.undo.push(DeleteCommand(els))
-    return {}
+    return {"deleted": len(els)}
 
 
 def _bbox_inside(bbox: Rect, rect: Rect) -> bool:
