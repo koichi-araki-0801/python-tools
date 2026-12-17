@@ -1257,6 +1257,51 @@ def test_pressing_the_active_tool_again_returns_to_no_tool(e2e_page, ocr_layer_p
     )
 
 
+# 浮かぶツールバーの収まりを測る。1 行かどうかは、表示中の直下の子の縦の範囲がすべて
+# 重なるかで見る (セグメントの中のボタンと .btn は上端が揃わないので、ボタンの上端では
+# 数えない)。上書きの帯は入力欄が高いので、帯の高さを定数とは比べない
+_MEASURE_FLOAT_TOOLS_JS = """() => {
+    const ft = document.querySelector('.float-tools');
+    const fb = ft.getBoundingClientRect();
+    const eb = ft.closest('.editor').getBoundingClientRect();
+    const shown = (el) => el.getClientRects().length > 0;
+    let maxBtnRight = 0;
+    for (const b of ft.querySelectorAll('button')) {
+        if (shown(b)) { maxBtnRight = Math.max(maxBtnRight, b.getBoundingClientRect().right); }
+    }
+    let maxTop = -Infinity, minBottom = Infinity;
+    for (const c of ft.children) {
+        if (!shown(c)) { continue; }
+        const r = c.getBoundingClientRect();
+        maxTop = Math.max(maxTop, r.top);
+        minBottom = Math.min(minBottom, r.bottom);
+    }
+    return { sw: ft.scrollWidth, cw: ft.clientWidth, bandRight: fb.right,
+             editorRight: eb.right, maxBtnRight, maxTop, minBottom };
+}"""
+
+
+def test_float_tools_fit_in_one_row_at_1280px(e2e_page):
+    """既定の 1280x720 で、どのツールでも浮かぶツールバーが見切れず 1 行に収まる。
+    移動ツールの帯が 1280px で 32px はみ出し、右端の「削除」が切れていた不具合の再発防止。"""
+    page = e2e_page
+    assert page.viewport_size == {"width": 1280, "height": 720}
+    _goto_step3(page, FIXTURE)
+    for tool in (None, "crop", "border", "cover", "move"):
+        if tool:
+            page.click(f'.float-tools [data-tool="{tool}"]')
+            expect(page.locator(f'[data-tool="{tool}"]')).to_have_attribute(
+                "aria-pressed", "true"
+            )
+        m = page.evaluate(_MEASURE_FLOAT_TOOLS_JS)
+        assert m["sw"] <= m["cw"], (tool, m)
+        right_limit = min(m["bandRight"], m["editorRight"]) + 0.5
+        assert m["maxBtnRight"] <= right_limit, (tool, m)
+        assert m["maxTop"] < m["minBottom"], (tool, m)
+        if tool:
+            page.click(f'.float-tools [data-tool="{tool}"]')
+
+
 def test_click_after_offpage_drag_and_tool_toggle_off_selects_in_one_click(
     e2e_page, ocr_layer_pdf
 ):

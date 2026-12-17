@@ -625,10 +625,10 @@ textarea.multiline {
 .pa-btns .btn { flex: 1; justify-content: center; }
 
 /* 浮かぶツールバー（③） */
-.float-tools { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 24px); display: flex; align-items: center; gap: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: 13px; padding: 6px; box-shadow: var(--shadow-card); z-index: 6; }
-.float-tools .segment button { white-space: nowrap; }
+.float-tools { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 24px); display: flex; align-items: center; gap: 4px; flex-wrap: wrap; justify-content: center; row-gap: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: 13px; padding: 6px; box-shadow: var(--shadow-card); z-index: 6; }
+.float-tools .segment button { white-space: nowrap; padding: 0 11px; }
 .float-tools .ft-div { width: 1px; align-self: stretch; background: var(--border); margin: 3px 2px; }
-.float-tools .btn { height: 34px; }
+.float-tools .btn { height: 34px; padding: 0 9px; }
 /* 枠線ツールの色・太さ */
 .border-opts, .crop-opts { display: flex; align-items: center; gap: 8px; }
 .border-opts[hidden], .crop-opts[hidden] { display: none; }
@@ -636,7 +636,7 @@ textarea.multiline {
 .cover-opts { display: flex; align-items: center; gap: 8px; }
 .cover-opts[hidden] { display: none; }
 /* 移動ツールの切り取り・コピー・貼り付け */
-.move-opts { display: flex; align-items: center; gap: 6px; }
+.move-opts { display: flex; align-items: center; gap: 4px; }
 .move-opts[hidden] { display: none; }
 .cover-opts input { width: 200px; height: 30px; border: 1px solid var(--border); border-radius: 8px; padding: 0 10px; font-size: 13px; }
 .cover-rubber { position: absolute; border: 1.5px dashed var(--good); background: oklch(0.62 0.12 150 / 0.08); pointer-events: none; border-radius: 2px; }
