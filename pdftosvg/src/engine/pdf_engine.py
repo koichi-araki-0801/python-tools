@@ -40,6 +40,7 @@ from model.pdf_ops import (
     FontFace,
     ImageOp,
     LineOp,
+    Op,
     PathOp,
     PdfPageSpec,
     RectOp,
@@ -1448,8 +1449,12 @@ class PdfWriter:
 
 
 class _SpecPage:
-    """1 ページ分の命令を描く。図形は続く限り 1 つの `Shape` に溜め、文字・画像の前で
-    確定させる (重なりの順を命令の順に保つため)。
+    """1 ページ分の命令を描く。
+
+    命令を続けて描ける組 (`_groups`) に分け、**後ろの組から**ページの内容の先頭へ差し込む
+    (`overlay=False`)。先頭へ足していくので重なりの順は命令の順のままになる。末尾へ足す
+    (`overlay=True`) と PyMuPDF が足すたびにページの内容全体を走査して q/Q の釣り合いを
+    確かめ、密なページで時間が命令数の二乗で伸びるため。
 
     命令の座標はページ座標なので、`origin` を引いて PDF のページ (左上原点・y 下向き) へ
     置く。内容ストリームへ直接書くクリップだけは PDF の空間 (y 上向き) へ写す。
@@ -1459,32 +1464,17 @@ class _SpecPage:
         self._writer = writer
         self._spec = spec
         self._page = writer._doc.new_page(width=spec.width, height=spec.height)
-        self._shape: "Optional[pymupdf.Shape]" = None
 
     def draw(self) -> None:
-        for op in self._spec.ops:
-            if isinstance(op, TextOp):
-                self._commit()
-                self._text(op)
-            elif isinstance(op, ImageOp):
-                self._commit()
-                self._image(op)
-            elif isinstance(op, LineOp):
-                shape = self._shape_for()
-                shape.draw_line(self._at(op.x0, op.y0), self._at(op.x1, op.y1))
-                _finish(shape, None, op.color, op.width, close=False)
-            elif isinstance(op, RectOp):
-                r = op.rect
-                tl, br = self._at(r.x, r.y), self._at(r.x1, r.y1)
-                shape = self._shape_for()
-                shape.draw_rect(pymupdf.Rect(tl, br))
-                _finish(shape, op.fill, op.stroke, op.stroke_width, close=True)
-            elif isinstance(op, PathOp):
-                shape = self._shape_for()
-                self._path(shape, op.segments)
-                _finish(shape, op.fill, op.stroke, op.stroke_width, close=False)
-        self._commit()
-        # 命令ごとに足した内容ストリームを 1 本にまとめる (密なページで数千本になり、
+        for group in reversed(_groups(self._spec.ops)):
+            first = group[0]
+            if isinstance(first, TextOp):
+                self._texts(group)
+            elif isinstance(first, ImageOp):
+                self._image(first)
+            else:
+                self._shapes(group)
+        # 組ごとに足した内容ストリームを 1 本にまとめる (密なページで数千本になり、
         # 1 本ずつのオブジェクトの分だけファイルが数倍に膨らむ)。
         self._page.clean_contents()
 
@@ -1492,15 +1482,21 @@ class _SpecPage:
         ox, oy = self._spec.origin
         return pymupdf.Point(x - ox, y - oy)
 
-    def _shape_for(self) -> "pymupdf.Shape":
-        if self._shape is None:
-            self._shape = self._page.new_shape()
-        return self._shape
-
-    def _commit(self) -> None:
-        if self._shape is not None:
-            self._shape.commit()
-            self._shape = None
+    def _shapes(self, ops: List[Op]) -> None:
+        """続く図形を 1 つの `Shape` に描いて確定させる。"""
+        shape = self._page.new_shape()
+        for op in ops:
+            if isinstance(op, LineOp):
+                shape.draw_line(self._at(op.x0, op.y0), self._at(op.x1, op.y1))
+                _finish(shape, None, op.color, op.width, close=False)
+            elif isinstance(op, RectOp):
+                r = op.rect
+                shape.draw_rect(pymupdf.Rect(self._at(r.x, r.y), self._at(r.x1, r.y1)))
+                _finish(shape, op.fill, op.stroke, op.stroke_width, close=True)
+            elif isinstance(op, PathOp):
+                self._path(shape, op.segments)
+                _finish(shape, op.fill, op.stroke, op.stroke_width, close=False)
+        shape.commit(overlay=False)
 
     def _path(self, shape: "pymupdf.Shape", segments: Segments) -> None:
         """M/L/C/Z の列を `shape` へ描く。Z は始点へ線を戻してから閉じる (`h`)。"""
@@ -1520,31 +1516,45 @@ class _SpecPage:
                     shape.draw_cont += "h\n"
                 cur = start
 
-    def _text(self, op: TextOp) -> None:
-        """1 行を TextWriter 1 個で書く。
+    def _texts(self, ops: List[TextOp]) -> None:
+        """縮め率・回転・色の同じ行の組を、TextWriter 1 個と `write_text` 1 回で書く。
 
-        `morph` は支点を中心に縮めと回転を掛けるので、縮めの基点 (x, y) と支点が離れていると
-        行の起点まで支点の側へ寄ってしまう。起点を前もって支点から 1/scale_x 倍の位置へ離して
-        置き、縮めた後に (x, y) へ戻るようにする。複数行を 1 つにまとめないのも同じ理由
-        (支点と縮め率は行ごとに違う)。回転の向きは `morph` が PDF の空間 (y 上向き) で掛かる
-        ので SVG と逆の符号にする。
+        `morph` は 1 つの支点 P を中心に縮め S と回転 R を掛ける。行ごとの描き方は「起点 o を
+        基点に縮め、支点 p の周りに回す」なので、各行の起点を次の o' へ置き直して書くと、
+        P の周りの S・R で行ごとの描き方と同じ位置に来る:
+
+            o' = P + S^-1 (o - p + R^-1 (p - P))
+
+        (P = p なら o' = p + (o - p) / scale_x)。回転の向きは `morph` が PDF の空間 (y 上向き)
+        で掛かるので SVG と逆の符号にする。
         """
-        if op.scale_x <= 0:
+        first = ops[0]
+        if first.scale_x <= 0:
             return
-        px, py = self._at(*op.pivot)
-        x, y = self._at(op.x, op.y)
-        pos = pymupdf.Point(px + (x - px) / op.scale_x, y)
+        big_p = self._at(*first.pivot)
+        rad = math.radians(first.rotation)
+        cos, sin = math.cos(rad), math.sin(rad)
         tw = pymupdf.TextWriter(self._page.rect)
-        for text, face in op.runs:
-            _rect, pos = tw.append(
-                pos, text, font=self._writer._font(face), fontsize=op.size
+        for op in ops:
+            p = self._at(*op.pivot)
+            o = self._at(op.x, op.y)
+            # R^-1 (p - P): 時計回り (y 下向き) の回転を戻す
+            dx, dy = p.x - big_p.x, p.y - big_p.y
+            ux, uy = dx * cos + dy * sin, -dx * sin + dy * cos
+            pos = pymupdf.Point(
+                big_p.x + (o.x - p.x + ux) / op.scale_x, big_p.y + (o.y - p.y + uy)
             )
-        mat = pymupdf.Matrix(op.scale_x, 1) * pymupdf.Matrix(-op.rotation)
+            for text, face in op.runs:
+                _rect, pos = tw.append(
+                    pos, text, font=self._writer._font(face), fontsize=op.size
+                )
+        mat = pymupdf.Matrix(first.scale_x, 1) * pymupdf.Matrix(-first.rotation)
         tw.write_text(
             self._page,
-            color=op.color[:3],
-            opacity=_opacity(op.color),
-            morph=(pymupdf.Point(px, py), mat),
+            color=first.color[:3],
+            opacity=_opacity(first.color),
+            morph=(big_p, mat),
+            overlay=False,
         )
 
     def _image(self, op: ImageOp) -> None:
@@ -1558,6 +1568,7 @@ class _SpecPage:
             stream=op.data,
             rotate=-op.rotate % (4 * _RIGHT_ANGLE),
             keep_proportion=False,
+            overlay=False,
         )
         if op.clip is None:
             return
@@ -1587,6 +1598,30 @@ class _SpecPage:
             elif cmd == "Z":
                 parts.append("h")
         return "\n".join(parts).encode("ascii")
+
+
+def _text_key(op: TextOp) -> tuple:
+    return (op.scale_x, op.rotation, op.color)
+
+
+def _groups(ops: Sequence[Op]) -> List[List[Op]]:
+    """命令を続けて描ける組に分ける: 続く図形、縮め率・回転・色の同じ続く文字、画像 1 枚。"""
+    groups: List[List[Op]] = []
+    for op in ops:
+        last = groups[-1][-1] if groups else None
+        if isinstance(op, TextOp):
+            same = isinstance(last, TextOp) and _text_key(last) == _text_key(op)
+        else:
+            same = _is_shape(op) and last is not None and _is_shape(last)
+        if same:
+            groups[-1].append(op)
+        else:
+            groups.append([op])
+    return groups
+
+
+def _is_shape(op: Op) -> bool:
+    return isinstance(op, (LineOp, RectOp, PathOp))
 
 
 def _opacity(color: Rgba) -> float:

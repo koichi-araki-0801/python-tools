@@ -6,6 +6,7 @@
 """
 
 import io
+import time
 
 import pymupdf
 import pytest
@@ -30,6 +31,7 @@ _TOL = 1.0  # 位置の許容差 (pt)
 _MAX_TEXT_PAGE_BYTES = 300_000
 _RED, _BLUE = (255, 0, 0), (0, 0, 255)
 _RED_F, _BLUE_F = (1.0, 0.0, 0.0, 1.0), (0.0, 0.0, 1.0, 1.0)
+_BLACK = (0.0, 0.0, 0.0, 1.0)
 
 
 @pytest.fixture(autouse=True)
@@ -302,3 +304,115 @@ def test_shapes_fill_stroke_and_origin(tmp_path):
     assert 100 < pix.pixel(40, 90)[0] < 200  # 半透明の黒い線
     assert pix.pixel(85, 15) == (255, 255, 255)  # 幅 0 の線は描かない
     pdf.close()
+
+
+def _dark_pixels(pix, rect):
+    x0, y0, x1, y1 = (int(v) for v in rect)
+    return sum(
+        1
+        for x in range(x0, x1)
+        for y in range(y0, y1)
+        if pix.pixel(x, y)[0] < 128  # 赤・白は R が高く、黒い字だけが低い
+    )
+
+
+def test_later_ops_cover_earlier_ones(tmp_path):
+    # 文字の後の塗り矩形は文字を隠し、矩形の後の文字は見える。画像と図形も同じ。
+    hidden = _text_op("abcdefgh", 10, 30, 1.0)
+    cover = RectOp(Rect(5, 5, 120, 35), _RED_F, None, 0.0)
+    under = RectOp(Rect(5, 45, 120, 35), _RED_F, None, 0.0)
+    shown = _text_op("abcdefgh", 10, 70, 1.0)
+    red = _png(1, 1, [_RED])
+    image_then_rect = [
+        ImageOp(Rect(10, 100, 40, 40), red, 0, None),
+        RectOp(Rect(10, 100, 20, 40), _BLUE_F, None, 0.0),
+    ]
+    rect_then_image = [
+        RectOp(Rect(60, 100, 40, 40), _BLUE_F, None, 0.0),
+        ImageOp(Rect(60, 100, 20, 40), red, 0, None),
+    ]
+    ops = [hidden, cover, under, shown, *image_then_rect, *rect_then_image]
+    pdf = _write(tmp_path, ops, size=(200.0, 200.0))
+    pix = pdf[0].get_pixmap()
+    assert _dark_pixels(pix, (5, 5, 125, 40)) == 0
+    assert _dark_pixels(pix, (5, 45, 125, 80)) > 0
+    assert pix.pixel(20, 120) == _BLUE and pix.pixel(40, 120) == _RED
+    assert pix.pixel(70, 120) == _RED and pix.pixel(90, 120) == _BLUE
+    pdf.close()
+
+
+# 上が丸いドーム形 (ページ座標)。(50, 40) は内側、(12, 12) は外側。
+_DOME = [("M", (10, 50)), ("C", (10, 10, 90, 10, 90, 50)), ("Z", ())]
+
+
+def test_bezier_path_and_clip(tmp_path):
+    fill = PathOp(_DOME, _BLUE_F, None, 1.0)
+    shifted = [
+        (c, tuple(v + (100 if k % 2 == 0 else 0) for k, v in enumerate(p)))
+        for c, p in _DOME
+    ]
+    image = ImageOp(Rect(110, 10, 80, 40), _png(1, 1, [_RED]), 0, shifted)
+    pdf = _write(tmp_path, [fill, image], size=(200.0, 100.0))
+    pix = pdf[0].get_pixmap()
+    assert pix.pixel(50, 40) == _BLUE and pix.pixel(12, 12) == (255, 255, 255)
+    assert pix.pixel(150, 40) == _RED and pix.pixel(112, 12) == (255, 255, 255)
+    pdf.close()
+
+
+# 時計回りの回転 (y 下向き) の単位ベクトル。
+_DIRS = {0: (1.0, 0.0), 90: (0.0, 1.0), 180: (-1.0, 0.0), 270: (0.0, -1.0)}
+
+
+def test_mixed_scale_and_rotation_lines(tmp_path):
+    # 縮め率・回転・支点の違う行を続けて並べる。同じ縮め率と回転の行が隣り合う組も含む。
+    texts = ["abcdefgh", "bcdefgha", "cdefghab", "defghabc", "efghabcd", "fghabcde"]
+    ops = [
+        _text_op(texts[0], 20, 30, 0.5),
+        _text_op(texts[1], 80, 50, 0.5),
+        _text_op(texts[2], 60, 150, 0.8, rotation=90, pivot=(100, 150)),
+        _text_op(texts[3], 150, 120, 0.8, rotation=90, pivot=(180, 140)),
+        _text_op(texts[4], 200, 250, 0.6, rotation=270, pivot=(230, 230)),
+        _text_op(texts[5], 30, 280, 1.0),
+    ]
+    pdf = _write(tmp_path, ops, size=(300.0, 300.0))
+    for op in ops:
+        text = op.runs[0][0]
+        width = op.runs[0][1].advance(text) * op.size * op.scale_x
+        dx, dy = _DIRS[op.rotation]
+        px, py = op.pivot
+        # 起点 (x, y) を支点の周りに回した位置から、向き (dx, dy) へ幅だけ伸びる。
+        ox, oy = op.x - px, op.y - py
+        sx, sy = px + ox * dx - oy * dy, py + ox * dy + oy * dx
+        line = _find_line(pdf[0], text)
+        assert line["dir"] == pytest.approx((dx, dy), abs=1e-3)
+        x0, y0, x1, y1 = line["bbox"]
+        if dy == 0:
+            assert x0 == pytest.approx(sx, abs=_TOL)
+            assert x1 == pytest.approx(sx + width, abs=_TOL)
+        else:
+            lo, hi = sorted((sy, sy + dy * width))
+            assert (y0, y1) == pytest.approx((lo, hi), abs=_TOL)
+    pdf.close()
+
+
+_DENSE_OPS = 1000
+_DENSE_SECONDS = 3.0
+
+
+def test_dense_page_is_fast(tmp_path):
+    # 線と文字が交互に並ぶ密なページ。命令ごとに全内容を走査すると二乗で遅くなる。
+    face = _face("0123456789,")
+    ops = []
+    for i in range(_DENSE_OPS // 2):
+        x, y = 10 + (i % 10) * 50, 10 + (i // 10) * 5
+        ops.append(TextOp([("12,345", face)], x, y, 4.0, _BLACK, 1.0, 0, (x, y)))
+        ops.append(LineOp(0, i * 0.5, 500, i * 0.5, 0.5, _BLACK))
+    writer = PdfWriter(pdf_fonts.font_bytes)
+    try:
+        writer._font(face)  # 書体の読み込みは測らない
+        start = time.perf_counter()
+        writer.add_pages([PdfPageSpec(600.0, 800.0, (0.0, 0.0), ops)])
+        elapsed = time.perf_counter() - start
+    finally:
+        writer.close()
+    assert elapsed < _DENSE_SECONDS
