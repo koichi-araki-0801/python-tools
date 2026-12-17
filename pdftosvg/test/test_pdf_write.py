@@ -1,0 +1,304 @@
+"""`engine.pdf_engine.PdfWriter` (描画命令から PDF を書く) のテスト。
+
+合成 PDF を読み込み、辞書で置き換え、描画命令にして書き出したものを PyMuPDF で読み直して
+確かめる (PDF は作成日時などを含むので、バイト列ではなく中身を比べる)。システムのフォントの
+場所は空のフォルダに差し替え、書体が同梱の和文フォント (BIZ UDPGothic) だけで決まるようにする。
+"""
+
+import io
+
+import pymupdf
+import pytest
+from dictionary import apply as dict_apply
+from dictionary.store import DictionaryStore
+from engine import sys_fonts
+from engine.pdf_engine import PdfWriter, load_document
+from export import pdf_fonts
+from export.pdf_layout import page_to_pdf_spec
+from fontTools.ttLib import TTFont
+from model.elements import Rect, TextElement
+from model.pdf_ops import ImageOp, LineOp, PathOp, PdfPageSpec, RectOp, TextOp
+from PIL import Image
+
+_SIZES = [(400.0, 300.0), (300.0, 200.0), (250.0, 350.0)]
+_SOURCE = "Net asset ratio (%)"
+_TARGET = "純資産比率（％）"
+_IMAGE_RECT = (50, 50, 150, 150)
+# 画像を切り抜く三角形 (ページ座標)。右上の半分だけが残る。
+_TRIANGLE = ((50, 50), (150, 50), (150, 150))
+_TOL = 1.0  # 位置の許容差 (pt)
+_MAX_TEXT_PAGE_BYTES = 300_000
+_RED, _BLUE = (255, 0, 0), (0, 0, 255)
+_RED_F, _BLUE_F = (1.0, 0.0, 0.0, 1.0), (0.0, 0.0, 1.0, 1.0)
+
+
+@pytest.fixture(autouse=True)
+def _fonts(monkeypatch, tmp_path):
+    empty = tmp_path / "no_fonts"
+    empty.mkdir()
+    monkeypatch.setattr(sys_fonts, "_font_dirs", lambda: [empty])
+    sys_fonts._reset()
+    pdf_fonts._reset()
+    yield
+    sys_fonts._reset()
+    pdf_fonts._reset()
+
+
+def _png(w, h, pixels):
+    im = Image.new("RGB", (w, h))
+    im.putdata(pixels)
+    out = io.BytesIO()
+    im.save(out, format="PNG")
+    return out.getvalue()
+
+
+def _source_pdf(path):
+    """3 ページの合成 PDF。1 ページ目に切り抜いた画像・2 行の見出し・太字・縦の文字を置く。"""
+    doc = pymupdf.open()
+    w, h = _SIZES[0]
+    page = doc.new_page(width=w, height=h)
+    page.insert_image(pymupdf.Rect(*_IMAGE_RECT), stream=_png(1, 1, [_RED]))
+    page.clean_contents()
+    xref = page.get_contents()[0]
+    # 内容ストリームの座標は PDF の空間 (y 上向き) なので y を h から引く。
+    tri = " ".join(
+        f"{x} {h - y} {op}" for (x, y), op in zip(_TRIANGLE, ("m", "l", "l"))
+    )
+    src = doc.xref_stream(xref)
+    doc.update_stream(xref, f"q {tri} h W n\n".encode() + src + b"\nQ\n")
+    page.insert_text((220, 60), "Net asset", fontsize=9)
+    page.insert_text((220, 69), "ratio (%)", fontsize=9)
+    page.insert_text((220, 150), "Bold Title", fontsize=14, fontname="hebo")
+    page.insert_text((350, 250), "Vertical", fontsize=12, rotate=90)
+    for (pw, ph), label in zip(_SIZES[1:], ("Second page", "Third page")):
+        doc.new_page(width=pw, height=ph).insert_text((20, 50), label, fontsize=12)
+    doc.save(str(path))
+    doc.close()
+    return path
+
+
+@pytest.fixture
+def written(tmp_path):
+    """合成 PDF を辞書で置き換えて 2 回に分けて書き出し、(元の文書, 読み直した PDF) を返す。"""
+    doc = load_document(str(_source_pdf(tmp_path / "src.pdf")))
+    store = DictionaryStore(tmp_path / "d.json")
+    store.add(_SOURCE, _TARGET, joined=True)
+    assert dict_apply.auto_apply(doc.pages[0], store) == 1
+    store.close()
+    specs = [page_to_pdf_spec(pg) for pg in doc.pages]
+    writer = PdfWriter(pdf_fonts.font_bytes)
+    try:
+        writer.add_pages(specs[:2])
+        writer.add_pages(specs[2:])
+        out = tmp_path / "out.pdf"
+        assert writer.finish(out) == 3
+    finally:
+        writer.close()
+    pdf = pymupdf.open(str(out))
+    yield doc, pdf
+    pdf.close()
+
+
+def _lines(page):
+    return [
+        line
+        for block in page.get_text("dict")["blocks"]
+        for line in block.get("lines", [])
+    ]
+
+
+def _line_text(line):
+    return "".join(s["text"] for s in line["spans"])
+
+
+def _find_line(page, text):
+    hits = [ln for ln in _lines(page) if _line_text(ln).strip() == text]
+    assert hits, f"{text!r} が見つかりません: {[_line_text(ln) for ln in _lines(page)]}"
+    return hits[0]
+
+
+def test_page_count_order_and_size(written):
+    _doc, pdf = written
+    assert pdf.page_count == 3
+    for page, (w, h) in zip(pdf, _SIZES):
+        assert (page.rect.width, page.rect.height) == pytest.approx((w, h))
+    assert "Second page" in pdf[1].get_text()
+    assert "Third page" in pdf[2].get_text()
+
+
+def test_replaced_word_inside_original_box(written):
+    doc, pdf = written
+    (el,) = [
+        e
+        for e in doc.pages[0].live_elements()
+        if isinstance(e, TextElement) and e.text == _TARGET
+    ]
+    box = el.bbox
+    text = pdf[0].get_text()
+    assert "純資産比率" in text and "（％）" in text
+    spans = [
+        s
+        for ln in _lines(pdf[0])
+        for s in ln["spans"]
+        if s["text"].strip() and s["text"].strip() in _TARGET
+    ]
+    assert "".join(s["text"].strip() for s in spans) == _TARGET
+    for s in spans:
+        x0, y0, x1, y1 = s["bbox"]
+        assert box.x - _TOL <= x0 and x1 <= box.x1 + _TOL
+        assert box.y - _TOL <= y0 and y1 <= box.y1 + _TOL
+
+
+def _embedded_fonts(pdf):
+    return {
+        (xref, name)
+        for page in pdf
+        for xref, _ext, _type, name, *_ in page.get_fonts(full=True)
+    }
+
+
+def test_fonts_subset_once(written):
+    _doc, pdf = written
+    fonts = _embedded_fonts(pdf)
+    names = {name for _xref, name in fonts}
+    assert all("+" in name for name in names)
+    # 2 回に分けて足しても、同じ書体は 1 つの xref に畳まれる (Regular と Bold の 2 組)。
+    assert len({xref for xref, _ in fonts}) == len(names) == 2
+
+
+def test_bold_line_uses_bold_face(written):
+    _doc, pdf = written
+    line = _find_line(pdf[0], "Bold Title")
+    font_name = line["spans"][0]["font"]
+    weights = {}
+    for xref, name in _embedded_fonts(pdf):
+        data = pdf.extract_font(xref)[3]
+        weights[name.split("+", 1)[-1]] = TTFont(io.BytesIO(data))["OS/2"].usWeightClass
+    assert weights[font_name] >= 700
+    plain = _find_line(pdf[0], "Vertical")["spans"][0]["font"]
+    assert weights[plain] < 700
+
+
+def test_rotated_text_keeps_direction(written):
+    _doc, pdf = written
+    line = _find_line(pdf[0], "Vertical")
+    assert line["dir"] == pytest.approx((0.0, -1.0), abs=1e-3)
+    x0, y0, x1, y1 = line["bbox"]
+    # 起点 (350, 250) から上へ伸びる
+    assert y1 == pytest.approx(250, abs=_TOL + 3)
+    assert x0 < 350 < x1
+
+
+def test_image_clip(written):
+    _doc, pdf = written
+    pix = pdf[0].get_pixmap()
+    assert pix.pixel(140, 60) == _RED  # 三角形の内側
+    assert pix.pixel(60, 140) == (255, 255, 255)  # 画像の矩形の中だが三角形の外
+
+
+def _face(text="abcdefgh"):
+    ((_, face),) = pdf_fonts.pick_runs("BIZ UDPGothic", 400, False, text)
+    return face
+
+
+def _write(tmp_path, ops, size=(300.0, 300.0), origin=(0.0, 0.0)):
+    out = tmp_path / "ops.pdf"
+    writer = PdfWriter(pdf_fonts.font_bytes)
+    try:
+        writer.add_pages([PdfPageSpec(size[0], size[1], origin, ops)])
+        writer.finish(out)
+    finally:
+        writer.close()
+    return pymupdf.open(str(out))
+
+
+def _text_op(text, x, y, scale, rotation=0, pivot=None):
+    face = _face(text)
+    return TextOp(
+        [(text, face)],
+        x,
+        y,
+        20.0,
+        (0.0, 0.0, 0.0, 1.0),
+        scale,
+        rotation,
+        pivot if pivot is not None else (x, y),
+    )
+
+
+def test_lines_with_different_scale_keep_x(tmp_path):
+    a = _text_op("abcdefgh", 40, 60, 0.5)
+    b = _text_op("efghabcd", 70, 120, 0.8)
+    pdf = _write(tmp_path, [a, b], origin=(10.0, 20.0))
+    for op in (a, b):
+        text = op.runs[0][0]
+        width = op.runs[0][1].advance(text) * op.size * op.scale_x
+        x0, _y0, x1, _y1 = _find_line(pdf[0], text)["bbox"]
+        assert x0 == pytest.approx(op.x - 10, abs=_TOL)
+        assert x1 == pytest.approx(op.x - 10 + width, abs=_TOL)
+    pdf.close()
+
+
+def test_scaled_rotated_line_scales_about_origin(tmp_path):
+    # (60, 100) を基点に半分へ縮め、(100, 100) を中心に時計回りに 90 度回す。
+    # 先頭は (100, 60) に来て、そこから下へ幅の半分だけ伸びる。
+    op = _text_op("abcdefgh", 60, 100, 0.5, rotation=90, pivot=(100, 100))
+    width = op.runs[0][1].advance("abcdefgh") * op.size * 0.5
+    pdf = _write(tmp_path, [op])
+    line = _find_line(pdf[0], "abcdefgh")
+    assert line["dir"] == pytest.approx((0.0, 1.0), abs=1e-3)
+    _x0, y0, _x1, y1 = line["bbox"]
+    assert (y0, y1) == pytest.approx((60, 60 + width), abs=_TOL)
+    pdf.close()
+
+
+@pytest.mark.parametrize("turn,top,bottom", [(90, _RED, _BLUE), (270, _BLUE, _RED)])
+def test_image_rotate_is_clockwise(tmp_path, turn, top, bottom):
+    # 左が赤・右が青の横長の画像を時計回りに回して縦長の矩形へ貼る。
+    op = ImageOp(Rect(20, 20, 20, 40), _png(2, 1, [_RED, _BLUE]), turn, None)
+    pdf = _write(tmp_path, [op], size=(100.0, 100.0))
+    pix = pdf[0].get_pixmap()
+    assert pix.pixel(30, 25) == top
+    assert pix.pixel(30, 55) == bottom
+    pdf.close()
+
+
+def test_text_only_page_is_small(written, tmp_path):
+    doc, _pdf = written
+    out = tmp_path / "one.pdf"
+    writer = PdfWriter(pdf_fonts.font_bytes)
+    try:
+        writer.add_pages([page_to_pdf_spec(doc.pages[1])])
+        writer.finish(out)
+    finally:
+        writer.close()
+    assert out.stat().st_size < _MAX_TEXT_PAGE_BYTES
+
+
+def test_shapes_fill_stroke_and_origin(tmp_path):
+    # 2 つの閉じた正方形 (塗り)、枠だけの矩形、線。origin を (100, 100) ずらして置く。
+    square = [
+        ("M", (110, 110)),
+        ("L", (130, 110)),
+        ("L", (130, 130)),
+        ("L", (110, 130)),
+    ]
+    other = [(c, (x + 40, y)) for c, (x, y) in square]
+    path = PathOp(square + [("Z", ())] + other + [("Z", ())], _RED_F, None, 1.0)
+    frame = RectOp(Rect(110, 150, 60, 30), None, _BLUE_F, 2.0)
+    line = LineOp(110, 190, 170, 190, 2.0, (0.0, 0.0, 0.0, 0.5))
+    hidden = RectOp(Rect(180, 110, 10, 10), None, _BLUE_F, 0.0)
+    pdf = _write(
+        tmp_path,
+        [path, frame, line, hidden],
+        size=(100.0, 100.0),
+        origin=(100.0, 100.0),
+    )
+    pix = pdf[0].get_pixmap()
+    assert pix.pixel(20, 20) == _RED and pix.pixel(60, 20) == _RED
+    assert pix.pixel(40, 20) == (255, 255, 255)  # 2 つの正方形の間は塗らない
+    assert pix.pixel(10, 65) == _BLUE  # 枠の左辺
+    assert pix.pixel(40, 65) == (255, 255, 255)  # 枠の中は塗らない
+    assert 100 < pix.pixel(40, 90)[0] < 200  # 半透明の黒い線
+    assert pix.pixel(85, 15) == (255, 255, 255)  # 幅 0 の線は描かない
+    pdf.close()

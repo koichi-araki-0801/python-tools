@@ -9,7 +9,18 @@ from __future__ import annotations
 import logging
 import math
 import re
-from typing import Dict, Iterator, List, NamedTuple, Optional, Sequence, Set, Tuple
+from pathlib import Path
+from typing import (
+    Callable,
+    Dict,
+    Iterator,
+    List,
+    NamedTuple,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+)
 
 import pymupdf  # PyMuPDF
 from model import fonts
@@ -24,6 +35,17 @@ from model.elements import (
     RectElement,
     TextElement,
     sanitize_text,
+)
+from model.pdf_ops import (
+    FontFace,
+    ImageOp,
+    LineOp,
+    PathOp,
+    PdfPageSpec,
+    RectOp,
+    Rgba,
+    Segments,
+    TextOp,
 )
 
 from engine import classify, symbol_maps, sys_fonts
@@ -46,6 +68,7 @@ MIN_RENDER_SCALE = 0.25  # これ以下には縮めない (縮めても読めな
 # 開いている全 PDF の解析済みページの合計のラスタ予算 (ページ上限だけでは足りない)
 _MAX_TOTAL_RASTER_PIXELS = 128_000_000
 _MAX_PAGES = 2_500  # 受け付けるページ数の上限
+MAX_PAGES = _MAX_PAGES  # 書き出し側 (RPC) が同じ上限を使うための公開名
 
 # 要素数の資源上限。ラスタ予算がページ寸法を押さえるのと同じ理由で、**ベクターページの
 # 要素数**も PDF 作成者が自由に決められる値である。要素数は seqno 照合・折返しグループ化
@@ -1378,3 +1401,219 @@ def _clip_path_for(index: dict, bbox: Rect, rot: "pymupdf.Matrix | None" = None)
         if d:
             return d
     return ""
+
+
+# --- 描画命令 (`model.pdf_ops`) から PDF を書く ---------------------------------------------
+
+_FontBytes = Callable[[FontFace], bytes]
+_RIGHT_ANGLE = 90
+
+
+class PdfWriter:
+    """描画命令のページを 1 つの PDF に書く。文書を開いたまま `add_pages` で何回かに分けて
+    ページを足し、`finish` で 1 回だけフォントをサブセットして保存する。
+
+    書体は `FontFace` ごとに 1 個だけ PyMuPDF のフォントにする (バイト列は `font_bytes` から
+    受け取る。このモジュールは `export/` を読まない)。同じ書体は何ページに使っても PDF の
+    書体 1 組に畳まれる。
+
+    スレッド安全ではない。1 つの書き手は 1 つのスレッドだけが使う (大域の状態は持たない)。
+    """
+
+    def __init__(self, font_bytes: _FontBytes) -> None:
+        self._font_bytes = font_bytes
+        self._fonts: Dict[FontFace, "pymupdf.Font"] = {}
+        self._doc: "pymupdf.Document" = pymupdf.open()
+
+    def add_pages(self, specs: Sequence[PdfPageSpec]) -> None:
+        """`specs` を順にページとして足す。"""
+        for spec in specs:
+            _SpecPage(self, spec).draw()
+
+    def finish(self, path: Path) -> int:
+        """使った字だけにフォントを絞って `path` へ書き、ページ数を返す。"""
+        self._doc.subset_fonts()
+        self._doc.save(str(path), garbage=3, deflate=True)
+        return self._doc.page_count
+
+    def close(self) -> None:
+        self._doc.close()
+
+    def _font(self, face: FontFace) -> "pymupdf.Font":
+        font = self._fonts.get(face)
+        if font is None:
+            font = pymupdf.Font(fontbuffer=self._font_bytes(face))
+            self._fonts[face] = font
+        return font
+
+
+class _SpecPage:
+    """1 ページ分の命令を描く。図形は続く限り 1 つの `Shape` に溜め、文字・画像の前で
+    確定させる (重なりの順を命令の順に保つため)。
+
+    命令の座標はページ座標なので、`origin` を引いて PDF のページ (左上原点・y 下向き) へ
+    置く。内容ストリームへ直接書くクリップだけは PDF の空間 (y 上向き) へ写す。
+    """
+
+    def __init__(self, writer: PdfWriter, spec: PdfPageSpec) -> None:
+        self._writer = writer
+        self._spec = spec
+        self._page = writer._doc.new_page(width=spec.width, height=spec.height)
+        self._shape: "Optional[pymupdf.Shape]" = None
+
+    def draw(self) -> None:
+        for op in self._spec.ops:
+            if isinstance(op, TextOp):
+                self._commit()
+                self._text(op)
+            elif isinstance(op, ImageOp):
+                self._commit()
+                self._image(op)
+            elif isinstance(op, LineOp):
+                shape = self._shape_for()
+                shape.draw_line(self._at(op.x0, op.y0), self._at(op.x1, op.y1))
+                _finish(shape, None, op.color, op.width, close=False)
+            elif isinstance(op, RectOp):
+                r = op.rect
+                tl, br = self._at(r.x, r.y), self._at(r.x1, r.y1)
+                shape = self._shape_for()
+                shape.draw_rect(pymupdf.Rect(tl, br))
+                _finish(shape, op.fill, op.stroke, op.stroke_width, close=True)
+            elif isinstance(op, PathOp):
+                shape = self._shape_for()
+                self._path(shape, op.segments)
+                _finish(shape, op.fill, op.stroke, op.stroke_width, close=False)
+        self._commit()
+        # 命令ごとに足した内容ストリームを 1 本にまとめる (密なページで数千本になり、
+        # 1 本ずつのオブジェクトの分だけファイルが数倍に膨らむ)。
+        self._page.clean_contents()
+
+    def _at(self, x: float, y: float) -> "pymupdf.Point":
+        ox, oy = self._spec.origin
+        return pymupdf.Point(x - ox, y - oy)
+
+    def _shape_for(self) -> "pymupdf.Shape":
+        if self._shape is None:
+            self._shape = self._page.new_shape()
+        return self._shape
+
+    def _commit(self) -> None:
+        if self._shape is not None:
+            self._shape.commit()
+            self._shape = None
+
+    def _path(self, shape: "pymupdf.Shape", segments: Segments) -> None:
+        """M/L/C/Z の列を `shape` へ描く。Z は始点へ線を戻してから閉じる (`h`)。"""
+        start = cur = None
+        for cmd, v in segments:
+            if cmd == "M":
+                start = cur = self._at(v[0], v[1])
+            elif cmd == "L" and cur is not None:
+                cur = shape.draw_line(cur, self._at(v[0], v[1]))
+            elif cmd == "C" and cur is not None:
+                c1, c2, end = (self._at(v[k], v[k + 1]) for k in (0, 2, 4))
+                cur = shape.draw_bezier(cur, c1, c2, end)
+            elif cmd == "Z" and start is not None and cur is not None:
+                if shape.last_point is not None:
+                    if cur != start:
+                        shape.draw_line(cur, start)
+                    shape.draw_cont += "h\n"
+                cur = start
+
+    def _text(self, op: TextOp) -> None:
+        """1 行を TextWriter 1 個で書く。
+
+        `morph` は支点を中心に縮めと回転を掛けるので、縮めの基点 (x, y) と支点が離れていると
+        行の起点まで支点の側へ寄ってしまう。起点を前もって支点から 1/scale_x 倍の位置へ離して
+        置き、縮めた後に (x, y) へ戻るようにする。複数行を 1 つにまとめないのも同じ理由
+        (支点と縮め率は行ごとに違う)。回転の向きは `morph` が PDF の空間 (y 上向き) で掛かる
+        ので SVG と逆の符号にする。
+        """
+        if op.scale_x <= 0:
+            return
+        px, py = self._at(*op.pivot)
+        x, y = self._at(op.x, op.y)
+        pos = pymupdf.Point(px + (x - px) / op.scale_x, y)
+        tw = pymupdf.TextWriter(self._page.rect)
+        for text, face in op.runs:
+            _rect, pos = tw.append(
+                pos, text, font=self._writer._font(face), fontsize=op.size
+            )
+        mat = pymupdf.Matrix(op.scale_x, 1) * pymupdf.Matrix(-op.rotation)
+        tw.write_text(
+            self._page,
+            color=op.color[:3],
+            opacity=_opacity(op.color),
+            morph=(pymupdf.Point(px, py), mat),
+        )
+
+    def _image(self, op: ImageOp) -> None:
+        """画像を貼る。`insert_image` の `rotate` は反時計回りなので符号を返す。クリップは
+        `insert_image` が足した内容ストリームを `q <パス> W n ... Q` で包んで掛ける。"""
+        r = op.rect
+        rect = pymupdf.Rect(self._at(r.x, r.y), self._at(r.x1, r.y1))
+        before = set(self._page.get_contents())
+        self._page.insert_image(
+            rect,
+            stream=op.data,
+            rotate=-op.rotate % (4 * _RIGHT_ANGLE),
+            keep_proportion=False,
+        )
+        if op.clip is None:
+            return
+        added = [x for x in self._page.get_contents() if x not in before]
+        clip = self._clip_ops(op.clip)
+        doc = self._writer._doc
+        for xref in added:
+            body = doc.xref_stream(xref)
+            doc.update_stream(xref, b"q\n" + clip + b" W n\n" + body + b"\nQ\n")
+
+    def _clip_ops(self, segments: Segments) -> bytes:
+        """パスを内容ストリームの命令 (PDF の空間) にする。"""
+        ox, oy = self._spec.origin
+        h = self._spec.height
+
+        def pt(x: float, y: float) -> str:
+            return f"{_fmt(x - ox)} {_fmt(h - (y - oy))}"
+
+        parts: List[str] = []
+        for cmd, v in segments:
+            if cmd == "M":
+                parts.append(f"{pt(v[0], v[1])} m")
+            elif cmd == "L":
+                parts.append(f"{pt(v[0], v[1])} l")
+            elif cmd == "C":
+                parts.append(f"{pt(v[0], v[1])} {pt(v[2], v[3])} {pt(v[4], v[5])} c")
+            elif cmd == "Z":
+                parts.append("h")
+        return "\n".join(parts).encode("ascii")
+
+
+def _opacity(color: Rgba) -> float:
+    return color[3] if color[3] < 1 else -1
+
+
+def _finish(
+    shape: "pymupdf.Shape",
+    fill: Optional[Rgba],
+    stroke: Optional[Rgba],
+    width: float,
+    *,
+    close: bool,
+) -> None:
+    """描いた形を塗る・線を引く。どちらも無い (線の幅が 0 以下を含む) なら何も描かない
+    (`finish` は色が無くても既定の黒で線を引くため、描いた分を捨てる)。"""
+    if stroke is not None and width <= 0:
+        stroke = None
+    if fill is None and stroke is None:
+        shape.draw_cont = ""
+        shape.last_point = None
+        return
+    shape.finish(
+        width=width if stroke is not None else 0,
+        color=stroke[:3] if stroke is not None else None,
+        fill=fill[:3] if fill is not None else None,
+        closePath=close,
+        fill_opacity=fill[3] if fill is not None else 1,
+        stroke_opacity=stroke[3] if stroke is not None else 1,
+    )
