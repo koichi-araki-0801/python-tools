@@ -7,13 +7,15 @@
   (連続は追わない)、行末が行末禁則ならその文字を次行へ送る。
 - 欧文は空白で区切って語単位で詰め、1 語が枠幅を超えるときだけ文字単位に落とす。
 - 1 行には最低 1 文字置く (`box_w <= 0` でも必ず進む)。
+- 語の単位を保つ折り方 (`keep_runs`) では、漢字・カタカナの連なりも 1 語として詰める。
+  折返し連結の置換を字を小さくして元の行数へ収めるとき (`_fit_lines`) にだけ使う。
 """
 
 from __future__ import annotations
 
 import re
 import unicodedata
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from .elements import Rect, TextElement, local_box
 from .fonts import WIDTH_OVERFLOW_TOL, estimate_text_width, is_width_overflow
@@ -30,6 +32,17 @@ _NO_LINE_END = frozenset("（「『【〔")
 
 # 折返しで 1 まとまりに保つ括弧 (開き -> 閉じ)。
 _BRACKET_PAIRS = {"(": ")", "（": "）", "［": "］", "[": "]", "【": "】", "「": "」"}
+
+# 字を小さくして元の行数へ収めるときの下限 (元の大きさに対する倍率) と刻み。
+# 元の行数を超えるときは FIT_MIN_SCALE まで、行数は収まり語が割れているだけのときは
+# FIT_SPLIT_MIN_SCALE まで縮める (割れているだけで字を大きく縮めると読みにくくなるため)。
+FIT_MIN_SCALE = 0.55
+FIT_SPLIT_MIN_SCALE = 0.75
+FIT_STEP = 0.05
+
+# 語の単位を保つ折り方で 1 語にまとめる文字 (漢字・カタカナ・長音・半角カナ)。
+# ひらがな・中黒・句読点はここに入れず、1 文字ずつ置いてその前後で折れるようにする。
+_RUN_CHAR = re.compile(r"[㐀-䶿一-鿿豈-﫿々ァ-ヺーヽヾｦ-ﾟ]")
 
 # 1 文字ずつ詰める文字。`dictionary/apply.py` の `_CJK` と同じ範囲に、半角カナ (`ｦ-ﾟ`) を足す。
 _CJK = re.compile(r"[぀-ヿ㐀-䶿一-鿿豈-﫿ｦ-ﾟ]")
@@ -108,12 +121,41 @@ def _tokenize(para: str) -> List[str]:
     return tokens
 
 
-class _Wrapper:
-    """1 段を `box_w` 以内の行へ詰める状態機械。"""
+def _join_runs(tokens: List[str]) -> List[str]:
+    """続く漢字・カタカナの 1 文字トークンを 1 トークン (連なり) にまとめる。"""
+    out: List[str] = []
+    for tok in tokens:
+        if _is_run(tok) and out and _is_run(out[-1]):
+            out[-1] += tok
+        else:
+            out.append(tok)
+    return out
 
-    def __init__(self, font_size: float, box_w: float) -> None:
+
+def _is_run(tok: str) -> bool:
+    """漢字・カタカナだけのトークンか。"""
+    return all(_RUN_CHAR.match(c) for c in tok)
+
+
+def _is_bracket_group(tok: str) -> bool:
+    """括弧のまとまり (`_tokenize` が 1 トークンにした括弧書き) か。"""
+    return (
+        len(tok) > 1 and tok[0] in _BRACKET_PAIRS and tok[-1] == _BRACKET_PAIRS[tok[0]]
+    )
+
+
+class _Wrapper:
+    """1 段を `box_w` 以内の行へ詰める状態機械。
+
+    `keep_runs` なら漢字・カタカナの連なりも 1 語として詰める。語 (連なり・欧文の語・
+    括弧のまとまり) が 1 行に入らず文字単位へ落ちたら `split_unit` を立てる。
+    """
+
+    def __init__(self, font_size: float, box_w: float, keep_runs: bool = False) -> None:
         self._fs = font_size
         self._box_w = box_w
+        self._keep_runs = keep_runs
+        self.split_unit = False
         self.lines: List[str] = []
         self._cur = ""
         # 現在行が行頭禁則の追い込みを既に 1 回使ったか (連続は追わない)。
@@ -152,6 +194,7 @@ class _Wrapper:
         if self._fits(self._cur + word):
             self._cur += word
             return
+        self.split_unit = True
         for ch in word:
             self._put_char(ch)
 
@@ -161,7 +204,10 @@ class _Wrapper:
             self._cur += ch
 
     def run(self, para: str) -> List[str]:
-        for tok in _tokenize(para):
+        tokens = _tokenize(para)
+        if self._keep_runs:
+            tokens = _join_runs(tokens)
+        for tok in tokens:
             if tok.isspace():
                 self._put_space(tok)
             elif len(tok) == 1 and _is_char_unit(tok):
@@ -196,16 +242,119 @@ def _target_lines(
     折らない。許容倍率の内側で収まっていた語を折ると、今まで 1 行で出ていた置換の出力が
     変わってしまうため。
     """
+    return _layout_lines(text, font_size, box_w, auto=auto)[0]
+
+
+def _layout_lines(
+    text: str, font_size: float, box_w: float, *, auto: bool, keep_runs: bool = False
+) -> Tuple[List[str], bool]:
+    """`_target_lines` の本体。行と、語を文字単位へ落とした段があったかを返す。"""
     paras = wrap_lines(text, font_size, box_w, auto=False)
     if not auto:
-        return paras
+        return paras, False
     out: List[str] = []
+    split = False
     for para in paras:
-        if is_width_overflow(para, font_size, box_w):
-            out.extend(wrap_lines(para, font_size, box_w, auto=True))
-        else:
+        if not is_width_overflow(para, font_size, box_w):
             out.append(para)
-    return out
+            continue
+        wrapper = _Wrapper(font_size, box_w, keep_runs)
+        out.extend(wrapper.run(para))
+        split = split or wrapper.split_unit
+    return out, split
+
+
+def _line_breaks(para: str, lines: List[str]) -> List[int]:
+    """`lines` (`para` を折った行) の行の境目が `para` の何文字目の前にあるか。
+
+    折返しは行頭・行末の空白を捨てるので、行の文字を `para` の中で順に探して位置を合わせる。
+    """
+    breaks: List[int] = []
+    pos = 0
+    for line in lines[:-1]:
+        for ch in line:
+            while pos < len(para) and para[pos] != ch:
+                pos += 1
+            pos += 1
+        breaks.append(pos)
+    return breaks
+
+
+def _unit_spans(para: str) -> List[Tuple[int, int]]:
+    """漢字・カタカナの連なりと括弧のまとまりの範囲 [start, end)。欧文の語は含めない。"""
+    spans: List[Tuple[int, int]] = []
+    pos = 0
+    for tok in _join_runs(_tokenize(para)):
+        if len(tok) > 1 and (_is_run(tok) or _is_bracket_group(tok)):
+            spans.append((pos, pos + len(tok)))
+        pos += len(tok)
+    return spans
+
+
+def _has_split_word(text: str, font_size: float, box_w: float) -> bool:
+    """元の大きさ・今の折り方で、行の境目が連なりか括弧のまとまりの内側にある段があるか。
+
+    許容倍率の内側で折らなかった段は割れていない。例: 「営業外収 / 益合計」は割れている、
+    「売上高・ / 営業利益」は中黒の後ろで折れているので割れていない。
+    """
+    for para in text.split("\n"):
+        if not is_width_overflow(para, font_size, box_w):
+            continue
+        lines = _Wrapper(font_size, box_w).run(para)
+        spans = _unit_spans(para)
+        for b in _line_breaks(para, lines):
+            if any(start < b < end for start, end in spans):
+                return True
+    return False
+
+
+def _shrink(
+    text: str,
+    font_size: float,
+    box_w: float,
+    max_lines: int,
+    min_scale: float,
+    *,
+    keep_runs: bool,
+) -> Optional[Tuple[List[str], float]]:
+    """`FIT_STEP` 刻みで `min_scale` 倍まで縮め、行数が `max_lines` 以下になる最初の大きさ。
+
+    `keep_runs` のときは語を文字単位へ落とさずに収まることも条件にする。無ければ None。
+    """
+    steps = int(round((1 - min_scale) / FIT_STEP))
+    for k in range(1, steps + 1):
+        size = round(font_size * (1 - FIT_STEP * k), 6)
+        lines, split = _layout_lines(text, size, box_w, auto=True, keep_runs=keep_runs)
+        if len(lines) <= max_lines and not (keep_runs and split):
+            return lines, size
+    return None
+
+
+def _fit_lines(
+    text: str, font_size: float, box_w: float, max_lines: Optional[int]
+) -> Tuple[List[str], float]:
+    """折返し連結の置換語を元の行数 `max_lines` へ収める行と字の大きさ。
+
+    1. 元の大きさで行数が収まり語が割れていなければ、そのまま (出力を変えない)。
+    2. 行数は収まるが語が割れていれば、語の単位を保つ折り方で FIT_SPLIT_MIN_SCALE 倍まで。
+    3. 行数を超えれば、語の単位を保つ折り方、次に 1 文字単位の折り方で FIT_MIN_SCALE 倍まで。
+    どれでも収まらないとき・明示の改行の段数が元の行数を超えるときは元の大きさのまま
+    (上揃えで行を増やし、高さ超過の警告になる)。収めた結果の行数は元より少なくてよい。
+    """
+    base = _target_lines(text, font_size, box_w, auto=True)
+    if max_lines is None or text.count("\n") + 1 > max_lines:
+        return base, font_size
+    if len(base) <= max_lines:
+        if not _has_split_word(text, font_size, box_w):
+            return base, font_size
+        found = _shrink(
+            text, font_size, box_w, max_lines, FIT_SPLIT_MIN_SCALE, keep_runs=True
+        )
+        return found or (base, font_size)
+    found = _shrink(
+        text, font_size, box_w, max_lines, FIT_MIN_SCALE, keep_runs=True
+    ) or _shrink(text, font_size, box_w, max_lines, FIT_MIN_SCALE, keep_runs=False)
+    return found or (base, font_size)
 
 
 def _is_auto_wrap(el: TextElement) -> bool:
@@ -213,16 +362,24 @@ def _is_auto_wrap(el: TextElement) -> bool:
     return el.wrap_align is not None or el.manual_cover
 
 
-def element_lines(el: TextElement) -> List[str]:
-    """置換済みの要素が描く行のリスト。書き出しと警告の判定が同じ分け方を使うための入口。
+def element_layout(el: TextElement) -> Tuple[List[str], float]:
+    """置換済みの要素が描く行と字の大きさ。書き出しと警告の判定が同じ分け方を使うための入口。
 
     自動折返しは折返し連結の置換 (`wrap_align` あり) と手動の上書きだけに効かせる。
+    折返し連結の置換は元の行数へ収まるよう字を小さくすることがある (`_fit_lines`)。
+    大きさはモデルへ書き込まず、呼ぶたびに求める。
     幅は「回転前の箱」(`local_box`) の幅 (向きのある文字では表示上の bbox の高さになる)。
     """
-    auto = _is_auto_wrap(el)
-    return _target_lines(
-        el.text, el.font_size, local_box(el.bbox, el.rotation).w, auto=auto
-    )
+    box_w = local_box(el.bbox, el.rotation).w
+    if el.wrap_align is not None:
+        return _fit_lines(el.text, el.font_size, box_w, el.wrap_line_count)
+    lines = _target_lines(el.text, el.font_size, box_w, auto=_is_auto_wrap(el))
+    return lines, el.font_size
+
+
+def element_lines(el: TextElement) -> List[str]:
+    """置換済みの要素が描く行のリスト (`element_layout` の行)。"""
+    return element_layout(el)[0]
 
 
 def cover_line_count(text: str, font_size: float, box_w: float) -> int:
@@ -269,10 +426,14 @@ def target_overflow(
 ) -> Optional[str]:
     """置換語 `text` を `box` へ置いたときの警告種別。`pitch` が None なら
     `font_size * LINE_PITCH_RATIO`。置換済みの要素と未適用の候補が同じ入口で判定する。
-    `max_lines` は元の行数 (単独行の語は 1、上書きは None)。"""
-    lines = _target_lines(text, font_size, box.w, auto=auto)
+    `max_lines` は元の行数 (単独行の語は 1、上書きは None)。折返し連結 (`auto` で
+    `max_lines` あり) は `element_layout` と同じく縮めた大きさで判定する。行間は元のまま。"""
+    if auto and max_lines is not None:
+        lines, size = _fit_lines(text, font_size, box.w, max_lines)
+    else:
+        lines, size = _target_lines(text, font_size, box.w, auto=auto), font_size
     p = pitch or font_size * LINE_PITCH_RATIO
-    return overflow_kind(lines, font_size, box.w, box.h, p, max_lines)
+    return overflow_kind(lines, size, box.w, box.h, p, max_lines)
 
 
 def element_overflow(el: TextElement) -> Optional[str]:

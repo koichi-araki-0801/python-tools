@@ -31,7 +31,7 @@ from model.elements import (
     sanitize_color,
     sanitize_text,
 )
-from model.text_wrap import LINE_PITCH_RATIO, element_lines
+from model.text_wrap import LINE_PITCH_RATIO, element_layout
 
 from export import cover, font_embed
 from export.grayscale import to_gray_color, to_gray_image
@@ -338,12 +338,12 @@ def _cover_svg(el: TextElement, colors: cover.CoverColors) -> str:
     出ると、そこにある元の字面が透けるため)。
     """
     box = el.bbox
-    lines = element_lines(el) if el.text else []
+    lines, size = element_layout(el) if el.text else ([], el.font_size)
     if len(lines) > 1:
         if el.rotation:
             # 向きのある文字は回転前の箱で行の範囲を測り、表示の向きへ回して元の bbox と合わせる。
             local = _local_copy(el)
-            top, bottom = _lines_ink_span(local, len(lines))
+            top, bottom = _lines_ink_span(local, len(lines), size)
             span = Rect.from_xyxy(local.bbox.x, top, local.bbox.x1, bottom)
             span = _turn_box(span, el.rotation, *_center(el.bbox))
             box = Rect.from_xyxy(
@@ -353,7 +353,7 @@ def _cover_svg(el: TextElement, colors: cover.CoverColors) -> str:
                 max(box.y1, span.y1),
             )
         else:
-            top, bottom = _lines_ink_span(el, len(lines))
+            top, bottom = _lines_ink_span(el, len(lines), size)
             box = Rect.from_xyxy(box.x, min(box.y, top), box.x1, max(box.y1, bottom))
     rect = (
         "<rect "
@@ -651,18 +651,19 @@ def _text_body_svg(
         )
     opacity = " " + _attr("fill-opacity", 0) if transparent else ""
     is_edited = edited if edited is not None else el.text != el.original_text
-    lines = element_lines(el) if is_edited else []
+    # 折返し連結の置換は元の行数へ収めるため字を小さくすることがある (行間は元のまま)。
+    lines, size = element_layout(el) if is_edited else ([], el.font_size)
     if len(lines) > 1:
         # 複数行は別の組み方。1 行 (k = 1) は下の各枝で従来の出力をそのまま出す。
         head = (
             _attr("font-family", family)
             + " "
-            + _attr("font-size", _fmt(el.font_size))
+            + _attr("font-size", _fmt(size))
             + " "
             + _attr("fill", color_fn(fill if fill is not None else el.color))
             + f"{opacity}{weight}{style}"
         )
-        return _multiline_svg(el, lines, head)
+        return _multiline_svg(el, lines, size, head)
     if not is_edited:
         # 未編集: 元 PDF のベースライン原点に置く (従来出力と完全一致)。
         x, y, base = el.origin_x, el.origin_y, ""
@@ -686,7 +687,7 @@ def _text_body_svg(
             x, base = el.bbox.x1, ' text-anchor="end"'
         else:
             x = el.bbox.x
-        if not fonts.is_width_overflow(el.text, el.font_size, el.bbox.w):
+        if not fonts.is_width_overflow(el.text, size, el.bbox.w):
             stretch = ""
     else:
         # 置換後 (単独行): 垂直は箱の縦中央へ `dominant-baseline="central"` で据える。
@@ -712,7 +713,7 @@ def _text_body_svg(
         + f"{base} "
         + _attr("font-family", family)
         + " "
-        + _attr("font-size", _fmt(el.font_size))
+        + _attr("font-size", _fmt(size))
         + " "
         + _attr("fill", color_fn(fill if fill is not None else el.color))
         + f"{opacity}{weight}{style}{stretch}>"
@@ -755,10 +756,9 @@ def _line_ys(el: TextElement, k: int) -> Tuple[List[float], bool]:
     return [cy + i * pitch for i in range(k)], True
 
 
-def _lines_ink_span(el: TextElement, k: int) -> Tuple[float, float]:
-    """k 行を描いたときの字面の上端と下端 (y)。"""
+def _lines_ink_span(el: TextElement, k: int, fs: float) -> Tuple[float, float]:
+    """k 行を字の大きさ `fs` で描いたときの字面の上端と下端 (y)。"""
     ys, central = _line_ys(el, k)
-    fs = el.font_size
     if central:
         # 縦中央は字面の上端と下端の真ん中とみなす。
         half = fs * (_INK_ASCENT + _INK_DESCENT) / 2
@@ -766,12 +766,12 @@ def _lines_ink_span(el: TextElement, k: int) -> Tuple[float, float]:
     return ys[0] - fs * _INK_ASCENT, ys[-1] + fs * _INK_DESCENT
 
 
-def _multiline_svg(el: TextElement, lines: List[str], head: str) -> str:
+def _multiline_svg(el: TextElement, lines: List[str], size: float, head: str) -> str:
     """複数行の置換語を 1 つの `<text>` の中の行ごとの `<tspan>` で描く。
 
     y は行ごとの絶対値で書く (`dy` の積み上げはビューアで誤差が出やすい)。横は折返し連結
     なら元の行揃え、それ以外は中央。幅を超える恐れのある行だけ `textLength` で圧縮する。
-    `head` は `<text>` の書体・大きさ・色の属性列。
+    `size` は描く字の大きさ、`head` は `<text>` の書体・大きさ・色の属性列。
     """
     ys, central = _line_ys(el, len(lines))
     base = ' dominant-baseline="central"' if central else ""
@@ -786,7 +786,7 @@ def _multiline_svg(el: TextElement, lines: List[str], head: str) -> str:
     spans = []
     for line, y in zip(lines, ys):
         stretch = ""
-        if fonts.is_width_overflow(line, el.font_size, el.bbox.w):
+        if fonts.is_width_overflow(line, size, el.bbox.w):
             stretch = (
                 f" {_attr('textLength', _fmt(el.bbox.w))}"
                 f" {_attr('lengthAdjust', 'spacingAndGlyphs')}"
