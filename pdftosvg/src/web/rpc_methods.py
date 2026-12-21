@@ -34,11 +34,12 @@ from engine.pdf_engine import ElementBudget, PdfWriter, RasterBudget
 from export import pdf_fonts
 from export.pdf_layout import page_to_pdf_spec
 from export.svg_exporter import ExportReport, page_to_svg
-from model import fonts
+from model import fonts, text_style
 from model.document import Document, Page
 from model.elements import (
     DictMatch,
     Element,
+    ManualStyle,
     Rect,
     RectElement,
     TextElement,
@@ -53,6 +54,7 @@ from model.text_wrap import cover_line_count, element_overflow, normalize_newlin
 from web.commands import (
     AddElementCommand,
     DeleteCommand,
+    EditTextCommand,
     MoveCommand,
     PasteCopyCommand,
     ReplaceTextCommand,
@@ -61,6 +63,7 @@ from web.commands import (
     TransferCommand,
     UpdateBorderCommand,
     UpdateCoverCommand,
+    _TextEdit,
     clone_for_paste,
     fit_move,
 )
@@ -282,7 +285,8 @@ def _page_fingerprint(page: Page) -> int:
     `dictionary/apply.py` の照合が見る値だけを入れる: 対象の絞り込み (`_text_elements` の
     deleted / manual_cover)、折返しの判定 (`_is_wrap_follower` の bbox / origin_y /
     font_size)、行の中の並び (origin_x)、照合する文字 (text)、置換済みか (dict_match)、
-    文字の向き (rotation。向きのある文字は折返し連結から外れる)。
+    文字の向き (rotation。向きのある文字は折返し連結から外れる)、手で編集したか
+    (manual_style。手で編集した要素は置換し直さない)。
     照合が新しい値を見るようになったら、ここにも足すこと (足し忘れると覚えた古い件数が返る)。
     """
     return hash(
@@ -301,6 +305,7 @@ def _page_fingerprint(page: Page) -> int:
                 e.origin_y,
                 e.font_size,
                 e.rotation,
+                e.manual_style is None,
             )
             for e in page.elements
             if isinstance(e, TextElement)
@@ -1267,6 +1272,153 @@ def _rpc_updateCover(s: WebSession, args: dict) -> dict:
     return {}
 
 
+# ---- 文字の編集 (置換した文字・上書きの文言と書体・大きさ・太さ) ----
+
+_EDIT_SIZE_MIN = 4.0  # 手で決める文字の大きさの範囲 (pt)
+_EDIT_SIZE_MAX = 72.0
+_BOLD_WEIGHT = 700
+_REGULAR_WEIGHT = 400
+_BOLD_MIN_WEIGHT = 600  # これ以上を太字とみなす (`TextElement.bold` と同じ)
+_EDIT_SCOPES = ("one", "page")
+_NOT_EDITABLE = "辞書で置換した文字か上書きを選んでください。"
+_NO_BOLD_FONT = "太字の無い書体の箇所が含まれています。"
+_EMPTY_REPLACED = "置換した文字は空にできません。"
+
+
+def _edit_target(pg: Page, el_id) -> TextElement:
+    el = _find_text_element(pg, _int_arg(el_id))
+    if el is None or not text_style.is_edit_target(el):
+        raise ValueError(_NOT_EDITABLE)
+    return el
+
+
+def _same_word(pg: Page, el: TextElement) -> List[TextElement]:
+    """`el` と文言が同じ編集対象 (自分を含む、ページの並び順)。空の上書きは自分だけ。"""
+    if not el.text:
+        return [el]
+    return [
+        e
+        for e in pg.elements
+        if isinstance(e, TextElement)
+        and text_style.is_edit_target(e)
+        and e.text == el.text
+    ]
+
+
+def _rpc_textFontChoices(_s: WebSession, _args: dict) -> dict:
+    """書体の選択肢。先頭は「元のまま」(family=None)。bold = 太字を選べるか。"""
+    head = {"family": None, "label": "元のまま", "bold": True}
+    rest = [
+        {"family": f.family, "label": f.label, "bold": f.has_bold}
+        for f in fonts.EDIT_FONTS
+    ]
+    return {"fonts": [head, *rest]}
+
+
+def _rpc_editableText(s: WebSession, args: dict) -> dict:
+    """編集欄に出す今の値。family / size / bold の None は「元のまま」「自動」。"""
+    pg = s.page(_int_arg(args["fileIndex"]), _int_arg(args["pageInFile"]))
+    el = _edit_target(pg, args.get("elId"))
+    ms = el.manual_style or ManualStyle()
+    return {
+        "elId": el.id,
+        "text": el.text,
+        "family": ms.family,
+        "size": ms.size,
+        "bold": None if ms.weight is None else ms.weight >= _BOLD_MIN_WEIGHT,
+        "origBold": el.bold,
+        "sameCount": len(_same_word(pg, el)),
+    }
+
+
+def _edit_changes(raw) -> dict:
+    """``changes`` を検査して、渡された鍵だけの dict にする (クライアントの値は信用しない)。"""
+    if not isinstance(raw, dict):
+        raise ValueError("変更の指定が正しくありません。")
+    out: dict = {}
+    if "text" in raw:
+        if not isinstance(raw["text"], str):
+            raise ValueError("文言が文字列ではありません。")
+        out["text"] = _cover_text(raw)
+    if "family" in raw:
+        family = raw["family"]
+        if family is not None and (
+            not isinstance(family, str) or fonts.edit_font(family) is None
+        ):
+            raise ValueError("書体の指定が正しくありません。")
+        out["family"] = family
+    if "size" in raw:
+        size = raw["size"]
+        if size is not None:
+            if isinstance(size, bool) or not isinstance(size, (int, float)):
+                raise ValueError("文字の大きさの指定が正しくありません。")
+            if not _EDIT_SIZE_MIN <= size <= _EDIT_SIZE_MAX:
+                raise ValueError("文字の大きさは 4〜72 pt で指定してください。")
+            size = float(size)
+        out["size"] = size
+    if "bold" in raw:
+        bold = raw["bold"]
+        if bold is not None and not isinstance(bold, bool):
+            raise ValueError("太字の指定が正しくありません。")
+        out["bold"] = bold
+    if not out:
+        raise ValueError("変更する項目がありません。")
+    return out
+
+
+def _edited_style(el: TextElement, ch: dict) -> ManualStyle:
+    """``ch`` にある項目だけを今の手の値へ重ねる。太字の無い書体では太字にしない。"""
+    old = el.manual_style or ManualStyle()
+    family = ch["family"] if "family" in ch else old.family
+    size = ch["size"] if "size" in ch else old.size
+    weight = old.weight
+    if "bold" in ch:
+        bold = ch["bold"]
+        weight = None if bold is None else (_BOLD_WEIGHT if bold else _REGULAR_WEIGHT)
+    touched = "family" in ch or "bold" in ch
+    if touched and not text_style.allows_bold(el, family or el.font_family):
+        if ch.get("bold") is True:
+            raise ValueError(_NO_BOLD_FONT)
+        # 太く描いていた要素を太字の無い書体へ替えたら細字に倒す (PDF に太字の書体が無い)。
+        drawn = weight if weight is not None else el.weight
+        if drawn >= _BOLD_MIN_WEIGHT:
+            weight = _REGULAR_WEIGHT
+    return ManualStyle(family, size, weight)
+
+
+def _text_edit(el: TextElement, ch: dict) -> _TextEdit:
+    """要素 1 つの編集後の値。置換文字の `font_size` などの元の値は書き換えない
+    (辞書の照合が見るため)。上書きの文言を変えるときだけ大きさを計算し直す。"""
+    style = _edited_style(el, ch)
+    if "text" not in ch:
+        return dataclasses.replace(_TextEdit.of(el), manual_style=style)
+    text = ch["text"]
+    if not text and not el.manual_cover:
+        raise ValueError(_EMPTY_REPLACED)
+    source = el.dict_match.source if el.dict_match is not None else ""
+    match = DictMatch(source=source, target=text)
+    if not el.manual_cover:
+        return _TextEdit(text, el.original_text, match, el.font_size, style)
+    size = _cover_font_size(el.bbox, text, el.rotation)
+    return _TextEdit(text, text, match, size, style)
+
+
+def _rpc_editText(s: WebSession, args: dict) -> dict:
+    """置換した文字・上書きを手で直す (Undo 1 回で戻る)。``scope="page"`` は押した時点で
+    選んだ要素と文言が同じ編集対象すべてへ、``changes`` にある項目だけを当てる。"""
+    pg = s.page(_int_arg(args["fileIndex"]), _int_arg(args["pageInFile"]))
+    el = _edit_target(pg, args.get("elId"))
+    scope = args.get("scope")
+    if scope not in _EDIT_SCOPES:
+        raise ValueError("適用の範囲の指定が正しくありません。")
+    ch = _edit_changes(args.get("changes"))
+    targets = [el] if scope == "one" else _same_word(pg, el)
+    # 全要素の値を先に求める。1 つでも弾かれたら何も変えない。
+    edits = [(t, _text_edit(t, ch)) for t in targets]
+    s.undo.push(EditTextCommand(pg, edits))
+    return {"count": len(edits)}
+
+
 def _pages_touched(s: WebSession, cmd) -> List[dict]:
     """コマンドが触ったページを {fileIndex, pageInFile} に直す (画面の描き直し用)。"""
     out: List[dict] = []
@@ -1666,6 +1818,9 @@ _HANDLERS: Dict[str, Callable[[WebSession, dict], dict]] = {
     "addCover": _rpc_addCover,
     "coverList": _rpc_coverList,
     "updateCover": _rpc_updateCover,
+    "textFontChoices": _rpc_textFontChoices,
+    "editableText": _rpc_editableText,
+    "editText": _rpc_editText,
     "undo": _rpc_undo,
     "redo": _rpc_redo,
 }

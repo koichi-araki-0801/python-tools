@@ -19,6 +19,7 @@ from model.elements import (
     Element,
     ImageElement,
     LineElement,
+    ManualStyle,
     PathElement,
     Rect,
     RectElement,
@@ -184,6 +185,8 @@ class RevertDictMatchCommand:
         # で、この要素自身が置換の一部として削除したとは限らない)。実測値を控え、
         # undo では強制 True ではなくここへ戻す。
         self.extra_was_deleted = [e.deleted for e in self.extras]
+        # 「戻す」は手で直した書体・大きさも外す。undo で手の値ごと編集後へ戻す。
+        self.cur_style = el.manual_style
 
     def redo(self) -> None:
         self.el.text = self.info.text
@@ -195,6 +198,7 @@ class RevertDictMatchCommand:
         self.el.wrap_line_count = self.info.wrap_line_count
         self.el.dict_match = None
         self.el.dict_revert = None
+        self.el.manual_style = None
         for ex in self.extras:
             ex.deleted = False
 
@@ -208,8 +212,55 @@ class RevertDictMatchCommand:
         )
         self.el.dict_match = self.cur_match
         self.el.dict_revert = self.info
+        self.el.manual_style = self.cur_style
         for ex, was_deleted in zip(self.extras, self.extra_was_deleted):
             ex.deleted = was_deleted
+
+
+@dataclasses.dataclass(frozen=True)
+class _TextEdit:
+    """「文字の編集」で 1 要素へ書く値一式 (`EditTextCommand` の redo / undo が使う)。"""
+
+    text: str
+    original_text: str
+    dict_match: Optional[DictMatch]
+    font_size: float
+    manual_style: Optional[ManualStyle]
+
+    @staticmethod
+    def of(el: TextElement) -> "_TextEdit":
+        return _TextEdit(
+            el.text, el.original_text, el.dict_match, el.font_size, el.manual_style
+        )
+
+    def write(self, el: TextElement) -> None:
+        el.text = self.text
+        el.original_text = self.original_text
+        el.dict_match = self.dict_match
+        el.font_size = self.font_size
+        el.manual_style = self.manual_style
+
+
+class EditTextCommand:
+    """置換した文字・上書きの文言と手の値 (書体・大きさ・太さ) を変える。
+
+    「このページの同じ語すべて」も 1 つのコマンドにまとめ、Undo 1 回で全部戻す。
+    新しい値は呼び手 (`rpc_methods._rpc_editText`) が要素ごとに求めて渡す。
+    """
+
+    def __init__(self, page: Page, edits: List[Tuple[TextElement, _TextEdit]]):
+        self.label = "文字の編集"
+        self.pages = (page,)
+        self.edits = list(edits)
+        self.olds = [_TextEdit.of(el) for el, _ in self.edits]
+
+    def redo(self) -> None:
+        for el, new in self.edits:
+            new.write(el)
+
+    def undo(self) -> None:
+        for (el, _), old in zip(self.edits, self.olds):
+            old.write(el)
 
 
 class UpdateCoverCommand:

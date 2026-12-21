@@ -273,6 +273,10 @@ def joined_candidate(
     return element.text.strip(), False
 
 
+def _has_hand_edit(group: List[TextElement]) -> bool:
+    return any(t.manual_style is not None for t in group)
+
+
 def _iter_replacements(page: Page, store: DictionaryStore):
     """辞書に一致する置換案を出現順に生成する (`plan_replacements` の生成器版)。
 
@@ -294,7 +298,9 @@ def _iter_replacements(page: Page, store: DictionaryStore):
             continue
         source, target = hit
         top = group[0]
-        if target != top.text:
+        # 手で編集した要素 (`manual_style`) は利用者が決めた文言と値を持つので置換し直さない。
+        # グループは一致したときと同じく使用済みにし、隣の行の単独照合の結果を変えない。
+        if target != top.text and not _has_hand_edit(group):
             # 折返しは結合テキストをグループ全体の合成領域へ据え直す。縦は下揃え
             # (最終行のベースライン) 固定、横は元の折返し行の揃えを検出して踏襲する。
             box = _merged_bbox(group)
@@ -318,7 +324,7 @@ def _iter_replacements(page: Page, store: DictionaryStore):
             consumed.add(id(t))
 
     for el in texts:
-        if id(el) in consumed:
+        if id(el) in consumed or el.manual_style is not None:
             continue
         target = store.lookup(el.text)
         if target is not None and target != el.text:
