@@ -639,14 +639,16 @@ textarea.multiline {
 /* 移動ツールの切り取り・コピー・貼り付け */
 .move-opts { display: flex; align-items: center; gap: 2px; }
 .move-opts[hidden] { display: none; }
-/* 文字の編集ツールの編集欄（文言・書体・大きさ・太字・適用） */
-.textedit-opts { display: flex; align-items: center; justify-content: center; gap: 6px; flex-wrap: wrap; flex-basis: 100%; order: 1; } /* 削除ボタンの後ろの段へ回し、ツールの段を 1 段に保つ */
+/* 文字の編集ツールの編集欄（右のパネルに縦に並べる。文言・書体・大きさと太字・適用） */
+.textedit-opts { display: flex; flex-direction: column; gap: 8px; flex: none; }
 .textedit-opts[hidden] { display: none; }
-.textedit-opts textarea { width: 160px; }
-.textedit-opts select, .textedit-opts input[type="number"] { height: 30px; border: 1px solid var(--border-strong); border-radius: 7px; font-family: var(--font-ui); font-size: 12px; color: var(--ink); background: var(--paper); }
-.textedit-opts input[type="number"] { width: 58px; text-align: center; }
+.textedit-opts select, .textedit-opts input[type="number"] { height: 32px; border: 1px solid var(--border-strong); border-radius: 7px; font-family: var(--font-ui); font-size: 12px; color: var(--ink); background: var(--paper); }
+.textedit-opts .te-row { display: flex; align-items: center; gap: 8px; }
+.textedit-opts .te-size { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
+.textedit-opts .te-size input { width: 64px; text-align: center; }
 .textedit-opts .te-bold { display: flex; align-items: center; gap: 2px; color: var(--ink); cursor: pointer; }
 .textedit-opts .te-bold svg { width: 16px; height: 16px; }
+.textedit-opts .btn { justify-content: center; }
 .textedit-opts :disabled { opacity: .45; cursor: not-allowed; }
 .tool-textedit #trim-stage svg [data-el] { cursor: pointer; }
 /* 文字の編集で選んだ要素の枠（上書きの選択と同じ緑。クリックを下の SVG へ通す） */

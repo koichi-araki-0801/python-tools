@@ -384,9 +384,7 @@ import {
   // zoom=1 なら従来表示と一致。
   function scalePage(svgEl, w, h, editorEl) {
     var avW = Math.max(120, editorEl.clientWidth - 90);
-    // 上の余白 (`padding-top`) はツールバーに覆われる分。そこを除いた高さへ収める
-    var padTop = parseFloat(getComputedStyle(editorEl).paddingTop) || 0;
-    var avH = Math.max(120, editorEl.clientHeight - 96 - padTop);
+    var avH = Math.max(120, editorEl.clientHeight - 96);
     var fit = Math.min(avW / w, avH / h);
     fit = Math.max(0.05, Math.min(fit, 3));
     var sc = fit * curZoom();
@@ -712,15 +710,6 @@ import {
     if (!btn) { return; }
     btn.disabled = blocked;
     if (blocked) { btn.title = MOVE_BLOCKED_TITLE; } else { btn.removeAttribute("title"); }
-  }
-
-  // ページの上下に空ける余白の片側 (`scalePage` の 96 の半分)
-  var PAGE_MARGIN_PX = 48;
-  /** 文字の編集の欄はツールバーを 2〜3 段に広げ、ページの上端を覆う。覆われた文字はクリックで
-   *  選べないので、ツールバーの下端までページを下げる上の余白 (px) を返す */
-  function textEditInset(ed) {
-    var ft = ed.querySelector(".float-tools"); if (!ft) { return 0; }
-    return Math.max(0, ft.offsetTop + ft.offsetHeight + 8 - PAGE_MARGIN_PX);
   }
 
   function drawSelBoxes(host) {
@@ -1149,7 +1138,6 @@ import {
       if (mo) { mo.hidden = S.tool !== "move"; }
       var teo = document.getElementById("textedit-opts");
       if (teo) { teo.hidden = S.tool !== "textedit"; }
-      ed3.style.paddingTop = S.tool === "textedit" ? textEditInset(ed3) + "px" : "";
       syncDeleteButton();
       mountPage(document.getElementById("trim-stage"), ed3, true, function () {
         wireTrimStage();
