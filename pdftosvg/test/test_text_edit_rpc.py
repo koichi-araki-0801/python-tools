@@ -79,8 +79,19 @@ def test_editable_reports_values_and_same_count(tmp_path):
         "size": None,
         "bold": None,
         "origBold": True,
+        "origBoldAllowed": True,
         "sameCount": 2,
     }
+
+
+def test_editable_orig_bold_allowed_ignores_manual_family(tmp_path):
+    """「元のまま」で太字を選べるかは手の書体ではなく元の書体で決める。"""
+    plain = _replaced("Alpha", "アルファ", 10, 20, font_family="MS Gothic")
+    styled = _replaced("Beta", "ベータ", 10, 60, font_family="Arial")
+    styled.manual_style = ManualStyle("MS Gothic", None, None)
+    s = _session(tmp_path, [plain, styled])
+    assert _call(s, "editableText", elId=plain.id)["origBoldAllowed"] is False
+    assert _call(s, "editableText", elId=styled.id)["origBoldAllowed"] is True
 
 
 def test_edit_one_then_undo(tmp_path):

@@ -10,10 +10,11 @@
 // (Undo・再適用で値が変わっても欄が古いまま残らないように)。
 import { S } from "./state.js";
 
-let ui = null;        // { rpc, afterEdit, pageOf, toast } を app.js が注入する
-let fonts = [];       // `textFontChoices` の [{family|null, label, bold}]。先頭は「元のまま」
-let touched = {};     // 欄で変えた項目 ("text" / "family" / "size" / "bold") -> true
-let fetchSeq = 0;     // `editableText` の呼び出し通番 (古い応答で欄を上書きしない)
+var ui = null;        // { rpc, afterEdit, pageOf, toast } を app.js が注入する
+var fonts = [];       // `textFontChoices` の [{family|null, label, bold}]。先頭は「元のまま」。取れなければ空で、欄は無効のまま
+var touched = {};     // 欄で変えた項目 ("text" / "family" / "size" / "bold") -> true
+var fetchSeq = 0;     // `editableText` の呼び出し通番 (古い応答で欄を上書きしない)
+var origBoldAllowed = true; // 選んだ要素の元の書体で太字を選べるか (「元のまま」の太字の可否)
 
 // 大きさの入力の範囲と刻み (pt)。正典は index.html の `#te-size` の min / max / step。
 // サーバ (`rpc_methods._EDIT_SIZE_MIN/MAX`) は範囲だけを検査するので、刻みはここで丸める。
@@ -45,7 +46,8 @@ function syncDependents() {
   var fam = document.getElementById("te-family");
   var choice = fonts[fam.selectedIndex];
   var bold = document.getElementById("te-bold");
-  var canBold = !choice || choice.bold;
+  // 「元のまま」(family=null) は元の書体で決まるので、選択肢の表ではなく要素ごとの値を見る
+  var canBold = !choice ? true : (choice.family === null ? origBoldAllowed : choice.bold);
   bold.disabled = !canBold;
   if (!canBold) { bold.checked = false; }
   var mode = document.getElementById("te-size-mode").value;
@@ -60,6 +62,7 @@ function fillForm(v, target) {
   document.getElementById("te-size-mode").value = v.size === null ? "auto" : "fixed";
   document.getElementById("te-size").value = String(v.size === null ? drawnSize(target) : v.size);
   document.getElementById("te-bold").checked = v.bold === null ? !!v.origBold : v.bold;
+  origBoldAllowed = v.origBoldAllowed !== false;
   setFormEnabled(true);
   syncDependents();
   document.getElementById("te-apply-page").disabled = v.sameCount < 2;
@@ -115,6 +118,7 @@ function clearTextEditSel() {
  *  だけ通知を出す (描き直しでの取り直しは、選んでいた要素を消した直後などに黙って解く) */
 async function selectElement(elId, quiet) {
   var pg = ui.pageOf(); if (!pg) { return; }
+  if (!fonts.length) { return; } // 書体の選択肢を取れていなければ欄を使わせない
   var seq = ++fetchSeq;
   var v;
   try {
@@ -126,6 +130,8 @@ async function selectElement(elId, quiet) {
     return;
   }
   if (seq !== fetchSeq) { return; }
+  // 描き直しでの取り直しの応答が届く前に欄を変え始めていたら、打った値を上書きしない
+  if (quiet && Object.keys(touched).length) { return; }
   S.textEditSel = { key: pg.fileIndex + ":" + pg.pageInFile, elId: v.elId };
   touched = {};
   fillForm(v, targetOf(v.elId));
@@ -211,8 +217,14 @@ async function initTextEdit(deps) {
     if (tag === "input" || tag === "textarea" || tag === "select") { return; }
     clearTextEditSel();
   });
-  var res = await ui.rpc("textFontChoices", {});
-  fonts = res.fonts || [];
+  var res;
+  try {
+    res = await ui.rpc("textFontChoices", {});
+  } catch (e) {
+    ui.toast(String((e && e.message) || e), "error");
+    return;
+  }
+  fonts = (res && res.fonts) || [];
   var fam = document.getElementById("te-family");
   fam.innerHTML = "";
   fonts.forEach(function (f) {
