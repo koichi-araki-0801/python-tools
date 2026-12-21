@@ -2156,6 +2156,15 @@ def _page_element_tags(page):
     )
 
 
+def _wait_page_remounted(page):
+    """編集の後、取り直したページの SVG が載るまで待つ。
+
+    編集のあとはページの SVG を捨てて取り直すので、その間は「読み込み中」の表示になり、
+    要素は 0 個に見える。待たずに数えると、取り直しが遅いとき (全件実行の負荷など) だけ落ちる。
+    """
+    expect(page.locator("#trim-stage svg")).to_have_count(1)
+
+
 def test_delete_region_keeps_rules_by_default(e2e_page, vector_pdf):
     """範囲削除は既定で文字だけを消し、範囲内の罫線や矩形は残す。"""
     page = e2e_page
@@ -2167,6 +2176,7 @@ def test_delete_region_keeps_rules_by_default(e2e_page, vector_pdf):
     assert before  # 罫線・矩形がある
     _drag_region(page, 30, 30, 280, 175)
     expect(page.locator("#trim-stage svg text")).to_have_count(0)
+    _wait_page_remounted(page)
     assert [t for t in _page_element_tags(page) if t != "text"] == before
 
 
@@ -2188,6 +2198,7 @@ def test_delete_region_without_text_shows_hint(e2e_page, vector_pdf):
     n = len(_page_element_tags(page))
     _drag_region(page, 30, 95, 280, 110)
     expect(page.locator("#nav-hint")).to_contain_text("文字がありません")
+    _wait_page_remounted(page)
     assert len(_page_element_tags(page)) == n
 
 
