@@ -23,6 +23,7 @@ from fontTools import subset
 from fontTools.ttLib import TTFont
 from model import fonts
 from model.elements import TextElement
+from model.text_style import draw_family, draw_weight
 
 
 def font_face_css(elements: Iterable[TextElement]) -> str:
@@ -69,11 +70,11 @@ def _collect_usage(
     for el in elements:
         if not el.text:
             continue
-        for family in fonts.fallback_chain(el.font_family, el.text):
+        for family in fonts.fallback_chain(draw_family(el), el.text):
             if fonts.is_variable_family(family):
                 var_usage.setdefault(family, set()).update(el.text)
             elif fonts.needs_embedding(family):
-                bucket = fonts.static_weight_bucket(family, el.weight)
+                bucket = fonts.static_weight_bucket(family, draw_weight(el))
                 static_usage.setdefault((family, bucket), set()).update(el.text)
     return var_usage, static_usage
 

@@ -31,6 +31,13 @@ from model.elements import (
     sanitize_color,
     sanitize_text,
 )
+from model.text_style import (
+    draw_family,
+    draw_pitch,
+    draw_size,
+    draw_weight,
+    is_drawn_edited,
+)
 from model.text_wrap import LINE_PITCH_RATIO, element_layout
 
 from export import cover, font_embed
@@ -362,7 +369,7 @@ def _cover_svg(el: TextElement, colors: cover.CoverColors) -> str:
 def _cover_box(el: TextElement) -> Rect:
     """上書き矩形の箱。元の bbox を、複数行で描くときは行の範囲との和へ広げる。"""
     box = el.bbox
-    lines, size = element_layout(el) if el.text else ([], el.font_size)
+    lines, size = element_layout(el) if el.text else ([], draw_size(el))
     if len(lines) > 1:
         if el.rotation:
             # 向きのある文字は回転前の箱で行の範囲を測り、表示の向きへ回して元の bbox と合わせる。
@@ -604,7 +611,7 @@ def _text_to_svg(
         return _text_body_svg(
             el, color_fn, fill=fill, transparent=transparent, edited=edited
         )
-    is_edited = edited if edited is not None else el.text != el.original_text
+    is_edited = edited if edited is not None else is_drawn_edited(el)
     if is_edited:
         cx, cy = _center(el.bbox)
         local = _local_copy(el)
@@ -643,8 +650,9 @@ def _text_body_svg(
     edited: Optional[bool] = None,
 ) -> str:
     # 代替フォントでも崩れないよう和文補完 + 汎用名のフォールバックチェーンを付与
-    family = fonts.fallback_css(el.font_family, el.text)
-    weight = f" {_attr('font-weight', el.weight)}" if el.weight != 400 else ""
+    family = fonts.fallback_css(draw_family(el), el.text)
+    w = draw_weight(el)
+    weight = f" {_attr('font-weight', w)}" if w != 400 else ""
     style = ' font-style="italic"' if el.italic else ""
     # 元 PDF 上のグリフ箱の幅 (bbox.w) に収め、代替フォントの字幅差があっても元の
     # 水平位置 (中央/左/右の揃え) を維持する。置換で箱に収まるほど短くなった場合は
@@ -656,9 +664,9 @@ def _text_body_svg(
             f" {_attr('lengthAdjust', 'spacingAndGlyphs')}"
         )
     opacity = " " + _attr("fill-opacity", 0) if transparent else ""
-    is_edited = edited if edited is not None else el.text != el.original_text
+    is_edited = edited if edited is not None else is_drawn_edited(el)
     # 折返し連結の置換は元の行数へ収めるため字を小さくすることがある (行間は元のまま)。
-    lines, size = element_layout(el) if is_edited else ([], el.font_size)
+    lines, size = element_layout(el) if is_edited else ([], draw_size(el))
     if len(lines) > 1:
         # 複数行は別の組み方。1 行 (k = 1) は下の各枝で従来の出力をそのまま出す。
         head = (
@@ -704,7 +712,7 @@ def _text_body_svg(
         # 置換語を元の広い幅へ引き伸ばすと「横太り」に見える。中央据えは元テキストの
         # 視覚中心を保ち、セルの真の揃えが不明でもずれを幅差の半分に抑える)。
         y = el.bbox.y + el.bbox.h / 2
-        if fonts.is_width_overflow(el.text, el.font_size, el.bbox.w):
+        if fonts.is_width_overflow(el.text, draw_size(el), el.bbox.w):
             x = el.bbox.x
             base = ' dominant-baseline="central"'
         else:
@@ -745,13 +753,13 @@ def _line_ys(el: TextElement, k: int) -> Tuple[List[float], bool]:
         y1 = origin_y                y1 = y0 + p
                                      y2 = y0 + 2p
 
-    p は記録した `line_pitch`。行情報の無い要素 (記録より前に置換したもの) は下揃えにし、
-    行間は `font_size * LINE_PITCH_RATIO` にする。1 行の語は 1 行目を今の位置 (bbox の縦
-    中央) に置いて下へ、上書きは行の固まり (高さ k 行分) を bbox の縦中央に置く。
+    p は記録した `line_pitch` (手で大きさを固定したらその比で伸縮した `draw_pitch`)。行情報の
+    無い要素 (記録より前に置換したもの) は下揃えにし、行間は描く大きさ × `LINE_PITCH_RATIO`
+    にする。1 行の語は 1 行目を今の位置 (bbox の縦中央) に置いて下へ、上書きは行の固まり (高さ k 行分) を bbox の縦中央に置く。
     """
-    pitch = el.font_size * LINE_PITCH_RATIO
+    pitch = draw_size(el) * LINE_PITCH_RATIO
     if el.wrap_align is not None:
-        pitch = el.line_pitch or pitch
+        pitch = draw_pitch(el) or pitch
         n, first = el.wrap_line_count, el.wrap_first_baseline
         if n is not None and first is not None and k > n:
             return [first + i * pitch for i in range(k)], False
