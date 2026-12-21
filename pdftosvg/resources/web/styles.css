@@ -626,9 +626,10 @@ textarea.multiline {
 
 /* 浮かぶツールバー（③） */
 .float-tools { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 24px); display: flex; align-items: center; gap: 4px; flex-wrap: wrap; justify-content: center; row-gap: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: 13px; padding: 6px; box-shadow: var(--shadow-card); z-index: 6; }
-.float-tools .segment button { white-space: nowrap; padding: 0 11px; }
+/* 道具が 5 つになっても 1280px で 1 段に収まるよう、間隔を詰める (`test_float_tools_fit_in_one_row_at_1280px`) */
+.float-tools .segment button { white-space: nowrap; padding: 0 6px; gap: 5px; }
 .float-tools .ft-div { width: 1px; align-self: stretch; background: var(--border); margin: 3px 2px; }
-.float-tools .btn { height: 34px; padding: 0 9px; }
+.float-tools .btn { height: 34px; padding: 0 6px; gap: 5px; }
 /* 枠線ツールの色・太さ */
 .border-opts, .crop-opts { display: flex; align-items: center; gap: 8px; }
 .border-opts[hidden], .crop-opts[hidden] { display: none; }
@@ -636,8 +637,20 @@ textarea.multiline {
 .cover-opts { display: flex; align-items: center; gap: 8px; }
 .cover-opts[hidden] { display: none; }
 /* 移動ツールの切り取り・コピー・貼り付け */
-.move-opts { display: flex; align-items: center; gap: 4px; }
+.move-opts { display: flex; align-items: center; gap: 2px; }
 .move-opts[hidden] { display: none; }
+/* 文字の編集ツールの編集欄（文言・書体・大きさ・太字・適用） */
+.textedit-opts { display: flex; align-items: center; justify-content: center; gap: 6px; flex-wrap: wrap; flex-basis: 100%; order: 1; } /* 削除ボタンの後ろの段へ回し、ツールの段を 1 段に保つ */
+.textedit-opts[hidden] { display: none; }
+.textedit-opts textarea { width: 160px; }
+.textedit-opts select, .textedit-opts input[type="number"] { height: 30px; border: 1px solid var(--border-strong); border-radius: 7px; font-family: var(--font-ui); font-size: 12px; color: var(--ink); background: var(--paper); }
+.textedit-opts input[type="number"] { width: 58px; text-align: center; }
+.textedit-opts .te-bold { display: flex; align-items: center; gap: 2px; color: var(--ink); cursor: pointer; }
+.textedit-opts .te-bold svg { width: 16px; height: 16px; }
+.textedit-opts :disabled { opacity: .45; cursor: not-allowed; }
+.tool-textedit #trim-stage svg [data-el] { cursor: pointer; }
+/* 文字の編集で選んだ要素の枠（上書きの選択と同じ緑。クリックを下の SVG へ通す） */
+.te-box { position: absolute; border: 2px solid var(--good); box-shadow: 0 0 0 3px oklch(0.62 0.12 150 / 0.25); border-radius: 3px; pointer-events: none; }
 .cover-opts input { width: 200px; height: 30px; border: 1px solid var(--border); border-radius: 8px; padding: 0 10px; font-size: 13px; }
 .cover-rubber { position: absolute; border: 1.5px dashed var(--good); background: oklch(0.62 0.12 150 / 0.08); pointer-events: none; border-radius: 2px; }
 .cover-box { position: absolute; border: 2px solid var(--good); background: transparent; cursor: move; border-radius: 3px; box-sizing: border-box; }

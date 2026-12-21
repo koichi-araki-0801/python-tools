@@ -19,6 +19,7 @@ import { initRail, buildRail } from "./rail.js";
 import { initPageJump, buildPageJump } from "./page-jump.js";
 import { initFigure, buildFigRail, buildFigSelist, drawFigOverlay, installFigDrag } from "./figure.js";
 import { initCover, drawCoverOverlay, installCoverDrag, commitCoverText, clearCoverSel } from "./cover.js";
+import { initTextEdit, wireTextEditPick, clearTextEditSel, drawTextEditBox } from "./text-edit.js";
 import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, clearBorderSel } from "./border.js";
 import {
   initMove, drawMoveOverlay, installMoveDrag, selectInRegion, clearMoveSel, handleMoveKey,
@@ -383,7 +384,9 @@ import {
   // zoom=1 なら従来表示と一致。
   function scalePage(svgEl, w, h, editorEl) {
     var avW = Math.max(120, editorEl.clientWidth - 90);
-    var avH = Math.max(120, editorEl.clientHeight - 96);
+    // 上の余白 (`padding-top`) はツールバーに覆われる分。そこを除いた高さへ収める
+    var padTop = parseFloat(getComputedStyle(editorEl).paddingTop) || 0;
+    var avH = Math.max(120, editorEl.clientHeight - 96 - padTop);
     var fit = Math.min(avW / w, avH / h);
     fit = Math.max(0.05, Math.min(fit, 3));
     var sc = fit * curZoom();
@@ -410,7 +413,7 @@ import {
     var data = pg && S.svgCache[svgKey(pg.fileIndex, pg.pageInFile)];
     if (svgEl && data) {
       scalePage(svgEl, data.width, data.height, app.querySelector('[data-screen="' + S.phase + '"] .editor'));
-      if (S.phase === 3) { drawSelBoxes(host); } // sel-box は host 相対なので再計算
+      if (S.phase === 3) { drawSelBoxes(host); drawTextEditBox(); } // sel-box は host 相対なので再計算
       if (S.phase === 4) { drawFigOverlay(host); }
     }
     updateZoomLabel();
@@ -711,6 +714,15 @@ import {
     if (blocked) { btn.title = MOVE_BLOCKED_TITLE; } else { btn.removeAttribute("title"); }
   }
 
+  // ページの上下に空ける余白の片側 (`scalePage` の 96 の半分)
+  var PAGE_MARGIN_PX = 48;
+  /** 文字の編集の欄はツールバーを 2〜3 段に広げ、ページの上端を覆う。覆われた文字はクリックで
+   *  選べないので、ツールバーの下端までページを下げる上の余白 (px) を返す */
+  function textEditInset(ed) {
+    var ft = ed.querySelector(".float-tools"); if (!ft) { return 0; }
+    return Math.max(0, ft.offsetTop + ft.offsetHeight + 8 - PAGE_MARGIN_PX);
+  }
+
   function drawSelBoxes(host) {
     host.querySelectorAll(".sel-box").forEach(function (b) { b.remove(); });
     var svgEl = host.querySelector("svg"); if (!svgEl) { return; }
@@ -735,6 +747,8 @@ import {
       // ドラッグで矩形を引いた直後にも click は飛ぶ。そのまま拾うと、引き終わった位置の
       // 要素が意図せず選択される (範囲削除の直後に無関係な要素が青枠になる)。
       if (S.dragMoved) { S.dragMoved = false; return; }
+      // 文字の編集で選ぶクリックは `text-edit.js` が扱う。ここで青枠にすると「削除」の対象に入る
+      if (S.tool === "textedit") { return; }
       var t = e.target.closest("[data-el]"); if (!t) { return; }
       var id = t.getAttribute("data-el"); var sel = curElSel();
       if (sel[id]) { delete sel[id];  }else { sel[id] = true; }
@@ -1122,6 +1136,7 @@ import {
       ed3.classList.toggle("tool-cover", S.tool === "cover");
       syncMoveButton();
       ed3.classList.toggle("tool-move", S.tool === "move");
+      ed3.classList.toggle("tool-textedit", S.tool === "textedit");
       // 押下表示は `S.tool` から毎回付け直す (手順の移動で `resetPhaseUi` がツールを戻す経路もあるため)
       app.querySelectorAll(".float-tools [data-tool]").forEach(function (x) { x.setAttribute("aria-pressed", x.dataset.tool === S.tool ? "true" : "false"); });
       var bo = document.getElementById("border-opts");
@@ -1132,9 +1147,13 @@ import {
       if (co) { co.hidden = S.tool !== "cover"; }
       var mo = document.getElementById("move-opts");
       if (mo) { mo.hidden = S.tool !== "move"; }
+      var teo = document.getElementById("textedit-opts");
+      if (teo) { teo.hidden = S.tool !== "textedit"; }
+      ed3.style.paddingTop = S.tool === "textedit" ? textEditInset(ed3) + "px" : "";
       syncDeleteButton();
       mountPage(document.getElementById("trim-stage"), ed3, true, function () {
         wireTrimStage();
+        wireTextEditPick(document.getElementById("trim-stage")); // ページが変わっていれば選択を解く
         paintCutMarks(document.getElementById("trim-stage").querySelector("svg"));
         drawCoverOverlay(document.getElementById("trim-stage"));
         drawBorderOverlay(document.getElementById("trim-stage"));
@@ -1317,6 +1336,7 @@ import {
         clearCoverSel();
         clearBorderSel();
         clearMoveSel();
+        clearTextEditSel();
         render();
       });
     });
@@ -1801,6 +1821,7 @@ import {
     initCover({ rpc: rpc, afterEdit: afterEdit, pageOf: function () { return S.PAGES[S.page]; }, syncDeleteButton: syncDeleteButton });
     initBorder({ rpc: rpc, afterEdit: afterEdit, pageOf: function () { return S.PAGES[S.page]; }, syncDeleteButton: syncDeleteButton });
     initMove({ rpc: rpc, afterEdit: afterEdit, toast: toast, host: document.getElementById("trim-stage") });
+    initTextEdit({ rpc: rpc, afterEdit: afterEdit, pageOf: function () { return S.PAGES[S.page]; }, toast: toast });
     wireStatic();
     render();
     startLifecycle();
