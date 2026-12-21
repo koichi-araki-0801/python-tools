@@ -433,3 +433,35 @@ def is_width_overflow(text: str, font_size: float, box_w: float) -> bool:
     return (
         box_w > 0 and estimate_text_width(text, font_size) > box_w * WIDTH_OVERFLOW_TOL
     )
+
+
+@dataclass(frozen=True)
+class EditFont:
+    """「文字の編集」で選べる書体。has_bold = 太字の書体ファイルがあるか。"""
+
+    family: str
+    label: str
+    has_bold: bool
+
+
+# Windows 11 標準の日本語書体と同梱書体の固定リスト (選択肢の順)。
+EDIT_FONTS: Tuple[EditFont, ...] = (
+    EditFont("BIZ UDPGothic", "BIZ UDPゴシック", True),
+    EditFont("Noto Serif JP", "Noto Serif JP", True),
+    EditFont("MS Gothic", "MS ゴシック", False),
+    EditFont("MS PGothic", "MS Pゴシック", False),
+    EditFont("MS Mincho", "MS 明朝", False),
+    EditFont("MS PMincho", "MS P明朝", False),
+    EditFont("Meiryo", "メイリオ", True),
+    EditFont("Yu Gothic", "游ゴシック", True),
+    # Bold の書体ファイルが無く Demibold のみのため、安全側で太字不可にする。
+    EditFont("Yu Mincho", "游明朝", False),
+)
+
+
+def edit_font(family: str) -> Optional[EditFont]:
+    """`family` に対応する編集用書体。表に無ければ None。"""
+    for f in EDIT_FONTS:
+        if f.family == family:
+            return f
+    return None

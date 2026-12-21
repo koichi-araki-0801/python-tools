@@ -192,6 +192,15 @@ class Element:
     id: int = field(default_factory=_new_id)
 
 
+@dataclass(frozen=True)
+class ManualStyle:
+    """利用者が手で決めた書体・大きさ・太さ。None の項目は元のまま (大きさは自動)。"""
+
+    family: Optional[str] = None
+    size: Optional[float] = None
+    weight: Optional[int] = None
+
+
 @dataclass
 class TextElement(Element):
     kind: str = "text"
@@ -229,6 +238,9 @@ class TextElement(Element):
     # 表示上の文字の進む向き。SVG 座標で時計回りの 0/90/180/270 (90 = 上から下へ進む)。
     # `bbox` は表示上の箱なので、90/270 の文字では縦長になる (`local_box` 参照)。
     rotation: int = 0
+    # 手で編集した印と値。None = 編集していない。文言だけ直したときも全項目 None の
+    # ManualStyle() を入れ、「手で編集した」印を兼ねる。
+    manual_style: Optional[ManualStyle] = None
 
     def __post_init__(self) -> None:
         if not self.original_text:
