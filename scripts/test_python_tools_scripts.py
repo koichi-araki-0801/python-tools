@@ -13,10 +13,13 @@
 """
 
 import ast
+import fnmatch
+import functools
 import hashlib
 import importlib.util
 import io
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -478,8 +481,15 @@ def _completed(returncode=0, stdout="", stderr=""):
 
 
 # ── pip 入口列挙ガード ──
+@functools.cache
+def _repo_pip_call_files() -> frozenset[str]:
+    """実リポジトリの走査結果。下の 3 本は同じ結果を別の観点で見るだけなので 1 回だけ歩く
+    (ネットワーク共有の上では 1 回の走査に数秒かかる)。"""
+    return frozenset(check_requirements.find_pip_call_files(REPO_ROOT))
+
+
 def test_pip_entrypoint_guard_matches_known_set_and_requires_check_requirements():
-    found = check_requirements.find_pip_call_files(REPO_ROOT)
+    found = _repo_pip_call_files()
     unknown = found - check_requirements.KNOWN_PIP_ENTRYPOINTS
     assert not unknown, (
         f"未知の pip 呼び出し箇所 (KNOWN_PIP_ENTRYPOINTS へ追加するか実装を見直す): {unknown}"
@@ -498,7 +508,7 @@ def test_pip_entrypoint_guard_finds_all_existing_known_entrypoints():
     # found ⊆ known だけでは _PIP_CALL_RE が壊れて found が空になっても検出できない。
     # 既知集合のうち実在するファイルは必ず found に入ることも固定する
     # (ci.yml は Task 6 で新設予定のため path.exists() で絞る)。
-    found = check_requirements.find_pip_call_files(REPO_ROOT)
+    found = _repo_pip_call_files()
     existing_known = {
         rel
         for rel in check_requirements.KNOWN_PIP_ENTRYPOINTS
@@ -510,7 +520,7 @@ def test_pip_entrypoint_guard_finds_all_existing_known_entrypoints():
 
 def test_pip_entrypoint_guard_detects_setup_dev_itself():
     # 検出ロジックが壊れて何も見つからなくなる(ガードが常に無風で通る)ことを防ぐ回帰確認。
-    found = check_requirements.find_pip_call_files(REPO_ROOT)
+    found = _repo_pip_call_files()
     assert "scripts/setup_dev.py" in found
 
 
@@ -707,6 +717,24 @@ def test_find_pip_call_files_skips_folders_this_repo_does_not_own(tmp_path):
     }
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="ジャンクションは Windows だけ")
+def test_find_pip_call_files_survives_broken_junction(tmp_path):
+    # リンク先の無いジャンクションは、列挙時の情報ではフォルダに見え、開くと OSError になる。
+    # 走査が止まらず、隣のファイルは今までどおり拾うことを固定する。
+    import _winapi
+
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "a.bat").write_text(
+        "pip install -r requirements.txt\n", encoding="utf-8"
+    )
+    target = tmp_path / "gone-target"
+    target.mkdir()
+    _winapi.CreateJunction(str(target), str(tmp_path / "scripts" / "gone"))
+    target.rmdir()
+
+    assert check_requirements.find_pip_call_files(tmp_path) == {"scripts/a.bat"}
+
+
 def test_check_requirements_own_dirs_match_dev_projects():
     # check_requirements は .venv を作る前に標準ライブラリだけで動くので dev_projects を import しない。
     # 自前に持つ一覧が dev_projects.OWN_DIRS とずれないことをここで固定する。
@@ -759,14 +787,15 @@ def _own_files_matching(pattern: str) -> set[str]:
     """
     skip_dirs = {".git", "__pycache__", ".pytest_cache", "local-only", "node_modules"}
     found = {p.name for p in REPO_ROOT.glob(pattern) if p.is_file()}
+    # 除外するフォルダには降りない (rglob は .venv の中まで歩いてから捨てるので、
+    # ネットワーク共有の上では 1 回に十数秒かかっていた)
     for top in dev_projects.OWN_DIRS:
-        for path in (REPO_ROOT / top).rglob(pattern):
-            rel = path.relative_to(REPO_ROOT)
-            if any(
-                part in skip_dirs or part.startswith(".venv") for part in rel.parts[:-1]
-            ):
-                continue
-            found.add(rel.as_posix())
+        for d, dirs, files in os.walk(REPO_ROOT / top):
+            dirs[:] = [
+                x for x in dirs if x not in skip_dirs and not x.startswith(".venv")
+            ]
+            for name in fnmatch.filter(files, pattern):
+                found.add((pathlib.Path(d) / name).relative_to(REPO_ROOT).as_posix())
     return found
 
 

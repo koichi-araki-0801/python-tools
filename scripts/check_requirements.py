@@ -27,6 +27,7 @@ pip を呼ぶ入口の列挙ガード(`KNOWN_PIP_ENTRYPOINTS` / `find_pip_call_f
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 from pathlib import Path
@@ -222,20 +223,30 @@ def find_pip_call_files(repo_root: Path) -> set[str]:
     """
     hits: set[str] = set()
 
+    # os.scandir の DirEntry.is_dir は列挙時に得た情報を使う。Path.is_dir はエントリごとに
+    # 問い合わせるので、ネットワーク共有の上では 1 件ごとの往復が積み重なって遅くなる。
     def walk(directory: Path) -> None:
-        for entry in sorted(directory.iterdir(), key=lambda p: p.name):
+        try:
+            with os.scandir(directory) as it:
+                entries = sorted(it, key=lambda e: e.name)
+        except OSError:
+            # リンク先の無いジャンクションは列挙時にはフォルダに見え、開くと落ちる。
+            # 中身は無いので、今までどおり何も拾わずに進む
+            return
+        for entry in entries:
             if entry.is_dir():
                 foreign = directory == repo_root and entry.name not in _OWN_DIRS
                 if not foreign and not _is_scan_skip_dir(entry.name):
-                    walk(entry)
+                    walk(directory / entry.name)
                 continue
-            if entry.suffix not in _PIP_SCAN_EXTENSIONS:
+            if os.path.splitext(entry.name)[1] not in _PIP_SCAN_EXTENSIONS:
                 continue
-            rel = entry.relative_to(repo_root).as_posix()
+            path = directory / entry.name
+            rel = path.relative_to(repo_root).as_posix()
             if rel in _GUARD_SELF_EXCLUDE:
                 continue
             try:
-                text = entry.read_text(encoding="utf-8")
+                text = path.read_text(encoding="utf-8")
             except (UnicodeDecodeError, OSError):
                 continue
             if _PIP_CALL_RE.search(text):
