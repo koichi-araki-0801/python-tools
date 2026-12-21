@@ -105,6 +105,11 @@ def test_dripping_connection_is_closed_by_the_request_deadline(monkeypatch):
                     break
             except socket.timeout:
                 pass  # まだ開いている。次のドリップへ。
+            except OSError:
+                # Windows は閉じた接続の recv で b"" を返さず、ConnectionAbortedError
+                # (WinError 10053) を投げることがある。どちらもサーバが閉じたことを表す。
+                closed_by_server = True
+                break
             time.sleep(0.15)  # per-recv (5s) には遠く及ばない間隔
         sock.close()
         assert closed_by_server, "ドリップ接続が期限で閉じられていない"
