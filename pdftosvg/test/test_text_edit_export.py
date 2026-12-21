@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import re
 
-from export import svg_exporter
+import pytest
+from engine import sys_fonts
+from export import pdf_fonts, pdf_layout, svg_exporter
 from export.svg_exporter import page_to_svg
 from model.document import Page
 from model.elements import DictMatch, ManualStyle, Rect, TextElement
+from model.text_wrap import element_layout
 
 
 def _replaced(**kw):
@@ -121,3 +124,134 @@ def test_svg_unchanged_without_manual_style():
     tag = _text_tag(svg)
     assert _attr_of(tag, "font-size") == "12"
     assert _attr_of(tag, "font-weight") is None
+
+
+# ---- PDF の書き出し (SVG と同じ枝・大きさ・位置・書体の鎖) ----
+
+
+@pytest.fixture
+def _no_sys_fonts(monkeypatch, tmp_path):
+    """システムのフォントを空のフォルダに差し替え、同梱フォントだけで書体を決める。"""
+    monkeypatch.setattr(sys_fonts, "_font_dirs", lambda: [tmp_path])
+    sys_fonts._reset()
+    pdf_fonts._reset()
+    yield
+    sys_fonts._reset()
+    pdf_fonts._reset()
+
+
+def _pdf_ops(el):
+    pg = Page(index=0, width_pt=300.0, height_pt=200.0)
+    pg.elements.append(el)
+    return pdf_layout.page_to_pdf_spec(pg).ops
+
+
+_SVG_TOL = 1e-3  # SVG の数値は小数 3 桁に丸めて出る
+
+
+def _op_width(op):
+    return sum(face.advance(t) for t, face in op.runs) * op.size
+
+
+def _mid(op):
+    face = op.runs[0][1]
+    return (face.ascender + face.descender) / 2 * op.size
+
+
+def _tspans(svg):
+    pairs = re.findall(r'<tspan x="([^"]*)" y="([^"]*)"', svg)
+    return [(float(x), float(y)) for x, y in pairs]
+
+
+def _rotate_of(svg):
+    m = re.search(r'transform="rotate\(([^)]*)\)"', svg)
+    return tuple(float(v) for v in m.group(1).split())
+
+
+def _wrapped_fixed(**kw):
+    base = dict(
+        bbox=Rect(100, 50, 29.0, 22),
+        text="純資産比率（％）",
+        original_text="x",
+        font_size=9.0,
+        wrap_align="right",
+        line_pitch=11.0,
+        wrap_first_baseline=61.0,
+        wrap_line_count=2,
+        origin_x=100,
+        origin_y=72.0,
+        manual_style=ManualStyle(size=7.0),
+    )
+    base.update(kw)
+    return _replaced(**base)
+
+
+def _assert_lines_match(el):
+    lines, size = element_layout(svg_exporter._local_copy(el))
+    assert len(lines) > 1 and size == 7.0
+    svg = svg_exporter._text_to_svg(el)
+    spans = _tspans(svg)
+    ops = _pdf_ops(el)
+    assert ["".join(t for t, _ in op.runs) for op in ops] == lines
+    assert len(spans) == len(ops)
+    for op, (x, y) in zip(ops, spans):
+        assert op.size == 7.0
+        assert op.y == pytest.approx(y, abs=_SVG_TOL)
+        # 右揃え (text-anchor="end"): 行の右端が tspan の x
+        assert op.x + _op_width(op) * op.scale_x == pytest.approx(x, abs=_SVG_TOL)
+    return svg, ops
+
+
+def test_pdf_matches_svg_with_manual_size(_no_sys_fonts):
+    _assert_lines_match(_wrapped_fixed())
+
+
+def test_pdf_matches_svg_rotated_manual_size(_no_sys_fonts):
+    el = _wrapped_fixed(bbox=Rect(100, 50, 22, 29.0), rotation=90)
+    svg, ops = _assert_lines_match(el)
+    for op in ops:
+        assert (op.rotation, *op.pivot) == pytest.approx(_rotate_of(svg), abs=_SVG_TOL)
+
+
+def test_pdf_uses_manual_family_first(_no_sys_fonts):
+    el = _replaced(
+        text="A置換",
+        font_family="Times New Roman",
+        manual_style=ManualStyle(family="BIZ UDPGothic"),
+    )
+    (op,) = _pdf_ops(el)
+    assert [t for t, _ in op.runs] == ["A置換"]
+    assert op.runs[0][1].path.endswith("BIZUDPGothic-Regular.ttf")
+
+
+def _assert_single_matches(el):
+    svg = svg_exporter._text_to_svg(el)
+    tag = _text_tag(svg)
+    assert 'dominant-baseline="central"' in tag
+    (op,) = _pdf_ops(el)
+    assert op.size == float(_attr_of(tag, "font-size"))
+    x, y = float(_attr_of(tag, "x")), float(_attr_of(tag, "y"))
+    if 'text-anchor="middle"' in tag:
+        assert op.scale_x == 1.0
+        assert op.x == pytest.approx(x - _op_width(op) / 2, abs=_SVG_TOL)
+    else:
+        assert op.x == pytest.approx(x, abs=_SVG_TOL)
+        stretch = float(_attr_of(tag, "textLength"))
+        assert _op_width(op) * op.scale_x == pytest.approx(stretch, abs=_SVG_TOL)
+    assert op.y == pytest.approx(y + _mid(op), abs=_SVG_TOL)
+    return svg, op
+
+
+def test_pdf_matches_svg_text_only_edit(_no_sys_fonts):
+    same = dict(text="Qty", original_text="Qty", manual_style=ManualStyle())
+    _assert_single_matches(_replaced(**same))
+    el = _replaced(**same, bbox=Rect(100, 20, 12, 100), rotation=90)
+    svg, op = _assert_single_matches(el)
+    assert (op.rotation, *op.pivot) == pytest.approx(_rotate_of(svg), abs=_SVG_TOL)
+
+
+def test_pdf_matches_svg_single_line_fixed(_no_sys_fonts):
+    narrow = dict(bbox=Rect(50, 88, 30, 12), text="置換語句")
+    el = _replaced(**narrow, manual_style=ManualStyle(size=6.0))
+    _svg, op = _assert_single_matches(el)
+    assert op.scale_x == 1.0

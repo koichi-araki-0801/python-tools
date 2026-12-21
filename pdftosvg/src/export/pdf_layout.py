@@ -45,6 +45,7 @@ from model.pdf_ops import (
     Segments,
     TextOp,
 )
+from model.text_style import draw_family, draw_size, draw_weight, is_drawn_edited
 from model.text_wrap import element_layout
 from PIL import Image, ImageColor
 
@@ -310,7 +311,7 @@ def _text_ops(
 ) -> List[TextOp]:
     """文字要素 1 個の命令 (1 行 1 個)。向きのある文字は `_text_to_svg` と同じく回転前の箱で
     組み、命令に回転の角度と中心を持たせる。"""
-    is_edited = edited if edited is not None else el.text != el.original_text
+    is_edited = edited if edited is not None else is_drawn_edited(el)
     if el.rotation == 0:
         return _body_ops(el, color_fn, fill, is_edited)
     if is_edited:
@@ -332,7 +333,7 @@ def _body_ops(
     if color is None:
         return []
     box = el.bbox
-    lines, size = element_layout(el) if is_edited else ([], el.font_size)
+    lines, size = element_layout(el) if is_edited else ([], draw_size(el))
     if len(lines) > 1:
         ys, central = svg.line_ys(el, len(lines))
         anchor = _WRAP_ANCHOR.get(el.wrap_align or "", "middle")
@@ -365,7 +366,7 @@ def _body_ops(
     else:
         # 置換後 (1 行): 箱の縦中央。幅を超える恐れがあれば左端から箱の幅へ縮め、収まれば中央。
         y, central = box.y + box.h / 2, True
-        if fonts.is_width_overflow(el.text, el.font_size, box.w):
+        if fonts.is_width_overflow(el.text, draw_size(el), box.w):
             x, anchor = box.x, "start"
         else:
             stretch = None
@@ -389,7 +390,7 @@ def _line_op(
     """
     x, y, size = at
     text = _SVG_SPACES.sub(" ", sanitize_text(text)).strip(" ")
-    runs = pdf_fonts.pick_runs(el.font_family, el.weight, el.italic, text)
+    runs = pdf_fonts.pick_runs(draw_family(el), draw_weight(el), el.italic, text)
     width = sum(face.advance(t) for t, face in runs) * size
     if width <= 0:
         return None
