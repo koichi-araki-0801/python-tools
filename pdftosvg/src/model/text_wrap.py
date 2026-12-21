@@ -20,6 +20,7 @@ from typing import List, Literal, Optional, Tuple
 
 from .elements import Rect, TextElement, local_box
 from .fonts import WIDTH_OVERFLOW_TOL, estimate_text_width, is_width_overflow
+from .text_style import draw_pitch, fixed_size
 
 # 改行・上書きの行間隔 = `font_size * LINE_PITCH_RATIO`。
 LINE_PITCH_RATIO = 1.2
@@ -354,6 +355,25 @@ def _shrink(
     return None
 
 
+def _fit_without_shrink(
+    text: str, size: float, box_w: float, max_lines: Optional[int]
+) -> List[str]:
+    """`size` のまま (縮めずに) 折った行。`_fit_lines` の手順 1〜2。
+
+    行数が `max_lines` に収まり語が割れていれば、語の単位を保つ折り方で収まるときだけ
+    そちらを使う。行数を超えるときは 1 文字単位の折り方のまま返す。
+    """
+    base = _target_lines(text, size, box_w, auto=True)
+    if max_lines is None or len(base) > max_lines:
+        return base
+    if not _has_split_word(text, size, box_w):
+        return base
+    kept, split = _layout_lines(text, size, box_w, auto=True, keep_runs=True)
+    if len(kept) <= max_lines and not split:
+        return kept
+    return base
+
+
 def _fit_lines(
     text: str, font_size: float, box_w: float, max_lines: Optional[int]
 ) -> Tuple[List[str], float]:
@@ -366,15 +386,10 @@ def _fit_lines(
     どれでも収まらないとき・明示の改行の段数が元の行数を超えるときは元の大きさのまま
     (上揃えで行を増やし、高さ超過の警告になる)。収めた結果の行数は元より少なくてよい。
     """
-    base = _target_lines(text, font_size, box_w, auto=True)
-    if max_lines is None or text.count("\n") + 1 > max_lines:
+    base = _fit_without_shrink(text, font_size, box_w, max_lines)
+    if max_lines is None or len(base) <= max_lines:
         return base, font_size
-    if len(base) <= max_lines:
-        if not _has_split_word(text, font_size, box_w):
-            return base, font_size
-        kept, split = _layout_lines(text, font_size, box_w, auto=True, keep_runs=True)
-        if len(kept) <= max_lines and not split:
-            return kept, font_size
+    if text.count("\n") + 1 > max_lines:
         return base, font_size
     found = _shrink(
         text, font_size, box_w, max_lines, FIT_MIN_SCALE, keep_runs=True
@@ -387,19 +402,48 @@ def _is_auto_wrap(el: TextElement) -> bool:
     return el.wrap_align is not None or el.manual_cover
 
 
+def _place_lines(
+    text: str,
+    font_size: float,
+    box_w: float,
+    *,
+    auto: bool,
+    max_lines: Optional[int],
+    fixed: Optional[float],
+) -> Tuple[List[str], float]:
+    """置換語の行と字の大きさ。`element_layout` と `target_overflow` の共通の分け方。
+
+    折返し連結 (`auto` で `max_lines` あり) は元の行数へ収まるよう縮めることがある。
+    手で固定した大きさ `fixed` があれば、その大きさのまま語を割らない折り方だけを使い
+    縮めない (行が増えれば高さ超過の警告になる)。
+    """
+    if auto and max_lines is not None:
+        if fixed is not None:
+            return _fit_without_shrink(text, fixed, box_w, max_lines), fixed
+        return _fit_lines(text, font_size, box_w, max_lines)
+    size = fixed if fixed is not None else font_size
+    return _target_lines(text, size, box_w, auto=auto), size
+
+
 def element_layout(el: TextElement) -> Tuple[List[str], float]:
     """置換済みの要素が描く行と字の大きさ。書き出しと警告の判定が同じ分け方を使うための入口。
 
     自動折返しは折返し連結の置換 (`wrap_align` あり) と手動の上書きだけに効かせる。
     折返し連結の置換は元の行数へ収まるよう字を小さくすることがある (`_fit_lines`)。
+    手で大きさを固定した要素はその大きさで分け、縮めない。
     大きさはモデルへ書き込まず、呼ぶたびに求める。
     幅は「回転前の箱」(`local_box`) の幅 (向きのある文字では表示上の bbox の高さになる)。
     """
     box_w = local_box(el.bbox, el.rotation).w
-    if el.wrap_align is not None:
-        return _fit_lines(el.text, el.font_size, box_w, el.wrap_line_count)
-    lines = _target_lines(el.text, el.font_size, box_w, auto=_is_auto_wrap(el))
-    return lines, el.font_size
+    max_lines = el.wrap_line_count if el.wrap_align is not None else None
+    return _place_lines(
+        el.text,
+        el.font_size,
+        box_w,
+        auto=_is_auto_wrap(el),
+        max_lines=max_lines,
+        fixed=fixed_size(el),
+    )
 
 
 def element_lines(el: TextElement) -> List[str]:
@@ -448,16 +492,17 @@ def target_overflow(
     *,
     auto: bool,
     max_lines: Optional[int],
+    fixed: Optional[float] = None,
 ) -> Optional[str]:
     """置換語 `text` を `box` へ置いたときの警告種別。`pitch` が None なら
     `font_size * LINE_PITCH_RATIO`。置換済みの要素と未適用の候補が同じ入口で判定する。
     `max_lines` は元の行数 (単独行の語は 1、上書きは None)。折返し連結 (`auto` で
-    `max_lines` あり) は `element_layout` と同じく縮めた大きさで判定する。行間は元のまま。"""
-    if auto and max_lines is not None:
-        lines, size = _fit_lines(text, font_size, box.w, max_lines)
-    else:
-        lines, size = _target_lines(text, font_size, box.w, auto=auto), font_size
-    p = pitch or font_size * LINE_PITCH_RATIO
+    `max_lines` あり) は `element_layout` と同じく縮めた大きさで判定する。行間は元のまま。
+    `fixed` (手で固定した大きさ) があればその大きさで分けて測る。"""
+    lines, size = _place_lines(
+        text, font_size, box.w, auto=auto, max_lines=max_lines, fixed=fixed
+    )
+    p = pitch or (fixed if fixed is not None else font_size) * LINE_PITCH_RATIO
     return overflow_kind(lines, size, box.w, box.h, p, max_lines)
 
 
@@ -474,7 +519,8 @@ def element_overflow(el: TextElement) -> Optional[str]:
         el.text,
         el.font_size,
         local_box(el.bbox, el.rotation),
-        el.line_pitch,
+        draw_pitch(el),
         auto=auto,
         max_lines=max_lines,
+        fixed=fixed_size(el),
     )

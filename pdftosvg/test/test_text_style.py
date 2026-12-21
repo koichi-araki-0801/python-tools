@@ -13,6 +13,7 @@ from model.text_style import (
     is_edit_target,
     is_hand_edited,
 )
+from model.text_wrap import element_layout, element_overflow
 
 
 def _el(**kw) -> TextElement:
@@ -100,3 +101,49 @@ def test_allows_bold():
     assert allows_bold(_el(font_family="MS Gothic"), "Meiryo") is True
     el = _el(font_family="Arial", manual_style=ManualStyle(family="MS Mincho"))
     assert allows_bold(el, None) is False
+
+
+def _wrapped(text, box_w, n=2, fs=9.0, size=None):
+    # 折返し連結の置換済み要素 (test_wrap_fit.py と同じ形)
+    return TextElement(
+        bbox=Rect(100, 50, box_w, 22),
+        text=text,
+        original_text="x",
+        font_size=fs,
+        wrap_align="right",
+        line_pitch=11.0,
+        wrap_first_baseline=61.0,
+        wrap_line_count=n,
+        origin_y=72.0,
+        manual_style=None if size is None else ManualStyle(size=size),
+    )
+
+
+def test_fixed_size_disables_shrink():
+    # 自動では縮めて 2 行に収める語。固定すると縮めず行が増える
+    assert element_layout(_wrapped("純資産比率（％）", 29.0))[1] < 9.0
+    el = _wrapped("純資産比率（％）", 29.0, size=9.0)
+    lines, size = element_layout(el)
+    assert size == el.font_size
+    assert len(lines) > el.wrap_line_count
+
+
+def test_fixed_size_overflow_uses_fixed():
+    assert element_overflow(_wrapped("純資産比率（％）", 29.0)) is None
+    el = _wrapped("純資産比率（％）", 29.0, size=9.0)
+    assert element_overflow(el) == "height_overflow"
+
+
+def test_fixed_size_single_line():
+    el = _el(text="基準価額", dict_match=DictMatch("a", "b"))
+    el.manual_style = ManualStyle(size=6.0)
+    assert element_layout(el) == ([el.text], 6.0)
+
+
+def test_fixed_size_keeps_word_breaks():
+    el = _wrapped("基準価額インデックス", 60.0, fs=10.0, size=10.0)
+    assert element_layout(el)[0] == ["基準価額", "インデックス"]
+    assert element_layout(_wrapped("基準価額インデックス", 60.0, fs=10.0))[0] == [
+        "基準価額",
+        "インデックス",
+    ]
