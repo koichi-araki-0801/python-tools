@@ -124,9 +124,37 @@ def test_text_edit_bold_disabled(e2e_page):
     page.click('[data-tool="textedit"]')
     _pick(page, _REPLACED)
     expect(page.locator("#te-bold")).to_be_enabled()
+    page.check("#te-bold")
     _select_family(page, "MS ゴシック")
     expect(page.locator("#te-bold")).to_be_disabled()
     expect(page.locator("#te-bold")).not_to_be_checked()
+    # 太字を選べる書体へ戻すと、太字の無い書体で外れて見えていた太字が戻る
+    _select_family(page, "元のまま")
+    expect(page.locator("#te-bold")).to_be_enabled()
+    expect(page.locator("#te-bold")).to_be_checked()
+
+
+def test_text_edit_empty_fixed_size_keeps_size(e2e_page):
+    """「指定」で大きさの数値が空なら、大きさは変えない (「自動」へ戻さない)。"""
+    page = e2e_page
+    _goto_step3_replaced(page)
+    page.click('[data-tool="textedit"]')
+    _pick(page, _REPLACED)
+    page.select_option("#te-size-mode", label="指定")
+    page.fill("#te-size", "9")
+    page.click("#te-apply-one")
+    page.wait_for_function(
+        """() => [...document.querySelectorAll("#trim-stage svg text")]
+            .some((t) => t.textContent.includes("%s")
+                && t.getAttribute("font-size") === "9")"""
+        % _REPLACED,
+        timeout=15_000,
+    )
+    page.fill("#te-size", "")
+    _select_family(page, "MS 明朝")
+    page.click("#te-apply-one")
+    attrs = _wait_family(page, _REPLACED, lambda f: f.startswith('"MS Mincho"'))
+    assert attrs["size"] == "9"
 
 
 def test_text_edit_undo(e2e_page):

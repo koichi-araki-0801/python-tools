@@ -53,6 +53,22 @@ def test_text_only_edit_is_hand_edited():
     assert draw_weight(el) == 700
 
 
+def test_draw_weight_capped_for_no_bold_hand_font():
+    """手の書体が太字の無い書体なら、描く太さを 400 に抑える (手の値は書き換えない)。"""
+    assert draw_weight(_el(manual_style=ManualStyle("MS Mincho", None, None))) == 400
+    el = _el(manual_style=ManualStyle("MS Mincho", None, 700))
+    assert draw_weight(el) == 400
+    assert el.manual_style.weight == 700
+    assert draw_weight(_el(manual_style=ManualStyle("Meiryo", None, None))) == 700
+    assert draw_weight(_el(weight=300, manual_style=ManualStyle("MS Mincho"))) == 300
+
+
+def test_draw_weight_keeps_no_bold_original():
+    """「元のまま」は元の PDF の見た目なので、元の書体が太字の無い書体でも抑えない。"""
+    el = _el(font_family="MS Gothic", weight=700, manual_style=ManualStyle())
+    assert draw_weight(el) == 700
+
+
 def test_edit_target():
     assert is_edit_target(_el(dict_match=DictMatch("a", "b"))) is True
     assert is_edit_target(_el(manual_cover=True)) is True

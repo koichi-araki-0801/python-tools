@@ -218,7 +218,7 @@ class RevertDictMatchCommand:
 
 
 @dataclasses.dataclass(frozen=True)
-class _TextEdit:
+class TextEdit:
     """「文字の編集」で 1 要素へ書く値一式 (`EditTextCommand` の redo / undo が使う)。"""
 
     text: str
@@ -228,8 +228,8 @@ class _TextEdit:
     manual_style: Optional[ManualStyle]
 
     @staticmethod
-    def of(el: TextElement) -> "_TextEdit":
-        return _TextEdit(
+    def of(el: TextElement) -> "TextEdit":
+        return TextEdit(
             el.text, el.original_text, el.dict_match, el.font_size, el.manual_style
         )
 
@@ -248,11 +248,11 @@ class EditTextCommand:
     新しい値は呼び手 (`rpc_methods._rpc_editText`) が要素ごとに求めて渡す。
     """
 
-    def __init__(self, page: Page, edits: List[Tuple[TextElement, _TextEdit]]):
+    def __init__(self, page: Page, edits: List[Tuple[TextElement, TextEdit]]):
         self.label = "文字の編集"
         self.pages = (page,)
         self.edits = list(edits)
-        self.olds = [_TextEdit.of(el) for el, _ in self.edits]
+        self.olds = [TextEdit.of(el) for el, _ in self.edits]
 
     def redo(self) -> None:
         for el, new in self.edits:

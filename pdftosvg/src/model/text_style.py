@@ -18,11 +18,21 @@ def draw_family(el: TextElement) -> str:
     return el.font_family
 
 
+# 太字の無い書体で描くときの太さ (PDF に太字の書体ファイルが無く、SVG だけ擬似太字になるのを防ぐ)
+_REGULAR_WEIGHT = 400
+
+
 def draw_weight(el: TextElement) -> int:
+    """描く太さ。手の書体が太字の無い書体なら 400 に抑える (手の値は書き換えないので、
+    太字のある書体へ戻せば元の太さに戻る)。「元のまま」は元の PDF の見た目なので抑えない。"""
     ms = el.manual_style
-    if ms is not None and ms.weight is not None:
-        return ms.weight
-    return el.weight
+    weight = ms.weight if ms is not None and ms.weight is not None else el.weight
+    if ms is None or ms.family is None:
+        return weight
+    f = edit_font(ms.family)
+    if f is not None and not f.has_bold:
+        return min(weight, _REGULAR_WEIGHT)
+    return weight
 
 
 def fixed_size(el: TextElement) -> Optional[float]:

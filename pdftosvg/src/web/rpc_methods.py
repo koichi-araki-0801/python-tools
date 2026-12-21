@@ -60,10 +60,10 @@ from web.commands import (
     ReplaceTextCommand,
     RestoreCommand,
     RevertDictMatchCommand,
+    TextEdit,
     TransferCommand,
     UpdateBorderCommand,
     UpdateCoverCommand,
-    _TextEdit,
     clone_for_paste,
     fit_move,
 )
@@ -1370,7 +1370,8 @@ def _edit_changes(raw) -> dict:
 
 
 def _edited_style(el: TextElement, ch: dict) -> ManualStyle:
-    """``ch`` にある項目だけを今の手の値へ重ねる。太字の無い書体では太字にしない。"""
+    """``ch`` にある項目だけを今の手の値へ重ねる。太さは ``bold`` を変えたときだけ書く
+    (太字の無い書体で細く描くのは `text_style.draw_weight` が描くときに抑える)。"""
     old = el.manual_style or ManualStyle()
     family = ch["family"] if "family" in ch else old.family
     size = ch["size"] if "size" in ch else old.size
@@ -1378,32 +1379,26 @@ def _edited_style(el: TextElement, ch: dict) -> ManualStyle:
     if "bold" in ch:
         bold = ch["bold"]
         weight = None if bold is None else (_BOLD_WEIGHT if bold else _REGULAR_WEIGHT)
-    touched = "family" in ch or "bold" in ch
-    if touched and not text_style.allows_bold(el, family or el.font_family):
-        if ch.get("bold") is True:
+        if bold is True and not text_style.allows_bold(el, family or el.font_family):
             raise ValueError(_NO_BOLD_FONT)
-        # 太く描いていた要素を太字の無い書体へ替えたら細字に倒す (PDF に太字の書体が無い)。
-        drawn = weight if weight is not None else el.weight
-        if drawn >= _BOLD_MIN_WEIGHT:
-            weight = _REGULAR_WEIGHT
     return ManualStyle(family, size, weight)
 
 
-def _text_edit(el: TextElement, ch: dict) -> _TextEdit:
+def _text_edit(el: TextElement, ch: dict) -> TextEdit:
     """要素 1 つの編集後の値。置換文字の `font_size` などの元の値は書き換えない
     (辞書の照合が見るため)。上書きの文言を変えるときだけ大きさを計算し直す。"""
     style = _edited_style(el, ch)
     if "text" not in ch:
-        return dataclasses.replace(_TextEdit.of(el), manual_style=style)
+        return dataclasses.replace(TextEdit.of(el), manual_style=style)
     text = ch["text"]
     if not text and not el.manual_cover:
         raise ValueError(_EMPTY_REPLACED)
     source = el.dict_match.source if el.dict_match is not None else ""
     match = DictMatch(source=source, target=text)
     if not el.manual_cover:
-        return _TextEdit(text, el.original_text, match, el.font_size, style)
+        return TextEdit(text, el.original_text, match, el.font_size, style)
     size = _cover_font_size(el.bbox, text, el.rotation)
-    return _TextEdit(text, text, match, size, style)
+    return TextEdit(text, text, match, size, style)
 
 
 def _rpc_editText(s: WebSession, args: dict) -> dict:

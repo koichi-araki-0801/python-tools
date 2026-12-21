@@ -9,7 +9,7 @@ from dictionary.store import DictionaryStore
 from model.document import Document, Page
 from model.elements import DictMatch, ManualStyle, Rect, TextElement
 from model.fonts import EDIT_FONTS
-from model.text_style import draw_size
+from model.text_style import draw_size, draw_weight
 from web import rpc_methods
 from web.commands import ReplaceTextCommand
 from web.rpc_methods import WebSession
@@ -115,12 +115,28 @@ def test_edit_one_then_undo(tmp_path):
     assert (r["family"], r["size"], r["bold"]) == ("MS Gothic", 9.0, None)
 
 
-def test_bold_element_to_no_bold_font_sets_400(tmp_path):
+def test_bold_element_to_no_bold_font_draws_400(tmp_path):
+    """太字の無い書体へ替えても太さは記録せず、描くときだけ 400 に抑える。"""
     el = _replaced("Alpha", "アルファ", 10, 20, weight=700)
     s = _session(tmp_path, [el])
     _call(s, "editText", elId=el.id, scope="one", changes={"family": "MS Gothic"})
-    assert el.manual_style == ManualStyle("MS Gothic", None, 400)
+    assert el.manual_style == ManualStyle("MS Gothic", None, None)
+    assert draw_weight(el) == 400
     assert el.weight == 700  # 元の太さは書き換えない
+    # 太字のある書体へ替えると、元の太字で描く
+    _call(s, "editText", elId=el.id, scope="one", changes={"family": "Meiryo"})
+    assert draw_weight(el) == 700
+
+
+def test_no_bold_original_back_to_original_keeps_bold(tmp_path):
+    """太字の無い書体の太字 (元の PDF) を別の書体へ替えて「元のまま」へ戻すと、元の太字に戻る。"""
+    el = _replaced("Alpha", "アルファ", 10, 20, font_family="MS Gothic", weight=700)
+    s = _session(tmp_path, [el])
+    _call(s, "editText", elId=el.id, scope="one", changes={"family": "MS Mincho"})
+    assert draw_weight(el) == 400
+    _call(s, "editText", elId=el.id, scope="one", changes={"family": None})
+    assert el.manual_style == ManualStyle(None, None, None)
+    assert draw_weight(el) == 700
 
 
 def test_bold_page_rejected_if_any_no_bold(tmp_path):
@@ -136,7 +152,7 @@ def test_bold_page_rejected_if_any_no_bold(tmp_path):
 def test_bold_rejected_for_font_without_bold(tmp_path):
     el = _replaced("Alpha", "アルファ", 10, 20)
     s = _session(tmp_path, [el])
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="太字の無い書体の箇所が含まれています。"):
         _call(
             s,
             "editText",

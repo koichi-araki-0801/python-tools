@@ -224,6 +224,17 @@ def test_pdf_uses_manual_family_first(_no_sys_fonts):
     assert op.runs[0][1].path.endswith("BIZUDPGothic-Regular.ttf")
 
 
+def test_no_bold_hand_font_draws_regular_in_svg_and_pdf(_no_sys_fonts):
+    """太字の元の文字を太字の無い書体へ替えたら、SVG も PDF も細字で描く。"""
+    el = _replaced(text="A置換", weight=700, manual_style=ManualStyle("MS Mincho"))
+    assert _attr_of(_text_tag(svg_exporter._text_to_svg(el)), "font-weight") is None
+    (op,) = _pdf_ops(el)
+    assert all("Bold" not in face.path for _, face in op.runs)
+    bold = _replaced(text="A置換", weight=700, manual_style=ManualStyle("Meiryo"))
+    (op,) = _pdf_ops(bold)
+    assert any("Bold" in face.path for _, face in op.runs)
+
+
 def _assert_single_matches(el):
     svg = svg_exporter._text_to_svg(el)
     tag = _text_tag(svg)

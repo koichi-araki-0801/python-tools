@@ -15,6 +15,7 @@ var fonts = [];       // `textFontChoices` の [{family|null, label, bold}]。�
 var touched = {};     // 欄で変えた項目 ("text" / "family" / "size" / "bold") -> true
 var fetchSeq = 0;     // `editableText` の呼び出し通番 (古い応答で欄を上書きしない)
 var origBoldAllowed = true; // 選んだ要素の元の書体で太字を選べるか (「元のまま」の太字の可否)
+var wantBold = false; // 太字を選べる書体で描く太さ (手の値、無ければ元の太さ。欄で変えたらその値)
 
 // 大きさの入力の範囲と刻み (pt)。正典は index.html の `#te-size` の min / max / step。
 // サーバ (`rpc_methods._EDIT_SIZE_MIN/MAX`) は範囲だけを検査するので、刻みはここで丸める。
@@ -49,19 +50,22 @@ function syncDependents() {
   // 「元のまま」(family=null) は元の書体で決まるので、選択肢の表ではなく要素ごとの値を見る
   var canBold = !choice ? true : (choice.family === null ? origBoldAllowed : choice.bold);
   bold.disabled = !canBold;
-  if (!canBold) { bold.checked = false; }
+  // 押せなくても今の描き方を映す。太字の無い書体は細く描き (`text_style.draw_weight`)、
+  // 「元のまま」は元の太さで描く。太字を選べる書体へ戻したら、抑える前の太さへ戻す
+  var noBoldFont = !!choice && choice.family !== null && !choice.bold;
+  bold.checked = noBoldFont ? false : wantBold;
   var mode = document.getElementById("te-size-mode").value;
   document.getElementById("te-size").disabled = mode !== "fixed";
 }
 
-/** `editableText` の応答を欄へ映す。太字は手の値が無ければ今の描画 (`origBold`) を出す */
+/** `editableText` の応答を欄へ映す。太字は手の値が無ければ元の太さ (`origBold`) を出す */
 function fillForm(v, target) {
   document.getElementById("te-text").value = v.text;
   var idx = fonts.findIndex(function (f) { return f.family === v.family; });
   document.getElementById("te-family").selectedIndex = idx < 0 ? 0 : idx;
   document.getElementById("te-size-mode").value = v.size === null ? "auto" : "fixed";
   document.getElementById("te-size").value = String(v.size === null ? drawnSize(target) : v.size);
-  document.getElementById("te-bold").checked = v.bold === null ? !!v.origBold : v.bold;
+  wantBold = v.bold === null ? !!v.origBold : v.bold;
   origBoldAllowed = v.origBoldAllowed !== false;
   setFormEnabled(true);
   syncDependents();
@@ -82,6 +86,7 @@ function clearForm() {
   document.getElementById("te-size-mode").value = "auto";
   document.getElementById("te-size").value = "";
   document.getElementById("te-bold").checked = false;
+  wantBold = false;
   setFormEnabled(false);
 }
 
@@ -163,9 +168,12 @@ function buildChanges() {
   if (touched.size) {
     var fixed = document.getElementById("te-size-mode").value === "fixed";
     var v = parseFloat(document.getElementById("te-size").value);
-    ch.size = fixed && !isNaN(v) ? roundToStep(v) : null;
+    // 「指定」で数値が空 (読めない) なら大きさは変えない (「自動」へ戻すのは「自動」を選んだときだけ)
+    if (!fixed) { ch.size = null; } else if (!isNaN(v)) { ch.size = roundToStep(v); }
   }
-  if (touched.bold) { ch.bold = document.getElementById("te-bold").checked; }
+  // 太字を選べない書体のときの欄は描き方を映すだけなので送らない (細く描くのはサーバが決める)
+  var bold = document.getElementById("te-bold");
+  if (touched.bold && !bold.disabled) { ch.bold = bold.checked; }
   return ch;
 }
 
@@ -207,7 +215,7 @@ async function initTextEdit(deps) {
     var v = parseFloat(this.value);
     if (!isNaN(v)) { this.value = String(roundToStep(v)); }
   });
-  document.getElementById("te-bold").addEventListener("change", function () { touch("bold"); });
+  document.getElementById("te-bold").addEventListener("change", function () { wantBold = this.checked; touch("bold"); });
   document.getElementById("te-apply-one").addEventListener("click", function () { applyEdit("one"); });
   document.getElementById("te-apply-page").addEventListener("click", function () { applyEdit("page"); });
   // Esc で選択を解く (入力欄の中では譲る)
