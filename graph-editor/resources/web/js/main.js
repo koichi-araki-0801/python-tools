@@ -3,8 +3,7 @@
 // =============================================================================
 // 役割: バニラ JS・依存ゼロのクライアント本体。ローカルの小さな HTTP サーバ (`app.py`) から
 // http://127.0.0.1 で配信され、OS の Edge をアプリモードで開いて動作する。ファイル I/O は
-// `<input>`(開く) / ダウンロード(保存) 固定。File System Access API は VDI 環境でネイティブ
-// ダイアログが不安定なため使わない (`utils.js` の `hasFsAccess()` が常に false を返す設計)。
+// `<input>`(開く) / ダウンロード(保存) 固定 (理由は `editor-io.js` の冒頭)。
 //
 // 構成: 状態 + ライフサイクル + 描画は `editor.js` の `Editor` クラスに集約し、1 ラベル分の
 // 状態と DOM 同期は `label-state.js` の `LabelState` クラスが持つ。描画はホットパス
@@ -16,8 +15,6 @@
 
 import { dom } from "./dom.js";
 import { drawIcons } from "./icons.js";
-import { hasFsAccess } from "./utils.js";
-import { STATUS_READY } from "./constants.js";
 import { Editor } from "./editor.js";
 
 // ── 1. 起動 ──
@@ -32,12 +29,7 @@ editor.goPhase(1);   // 最初は「ファイルを開く」画面
 // E2E テスト用フック (本番動作には無害)。Playwright から `editor` を操作するため公開。
 window.__editor = editor;
 
-// `hasFsAccess()` は VDI 方針で常に false (utils.js 参照)。分岐は将来の再有効化に備えて残す。
-if (hasFsAccess()) {
-  editor.setStatus(STATUS_READY);
-} else {
-  editor.setStatus("簡易モード: 選択=ファイル選択 / 保存=ダウンロード (Edge 推奨)");
-}
+editor.setStatus("簡易モード: 選択=ファイル選択 / 保存=ダウンロード (Edge 推奨)");
 
 // ── 2. サーバ通信 (終了ビーコン / 生存ハートビート) ──
 

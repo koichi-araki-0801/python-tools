@@ -17,7 +17,7 @@ const CONFIG = {
   historyLimit: 100,       // Undo 履歴の保持上限
   // 1 ファイルで扱うラベル数の上限。超過は読み込みごと拒否する (`editor-io.js` の `load`)。
   // ヒット領域の生成・オーバーレイ・レール描画・履歴スナップショットがどれもラベル数に
-  // 比例するため、上限が無いと細工 SVG 1 枚で操作不能になる。pie-chart の実出力は数十個
+  // 比例するため、上限が無いと細工 SVG 1 枚で操作不能になる。実際の円グラフは数十個
   // 規模なので、2 桁の余裕を見てもここで切れる。
   maxLabels: 500,
   hitPadding: 3,           // ヒット矩形の bbox からの余白
@@ -42,7 +42,6 @@ const DEFAULT_LEADER_STYLE = {
 
 // UI 文言 (HTML マークアップと重複する箇所は同一文字列を保つこと)
 const EMPTY_LIST_HTML = '<div class="empty-note" style="height:auto;padding:18px 8px"><div class="et" style="font-weight:500">まだファイルがありません</div></div>';
-const STATUS_READY = "「ファイルを選択…」で SVG を開いてください";
 
 // インスペクタ未選択時の表示（右パネル）
 const INSPECTOR_EMPTY_HTML = '<div class="empty-note"><div class="ei"><i data-ic="cursor"></i></div><div class="et">ラベルをクリックして選択</div></div>';
@@ -85,4 +84,4 @@ const INSPECTOR_ACTIONS = {
   resetOne:     { guard: (s) => true, run: (e, s) => { s.apply(s.initial); } },
 };
 
-export { SVG_NS, WHITE, BLACK, CONFIG, DEFAULT_LEADER_STYLE, EMPTY_LIST_HTML, STATUS_READY, INSPECTOR_EMPTY_HTML, LEGEND_HTML, INSPECTOR_ACTIONS };
+export { SVG_NS, WHITE, BLACK, CONFIG, DEFAULT_LEADER_STYLE, EMPTY_LIST_HTML, INSPECTOR_EMPTY_HTML, LEGEND_HTML, INSPECTOR_ACTIONS };

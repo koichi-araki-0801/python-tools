@@ -433,7 +433,7 @@ def _cover_sampler(
 
     def image_for(key: int, data: bytes, ext: str):
         if key not in decoded:
-            decoded[key] = cover.decode_image(*image_fn(data, ext))
+            decoded[key] = cover.decode_image(image_fn(data, ext)[0])
         return decoded[key]
 
     def sample(el: TextElement) -> cover.CoverColors:
@@ -659,7 +659,7 @@ def _text_to_svg(
 
     回す中心は、未編集なら元のベースライン原点、置換後は bbox の中心。回転前の箱も同じ中心で
     bbox を逆に回して作る (未編集の箱を bbox の中心で作ると、全角約物の寄せ先が origin から
-    ずれる)。``rotation == 0`` は従来の出力を 1 バイトも変えない (単位の transform も付けない)。
+    ずれる)。``rotation == 0`` には何も付けない (単位の transform も付けない)。
 
     横に伸ばした文字 (``stretch_x != 1``) は、回転前の箱を狭めて組み (`unstretch`)、回転の内側で
     横だけ引き伸ばす。属性を 2 つ書くと XML として壊れるので、transform は 1 つにまとめる。
@@ -751,7 +751,7 @@ def _text_body_svg(
     # 折返し連結の置換は元の行数へ収めるため字を小さくすることがある (行間は元のまま)。
     lines, size = element_layout(el) if is_edited else ([], draw_size(el))
     if len(lines) > 1:
-        # 複数行は別の組み方。1 行 (k = 1) は下の各枝で従来の出力をそのまま出す。
+        # 複数行は別の組み方。1 行 (k = 1) は下の各枝で描く。
         head = (
             _attr("font-family", family)
             + " "
@@ -762,7 +762,7 @@ def _text_body_svg(
         )
         return _multiline_svg(el, lines, size, head)
     if not is_edited:
-        # 未編集: 元 PDF のベースライン原点に置く (従来出力と完全一致)。
+        # 未編集: 元 PDF のベースライン原点に置く。
         x, y, base = el.origin_x, el.origin_y, ""
         punct = _fullwidth_punct_anchor(el.text) if el.bbox.w > 0 else None
         if punct is not None:

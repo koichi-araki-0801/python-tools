@@ -48,7 +48,6 @@ def server(tmp_path):
     finally:
         srv.shutdown()
         srv.server_close()
-        session.store.close()
 
 
 def _request(
@@ -572,7 +571,6 @@ def test_unconfigured_server_rejects_everything(tmp_path):
     finally:
         srv.shutdown()
         srv.server_close()
-        session.store.close()
 
 
 def test_no_cors_headers_are_ever_emitted(server):

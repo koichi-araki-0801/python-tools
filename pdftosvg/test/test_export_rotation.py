@@ -150,5 +150,4 @@ def test_rotated_candidate_warning_uses_local_box(tmp_path):
     store = DictionaryStore(tmp_path / "d.json")
     store.add("Hello World 12345", "置換語")
     plans = dict_apply.plan_replacements(pg, store)
-    store.close()
     assert len(plans) == 1 and plans[0].warning is None

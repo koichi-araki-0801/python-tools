@@ -125,7 +125,7 @@ def _resolve_data_dir() -> Path:
 
     portable = _app_base_dir() / "data"
     if not is_frozen():
-        # ソース実行はリポジトリ直下の ``data/`` (開発時の従来どおり)。
+        # ソース実行はリポジトリ直下の ``data/`` (開発時)。
         portable.mkdir(parents=True, exist_ok=True)
         return portable
 
@@ -197,7 +197,7 @@ def run_tmp_dir() -> Path:
     `data_dir` 配下は可搬運用・`PDFTOSVG_DATA_DIR` 明示指定でネットワークドライブに
     なりうる場所で、そこへ一時データを置くとアップロード PDF の実体が SMB を往復して
     極端に遅くなるうえ、消し損ねた機微文書が共有フォルダに残る。ユーザー専用領域が
-    使えない端末 (VDI で C:/``%TEMP%``/プロファイルが書き込み不可) だけ、従来どおり
+    使えない端末 (VDI で C:/``%TEMP%``/プロファイルが書き込み不可) だけ、
     `data_dir` 配下へ落とす。
 
     フォルダ名は ``<pid>-<uuid>``: PID の一意性は 1 台の中でしか成り立たず、置き場が

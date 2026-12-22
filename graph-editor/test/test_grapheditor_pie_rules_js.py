@@ -1,8 +1,6 @@
 # =============================================================================
-# test_grapheditor_pie_rules_js.py — resources/web/js/pie-rules.js の単体移植
+# test_grapheditor_pie_rules_js.py — resources/web/js/pie-rules.js の単体テスト
 # =============================================================================
-# 旧 editor_pie_rules.test.ts (vitest) の describe 6 本・it 14 件と 1:1。
-# 期待値・入力は旧テストから逐語で写す。
 import pytest
 from grapheditor_js_harness import js
 

@@ -1,13 +1,8 @@
 // =============================================================================
 // rpc.js — ローカル HTTP サーバ (`app.py` / `server.py`) の /rpc を叩くクライアント
 // =============================================================================
-// 役割: QtWebChannel を廃し fetch ベースへ。`window.rpc(method, args)` -> Promise を
-// 公開する。
-//
-// 後方互換: `app.js` は起動時に `window.__rpcReady` を await し、`window.onProgress(cb)`
-// で進捗コールバックを登録する。HTTP 化で接続ハンドシェイクは不要になったため
-// `__rpcReady` は即解決済み。進捗はフロント側がループの i/N を直接 `setHint` するため
-// `onProgress` は no-op。
+// `window.rpc(method, args)` -> Promise を公開する。`app.js` は起動時に `window.__rpcReady`
+// を待つ (接続の手続きは無いので、すぐ済む)。
 //
 // 認可: サーバは非安全メソッド (`/rpc` `/upload` `/quit` `/ping`) に**起動ごとの
 // セッショントークン**を要求する (`web/origin_guard.py` の G6)。値は `app.py` が
@@ -34,7 +29,6 @@
   };
 
   window.__rpcReady = Promise.resolve();
-  window.onProgress = function () {}; // 進捗はフロントがローカル表示 (サーバからの push は無い)。
 
   window.rpc = async function (method, args) {
     var res = await fetch("/rpc", {

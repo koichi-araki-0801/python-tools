@@ -54,7 +54,6 @@ def session(tmp_path, run_tmp):
     s.add_document(_doc("b.pdf", 2))
     yield s
     s.close()
-    store.close()
 
 
 def _rpc(s, method, **args):

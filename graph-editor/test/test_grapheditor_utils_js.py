@@ -1,14 +1,8 @@
 # =============================================================================
-# test_grapheditor_utils_js.py — resources/web/js/utils.js の単体移植
+# test_grapheditor_utils_js.py — resources/web/js/utils.js の単体テスト
 # =============================================================================
-# 旧 3 ファイル (vitest) と 1:1:
-# - editor_state_fields.test.ts (describe 1 本・it 6 件) — stateEquals
-# - editor_shortcuts.test.ts (describe 1 本・it 4 件) — acceptsShortcut
-# - editor_label_text.test.ts (describe 1 本・it 5 件) — extractPercentText
-# 期待値・入力は旧テストから逐語で写す。
-#
 # state_fields はテスト側ヘルパ (`snapshot` / `legacyEquals` / `baseState` / `mutate` /
-# `VARIANTS`) を旧コード逐語で JS 側に丸ごと再構築し、1 回の evaluate で
+# `VARIANTS`) を JS 側に作り、1 回の evaluate で
 # 「ヘルパ定義 + 断言」を返す IIFE として評価する(`STATE_FIELDS` の値は `copy`/`equals`
 # 関数を持ちシリアライズ不能なため)。
 

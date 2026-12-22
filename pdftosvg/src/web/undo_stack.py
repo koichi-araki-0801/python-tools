@@ -1,13 +1,10 @@
-"""素の Python による Undo/Redo スタック (Qt 非依存)。
+"""Undo/Redo のスタック。
 
-旧実装は `QUndoStack` を使っていたが、QtWebEngine 撤廃に伴い標準ライブラリだけで
-同等の API (`push` / `undo` / `redo` / `canUndo` / `canRedo` /
-`beginMacro` / `endMacro` / `clear`) を提供する。コマンドは `redo()` /
-`undo()` を持つ任意オブジェクト (`commands.py` 参照)。`push` は `QUndoStack` と同様に
-追加時へ `redo()` を即実行する。
+コマンドは `redo()` / `undo()` を持つ任意のオブジェクト (`commands.py` 参照)。`push` は
+追加したときに `redo()` を実行する。
 
 マクロ: `beginMacro`〜`endMacro` の間の push を 1 つの複合コマンドへまとめ、
-undo/redo の 1 ステップとして扱う (`QUndoStack` の挙動)。これにより「辞書の全再適用」
+undo/redo の 1 ステップとして扱う。これにより「辞書の全再適用」
 (N 件置換) が 1 回の undo で戻る。
 """
 
@@ -47,7 +44,7 @@ class _Macro:
 
 
 class UndoStack:
-    """`QUndoStack` 互換の Undo/Redo スタック。`_pos` 以降は redo 分岐として保持する。"""
+    """Undo/Redo のスタック。`_pos` 以降は redo 分岐として保持する。"""
 
     def __init__(self):
         self._stack: List[object] = []
@@ -55,7 +52,7 @@ class UndoStack:
         self._macro: Optional[_Macro] = None
 
     def push(self, cmd) -> None:
-        # QUndoStack と同様、push 時にコマンドを実行 (redo) する。
+        # push したときに、コマンドを実行 (redo) する。
         cmd.redo()
         if self._macro is not None:
             self._macro.cmds.append(cmd)
@@ -65,7 +62,7 @@ class UndoStack:
         self._pos += 1
         self._trim()
 
-    def beginMacro(self) -> None:  # noqa: N802 (QUndoStack 互換 API 名。履歴ラベルは UI が無く受けない)
+    def beginMacro(self) -> None:  # noqa: N802
         self._macro = _Macro()
 
     def endMacro(self) -> None:  # noqa: N802

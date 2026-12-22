@@ -1,11 +1,9 @@
 # =============================================================================
 # conftest.py — graph-editor pytest の共有 fixtures
 # =============================================================================
-# 静的サーバは pdftosvg/test/conftest.py のコピー流用（設計書 §6 の道具複製枠。改善は
-# コピー元と相互反映する）。graph-editor 固有:
 # - playwright は単一の session Browser（edge_browser）へ括り出す。単体（edge_page）と
 #   E2E（e2e_page）が同じ Browser を共有し、sync_playwright の二重起動を作らない。
-# - CDP precise coverage は「goto 完了後・モジュール読込前」に開始する（設計書 §4.3。
+# - CDP precise coverage は「goto 完了後・モジュール読込前」に開始する（
 #   goto より前に張ると renderer の process swap で Profiler 状態を失うことがあり、
 #   読込後に張ると読込済みスクリプトを取りこぼす）。
 import functools
@@ -66,7 +64,7 @@ def edge_browser():
 
 @pytest.fixture(scope="session")
 def edge_page(edge_browser, web_root_url):
-    """単体移植用の共有ページ。
+    """JS の単体テスト用の共有ページ。
 
     blank ページ（存在しないパス = 404 応答）を開く: index.html を開くと app.js が
     静的 import した同一モジュールインスタンス（シングルトン `S`）を共有してしまい、
@@ -147,8 +145,8 @@ def e2e_server():
 
 @pytest.fixture
 def e2e_page(edge_browser, e2e_server):
-    """E2E 用のページ。**テストごとに context から作り直す**（旧 TS の per-test page と
-    同型。page.route のパッチ・dialog リスナ・viewport 変更をテスト間に持ち越さない）。"""
+    """E2E 用のページ。**テストごとに context から作り直す**（
+    page.route のパッチ・dialog リスナ・viewport 変更をテスト間に持ち越さない）。"""
     context = edge_browser.new_context(base_url=e2e_server)
     page = context.new_page()
     yield page

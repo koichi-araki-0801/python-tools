@@ -5,7 +5,6 @@
 元の行数を超えるときだけ。漢字の連なりとカタカナの連なりの境目は語の境目とみなす。
 """
 
-from dictionary import apply as dict_apply
 from dictionary.store import DictionaryStore
 from export.svg_exporter import page_to_svg
 from model.document import Page
@@ -16,6 +15,8 @@ from model.text_wrap import (
     element_layout,
     element_overflow,
 )
+
+from .builders import apply_dict
 
 
 def _wrapped_el(text, box_w, n=2, fs=9.0):
@@ -115,8 +116,7 @@ def _applied_svg(tmp_path, elements, source, target, *, joined):
     pg = _page(elements)
     store = DictionaryStore(tmp_path / f"{source}.json")
     store.add(source, target, joined=joined)
-    assert dict_apply.auto_apply(pg, store) == 1
-    store.close()
+    assert apply_dict(pg, store) == 1
     return page_to_svg(pg)
 
 

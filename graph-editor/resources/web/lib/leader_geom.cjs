@@ -1,11 +1,8 @@
-/**
- * 引出線(leader)まわりの純粋関数。DOM にも CONFIG にも依存しない部分だけをここへ集約し、
- * ブラウザ(ui.html)と node(vitest 単体テスト)の双方から同一実装を共有する。
- *
- * 配布形態の都合で UMD: ブラウザでは classic <script> として読み込まれ global `LeaderGeom`
- * を生やし、node では `module.exports` を返す。プロジェクトは "type":"module" のため拡張子は
- * .cjs (= CommonJS 扱い) とし、ブラウザの classic script でもそのまま実行できるようにする。
- */
+// =============================================================================
+// leader_geom.cjs — 引出線(leader)まわりの純粋関数 (DOM にも CONFIG にも依存しない)
+// =============================================================================
+// `ui.html` が classic <script> として読み込み、global `LeaderGeom` を生やす。ES モジュールからは
+// `js/geom.js` を通して使う。node で読んだときは `module.exports` を返す。
 (function (root, factory) {
   const api = factory();
   if (typeof module !== "undefined" && module.exports) { module.exports = api; }
@@ -17,8 +14,7 @@
   const BLACK = "#000000";
 
   /** 点 p を矩形 box={left,top,right,bottom} へクランプ = 外枠上(矩形内なら点自身)の最近点。
-   *  leader 端点を必ずラベル外枠上へ載せるための核となる演算。box は pie-chart src/svg_geom.ts の
-   *  BBox 規約 (left/right/top/bottom) に合わせる。 */
+   *  leader 端点を必ずラベル外枠上へ載せるための核となる演算。 */
   function clampPointToBox(p, box) {
     return {
       x: Math.max(box.left, Math.min(p.x, box.right)),

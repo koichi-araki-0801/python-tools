@@ -1,9 +1,6 @@
 # =============================================================================
-# test_grapheditor_svg_policy_js.py — resources/web/js/svg-policy.js の単体移植
+# test_grapheditor_svg_policy_js.py — resources/web/js/svg-policy.js の単体テスト
 # =============================================================================
-# 旧 editor_svg_policy.test.ts (vitest) の describe 6 本・it 25 件と 1:1。
-# 期待値・入力(悪性ペイロード含む)は旧テストから逐語で写す。
-#
 # `ALLOWED_ELEMENTS` 等の Set はシリアライズ不能なので、membership は
 # `.has(...)` を JS 側で評価して bool を受け取る形にする(冪等断言・タイミング計測も
 # 同様に JS 側で完結させ、Python の壁時計や再構築した比較値で代用しない)。
@@ -415,7 +412,7 @@ def test_sanitizefontfacecss_declaration_names_from_prototype_words_rejected_not
 def test_sanitizefontfacecss_pie_chart_output_accepted_byte_for_byte_and_idempotent(
     policy,
 ):
-    # 出典: `pie-chart/out/svg_js/asset_4slice_simple.svg` の `<style>` 内容
+    # 実際の円グラフの SVG にある `<style>` の内容
     # (base64 のみ先頭 64 文字へ短縮)。`out/` は git 未追跡なのでフィクスチャに固定する。
     css_path = Path(__file__).parent / "fixtures" / "pie_font_face.css"
     css = css_path.read_text(encoding="utf-8")

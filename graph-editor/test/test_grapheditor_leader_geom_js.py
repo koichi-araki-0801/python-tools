@@ -1,8 +1,6 @@
 # =============================================================================
-# test_grapheditor_leader_geom_js.py — resources/web/lib/leader_geom.cjs の単体移植
+# test_grapheditor_leader_geom_js.py — resources/web/lib/leader_geom.cjs の単体テスト
 # =============================================================================
-# 旧 editor_leader_geom.test.ts (vitest) の describe 4 本・it 21 件と 1:1。
-# 期待値・入力は旧テストから逐語で写す。
 import pytest
 from grapheditor_js_harness import js, load_classic
 

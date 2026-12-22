@@ -1,8 +1,4 @@
-"""web.rpc_methods のディスパッチを Qt を起動せず検証する。
-
-QUndoStack の代わりに FakeUndo (push で redo を即実行) を使うことで、
-GUI なしで「状態の読み出し」「編集の反映」を確認できる。
-"""
+"""RPC の「状態の読み出し」と「編集の反映」を、サーバを起動せずに確かめる。"""
 
 from __future__ import annotations
 
@@ -21,7 +17,7 @@ _CHROMATIC = re.compile(r'="#(?!([0-9a-f]{2})\1\1")[0-9a-f]{6}"')
 
 
 class FakeUndo:
-    """QUndoStack の最小代用 (push=redo 実行、undo/redo、マクロは透過)。"""
+    """`UndoStack` の最小の代用 (push=redo 実行、undo/redo、マクロは透過)。"""
 
     def __init__(self):
         self._stack = []
@@ -96,10 +92,9 @@ def test_state(session):
     st = rpc_methods.dispatch(session, "state", {})
     assert st["total"] == 1
     assert st["files"][0]["pages"] == 1
-    # ページごとの件数だけを返す (確認状態は持たない)。changed2 / changed3 は廃止
+    # ページごとの件数だけを返す (確認状態は持たない)
     assert st["matches2"] == [[1, 0]]  # dict_match のある要素 1 つ、未適用の候補 0
     assert st["edits3"] == [[0, 0, 0, 0]]
-    assert "changed2" not in st and "changed3" not in st
 
 
 def test_state_counts_pending_candidates_and_reverted_matches(session):
@@ -216,7 +211,7 @@ def test_state_counts_pages_with_invisible_ocr_text(session):
 
 
 def test_state_marks_scanned_pages_as_not_replaceable(session):
-    """純スキャンページ (`is_scanned`) をページ単位の `scanned` 列と件数 `scannedPages` で返す。
+    """純スキャンページ (`is_scanned`) をページ単位の `scanned` 列で返す。
 
     手順 2 の「置換対象外」の判定源はこの列だけ (クライアントは `status2 = "na"` に写す)。
     ベクターページは False。不可視 OCR 文字を持つページも `is_scanned` ではないので False
@@ -229,7 +224,6 @@ def test_state_marks_scanned_pages_as_not_replaceable(session):
     doc.pages.extend([scanned, ocr])
     st = rpc_methods.dispatch(session, "state", {})
     assert st["scanned"] == [False, True, False]
-    assert st["scannedPages"] == 1
     # `scanned` は `pages` と添字で対応する (クライアントは添字で引く)
     assert len(st["scanned"]) == len(st["pages"])
 

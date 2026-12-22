@@ -1,10 +1,8 @@
 """RPC メソッドの実体。
 
-``WebSession`` が複数 PDF・辞書・Undo スタックを保持し、各 ``rpc_*`` 関数が
-既存の engine/dictionary/export を薄く包んで JSON 化可能な dict を返す。
-ファイルダイアログやスレッドを要する重い処理 (読み込み・書き出し) は Bridge 側で
-扱い、ここには「純粋に状態を読む / モデルを更新する」メソッドだけを置く
-(→ Qt を起動せずユニットテスト可能)。
+``WebSession`` が複数の PDF・辞書・Undo スタックを保持し、各 ``_rpc_*`` 関数が
+engine / dictionary / export を薄く包んで、JSON にできる dict を返す。HTTP の受け答えは
+``server.py`` が行うので、ここはサーバを起動せずにテストできる。
 """
 
 from __future__ import annotations
@@ -123,7 +121,7 @@ class WebSession:
 
     def __init__(self, store: DictionaryStore, undo):
         self.store = store
-        self.undo = undo  # QUndoStack (test では push() を持つ任意オブジェクト可)
+        self.undo = undo
         self.docs: List[Document] = []
         # クリック取り込み (dictSuggest) で折返し 2 行を連結するか。既定 OFF で、
         # チェックボックス ON のときだけ連結候補を返す (連結由来はエントリへ記録)。
@@ -366,18 +364,6 @@ def _human_size(n: int) -> str:
     return f"{n} B"
 
 
-def _file_size_str(doc: Document) -> str:
-    # アップロード経由では実パスが無いので loader が付与した byte_size を使う。
-    # 実パス読み込みの doc は getsize でフォールバックする。
-    n = getattr(doc, "byte_size", None)
-    if n is None:
-        try:
-            n = os.path.getsize(doc.source_path)
-        except OSError:
-            return ""
-    return _human_size(n)
-
-
 def _has_ocr_layer(pg: Page) -> bool:
     """不可視の OCR 文字層を持つか。手動の上書き (`manual_cover`) も `invisible` だが
     利用者が置いたものなので数えない。"""
@@ -410,7 +396,7 @@ def _rpc_state(s: WebSession, _args: dict) -> dict:
                 "parsed": sum(1 for pg in d.pages if pg.parsed),
                 "name": Path(d.source_path).name,
                 "pages": len(d.pages),
-                "size": _file_size_str(d),
+                "size": _human_size(d.byte_size),
             }
         )
         for pi, pg in enumerate(d.pages):
@@ -420,11 +406,12 @@ def _rpc_state(s: WebSession, _args: dict) -> dict:
                 # 未解析のページは件数 0 として返す (ここで解析すると大きな PDF で待たせる)。
                 # 画面は `parsePages` の応答でこの位置を書き換える。
                 matches2.append([0, 0])
-                edits3.append([0, 0, 0])
+                edits3.append([0, 0, 0, 0])
                 scanned.append(False)
                 move_blocked.append(False)
                 continue
-            # 手順 2: ページごとの置換済み・未置換の件数。手順 3: 削除・枠線・上書きの件数。
+            # 手順 2: ページごとの置換済み・未置換の件数。手順 3: 削除・枠線・
+            # 文字追加・文字修正の件数。
             # クライアントはページの確認状態を持たず、レール・右パネル・まとめをこの数から描く。
             matches2.append(list(s.match_counts(pg)))
             edits3.append(list(_page_edit_counts(pg)))
@@ -458,9 +445,6 @@ def _rpc_state(s: WebSession, _args: dict) -> dict:
         "moveBlocked": move_blocked,
         # ページごとの解析済みの印 (`pages` と同じ順)。
         "parsed": parsed,
-        # `scanned` の True の数。現状のクライアントは `scanned[]` から自前で数える。
-        # 互換のため残す。
-        "scannedPages": sum(1 for x in scanned if x),
         "total": total,
         # 要素数の資源上限に当たって抽出を打ち切ったページ数 (`engine/pdf_engine.py`)。
         # 欠落を無言にしないための通知経路で、`app.js` の `reloadState` が出す。
@@ -663,7 +647,7 @@ _KIND_LABEL = {
 def _rpc_removedList(s: WebSession, args: dict) -> dict:
     pg = s.page(args["fileIndex"], args["pageInFile"])
     # 辞書の折返し畳み込みで隠した後続行は利用者が削除したものではない。ここで戻せると
-    # 連結済みテキストの下に旧 2 行目が再表示され、箇所単位の戻し (dict_revert) と食い違う。
+    # 連結済みテキストの下に元の 2 行目が再表示され、箇所単位の戻し (dict_revert) と食い違う。
     folded = _folded_ids(pg)
     removed = []
     for el in pg.elements:
@@ -1228,7 +1212,7 @@ def _rpc_pasteElements(s: WebSession, args: dict) -> dict:
 
 
 def _rpc_removeFile(s: WebSession, args: dict) -> dict:
-    """追加済み PDF を 1 つ一覧から取り除く。Undo 履歴は旧 doc の要素を参照する
+    """追加済み PDF を 1 つ一覧から取り除く。Undo 履歴は外した文書の要素を参照する
     ため無効化する (アップロードと同方針)。クライアントは直後に state を取り直す。"""
     fi = _int_arg(args["fileIndex"])
     if 0 <= fi < len(s.docs):
@@ -1560,7 +1544,7 @@ def _rpc_editableText(s: WebSession, args: dict) -> dict:
         "bold": None if ms.weight is None else ms.weight >= _BOLD_MIN_WEIGHT,
         "origBold": el.bold,
         # 「元のフォント」を選んだときに太字を選べるか (手の書体ではなく元の書体で決める)
-        "origBoldAllowed": text_style.allows_bold(el, el.font_family),
+        "origBoldAllowed": text_style.allows_bold(el.font_family),
         "sameCount": len(_same_word(pg, el)),
         "coverBox": text_style.has_cover_box(el),
         "coverBoxLocked": text_style.is_cover_box_locked(el),
@@ -1615,7 +1599,7 @@ def _edited_style(el: TextElement, ch: dict) -> ManualStyle:
     if "bold" in ch:
         bold = ch["bold"]
         weight = None if bold is None else (_BOLD_WEIGHT if bold else _REGULAR_WEIGHT)
-        if bold is True and not text_style.allows_bold(el, family or el.font_family):
+        if bold is True and not text_style.allows_bold(family or el.font_family):
             raise ValueError(_NO_BOLD_FONT)
     return ManualStyle(family, size, weight)
 
@@ -1759,7 +1743,7 @@ def _avoid_reserved(name: str) -> str:
     return "_" + name if name.upper() in _RESERVED_NAMES else name
 
 
-# ---- 書き出し (SVG 文字列を返す。ファイル保存はブラウザの FSA が行う) ----
+# ---- 書き出し (SVG 文字列を返す。ファイルの保存はブラウザが行う) ----
 
 
 def _rpc_exportSvg(s: WebSession, args: dict) -> dict:
@@ -1988,7 +1972,7 @@ def _rpc_exportPdfAbort(s: WebSession, args: dict) -> dict:
     return {}
 
 
-# ---- 辞書 JSON (文字列ベース。ファイル保存/読込はブラウザの FSA が行う) ----
+# ---- 辞書 JSON (文字列ベース。ファイルの保存と読み込みはブラウザが行う) ----
 
 
 def _rpc_dictJson(s: WebSession, _args: dict) -> dict:

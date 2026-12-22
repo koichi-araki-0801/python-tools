@@ -1,14 +1,14 @@
 """ローカル HTTP サーバ (127.0.0.1 のみ・標準ライブラリ)。
 
-QtWebEngine / QWebChannel を廃し、graph-editor と同じ「小さなローカルサーバ +
-ブラウザ (Edge アプリモード)」方式へ。本ハンドラは以下を担う:
+画面は Edge のアプリモードで開き、このサーバと HTTP でやり取りする (graph-editor と同じ形)。
+本ハンドラは以下を担う:
 
 - `GET /` ほか: `resources/web/` の静的配信 (拡張子ホワイトリスト + パストラバーサル防止)
 - `POST /rpc`: `{method, args}` を受け `rpc_methods.py` の `dispatch` へ流し `{ok, data}` を返す
 - `POST /upload?name=...`: PDF バイト列を受け `loader.py` の `open_document_bytes` で開く（ページの解析はしない）
 - `POST /quit` / `POST /ping`: ウィンドウ閉鎖ビーコン / 生存ハートビート (`app.py` のライフサイクル管理用)
 
-ファイル入出力 (PDF を開く / SVG を保存) はブラウザ側の File System Access API が担い、
+ファイル入出力 (PDF を開く / SVG を保存) は画面が `<input type=file>` と `<a download>` で行い、
 本サーバはバイト列の受け渡しと純粋な状態操作だけを行う (graph-editor と同じ思想)。
 `ThreadingHTTPServer` のため、セッション状態の変更は `server.lock` で直列化する。
 """
@@ -104,8 +104,7 @@ class _Handler(origin_guard.GuardedHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
-        # frame 化・他オリジン読み出し・MIME 誤解釈を断つ防御ヘッダ。成功応答も 404 も
-        # ここを通るので、`_send` 以外の送信経路を足すときは基底の `_reject` と同じく
+        # frame 化などを断つ防御ヘッダは、基底の `end_headers` がすべての応答に載せる
         self.end_headers()
         if body:
             self.wfile.write(body)
@@ -241,14 +240,13 @@ class _Handler(origin_guard.GuardedHTTPRequestHandler):
             # 呼ばれうる (PyMuPDF は別々の文書でも同時の使用を保証しない)。開くのはページ数を
             # 数えるだけで短い (実測 82 ms)。本文の受信はロックの外で済んでいる。ページの解析は
             # ここではせず、画面が `parsePages` で少しずつ頼む。
-            with self.server.upload_lock:
-                with self.server.lock:
-                    doc = loader.open_document_bytes(name, data)
-                    # 履歴のリセットは解析が成功してから。解析の**前**にクリアすると、
-                    # 読み込みに失敗したとき「読めなかったのに Undo 履歴だけ消えている」
-                    # 状態になる。
-                    session.undo.clear()
-                    session.add_document(doc)
+            with self.server.lock:
+                doc = loader.open_document_bytes(name, data)
+                # 履歴のリセットは解析が成功してから。解析の**前**にクリアすると、
+                # 読み込みに失敗したとき「読めなかったのに Undo 履歴だけ消えている」
+                # 状態になる。
+                session.undo.clear()
+                session.add_document(doc)
         except (PdfOpenError, ValueError) as exc:
             if isinstance(exc, PdfOpenError):
                 # 画面へ返すのは要約だけ。PyMuPDF の元の例外 (__cause__) はここでしか残らない。
@@ -349,8 +347,7 @@ def create_server(
 ) -> http.server.ThreadingHTTPServer:
     """127.0.0.1 で待ち受けるサーバを構築する (まだ serve はしない)。既定の `port=0` は
     空きポート。固定ポートが要る E2E も**この関数を通す**こと: `ThreadingHTTPServer` を
-    手組みすると `configure_guard` を忘れて `unconfigured` の全拒否になり (かつては
-    `test/e2e_server.py` が実際にその形だった)、同時接続の上限
+    手組みすると `configure_guard` を忘れて `unconfigured` の全拒否になり、同時接続の上限
     (`_BoundedThreadingHTTPServer`) も落ちる。許可リストは bind 後の実ポートから作る。
 
     `token` はセッショントークン。既定 (`None`) では起動ごとに新しい値を作る。固定値を
@@ -364,9 +361,6 @@ def create_server(
     server.web_root = os.path.abspath(web_root)
     server.session = session
     server.lock = threading.Lock()
-    # アップロードの直列化用。`lock`(共有状態の保護)とは別に持つことで、巨大 PDF の
-    # 解析中も `/rpc` が応答しつつ、アップロードだけは並列に積み上がらない。
-    server.upload_lock = threading.Lock()
     server.quit_event = threading.Event()
     server.last_seen = time.monotonic()
     origin_guard.configure_guard(

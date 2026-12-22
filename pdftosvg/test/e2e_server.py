@@ -31,7 +31,7 @@ PORT = int(os.environ.get("PDFTOSVG_E2E_PORT", "5180"))
 
 # E2E だけの固定セッショントークン。本番は起動ごとの CSPRNG 値 (`create_server` の既定) で、
 # ここは Playwright 側が `page.goto("/?token=...")` に同じ値を書けるようにするための例外。
-# `app_flow.e2e.ts` の `TOKEN` と一致させること (片方だけ変えると全 RPC が 403 になる)。
+# `test_pdftosvg_app_flow_e2e.py` の `TOKEN` と一致させること (片方だけ変えると全 RPC が 403 になる)。
 TOKEN = "e2e-fixed-session-token"
 
 

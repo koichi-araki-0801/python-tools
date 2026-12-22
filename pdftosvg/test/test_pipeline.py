@@ -3,13 +3,14 @@
 import xml.etree.ElementTree as ET
 from io import BytesIO
 
-from dictionary import apply as dict_apply
 from dictionary.store import DictionaryStore
 from engine.pdf_engine import load_document
 from export import font_embed
 from export.svg_exporter import _fmt, page_to_svg
 from fontTools.ttLib import TTFont
 from model.elements import TextElement
+
+from .builders import apply_dict
 
 
 def test_extract_kinds(vector_pdf):
@@ -55,12 +56,11 @@ def test_dictionary_auto_apply_on_header(vector_pdf, tmp_path):
     pg = doc.pages[0]
     store = DictionaryStore(tmp_path / "d.json")
     store.add("Header A", "見出し A")
-    n = dict_apply.auto_apply(pg, store)
+    n = apply_dict(pg, store)
     assert n == 1
     svg = page_to_svg(pg)
     assert "見出し A" in svg
     assert "Header A" not in svg
-    store.close()
 
 
 def test_svg_font_mapped_to_windows_name(vector_pdf):
@@ -86,7 +86,7 @@ def test_svg_textlength_on_unedited_text(vector_pdf):
 
 
 def test_svg_unedited_text_uses_baseline(vector_pdf):
-    """未編集テキストはベースライン原点に置き、dominant-baseline は付けない (従来不変)。"""
+    """未編集テキストはベースライン原点に置き、dominant-baseline は付けない 。"""
     doc = load_document(str(vector_pdf))
     pg = doc.pages[0]
     el = next(
@@ -112,8 +112,7 @@ def test_svg_replaced_text_centered_in_box(vector_pdf, tmp_path):
     cx, cy = el.bbox.x + el.bbox.w / 2, el.bbox.y + el.bbox.h / 2
     store = DictionaryStore(tmp_path / "d.json")
     store.add("Header A", "見出し")
-    dict_apply.auto_apply(pg, store)
-    store.close()
+    apply_dict(pg, store)
     svg = page_to_svg(pg)
     line = next(ln for ln in svg.splitlines() if "見出し" in ln)
     assert 'dominant-baseline="central"' in line
@@ -123,7 +122,7 @@ def test_svg_replaced_text_centered_in_box(vector_pdf, tmp_path):
 
 
 def test_svg_replaced_text_overflow_keeps_textlength(vector_pdf, tmp_path):
-    """箱の幅を超える置換語は従来どおり左端 + textLength で全幅圧縮する。"""
+    """箱の幅を超える置換語は左端 + textLength で全幅圧縮する。"""
     doc = load_document(str(vector_pdf))
     pg = doc.pages[0]
     el = next(
@@ -133,8 +132,7 @@ def test_svg_replaced_text_overflow_keeps_textlength(vector_pdf, tmp_path):
     cx = el.bbox.x
     store = DictionaryStore(tmp_path / "d.json")
     store.add("Header A", long_text)
-    dict_apply.auto_apply(pg, store)
-    store.close()
+    apply_dict(pg, store)
     svg = page_to_svg(pg)
     line = next(ln for ln in svg.splitlines() if long_text in ln)
     assert "textLength=" in line
@@ -161,8 +159,7 @@ def test_svg_embeds_bundled_font_for_japanese(vector_pdf, tmp_path):
     pg = doc.pages[0]
     store = DictionaryStore(tmp_path / "d.json")
     store.add("Header A", "見出し A")
-    dict_apply.auto_apply(pg, store)
-    store.close()
+    apply_dict(pg, store)
     svg = page_to_svg(pg)
     assert "@font-face" in svg
     assert "BIZ UDPGothic" in svg
@@ -196,8 +193,7 @@ def test_svg_with_embedded_font_is_byte_stable(vector_pdf, tmp_path):
     pg = doc.pages[0]
     store = DictionaryStore(tmp_path / "d.json")
     store.add("Header A", "見出し A")
-    dict_apply.auto_apply(pg, store)
-    store.close()
+    apply_dict(pg, store)
 
     first = page_to_svg(pg)
     assert "data:font/woff2;base64," in first  # 埋め込みが起きる経路であることの確認

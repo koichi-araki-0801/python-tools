@@ -69,8 +69,7 @@ MAX_RASTER_PIXELS = 16_000_000  # 1 ページの出力ピクセル数 (A4 @2.0 =
 MIN_RENDER_SCALE = 0.25  # これ以下には縮めない (縮めても読めないため諦めへ倒す)
 # 開いている全 PDF の解析済みページの合計のラスタ予算 (ページ上限だけでは足りない)
 _MAX_TOTAL_RASTER_PIXELS = 128_000_000
-_MAX_PAGES = 2_500  # 受け付けるページ数の上限
-MAX_PAGES = _MAX_PAGES  # 書き出し側 (RPC) が同じ上限を使うための公開名
+MAX_PAGES = 2_500  # 受け付けるページ数と、1 つの PDF に書き出すページ数の上限
 
 # 要素数の資源上限。ラスタ予算がページ寸法を押さえるのと同じ理由で、**ベクターページの
 # 要素数**も PDF 作成者が自由に決められる値である。要素数は seqno 照合・折返しグループ化
@@ -84,7 +83,7 @@ _MAX_TOTAL_ELEMENTS = 600_000
 
 # クリップ 1 個あたりの item 数上限。PDF 作成者 (= 攻撃者) が決められる値なので、
 # 巨大なパスで `d` 文字列を膨らませる形を止める。超過したクリップは
-# **適用せず** 従来どおり矩形で貼る (degrade。読み込み自体は止めない)。
+# **適用せず** 矩形のまま貼る (degrade。読み込み自体は止めない)。
 MAX_CLIP_ITEMS = 1_000
 
 # seqno 照合の索引パラメータ。候補は行バンド (高さ `_SEQNO_BAND_PT`) に登録し、
@@ -264,10 +263,10 @@ def _check_openable(pdf: "pymupdf.Document") -> None:
             "パスワード保護された PDF は読み込めません (開封パスワードを解除して"
             "ください)。"
         )
-    if pdf.page_count > _MAX_PAGES:
+    if pdf.page_count > MAX_PAGES:
         raise ValueError(
             f"PDF のページ数（{pdf.page_count:,} ページ）が、読み込める上限"
-            f"（{_MAX_PAGES:,} ページ）を超えています。"
+            f"（{MAX_PAGES:,} ページ）を超えています。"
             "必要なページだけを別の PDF に保存してから読み込んでください。"
         )
 
@@ -379,8 +378,7 @@ def _extract_page(
 
     # 候補は行バンド索引に載せる。span 1 個ごとに候補**全件**を線形走査すると、
     # どちらも PDF 作成者が決める件数なので O(n^2) が素通りする (1 ページ 10 万 span で
-    # 約 1e10 回 = 事実上終わらない。`upload_lock` を握ったままなので以後どのファイルも
-    # 開けなくなる)。索引は結果を変えず、当たらない候補を見ないだけである。
+    # 約 1e10 回 = 事実上終わらず、その間ほかの操作もすべて待たされる)。索引は結果を変えず、当たらない候補を見ないだけである。
     text_index = _SeqnoIndex(text_seqnos)
     image_index = _SeqnoIndex(image_seqnos)
     # 索引が照合を諦めたときは `match` が常に既定値を返し、不可視の判定は一度も使われない。
@@ -434,7 +432,7 @@ def _extract_page(
                         span, unreadable = _repair_span(span, repairs[span["font"]])
                         p.unreadable_text = p.unreadable_text or unreadable
                     bbox = Rect.from_xyxy(*span["bbox"])
-                    # 照合失敗は `None`。z は従来どおり直前の seqno へ倒すが、不可視の判定は
+                    # 照合失敗は `None`。z は直前の seqno へ倒すが、不可視の判定は
                     # 照合できた span にだけ与える (失敗分を不可視にすると本物の文字が消える)。
                     matched = text_index.match(bbox, None)
                     seqno = matched if matched is not None else prev_seqno
@@ -493,9 +491,8 @@ def _best_seqno(
     する狭い span が選ばれる。fill-shade のような無限大 bbox の候補も IoU≈0 で
     排除されるため、画像照合側の「無限 bbox 吸い込み」対策も兼ねる。
 
-    同点は**元の並び順が先**を採る。かつての線形走査は「最初に見つかった最大」を
-    残していたので、索引で走査順が変わっても出力 SVG が 1 バイトも変わらないよう
-    順序を明示的に持ち込む (`test_pipeline` の決定性はこの性質に依存する)。
+    同点は**元の並び順が先**を採る。索引は候補を見る順を変えるので、同じ PDF から
+    いつも同じ SVG が出るよう、順序を明示的に持ち込む (`test_pipeline` の決定性はこの性質に依存する)。
     """
     best = default
     best_iou = 0.0
@@ -515,16 +512,6 @@ def _best_seqno(
             best = seqno
             best_idx = idx
     return best
-
-
-def _match_seqno(bbox: Rect, candidates: List[Tuple[int, Rect]], default: int) -> int:
-    """bbox に最もフィットする候補の seqno を返す (IoU 最大、無ければ default)。
-
-    候補列を丸ごと走査する参照実装。ページ抽出は候補数が攻撃者の裁量なので
-    `_SeqnoIndex` 経由で使い、ここは小さな候補列 (テスト・単発照合) 用に残す。
-    """
-    entries = ((i, seqno, r) for i, (seqno, r) in enumerate(candidates))
-    return _best_seqno(bbox, entries, default, len(candidates))
 
 
 def _band_range(y0: float, y1: float) -> "Tuple[int, int] | None":
@@ -721,7 +708,7 @@ def _split_span(span: dict) -> List[dict]:
     SVG は連続した空白を 1 つに詰めて描くため、1 要素のままだと詰まった文字列が span の幅へ
     `textLength` で横に引き伸ばされ、列の位置も失われる。写しの bbox と基準位置はその部分の
     文字から取り直す (前後の空白は `_span_text_box` が外す)。分ける所の無い span は
-    そのまま返す (従来の出力と一致させる)。
+    そのまま返す。
     """
     chars = span.get("chars")
     if not chars:
@@ -767,7 +754,7 @@ def _span_text_box(span: dict) -> Tuple[str, tuple, tuple]:
     span の bbox は空白の分まで広いが、SVG は描画時に前後の空白を落とす。広い bbox の幅で
     `textLength` を掛けると、残った数字が横に数倍へ引き伸ばされる。そこで残す文字の箱の
     和集合と、先頭に残る文字の基準位置へ縮める。前後に空白が無い span は span の値を
-    そのまま返す (従来の出力と一致させる)。
+    そのまま返す。
     """
     bbox = tuple(span["bbox"])
     origin = tuple(span.get("origin", (bbox[0], bbox[3])))
@@ -1213,7 +1200,7 @@ def _image_orient(
     ページ空間 (y 下) へ写す (`insert_image(..., rotate=...)` と `/Rotate` の組合せを描画して
     実測した。画素の y 下はページの y 下へそのまま対応し、上下の反転は挟まない)。これに ``rot``
     を合成した線形部分が 90° 単位の回転・反転のどれかなら、その符号を返す。斜めの配置や
-    退化した行列は既定の向き (書き出しは従来どおり軸に揃った箱へ貼るだけ) にする。
+    退化した行列は既定の向き (書き出しは軸に揃った箱へ貼るだけ) にする。
     """
     if not transform:
         return UPRIGHT_ORIENT
@@ -1389,7 +1376,7 @@ def _clip_path_for(index: dict, bbox: Rect, rot: "pymupdf.Matrix | None" = None)
     選んでから上限判定すると、選ばれた候補が item 数上限超のとき、同じ scissor に有効な
     下位候補があってもクリップが落ちる。落ちた結果は不透明な矩形が下の図形を覆い隠す
     状態で、この機能が直したバグ (螺旋切り抜きの消失) の無言の再発になる。どの候補も
-    使えなければ従来どおりクリップ無しへ degrade する。
+    使えなければクリップ無しで貼る。
     """
     key = (round(bbox.x, 1), round(bbox.y, 1), round(bbox.x1, 1), round(bbox.y1, 1))
     cands = index.get(key)

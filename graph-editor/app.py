@@ -52,7 +52,7 @@ _EDGE_INSTALL_ENV_DIRS = ("ProgramFiles(x86)", "ProgramFiles", "LocalAppData")
 # ── 同梱リソースの解決 ──
 
 # 同梱ファイルの基準ディレクトリ。PyInstaller 実行時は展開先 `_MEIPASS`(ui.html 等を
-# ルート直下へ収録: `scripts/build.ps1` の --add-data 配置先を参照)、開発実行時は Web 資産を
+# ルート直下へ収録: `scripts/build.py` の --add-data 配置先を参照)、開発実行時は Web 資産を
 # 集約した `resources/web/`(`pdftosvg` と同じ構成)。
 _RESOURCE_BASE = getattr(
     sys,
@@ -130,8 +130,7 @@ def _load_resources():
 # 出さない**: 出さないこと自体が防御で、許可外オリジンのプリフライトを必ず失敗させる。
 #
 # 本セクションは `pdftosvg/src/web/origin_guard.py` と**同一仕様の並行実装**である
-# (graph-editor は実行時依存ゼロ・単一 `app.py` が設計前提のため共有モジュールを持てない。
-# `resources/web/lib/leader_geom.cjs` と pie-chart の関係と同じ運用)。判定順・理由コード・
+# (graph-editor は実行時依存ゼロ・単一 `app.py` が設計前提のため共有モジュールを持てない)。判定順・理由コード・
 # 許可リストの中身は逐語で揃えてあり、**片方を変えたら必ず両方を変える**こと。テストベクタも
 # 両プロジェクトへ複製している (`test/test_app_guard.py` と
 # `pdftosvg/test/test_origin_guard.py`)。

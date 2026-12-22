@@ -61,20 +61,20 @@ def test_other_closing_punctuation_keeps_left_edge(ch):
 
 
 def test_halfwidth_punctuation_keeps_textlength():
-    """半角の約物は元 PDF でも字面が詰まっている前提なので従来どおり。"""
+    """半角の約物は元 PDF でも字面が詰まっている前提なので今までどおり。"""
     line = _page_with("(", w=5.75)
     assert "textLength=" in line
     assert 'lengthAdjust="spacingAndGlyphs"' in line
 
 
 def test_multi_character_text_keeps_textlength():
-    """約物を含んでいても 2 文字以上なら従来どおり幅を合わせる。"""
+    """約物を含んでいても 2 文字以上なら今までどおり幅を合わせる。"""
     line = _page_with("［実践", w=34.5)
     assert "textLength=" in line
     assert "text-anchor" not in line
 
 
 def test_single_ideograph_keeps_textlength():
-    """約物でない全角 1 文字は従来どおり (字面が枠いっぱいで詰めが起きない)。"""
+    """約物でない全角 1 文字は (字面が枠いっぱいで詰めが起きない)。"""
     line = _page_with("実")
     assert "textLength=" in line

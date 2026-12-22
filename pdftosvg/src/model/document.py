@@ -53,8 +53,9 @@ class Document:
     source_path: str
     pages: List[Page] = field(default_factory=list)
     # 開いたままの PDF (`engine.pdf_engine._LazyPdf`)。未解析のページを解析するのに使う。
-    # model は engine に依存しないので型は object で持つ。全ページ解析済みなら None でよい。
+    # 型は object で持つ (model から engine の型を参照しない)。全ページ解析済みなら None でよい。
     lazy: Optional[object] = None
     # ファイルごとの固定の番号。一覧の並び (fileIndex) は途中のファイルを外すとずれるので、
     # 解析を少しずつ頼む RPC (`parsePages`) はこちらでファイルを指す。
     file_id: int = 0
+    byte_size: int = 0  # 元の PDF の大きさ (ファイルカードの表示用)

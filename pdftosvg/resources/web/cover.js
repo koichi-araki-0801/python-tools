@@ -2,7 +2,7 @@
 // cover.js — 手順 3「文字追加」ツールのオーバーレイ (文字と背景の四角の同期だけを持つ)
 // =============================================================================
 // 箱の描画・選択・移動・角ハンドル伸縮は `rect-overlay.js` と共有する。ここが持つのは
-// 「上書き固有の部分」= どの一覧 RPC を引くか (`coverList`) と、選んだとき入力欄 (`#cover-text`) に
+// 「文字追加に固有の部分」= どの一覧 RPC を引くか (`coverList`) と、選んだとき入力欄 (`#cover-text`) に
 // 何を映すか、そして入力欄の確定 (`updateCover {text}`) だけ。
 import { createRectOverlay } from "./rect-overlay.js";
 import { S } from "./state.js";
@@ -47,9 +47,9 @@ function drawCoverOverlay(host) { return overlay.draw(host); }
 function installCoverDrag(host) { return overlay.installDrag(host); }
 function clearCoverSel() { overlay.clearSel(); }
 
-/** 入力欄の確定 (Enter / change)。上書きを選んでいれば選択中の要素の語だけを変え、
+/** 入力欄の確定 (Enter / change)。追加した文字を選んでいれば選択中の要素の語だけを変え、
  *  `S.coverText` (次に置く語) には触れない。未選択なら次に置く語を確定する。
- *  (選択中の編集で `S.coverText` を書き換えると、選択を解いたあとに置く上書きへ
+ *  (選択中の編集で `S.coverText` を書き換えると、選択を解いたあとに置く文字へ
  *  編集中の語が紛れ込む — `input` リスナーの選択有無ガードと対で守る) */
 async function commitCoverText(text) {
   if (S.coverSel === null) { S.coverText = text; return; }

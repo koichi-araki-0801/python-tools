@@ -142,7 +142,6 @@ def test_http_shell_smoke(tmp_path, vector_pdf):
     finally:
         server.shutdown()
         server.server_close()
-        s.store.close()
 
 
 def test_upload_does_not_auto_apply(tmp_path, vector_pdf):
@@ -170,7 +169,7 @@ def test_upload_does_not_auto_apply(tmp_path, vector_pdf):
             "svg"
         ]
         assert "Header A" in svg and "見出し" not in svg
-        # 明示の再適用では従来どおり置換される
+        # 明示の再適用では置換される
         r = rpc_methods.dispatch(s, "reapplyDict", {})
         assert r["count"] >= 1
         svg = rpc_methods.dispatch(s, "exportSvg", {"fileIndex": 0, "pageInFile": 0})[
@@ -180,7 +179,6 @@ def test_upload_does_not_auto_apply(tmp_path, vector_pdf):
     finally:
         server.shutdown()
         server.server_close()
-        s.store.close()
 
 
 def test_upload_opens_pdf_under_session_lock(tmp_path, vector_pdf, monkeypatch):

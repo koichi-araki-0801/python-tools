@@ -127,10 +127,7 @@ def is_cover_box_locked(el: TextElement) -> bool:
     return el.invisible and not el.manual_cover
 
 
-def allows_bold(el: TextElement, family: Optional[str]) -> bool:
-    """太字を選べるか。表に無い書体 (元の PDF 由来) は可とする。"""
-    if family is None:
-        ms = el.manual_style
-        family = ms.family if ms is not None and ms.family else el.font_family
+def allows_bold(family: str) -> bool:
+    """書体 `family` で太字を選べるか。表に無い書体 (元の PDF 由来) は可とする。"""
     f = edit_font(family)
     return True if f is None else f.has_bold

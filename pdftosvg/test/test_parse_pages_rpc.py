@@ -43,7 +43,6 @@ def session(tmp_path):
     store = DictionaryStore(tmp_path / "d.json")
     s = WebSession(store, FakeUndo())
     yield s
-    store.close()
 
 
 def _open(s: WebSession, data: bytes, name: str = "a.pdf"):

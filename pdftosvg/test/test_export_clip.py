@@ -198,7 +198,7 @@ def test_image_clip_emits_clippath_and_reference():
 
 
 def test_image_without_clip_has_no_clippath():
-    """clip_d が空の画像は従来どおり <clipPath> を作らない (既存出力を変えない)。"""
+    """clip_d が空の画像は <clipPath> を作らない (既存出力を変えない)。"""
     pg = _page_with_clipped_image()
     pg.elements[0].clip_d = ""
     svg = page_to_svg(pg)

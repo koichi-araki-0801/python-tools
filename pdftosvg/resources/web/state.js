@@ -22,22 +22,22 @@ var S = {
   page: 0,              // 現在ページ (通し index)
   filterFor: { 2: "matched", 3: "all" },   // レールの絞り込み (手順 2: matched|all / 手順 3: all|edited)
   collapsed: {},        // "step:fi" -> true (レールのファイル折り畳み)
-  tool: null,           // 手順3 ツール (null=無選択 / crop / border / cover / move / textedit)。無選択でもクリックでの要素選択は効く
-  cropDrag: null,       // 範囲ドラッグ中の状態 {origin,rubber,mode}
+  tool: null,           // 手順3 ツール (null=無選択 / crop / border / cover / move)。無選択でもクリックでの要素選択は効く
+  cropDrag: null,       // 範囲ドラッグ中の状態 {origin,rubber,mode,additive}
   dragMoved: false,     // 直前の mouseup がドラッグ由来か (続けて飛ぶ click を握り潰す)
   coverText: "",        // 文字追加ツールの文字 (空なら四角だけ)
   coverBox: true,       // 文字追加ツールで背景を四角で隠すか
-  coverSel: null,       // 上書きツールで選んでいる要素 id (null = 未選択。入力欄は次に置く語)
-  coverDrag: null,      // 上書きの移動・伸縮中の状態 (`cover.js` が使う)
+  coverSel: null,       // 文字追加ツールで選んでいる要素 id (null = 未選択。入力欄は次に置く語)
+  coverDrag: null,      // 追加した文字の移動・伸縮中の状態 (`cover.js` が使う)
   elSel: {},            // "fi:pi" -> {elId:true} (要素選択)
-  svgCache: {},         // "fi:pi" -> {svg,width,height}
+  svgCache: {},         // "fi:pi" (グレーは "fi:pi:g") -> `pageSvg` の応答
   zoomFor: { 2: 1, 3: 1, 4: 1 },        // 手順2/3/4 のキャンバス内ズーム倍率
   borderColor: "#000000",       // 枠線ツールの色 (未選択のとき = 次に置く枠線の色)
   borderWidth: 1,       // 枠線ツールの太さ (pt。未選択のとき = 次に置く枠線の太さ)
   cropAll: false,       // 範囲削除ツールで線や図形も消すか (false = 文字だけ。ページ・手順の移動では保つ)
   borderSel: null,      // 枠線ツールで選んでいる要素 id (null = 未選択。入力欄は次に置く値)
   borderDrag: null,     // 枠線の移動・伸縮中の状態 (`border.js` が使う)
-  moveSel: null,        // 移動ツールで選んだ要素 {elIds, bbox:{x,y,w,h}} (null = 未選択。`move.js` が使う)
+  moveSel: null,        // 移動ツールの選択 {elIds, bbox, limit, reflow, pinned} (null = 未選択。意味は `move.js` の冒頭)
   moveBlocked: [],      // ページごとの「移動できない」判定 (`state` の `moveBlocked[]`。スキャン・OCR 文字層のページ)
   clipboard: null,      // 切り取り・コピーの置き場 (`state` の `clipboard`。null = 空 / {kind:"cut"|"copy", fileIndex, pageInFile, elIds})
   expMode: "all",       // 書き出しモード: page/all/spec
@@ -134,12 +134,12 @@ function applyState(st) {
 
 /** 通しページ g の辞書一致の件数 (置換済み + 未置換)。0 なら「辞書に一致しないページ」 */
 function matchCount(g) { var m = S.matches2[g]; return m ? m.applied + m.pending : 0; }
-/** 通しページ g の編集の件数 (削除 + 枠線 + 上書き)。0 なら「編集していないページ」 */
+/** 通しページ g の編集の件数 (削除 + 枠線 + 文字追加 + 文字修正)。0 なら「編集していないページ」 */
 function editCount(g) { var e = S.edits3[g]; return e ? e.removed + e.borders + e.covers + e.texts : 0; }
 
 /** レールに出す通しページ index の配列。絞り込み (`S.filterFor`) を通した結果で、
  *  手順 2 はスキャンページを絞り込みに関わらず出さない (辞書が構造的に当たらないため)。
- *  手順 3 はスキャンページも出す (上書きの対象になる)。レールの行・ファイル行の件数はここを通す。 */
+ *  手順 3 はスキャンページも出す (文字追加の対象になる)。レールの行・ファイル行の件数はここを通す。 */
 function railPages(phase) {
   var filt = S.filterFor[phase]; var out = [];
   S.PAGES.forEach(function (_pg, g) {
@@ -177,7 +177,7 @@ function matchTotals() {
   });
   return t;
 }
-/** 手順 3 のまとめ: 編集したページ数と、削除・枠線・上書きの件数 */
+/** 手順 3 のまとめ: 編集したページ数と、削除・枠線・文字追加の件数 */
 function editTotals() {
   var t = { pages: 0, removed: 0, borders: 0, covers: 0, texts: 0 };
   S.edits3.forEach(function (e, g) {
@@ -265,9 +265,9 @@ function stepAllowed(n) {
 
 /** 手順を移るときに、手順 3 の編集で使う一時状態を既定へ戻す。再描画は呼び出し側。
  *
- * 対象は要素の選択 (青枠)・上書きの選択 (緑枠)・枠線の選択・移動の選択・ツール・`dragMoved` の 6 つ。手順を
+ * 対象は要素の選択 (青枠)・追加した文字の選択 (緑枠)・枠線の選択・移動の選択・ツール・`dragMoved` の 6 つ。手順を
  * またいで選択・ツールを残すと、戻った直後のクリックが残っていた選択を外して「削除」が効かなく
- * なり、ツールも「上書き」や「範囲削除」のまま始まってしまう。`dragMoved` も一時状態の一つで、
+ * なり、ツールも「文字追加」や「範囲削除」のまま始まってしまう。`dragMoved` も一時状態の一つで、
  * ページ外の余白で mouseup したドラッグの直後は `wireEditTools` を経由せずここでツールが
  * `null` に戻ることがあり (「次へ」「戻る」・ステップバー)、そのときにフラグを残すと手順 3 へ
  * 戻ってからの最初の要素クリックが握り潰される。手順を移る経路 (「次へ」・「戻る」・ステップバー)
@@ -299,7 +299,7 @@ function exportPageList(specValue, parseSpecFn) {
     return parseSpecFn(specValue, S.FILES[fi].pages)
       .map(function (n) { return { fileIndex: fi, pageInFile: n - 1 }; });
   }
-  return []; // page モードは exportPage を使うため対象外
+  return []; // page モードは `exportItems` (`app.js`) が 1 ページだけを組む
 }
 
 function expCount(specValue, parseSpecFn) {

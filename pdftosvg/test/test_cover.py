@@ -89,14 +89,14 @@ def test_none_image_is_fallback():
 
 
 def test_decode_image_returns_rgb():
-    im = cover.decode_image(_png(_image(4, 4, (1, 2, 3))), "png")
+    im = cover.decode_image(_png(_image(4, 4, (1, 2, 3))))
     assert im is not None and im.mode == "RGB" and im.size == (4, 4)
 
 
 def test_decode_image_rejects_broken_and_oversized(monkeypatch):
-    assert cover.decode_image(b"\x89PNG broken", "png") is None
+    assert cover.decode_image(b"\x89PNG broken") is None
     monkeypatch.setattr(cover, "MAX_COVER_IMAGE_PIXELS", 8)
-    assert cover.decode_image(_png(_image(4, 4, (0, 0, 0))), "png") is None
+    assert cover.decode_image(_png(_image(4, 4, (0, 0, 0)))) is None
 
 
 def test_deterministic_tie_break_prefers_smaller_color():
@@ -190,7 +190,7 @@ def _rgba(w: int, h: int, color, alpha_box=None) -> Image.Image:
 
 def test_transparent_pixels_composite_onto_white():
     """透明画素は格納 RGB ではなく白として数える (合成せずに捨てると黒い当て板になる)。"""
-    im = cover.decode_image(_png(_rgba(8, 8, (0, 0, 0), alpha_box=(0, 0, 2, 2))), "png")
+    im = cover.decode_image(_png(_rgba(8, 8, (0, 0, 0), alpha_box=(0, 0, 2, 2))))
     assert im is not None and im.mode == "RGB"
     assert im.getpixel((7, 7)) == (255, 255, 255)  # 透明部分 → 白
     assert im.getpixel((0, 0)) == (0, 0, 0)  # 不透明部分 → そのまま
@@ -198,7 +198,7 @@ def test_transparent_pixels_composite_onto_white():
 
 def test_mostly_transparent_image_samples_white_background():
     """透明が多数派の画像では背景色が白になる (黒い矩形で隠さない)。"""
-    im = cover.decode_image(_png(_rgba(8, 8, (0, 0, 0), alpha_box=(0, 0, 2, 2))), "png")
+    im = cover.decode_image(_png(_rgba(8, 8, (0, 0, 0), alpha_box=(0, 0, 2, 2))))
     c = cover.sample_colors(im, Rect(0, 0, 8, 8), Rect(0, 0, 8, 8))
     assert c.background == "#ffffff"
     assert c.fallback is False
@@ -212,7 +212,7 @@ def test_grayscale_output_is_la_and_composites_to_white():
     gray_bytes, gray_ext = to_gray_image(src, "png")
     with Image.open(io.BytesIO(gray_bytes)) as g:
         assert g.mode == "LA"
-    im = cover.decode_image(gray_bytes, gray_ext)
+    im = cover.decode_image(gray_bytes)
     assert im is not None and im.mode == "RGB"
     assert im.getpixel((7, 7)) == (255, 255, 255)  # 透明部分 → 白
     assert im.getpixel((0, 0)) != (255, 255, 255)  # 不透明部分 → 灰色が残る
@@ -223,7 +223,7 @@ def test_palette_transparency_composites_to_white():
     im = Image.new("P", (8, 8), 0)
     im.putpalette([255, 0, 0] + [0, 0, 0] * 255)
     im.info["transparency"] = 0
-    decoded = cover.decode_image(_png(im), "png")
+    decoded = cover.decode_image(_png(im))
     assert decoded is not None
     assert decoded.getpixel((0, 0)) == (255, 255, 255)
 

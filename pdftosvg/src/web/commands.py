@@ -1,9 +1,7 @@
 """編集操作のコマンド群。モデル (Page/Element) を直接更新する。
 
-旧実装は ``QUndoCommand`` 派生だったが、QtWebEngine 撤廃に伴い素の Python クラスへ。
-:class:`web.undo_stack.UndoStack` が push 時に ``redo()`` を実行し、``undo()`` /
-``redo()`` で巻き戻す。``redo()`` / ``undo()`` の本体とコンストラクタ・シグネチャは
-従来と不変 (rpc_methods 側は無改変)。
+:class:`web.undo_stack.UndoStack` が push のときに ``redo()`` を実行し、``undo()`` /
+``redo()`` で戻す・やり直す。
 """
 
 from __future__ import annotations

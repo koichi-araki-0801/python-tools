@@ -11,8 +11,6 @@
 import os
 from PyInstaller.utils.hooks import collect_dynamic_libs
 
-block_cipher = None
-
 # SPECPATH は PyInstaller が注入する spec ファイルのあるディレクトリ。
 # これを基準にすることで、どこから pyinstaller を起動しても同じ結果になる。
 ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
@@ -24,7 +22,7 @@ if os.path.isdir(RESOURCES):
     datas.append((RESOURCES, "resources"))
 
 # 同梱フォント (本プロジェクトの fonts/)。BIZ UDPGothic (TTF) / Noto Serif JP を
-# config.font_dir() が frozen 時に _MEIPASS/fonts として解決するため fonts 配下へ展開。
+# config.font_path() が frozen 時に _MEIPASS/fonts として解決するため fonts 配下へ展開。
 FONTS = os.path.join(ROOT, "fonts")
 if os.path.isdir(FONTS):
     datas.append((FONTS, "fonts"))
@@ -32,10 +30,8 @@ if os.path.isdir(FONTS):
 # PyMuPDF のネイティブライブラリを確実に同梱
 binaries = collect_dynamic_libs("pymupdf")
 
-# UI は OS 標準の Edge を「アプリモード」で開いて描画する (web.server + resources/web)。
-# PySide6 / QtWebEngine は実行時に一切使わないため明示的に除外し、Qt ランタイム
-# (QtWebEngineProcess.exe / *.pak / locales / ICU / 各 Qt DLL) の同梱を防ぐ。
-# これで配布サイズが従来比 ~120〜150MB 縮む。tkinter も未使用。
+# UI は OS 標準の Edge で開くので、Qt (PySide6) と tkinter は使わない。ビルドする PC に入って
+# いても exe へ混ざらないよう、名前を挙げて除外する。
 # pymupdf4llm と pymupdf.layout は PyMuPDF フル版の wheel が同梱する一式で、依存の numpy・
 # onnxruntime を --no-deps で入れないため exe では使えない。`import pymupdf` は両方を
 # try で読むので、外しても起動は変わらない。入っていないことは scripts/build.py が PYZ で検査する。
@@ -56,7 +52,6 @@ a = Analysis(
     hookspath=[],
     runtime_hooks=[],
     excludes=excludes,
-    cipher=block_cipher,
     noarchive=False,
 )
 

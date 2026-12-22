@@ -5,40 +5,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PdfToSvg</title>
 <link rel="stylesheet" href="styles.css">
-<style>
-  html, body { height: 100%; margin: 0; }
-  body { background: var(--paper); }
-  /* 実ページ (SVG) のホスト */
-  .page-host {
-    background: #fff; border-radius: 3px; line-height: 0; position: relative;
-    box-shadow: 0 1px 1px oklch(0.4 0.02 262/0.08), 0 18px 50px oklch(0.4 0.02 262/0.16);
-  }
-  /* 拡大でページが画面より大きくなっても、白い土台を SVG の大きさに合わせる。親の .canvas-scroll は flex なので、
-     既定の stretch のままだと土台の高さが画面の高さで止まり、はみ出た所で灰色のキャンバスが透ける */
-  .page-host, #trim-stage { flex: none; align-self: flex-start; }
-  .page-host svg { display: block; }
-  .page-host.empty { display: grid; place-items: center; width: 300px; height: 400px; }
-  /* 手順3 のページ土台も手順2 と同じ白カードに（背景が透けないように） */
-  #trim-stage {
-    background: #fff; border-radius: 3px;
-    box-shadow: 0 1px 1px oklch(0.4 0.02 262/0.08), 0 18px 50px oklch(0.4 0.02 262/0.16);
-  }
-  #trim-stage svg { display: block; }
-  /* 移動ツールで切り取って、まだ貼っていない要素 (`move.js` の `paintCutMarks` が付ける) */
-  #trim-stage svg .cut-pending { opacity: .45; outline: 1px dashed; }
-  .page-loading { color: var(--faint); font-size: 12px; font-family: var(--font-ui); line-height: 1.5; }
-  .sel-box { position: absolute; border: 1.5px solid var(--accent);
-    background: oklch(0.58 0.105 240/0.14); pointer-events: none; border-radius: 2px; }
-  .crop-rubber { position: absolute; border: 2px solid var(--accent);
-    background: oklch(0.58 0.105 240/0.12); pointer-events: none; border-radius: 2px; }
-  .editor.tool-crop .page-host, .editor.tool-crop .doc-stage,
-  .editor.tool-border .page-host, .editor.tool-border .doc-stage,
-  .editor.tool-cover .page-host, .editor.tool-cover .doc-stage { cursor: crosshair; }
-  .editor .page-host [data-el] { cursor: pointer; }
-  /* 手順2: 文字クリックで「元の語」に取り込めることを示す */
-  .screen[data-screen="2"] .page-host text[data-el] { cursor: pointer; }
-  .el-hot { outline: 2px solid var(--accent); }
-</style>
 </head>
 <body>
 
@@ -150,7 +116,7 @@
           <div class="panel-body">
             <div id="confirm-dyn" style="display:flex;flex-direction:column;min-height:0;flex:1;gap:14px;"></div>
           </div>
-          <div class="panel-foot" id="pagefoot-2">
+          <div class="panel-foot">
             <div class="pa-btns">
               <button class="btn outline" id="prev-page-2">前のページ</button>
               <button class="btn outline" id="next-match-2">次の一致ページ</button>
@@ -249,9 +215,9 @@
             <label class="field-label" for="te-text">文字</label>
             <textarea id="te-text" class="input multiline" rows="2" maxlength="200"></textarea>
             <label class="field-label" for="te-family">フォント</label>
-            <select id="te-family" class="te-select"></select>
+            <select id="te-family"></select>
             <div class="te-row">
-              <select id="te-size-mode" class="te-select"><option value="auto">自動</option><option value="fixed">指定</option></select>
+              <select id="te-size-mode"><option value="auto">自動</option><option value="fixed">指定</option></select>
               <label class="te-size"><input type="number" id="te-size" min="4" max="72" step="0.5">pt</label>
               <label class="te-bold"><input type="checkbox" id="te-bold"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4h6.5a4 4 0 0 1 0 8H7z"></path><path d="M7 12h7.5a4 4 0 0 1 0 8H7z"></path></svg></label>
             </div>
@@ -262,7 +228,7 @@
           </div>
           <div id="trim-dyn" style="display:flex;flex-direction:column;min-height:0;flex:1;gap:10px;"></div>
         </div>
-        <div class="panel-foot" id="pagefoot-3">
+        <div class="panel-foot">
           <div class="pa-btns">
             <button class="btn outline" id="prev-page-3">前のページ</button>
             <button class="btn outline" id="next-page-3">次のページ</button>
@@ -342,11 +308,11 @@
   </div>
 </div>
 
-<!-- role/aria-live: 書き出し完了などの通知をスクリーンリーダーにも読み上げさせる。 -->
 <!-- 全ページ操作の前に解析の完了を待つ表示 (`app.js` の `waitParsed`) -->
 <div class="parse-wait" id="parse-wait" hidden>
   <div class="parse-wait-box"><span id="parse-wait-text"></span><button type="button" class="btn" id="parse-wait-cancel">やめる</button></div>
 </div>
+<!-- role/aria-live: 書き出し完了などの通知をスクリーンリーダーにも読み上げさせる。 -->
 <div class="toast" id="toast" role="status" aria-live="polite"><span class="toast-body"></span><button type="button" class="toast-close" aria-label="閉じる">×</button></div>
 
 <script src="rpc.js"></script>

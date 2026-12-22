@@ -62,14 +62,14 @@ def test_parse_matches_load_document(vector_pdf):
 
 
 def test_open_lazy_rejects_over_max_pages(monkeypatch):
-    monkeypatch.setattr(pdf_engine, "_MAX_PAGES", 2)
+    monkeypatch.setattr(pdf_engine, "MAX_PAGES", 2)
     with pytest.raises(ValueError) as exc:
         open_lazy(_pdf_bytes(3))
     assert "読み込める上限（2 ページ）" in str(exc.value)
 
 
 def test_max_pages_is_2500():
-    assert pdf_engine._MAX_PAGES == 2_500
+    assert pdf_engine.MAX_PAGES == 2_500
 
 
 def test_open_lazy_rejects_broken_bytes():

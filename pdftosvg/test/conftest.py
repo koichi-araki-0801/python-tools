@@ -190,7 +190,7 @@ def ocr_layer_two_page_pdf() -> Path:
     return _build_ocr_layer_pdf(FIXTURES / "ocr_layer_two_page_sample.pdf", 2)
 
 
-# ── JS 単体・E2E 移植用ハーネス（設計書 §4.2。graph-editor 側フェーズ 3 がコピーして流用）──
+# ── JS の単体テスト・E2E 用の静的サーバとブラウザ ──
 
 WEB_ROOT = os.path.join(os.path.dirname(__file__), "..", "resources", "web")
 

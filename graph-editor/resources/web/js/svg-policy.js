@@ -11,10 +11,8 @@
 // 「別の言語機能」で必ず回避される。列挙漏れの向きを「危険物を見落とす」から
 // 「便利機能を見落とす (= 表示が欠けるだけ)」へ反転させるのが本モジュールの目的。
 //
-// DOM に依存しない純粋関数のみを置く (`pie-rules.js` と同じ流儀)。node の vitest から
-// そのまま import して迂回入力を単体で検証できるようにするため。
-// 配布 exe は `resources/web/js` をディレクトリ丸ごと同梱する (`scripts/build.ps1`)
-// ので、`lib/*.cjs` と違い本ファイルの追加でビルド定義を触る必要はない。
+// DOM に依存しない純粋関数のみを置く (`pie-rules.js` と同じ流儀)。迂回する入力を単体テスト
+// (`test/test_grapheditor_svg_policy_js.py`) で確かめられるようにするため。
 
 // ── 1. 名前空間 ──
 // 判定は**名前空間 URI と `localName` の対**で行い、`nodeName` / `attr.name` のような
@@ -25,8 +23,7 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 const XMLNS_NS = "http://www.w3.org/2000/xmlns/";
 
 // ── 2. 要素の許可集合 ──
-// 前半 8 種は pie-chart の実出力 (`out/_baseline` + `out/svg_js` の全 166 ファイル) を
-// 機械走査して得た実測値そのもの。後半 7 種は「外部フェッチもスクリプトも持ちえない」
+// 前半 8 種は、このツールで扱う円グラフの SVG (166 ファイル) に実際に出てきた要素。後半 7 種は「外部フェッチもスクリプトも持ちえない」
 // 図形・注記要素の余白。
 //
 // 大小文字は畳まない: XML は case-sensitive で、畳むと `viewBox` / `textLength` /
@@ -44,7 +41,7 @@ const ALLOWED_ELEMENTS = new Set([
 ]);
 
 // ── 3. 属性の許可集合 ──
-// pie-chart 実測の 29 種を核に、エディタが保存時に書き戻す属性 (`transform` /
+// 円グラフの SVG に実際に出てきた 29 種を核に、エディタが保存時に書き戻す属性 (`transform` /
 // `textLength` / `lengthAdjust` / `data-line-count` / `data-name-scale-x` / `stroke-*`)
 // と、上記図形要素の幾何・表示属性を足したもの。往復 (保存 → 再読込) が成立する範囲を
 // 常に含めること。漏れると「自分の出力を自分で開けない」。
@@ -332,7 +329,6 @@ export {
   SVG_NS,
   XMLNS_NS,
   ALLOWED_ELEMENTS,
-  ALLOWED_ATTRS,
   isAllowedElement,
   isAllowedAttr,
   sanitizeAttrValue,

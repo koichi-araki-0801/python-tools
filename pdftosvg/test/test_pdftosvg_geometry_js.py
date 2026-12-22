@@ -1,7 +1,6 @@
 # =============================================================================
-# test_pdftosvg_geometry_js.py — resources/web/geometry.js の単体移植
+# test_pdftosvg_geometry_js.py — resources/web/geometry.js の単体テスト
 # =============================================================================
-# 旧 vitest ファイルからの移植テストと、geometry.js へ統合された矩形ヘルパの単体テスト。
 import pytest
 
 from .pdftosvg_js_harness import js

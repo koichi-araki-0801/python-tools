@@ -10,7 +10,7 @@ import {
   S, curElSel, pkey,
   applyState, applyParsed, syncParsed, parseProgress, resetPhaseUi, advancePhase,
   exportPageList, expCount, zipName, chunkBySize, pdfJobs, exportFormat, svgNameTail,
-  figKey, svgKey, svgKeys, figSelOf, figSelPeek, figCount, seedFigSel, exportFigureList, adoptedFigures,
+  figKey, svgKey, svgKeys, figSelOf, figSelPeek, figCount, seedFigSel, exportFigureList,
   phaseAfterLoad, phaseBeforeExport, phaseBeforeTrim, stepAllowed, skipsPhase2, firstEditablePage2, landOnPhase2,
   matchCount, nextMatched, scannedCountOf, scannedTotal, matchTotals, editTotals,
 } from "./state.js";
@@ -32,17 +32,13 @@ import {
 
   var app = document.getElementById("app");
 
-  // ── 1. アイコン ── (icons.js が担う)
+  // 可変状態は state.js の `S` に集める (導出・遷移の関数も同居)。
 
-  // ── 2. 状態 ──
-  // 可変状態は state.js の `S` に集約 (導出・遷移関数も同居)。ここは表示定数のみ。
-  // ── 3. ファイル入出力 ──
+  // ── ファイル入出力 ──
   // File System Access API のネイティブピッカー (`showOpenFilePicker` / `showSaveFilePicker` /
   // `showDirectoryPicker`) は VDI/リモートデスクトップの管理された Edge でレンダラごとクラッシュ
-  // するため一切使わない。開く = 従来型 `<input type=file>`、保存 = `<a download>` に統一する。
-  // 本 UI は開いて得たハンドルを使わず内容だけ扱うので、機能差は「保存先がダウンロード
-  // フォルダ固定」になる点のみ。安定性を優先する判断。`hasFsSave` は常に false を返す。
-  function hasFsSave() { return false; }
+  // するため一切使わない。開くのは `<input type=file>`、保存は `<a download>` (保存先は
+  // ダウンロードフォルダ固定) に統一する。
 
   // `<input type=file>` でファイルを開く小ヘルパ (multiple/accept を指定可)。
   function pickViaInput(accept, multiple) {
@@ -78,22 +74,8 @@ import {
     setTimeout(function () { a.remove(); URL.revokeObjectURL(url); }, 1000);
   }
 
-  // 1 ファイルを保存。成功で true、ユーザーがキャンセルしたら false。FSA 非対応は download。
-  async function saveTextFile(suggestedName, text, descr, mime, ext) {
-    if (hasFsSave()) {
-      try {
-        var accept = {}; accept[mime] = [ext];
-        var h = await window.showSaveFilePicker({ suggestedName: suggestedName, types: [{ description: descr, accept: accept }] });
-        var w = await h.createWritable(); await w.write(text); await w.close();
-        return true;
-      } catch (e) { if (e && e.name === "AbortError") { return false;  }throw e; }
-    }
-    downloadBlob(suggestedName, text, mime); return true;
-  }
-
-  // 1 ファイルを開いて File を返す。キャンセルで null。FSA は使わず `<input type=file>`。
-  // (`descr` は呼出側の互換のため受けるが未使用)
-  async function pickOneFile(descr, mime, ext) {
+  // 1 ファイルを開いて File を返す。キャンセルで null。
+  async function pickOneFile(mime, ext) {
     var files = await pickViaInput(ext + "," + mime, false);
     return files[0] || null;
   }
@@ -116,9 +98,7 @@ import {
   var _toastTimer = null;
   function toast(msg, kind) {
     var t = document.getElementById("toast");
-    if (!t) { return; }
-    var body = t.querySelector(".toast-body");
-    if (body) { body.textContent = msg; } else { t.textContent = msg; }
+    t.querySelector(".toast-body").textContent = msg;
     t.classList.add("on");
     clearTimeout(_toastTimer);
     if (kind === "error") {
@@ -129,17 +109,12 @@ import {
     var ms = Math.min(TOAST_MAX_MS, TOAST_MIN_MS + TOAST_PER_CHAR_MS * String(msg).length);
     _toastTimer = setTimeout(function () { t.classList.remove("on"); }, ms);
   }
-  (function bindToastClose() {
-    var btn = document.querySelector("#toast .toast-close");
-    if (!btn) { return; }
-    btn.addEventListener("click", function () {
-      var t = document.getElementById("toast");
-      clearTimeout(_toastTimer);
-      t.classList.remove("on", "sticky");
-    });
-  })();
+  document.querySelector("#toast .toast-close").addEventListener("click", function () {
+    clearTimeout(_toastTimer);
+    document.getElementById("toast").classList.remove("on", "sticky");
+  });
 
-  // ── 4. 読み込み ──
+  // ── 読み込み ──
   // 資源上限による劣化の直前値 (要素の切り捨て / 背景の欠落)。同じ状態で何度も通知しない。
   var degradedNoticed = { truncated: 0, noBackground: 0, ocrPages: 0, unreadableText: 0 };
   async function reloadState() {
@@ -195,7 +170,7 @@ import {
     runParseLoop();
   }
 
-  // ── 4b. 裏でのページの解析 ──
+  // ── 裏でのページの解析 ──
   // 開くときはページ数だけを数えて応答が返る (大きな PDF でも待たせない)。ここで `parsePages` を
   // 繰り返し呼び、解析が済んだページから件数を画面に反映する。RPC はサーバで 1 本ずつ処理される
   // ので、この間のクリックや表示の呼び出しとぶつからない。未解析のページを表示したときは、
@@ -328,7 +303,7 @@ import {
 
   async function doLoad() { await addFiles(await pickPdfFiles()); }
 
-  // ── 5. (1) ファイルカード ──
+  // ── (1) ファイルカード ──
   function renderFileCards() {
     document.getElementById("filelist-count").textContent =
       S.FILES.length + " ファイル・" + S.TOTAL + " ページ";
@@ -370,7 +345,7 @@ import {
     text.innerHTML = lines.map(function (s) { return "<span>" + s + "</span>"; }).join("");
     el.hidden = false;
   }
-  // ── 6. ページ SVG ──
+  // ── ページ SVG ──
   async function ensureSvg(fi, pi) {
     var k = svgKey(fi, pi);
     if (!S.svgCache[k]) {
@@ -382,7 +357,7 @@ import {
   function invalidate(fi, pi) { svgKeys(fi, pi).forEach(function (k) { delete S.svgCache[k]; }); }
 
   // フィット率 (現行どおりクランプ 0.05〜3) にズーム倍率を掛けた最終スケールを当てる。
-  // zoom=1 なら従来表示と一致。
+  // zoom=1 はページ全体が収まる大きさ。
   function scalePage(svgEl, w, h, editorEl) {
     var avW = Math.max(120, editorEl.clientWidth - 90);
     // 上下の帯の分は `.editor` の padding で空けてある (`watchBars`)。その内側に余白 16px を残す
@@ -420,7 +395,7 @@ import {
     });
   }
 
-  // ── 7. キャンバス内ズーム (手順2・3、キャンバスのみ拡大縮小) ──
+  // ── キャンバス内ズーム (手順2・3、キャンバスのみ拡大縮小) ──
   function curZoom() { return S.zoomFor[S.phase] || 1; }
   function updateZoomLabel() {
     var el = app.querySelector('[data-screen="' + S.phase + '"] .zoom-ctrl .zpct');
@@ -433,7 +408,6 @@ import {
   // 再フェッチせず現在表示中の SVG にスケールだけ当て直す。
   function rescaleCurrent() {
     var host = document.getElementById(S.phase === 2 ? "doc-master" : (S.phase === 3 ? "trim-stage" : "fig-stage"));
-    if (!host) { return; }
     var svgEl = host.querySelector("svg");
     var pg = S.PAGES[S.page];
     var data = pg && S.svgCache[svgKey(pg.fileIndex, pg.pageInFile)];
@@ -485,14 +459,10 @@ import {
     if (onMounted) { onMounted(); }
   }
 
-  // ── 8. 左: ページ一覧 — rail.js の buildRail が担う (initRail で render を注入) ──
-
-  // ── 9. 確認ペイン (手順2) ──
+  // ── 確認ペイン (手順2) ──
   async function renderConfirm() {
     var el = document.getElementById("confirm-dyn");
-    var ed2 = app.querySelector('[data-screen="2"] .editor');
     if (!matchCount(S.page)) {
-      ed2.classList.add("nochange");
       el.innerHTML = noChangeNote(S.scanned[S.page]
         ? "このページはスキャン画像のため、用語の置換の対象外です"
         : "このページに辞書と一致する語はありません");
@@ -500,7 +470,6 @@ import {
       drawChangeMarkers([]);
       return;
     }
-    ed2.classList.remove("nochange");
     var pg = S.PAGES[S.page];
     var token = pg.fileIndex + ":" + pg.pageInFile;
     var data;
@@ -577,7 +546,7 @@ import {
     el.innerHTML = '<div class="empty-note" style="flex:1"><div class="et">' + esc(msg) +
       '</div><button type="button" class="btn ghost" data-retry="1">再試行</button></div>';
     var btn = el.querySelector("[data-retry]");
-    if (btn) { btn.addEventListener("click", function () { render(); }); }
+    btn.addEventListener("click", function () { render(); });
   }
 
   function noChangeNote(msg) {
@@ -602,7 +571,6 @@ import {
   // 一覧の行に乗せている間だけ該当要素を枠で示す (`flashElement` の持続版)。
   function highlightElement(hostId, elId, on) {
     var host = document.getElementById(hostId);
-    if (!host) { return; }
     var old = host.querySelector('.sel-box[data-hl="' + elId + '"]');
     if (old) { old.remove(); }
     if (!on) { return; }
@@ -621,7 +589,7 @@ import {
   var SVG_NS = "http://www.w3.org/2000/svg";
   function drawChangeMarkers(changes) {
     var host = document.getElementById("doc-master");
-    var svgEl = host && host.querySelector("svg");
+    var svgEl = host.querySelector("svg");
     if (!svgEl) { return; }
     var old = svgEl.querySelector("[data-editor-marks]");
     if (old) { old.remove(); }
@@ -662,7 +630,7 @@ import {
     svgEl.appendChild(g);
   }
 
-  // ── 10. 編集ペイン (手順3): このページの編集 (削除・枠線・上書き) と使い方 ──
+  // ── 編集ペイン (手順3): このページの編集 (削除・枠線・文字追加) と使い方 ──
   var HOWTO = {
     normal: ["「範囲削除」はドラッグした範囲の文字を削除します。", "「枠線」「文字追加」はドラッグした範囲に追加します。", "「移動・編集」はクリックまたはドラッグで選択し、移動・拡大縮小・文字の修正・削除ができます。", "辺のつまみは縦か横だけ、四隅のつまみは縦横を一緒に伸ばせます。", "2 行以上の文字は、左右の辺で行を分け直せます。"],
     scanned: ["画像の文字は辞書で置き換えられません。", "「文字追加」を選び、追加する範囲をドラッグします。", "右の欄に文字を入力します。", "画像の上に四角と文字を重ねて表示します。", "追加した文字は、後から動かせます。"],
@@ -674,8 +642,6 @@ import {
   }
   async function renderTrim() {
     var el = document.getElementById("trim-dyn");
-    var ed3 = app.querySelector('[data-screen="3"] .editor');
-    ed3.classList.remove("nochange");
     var pg = S.PAGES[S.page];
     var token = pg.fileIndex + ":" + pg.pageInFile;
     var args = { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile };
@@ -720,7 +686,7 @@ import {
     });
     el.querySelectorAll("[data-del]").forEach(function (b) {
       b.addEventListener("click", async function () {
-        // 選択中の枠線・上書きを消すことがあるので、先に選択を解く。残すと `syncDeleteButton`
+        // 選択中の枠線・追加した文字を消すことがあるので、先に選択を解く。残すと `syncDeleteButton`
         // が消えた id を選択中と見なし、入力欄も消えた要素の値のまま残る (`#btn-deletesel` と同じ)。
         clearCoverSel();
         clearBorderSel();
@@ -731,14 +697,14 @@ import {
     });
   }
 
-  // ── 11. 手順3 エディタ操作 ──
-  /** 「削除」ボタンの押下可否を今の選択から決める。要素 (青枠)・上書き (緑枠)・枠線のどれかを
+  // ── 手順3 エディタ操作 ──
+  /** 「削除」ボタンの押下可否を今の選択から決める。要素 (青枠)・追加した文字 (緑枠)・枠線のどれかを
    *  選んでいれば押せる。何も選んでいない間は押しても何も起きないので無効にする (押下可否で
    *  「いま何を選んでいるか」が分かる)。位置は動かさない — 出し入れすると隣のボタンの位置が
    *  ずれて目が迷う。選択が変わる経路 (`render()`・クリック選択・オーバーレイの選択・移動の選択) から呼ぶ。 */
   function syncDeleteButton() {
     var del = document.getElementById("btn-deletesel");
-    if (del) { del.disabled = !Object.keys(curElSel()).length && S.coverSel === null && S.borderSel === null && !selectedIds().length; }
+    del.disabled = !Object.keys(curElSel()).length && S.coverSel === null && S.borderSel === null && !selectedIds().length;
   }
 
   function drawSelBoxes(host) {
@@ -776,7 +742,7 @@ import {
   }
 
   // crop/border/cover/move ツール: ドラッグした矩形で範囲削除 (crop)・枠線追加 (border)・
-  // 上書き追加 (cover)・移動する要素の選択 (move)。
+  // 文字追加 (cover)・移動する要素の選択 (move)。
   // リスナーは起動時に一度だけ設置し、イベント時に S.phase/S.tool を判定する。
   var CLICK_SLOP_PX = 4; // 押した点から離した点までがこれ以内なら、ドラッグでなくクリック
   function installCropDrag() {
@@ -785,7 +751,7 @@ import {
       if (S.phase !== 3 || (S.tool !== "crop" && S.tool !== "border" && S.tool !== "cover" && S.tool !== "move")) { return; }
       if (e.target.closest(".cover-box") || e.target.closest(".border-box") || e.target.closest(".move-box")) { return; } // オーバーレイ上の移動・伸縮・選択は cover.js / border.js / move.js が扱う
       if (!host.querySelector("svg")) { return; }
-      if (S.tool === "cover") { clearCoverSel(); } // 上書きの空白クリックは選択解除 (新規追加のラバーバンドへ進む)
+      if (S.tool === "cover") { clearCoverSel(); } // 空白のクリックは選択を解く (新規追加のラバーバンドへ進む)
       if (S.tool === "border") { clearBorderSel(); } // 枠線も同様
       var additive = S.tool === "move" && (e.ctrlKey || e.shiftKey); // 選択に足す・外す
       if (S.tool === "move") {
@@ -853,7 +819,7 @@ import {
    *  一覧の行ボタン・オーバーレイの移動と伸縮・Undo/Redo) はすべてここを通す。
    *
    *  どの経路でも `state` を丸ごと取り直す。ページごとの件数 (`S.matches2` / `S.edits3`) は
-   *  サーバの `state` にしか無いので、取り直さないと削除・枠線・上書きを置いてもレールの
+   *  サーバの `state` にしか無いので、取り直さないと削除・枠線・文字追加を置いてもレールの
    *  件数タグ・フッターの件数・手順 4 のまとめが 0 のまま残る。Undo/Redo は現在ページ以外の
    *  編集も巻き戻す (別ページで削除してからページを移った後など) ので、そもそも全ページ分を
    *  見直す必要がある。
@@ -871,7 +837,7 @@ import {
     }
   }
 
-  // ── 12. ページ送り (右パネル下部) ──
+  // ── ページ送り (右パネル下部) ──
   /** 「前のページ」は通し −1。「次」は手順ごとの行き先関数 (無ければ -1) で決める:
    *  手順 2 は辞書に一致した次のページ (`nextMatched`)、手順 3 は通し +1。
    *  静的なボタンなので `onclick` 代入で配線し、再描画で多重登録にならないようにする。 */
@@ -884,7 +850,7 @@ import {
   }
   function pageLabel() { var pg = S.PAGES[S.page]; return "<b>" + esc(S.FILES[pg.fileIndex].name) + "</b> ・ " + (pg.pageInFile + 1) + " ページ"; }
 
-  // ── 13. 辞書ペイン ──
+  // ── 辞書ペイン ──
   var dictState = { entries: [], suggestJoin: false };
   // クリック取り込みが折返し連結した候補かの記憶。登録時にエントリの連結由来
   // (joined) として送り、一括適用の連結照合の対象を決める。#dict-src を手編集
@@ -970,7 +936,7 @@ import {
     });
   }
 
-  // ── 14. 描画 ──
+  // ── 描画 ──
   function setHint(html) { document.getElementById("nav-hint").innerHTML = html; }
 
   /** 手順 4 のまとめの表 (PDF / 用語の置換 / 削除・枠線)。0 の項目は省く */
@@ -1024,8 +990,8 @@ import {
   }
 
   // 手順 4 (グレーモード) に入った直後、全ページの候補をまとめて取りに行き、最初に検出できた
-  // ページへ自動で移動する。ページを訪れるまで取得しない従来方式だと、利用者が図を手探りで
-  // 探すことになり自動化の趣旨に反する (spec §2.4/§8.2)。
+  // ページへ自動で移動する。ページを開くまで取得しないと、利用者が図を手探りで
+  // 探すことになる。
   var figPrefetching = false;
   async function prefetchFigCand() {
     if (figPrefetching) { return; }
@@ -1062,6 +1028,15 @@ import {
       render(); // 利用者が既に動かしていたら位置は変えず、レールの件数表示だけ最新化する
     }
   }
+
+  // 手順 3 の右パネルの入力欄と、それを出す道具
+  var TOOL_OPTS = [
+    { id: "border-opts", tool: "border" },
+    { id: "crop-opts", tool: "crop" },
+    { id: "cover-opts", tool: "cover" },
+    { id: "move-opts", tool: "move" },
+    { id: "scale-opts", tool: "move" },
+  ];
 
   function render() {
     var steps = [].slice.call(app.querySelectorAll("#stepbar .step"));
@@ -1169,16 +1144,7 @@ import {
       ed3.classList.toggle("tool-move", S.tool === "move");
       // 押下表示は `S.tool` から毎回付け直す (手順の移動で `resetPhaseUi` がツールを戻す経路もあるため)
       app.querySelectorAll(".float-tools [data-tool]").forEach(function (x) { x.setAttribute("aria-pressed", x.dataset.tool === S.tool ? "true" : "false"); });
-      var bo = document.getElementById("border-opts");
-      if (bo) { bo.hidden = S.tool !== "border"; }
-      var cro = document.getElementById("crop-opts");
-      if (cro) { cro.hidden = S.tool !== "crop"; }
-      var co = document.getElementById("cover-opts");
-      if (co) { co.hidden = S.tool !== "cover"; }
-      var mo = document.getElementById("move-opts");
-      if (mo) { mo.hidden = S.tool !== "move"; }
-      var so = document.getElementById("scale-opts");
-      if (so) { so.hidden = S.tool !== "move"; }
+      TOOL_OPTS.forEach(function (o) { document.getElementById(o.id).hidden = S.tool !== o.tool; });
       syncDeleteButton();
       mountPage(document.getElementById("trim-stage"), ed3, true, function () {
         wireTrimStage();
@@ -1196,7 +1162,7 @@ import {
       document.getElementById("pgnav-4").innerHTML = pageLabel();
       var host4 = document.getElementById("fig-stage");
       ensureFigCand(S.page);
-      // 検出ゼロ (取得済みで候補も採用も無い) のページは手動へ誘導する (spec 2 節 4.)
+      // 検出ゼロ (取得済みで候補も採用も無い) のページは手動へ誘導する
       var candCur = pg4 && S.figCand[figKey(pg4)];
       document.getElementById("fig-hint").innerHTML =
         (Array.isArray(candCur) && !candCur.length && !figSelPeek(S.page).length)
@@ -1207,7 +1173,7 @@ import {
     }
   }
 
-  // ── 15. ナビゲーション ──
+  // ── ナビゲーション ──
   async function tryNext() {
     if (S.phase === 1) {
       if (!S.TOTAL) { return; }
@@ -1307,7 +1273,7 @@ import {
     });
     app.querySelectorAll('[data-screen="2"] .editor, [data-screen="3"] .editor, [data-screen="4"] .editor').forEach(function (ed) {
       ed.addEventListener("wheel", function (e) {
-        if (!e.ctrlKey || (S.phase !== 2 && S.phase !== 3 && S.phase !== 4)) { return; }
+        if (!e.ctrlKey) { return; }
         e.preventDefault();
         setZoom(curZoom() * (e.deltaY < 0 ? 1.1 : 1 / 1.1));
       }, { passive: false });
@@ -1363,7 +1329,7 @@ import {
       b.addEventListener("click", function () {
         // 押下中のタブをもう一度押したら無選択へ戻す (ドラッグ操作を止めてクリック選択だけにする)
         S.tool = S.tool === b.dataset.tool ? null : b.dataset.tool;
-        // ツールを離れたら要素の選択 (青枠)・上書きの選択 (緑枠)・枠線の選択を解く。残すと複数の枠が
+        // ツールを離れたら要素の選択 (青枠)・追加した文字の選択 (緑枠)・枠線の選択を解く。残すと複数の枠が
         // 同時に出て、「削除」が画面で選んだつもりの無い側まで消す
         S.elSel = {};
         clearCoverSel();
@@ -1402,9 +1368,9 @@ import {
       this.value = String(S.borderWidth);
     });
     widthInput.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); this.blur(); } });
-    // 文字追加ツールの文字。上書きを選んでいる間、入力欄は選択中の要素の語の編集に使う。
+    // 文字追加ツールの文字。追加した文字を選んでいる間、入力欄は選択中の要素の語の編集に使う。
     // `input` は未選択のときだけ次に置く語 (`S.coverText`) を直接更新する (選択中は
-    // `S.coverText` に触れない — 触れると、選択を解いたあとに置く上書きへ編集中の語が
+    // `S.coverText` に触れない — 触れると、選択を解いたあとに置く文字へ編集中の語が
     // 紛れ込む)。確定 (`change`/Enter) は `cover.js` の `commitCoverText` へ渡し、
     // 選択の有無での書き分けもそちら 1 箇所に持たせる。
     var coverInput = document.getElementById("cover-text");
@@ -1419,7 +1385,7 @@ import {
     document.getElementById("btn-deletesel").addEventListener("click", async function () {
       var pg = S.PAGES[S.page]; if (!pg) { return; }
       var ids = Object.keys(curElSel());
-      // 上書きツールで選んだ上書き (緑枠) も同じ削除経路へ載せる。ツールを切り替えると要素の選択は解けるため、
+      // 文字追加ツールで選んだ文字 (緑枠) も同じ削除経路へ載せる。ツールを切り替えると要素の選択は解けるため、
       // 実際に入るのはどちらか片方だけ
       if (S.coverSel !== null && ids.indexOf(String(S.coverSel)) < 0) { ids.push(String(S.coverSel)); }
       if (S.borderSel !== null && ids.indexOf(String(S.borderSel)) < 0) { ids.push(String(S.borderSel)); }
@@ -1494,12 +1460,11 @@ import {
     });
     document.getElementById("btn-dict-export").addEventListener("click", async function () {
       var r = await rpc("dictJson");
-      var ok = await saveTextFile("dictionary.json", r.json, "JSON", "application/json", ".json");
-      if (!ok) { return; }
+      downloadBlob("dictionary.json", r.json, "application/json");
       setHint("辞書を書き出しました（" + (r.count || 0) + " 件）");
     });
     document.getElementById("btn-dict-import").addEventListener("click", async function () {
-      var f = await pickOneFile("JSON", "application/json", ".json");
+      var f = await pickOneFile("application/json", ".json");
       if (!f) { return; }
       var text = await f.text();
       var r;
@@ -1529,7 +1494,7 @@ import {
 
   /** 入力欄にフォーカスが残っていれば外す。キャンバスの操作 (ラバーバンドの開始・編集の成功) の
    *  あとに呼ぶ。入力欄にフォーカスがある間の Ctrl+Z は「ブラウザ標準の取り消しへ譲る」
-   *  (`isTextEntry` のガード) ため、外さないと「語を打つ → 範囲を引く → Ctrl+Z」で上書きが戻らず、
+   *  (`isTextEntry` のガード) ため、外さないと「語を打つ → 範囲を引く → Ctrl+Z」で追加した文字が戻らず、
    *  代わりに入力欄の語が消える。キャンバスの mousedown はテキスト選択を防ぐため
    *  `preventDefault()` しており、それだけではフォーカスが移らない。
    *  blur で `change` が発火し確定処理 (`commitCoverText` / `commitBorderStyle`) が走るが、
@@ -1586,12 +1551,10 @@ import {
       if (!S.TOTAL || !S.PAGES[S.page]) { return; }
       if (handleMoveKey(e)) { e.preventDefault(); }
     });
-    // 進捗
-    window.onProgress(function (msg) { setHint(esc(msg)); });
   }
 
   // 書き出し範囲テキスト入力の現在値 (state.js は DOM 非依存のため引数で渡す)
-  function expSpecValue() { var el = document.getElementById("exp-spec"); return el ? el.value : ""; }
+  function expSpecValue() { return document.getElementById("exp-spec").value; }
 
   // 「ファイル名：」の案内 (名前の入力欄を出さないとき)。形式とグレーモードで替わる
   function exportNameHint() {
@@ -1662,16 +1625,13 @@ import {
     app.querySelectorAll(".segment [data-mode]").forEach(function (b) {
       b.setAttribute("aria-pressed", b.dataset.mode === S.expMode ? "true" : "false");
     });
-    var specRow = document.getElementById("exp-spec-row");
-    if (specRow) { specRow.style.display = S.expMode === "spec" ? "flex" : "none"; }
+    document.getElementById("exp-spec-row").style.display = S.expMode === "spec" ? "flex" : "none";
     var sel = document.getElementById("exp-file");
-    if (sel) {
-      sel.innerHTML = S.FILES.map(function (f, i) {
-        return '<option value="' + i + '">' + esc(f.name) + "（" + f.pages + "ページ）</option>";
-      }).join("");
-      if (S.expFile >= S.FILES.length) { S.expFile = 0; }
-      sel.value = String(S.expFile);
-    }
+    sel.innerHTML = S.FILES.map(function (f, i) {
+      return '<option value="' + i + '">' + esc(f.name) + "（" + f.pages + "ページ）</option>";
+    }).join("");
+    if (S.expFile >= S.FILES.length) { S.expFile = 0; }
+    sel.value = String(S.expFile);
     var num = S.gray ? (S.expMode === "page" ? figSelOf(S.page).length : figCount()) : expCount(expSpecValue(), parseSpec);
     document.getElementById("exp-num").textContent = num;
     var items = exportItems();
@@ -1690,8 +1650,7 @@ import {
         : num === 1 ? "1 個の SVG を保存します"
         : num + " 個の SVG を zip にまとめて保存します");
     }
-    var btn = document.getElementById("btn-export");
-    if (btn) { btn.disabled = S.gray && num === 0; }
+    document.getElementById("btn-export").disabled = S.gray && num === 0;
   }
 
   // 書き出し完了トーストへ連結する「背景色を採れなかった箇所」の追記。件数が 0 なら
@@ -1726,8 +1685,7 @@ import {
       if (S.expMode === "page") {
         var pg = S.PAGES[S.page] || { fileIndex: 0, pageInFile: 0 };
         var one = await rpc("exportSvg", withSvgName({ fileIndex: pg.fileIndex, pageInFile: pg.pageInFile }, typedSvgName(), true));
-        var ok = await saveTextFile(one.name, one.svg, "SVG", "image/svg+xml", ".svg");
-        if (!ok) { return; }
+        downloadBlob(one.name, one.svg, "image/svg+xml");
         setHint('<b style="color:var(--good-ink)">1個のSVGを書き出しました。</b>');
         toast("1個のSVGを書き出しました" + coverSuffix(one.coverFallback));
         return;
@@ -1742,8 +1700,8 @@ import {
       toast(String((e && e.message) || "書き出しに失敗しました"), "error");
       setHint("書き出しに失敗しました。内容を確認して、もう一度お試しください。");
     } finally {
-      if (btn) { btn.disabled = false; }
-      if (prog) { prog.hidden = true; }
+      btn.disabled = false;
+      prog.hidden = true;
     }
   }
 
@@ -1757,8 +1715,8 @@ import {
   async function exportEntries(list, btn, prog) {
     // 変換中はボタンを止め、総数が既知の i/N を進捗バーでも示す (フッター文字だけでは
     // 固まったように見える)。SVG 変換はページごとに `exportSvg` を呼んで進捗を刻む。
-    if (btn) { btn.disabled = true; }
-    if (prog) { prog.hidden = false; prog.max = list.length; prog.value = 0; }
+    btn.disabled = true;
+    prog.hidden = false; prog.max = list.length; prog.value = 0;
     var entries = [];
     var coverFallbackTotal = 0;
     var typed = typedSvgName(); // 書き出しの途中で欄を書き換えても、名前が混ざらないよう先に採る
@@ -1768,7 +1726,7 @@ import {
       var item;
       if (list[i].clip) {
         // グレーモード (図の切り出し) はどのページ・どの図で失敗したかが分からないと
-        // 探し直せない。カラー側 (clip 無し) は従来どおりの文言のまま変えない。
+        // 探し直せない。カラー側 (clip 無し) は元の文言のまま出す。
         try {
           item = await rpc("exportSvg", svgArgs);
         } catch (e) {
@@ -1779,11 +1737,11 @@ import {
       }
       coverFallbackTotal += item.coverFallback || 0;
       entries.push({ name: item.name, text: item.svg });
-      if (prog) { prog.value = i + 1; }
+      prog.value = i + 1;
     }
     if (entries.length === 1) {
-      // `downloadBlob` はブラウザ任せの保存で、ブロックされたかを Web API から検知できない。
-      // 保存先を選ぶ FSA 経路 (上の `saveTextFile`) と違い、完了を断定しない文言にする。
+      // `downloadBlob` はブラウザ任せの保存で、ブロックされたかを Web API から検知できないので、
+      // 完了を断定しない文言にする。
       downloadBlob(entries[0].name, entries[0].text, "image/svg+xml");
       setHint('<b style="color:var(--good-ink)">1個のSVGのダウンロードを開始しました。</b>');
       toast("1個のSVGのダウンロードを開始しました" + coverSuffix(coverFallbackTotal));
@@ -1824,8 +1782,8 @@ import {
     var jobs = pdfJobs(list);
     // 名前の入力欄は元が 1 本のときだけ出ている。サーバは元が 2 本以上なら名前を読まない
     var name = jobs.length === 1 ? document.getElementById("exp-name").value : null;
-    if (btn) { btn.disabled = true; }
-    if (prog) { prog.hidden = false; prog.max = list.length; prog.value = 0; }
+    btn.disabled = true;
+    prog.hidden = false; prog.max = list.length; prog.value = 0;
     var jobId = (await rpc("exportPdfBegin", {})).jobId;
     var done = 0;
     var coverFallbackTotal = 0;
@@ -1841,7 +1799,7 @@ import {
           var r = await rpc("exportPdfAdd", args);
           done += r.pages;
           coverFallbackTotal += r.coverFallback || 0;
-          if (prog) { prog.value = done; }
+          prog.value = done;
         }
       }
       end = await rpc("exportPdfEnd", { jobId: jobId });
@@ -1862,7 +1820,7 @@ import {
     toast(end.count + "個のPDFを ZIP 1 ファイルでダウンロード開始しました" + coverSuffix(coverFallbackTotal));
   }
 
-  // ── 16. ライフサイクル (サーバ常駐管理) ──
+  // ── ライフサイクル (サーバ常駐管理) ──
   // `app.py` は「窓を閉じた時の /quit ビーコン」＋「/ping ハートビート途絶を見張る
   // watchdog」でサーバを終了する設計。クライアントがこれらを送らないと、Edge の
   // コールド再起動で起動プロセスが早期終了した際にサーバが落ちて初回起動が空白になる。
@@ -1882,7 +1840,7 @@ import {
     });
   }
 
-  // ── 17. 起動 ──
+  // ── 起動 ──
   window.__rpcReady.then(function () {
     window.__state = S; // E2E/デバッグ用の読み取り窓
     window.__toast = toast; // E2E: 通知の表示時間と置き換えを直接確かめる

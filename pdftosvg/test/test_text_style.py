@@ -119,11 +119,8 @@ def test_drawn_edited():
 
 
 def test_allows_bold():
-    assert allows_bold(_el(font_family="MS Gothic"), None) is False
-    assert allows_bold(_el(font_family="Arial"), None) is True
-    assert allows_bold(_el(font_family="MS Gothic"), "Meiryo") is True
-    el = _el(font_family="Arial", manual_style=ManualStyle(family="MS Mincho"))
-    assert allows_bold(el, None) is False
+    assert allows_bold("MS Gothic") is False
+    assert allows_bold("Arial") is True
 
 
 def _wrapped(text, box_w, n=2, fs=9.0, size=None):

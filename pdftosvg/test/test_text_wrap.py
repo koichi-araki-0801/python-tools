@@ -4,13 +4,19 @@ import pytest
 from model.elements import Rect, TextElement
 from model.text_wrap import (
     _join_runs,
+    _target_lines,
     _tokenize,
+    _Wrapper,
     element_lines,
     normalize_newlines,
     overflow_kind,
     target_overflow,
-    wrap_lines,
 )
+
+
+def _wrap(text, size, box_w):
+    """許容倍率を見ずに、箱の幅で必ず折る。"""
+    return _Wrapper(size, box_w).run(text)
 
 
 def test_normalize_crlf_and_blank_lines():
@@ -22,39 +28,39 @@ def test_normalize_newlines_only_whitespace():
 
 
 def test_wrap_explicit_newline_without_auto():
-    assert wrap_lines("売上\n総利益", 10, 5, auto=False) == ["売上", "総利益"]
+    assert _target_lines("売上\n総利益", 10, 5, auto=False) == ["売上", "総利益"]
 
 
 def test_wrap_cjk_by_char():
-    assert wrap_lines("営業外収益合計", 10, 30, auto=True) == ["営業外", "収益合", "計"]
+    assert _wrap("営業外収益合計", 10, 30) == ["営業外", "収益合", "計"]
 
 
 def test_wrap_line_start_kinsoku_pulls_back():
-    assert wrap_lines("あいう。え", 10, 30, auto=True) == ["あいう。", "え"]
+    assert _wrap("あいう。え", 10, 30) == ["あいう。", "え"]
 
 
 def test_wrap_line_end_kinsoku_pushes_forward():
-    assert wrap_lines("あい（う）", 10, 30, auto=True) == ["あい", "（う）"]
+    assert _wrap("あい（う）", 10, 30) == ["あい", "（う）"]
 
 
 def test_wrap_keeps_fullwidth_paren_unit():
     # 「時価（US＄）」が括弧の途中で折れない (p269 の不具合と同じ形)
-    assert wrap_lines("時価（US＄）", 9.0, 40.0, auto=True) == ["時価", "（US＄）"]
+    assert _wrap("時価（US＄）", 9.0, 40.0) == ["時価", "（US＄）"]
 
 
 def test_wrap_keeps_ascii_paren_unit():
     # (US$) の推定幅は 22.5pt
-    assert wrap_lines("時価(US$)", 9.0, 23.0, auto=True) == ["時価", "(US$)"]
+    assert _wrap("時価(US$)", 9.0, 23.0) == ["時価", "(US$)"]
 
 
 def test_unclosed_paren_falls_back():
     # 閉じが無いと今までどおり 1 文字単位
-    assert wrap_lines("時価（US", 9.0, 30.0, auto=True) == ["時価", "（US"]
+    assert _wrap("時価（US", 9.0, 30.0) == ["時価", "（US"]
 
 
 def test_paren_with_space_is_not_grouped_latin():
     # 空白を含む括弧書きは今までどおり空白で折る
-    assert wrap_lines("(see section three for details)", 9, 60, auto=True) == [
+    assert _wrap("(see section three for details)", 9, 60) == [
         "(see section",
         "three for",
         "details)",
@@ -62,7 +68,7 @@ def test_paren_with_space_is_not_grouped_latin():
 
 
 def test_paren_with_space_is_not_grouped_cjk():
-    assert wrap_lines("決算（連結 単体 合算 注記）", 9, 40, auto=True) == [
+    assert _wrap("決算（連結 単体 合算 注記）", 9, 40) == [
         "決算（連",
         "結 単体",
         "合算 注",
@@ -71,14 +77,14 @@ def test_paren_with_space_is_not_grouped_cjk():
 
 
 def test_wrap_keeps_nested_paren_unit():
-    assert wrap_lines("時価（（US）＄）", 9.0, 50.0, auto=True) == [
+    assert _wrap("時価（（US）＄）", 9.0, 50.0) == [
         "時価",
         "（（US）＄）",
     ]
 
 
 def test_wrap_latin_by_space():
-    assert wrap_lines("Net operating income", 10, 60, auto=True) == [
+    assert _wrap("Net operating income", 10, 60) == [
         "Net",
         "operating",
         "income",
@@ -86,19 +92,19 @@ def test_wrap_latin_by_space():
 
 
 def test_wrap_long_latin_word_by_char():
-    assert wrap_lines("abcdefghij", 10, 20, auto=True) == ["abcd", "efgh", "ij"]
+    assert _wrap("abcdefghij", 10, 20) == ["abcd", "efgh", "ij"]
 
 
 def test_wrap_zero_width_box_one_char_per_line():
-    assert wrap_lines("あい", 10, 0, auto=True) == ["あ", "い"]
+    assert _wrap("あい", 10, 0) == ["あ", "い"]
 
 
 def test_wrap_fits_returns_single_line():
-    assert wrap_lines("売上高", 10, 100, auto=True) == ["売上高"]
+    assert _wrap("売上高", 10, 100) == ["売上高"]
 
 
 def test_wrap_empty_text_is_single_empty_line():
-    assert wrap_lines("", 10, 30, auto=True) == [""]
+    assert _wrap("", 10, 30) == [""]
 
 
 def _el(text, w, **kw):
@@ -128,7 +134,7 @@ def test_element_lines_wrap_group_and_cover_auto_wrap():
 def test_element_lines_within_overflow_tolerance_is_not_wrapped():
     """幅超過の警告に掛からない段 (許容倍率の内側) は折らない (従来の 1 行出力を保つ)。"""
     # 推定幅 30 (全角 3 字) は枠 29 を超えるが 29 * 1.05 = 30.45 以内。
-    assert wrap_lines("売上高", 10, 29, auto=True) == ["売上", "高"]
+    assert _wrap("売上高", 10, 29) == ["売上", "高"]
     assert element_lines(_el("売上高", 29, wrap_align="left")) == ["売上高"]
 
 

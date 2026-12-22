@@ -96,7 +96,7 @@ def test_unwritable_user_area_falls_back_too(monkeypatch, tmp_path):
 
 
 def test_source_checkout_still_uses_the_repository_data_folder(monkeypatch, tmp_path):
-    """ソース実行 (開発時) は従来どおりリポジトリ直下の ``data/``。"""
+    """ソース実行 (開発時) はリポジトリ直下の ``data/``。"""
     monkeypatch.setattr(config, "is_frozen", lambda: False)
     monkeypatch.setattr(config, "_app_base_dir", lambda: tmp_path)
     monkeypatch.delenv(config._ENV_DATA_DIR, raising=False)
@@ -157,7 +157,7 @@ def test_run_tmp_prefers_the_local_user_area(monkeypatch, tmp_path):
 def test_run_tmp_falls_back_to_the_data_dir_when_the_user_area_is_unusable(
     monkeypatch, tmp_path
 ):
-    """ユーザー領域が使えない端末 (VDI) は従来どおり data_dir 配下へ落とす = 必ず動く。"""
+    """ユーザー領域が使えない端末 (VDI) は data_dir 配下へ落とす = 必ず動く。"""
     monkeypatch.setattr(config, "_resolved_run_tmp_dir", None)
     monkeypatch.setattr(config, "_is_writable_dir", lambda path: False)
     monkeypatch.setattr(config, "data_dir", lambda: tmp_path / "data")

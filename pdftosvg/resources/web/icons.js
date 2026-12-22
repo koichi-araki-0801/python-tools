@@ -10,7 +10,5 @@ var chevD = '<path d="m10 6 6 6-6 6"/>';
 var chevL = '<path d="m14 6-6 6 6 6"/>';
 var checkD = "m4.5 12.5 5 5 10-11";
 var ckMark = svg('<path d="' + checkD + '"/>', 11, 2.4);
-var checkDot = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="' + checkD + '"/></svg>';
-var skipDot = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 8l4 4-4 4M15 8v8"/></svg>';
 
-export { fileIcon, xIcon, chevD, chevL, checkD, ckMark, checkDot, skipDot };
+export { fileIcon, xIcon, chevD, chevL, ckMark };

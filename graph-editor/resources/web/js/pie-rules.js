@@ -2,8 +2,8 @@
 // pie-rules.js — 円幾何と leader 既定配置の純粋関数 (DOM 非依存)
 // =============================================================================
 // `editor.js` から抽出した判定・算出ロジック。DOM (`getBBox` / querySelector) には
-// 触れず、呼び出し側が測った bbox / スライス d 文字列を入力に取る。vitest
-// (`test/editor_pie_rules.test.ts`) が node 単体で同一実装を検証する。
+// 触れず、呼び出し側が測った bbox / スライス d 文字列を入力に取る
+// (`test/test_grapheditor_pie_rules_js.py` が単体で確かめる)。
 
 /** slice パスの d ("M cx,cy L… A r,…") から円中心・半径を推定する。楔形でなければ null。
  *

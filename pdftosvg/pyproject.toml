@@ -13,7 +13,6 @@ dependencies = [
     "brotli>=1.2.1",
 ]
 # UI は OS 標準の Edge をアプリモードで開く方式 (web.server + resources/web) のため
-# PySide6 / QtWebEngine への依存は撤廃した (配布物が大幅に小さくなる)。
 
 [project.optional-dependencies]
 dev = ["pytest>=9.1", "pyinstaller>=6.22"]

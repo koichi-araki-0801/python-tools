@@ -1,10 +1,10 @@
 # =============================================================================
-# test_pdftosvg_app_flow_e2e.py — 4 ステップ UI の通し E2E(旧 app_flow.e2e.ts の 1:1)
+# test_pdftosvg_app_flow_e2e.py — 4 ステップ UI の通し E2E
 # =============================================================================
 # 実 Python バックエンド(test/e2e_server.py)を子プロセスで起動し、Edge channel の
 # 実ブラウザから叩く。ポートは OS に選ばせる（`e2e_server.py` の説明を参照）。
-# page は module スコープ共有(旧 TS はテスト毎に新規 page)だが、全テストが冒頭で
-# goto するため JS realm は毎回作り直され、サーバ状態は resetSession が戻す — 等価。
+# page は module で共有する。全テストが冒頭で goto して画面を作り直し、サーバの状態は
+# reset_session が戻すので、前のテストの影響は残らない。
 import io
 import os
 import re
@@ -2508,7 +2508,7 @@ def test_pdf_export_failure_aborts_the_job(e2e_page, many_page_pdf):
 
 
 def test_switching_back_to_svg_exports_svg_as_before(e2e_page, many_page_pdf):
-    """PDF から SVG に戻すと、文言も書き出しも従来どおり (ZIP の名前も変わらない)。"""
+    """PDF から SVG に戻すと、文言も書き出しも今までどおり (ZIP の名前も変わらない)。"""
     page = e2e_page
     _goto_step4(page, many_page_pdf)
     page.click('#exp-format [data-format="pdf"]')

@@ -90,7 +90,7 @@ def find_forbidden_data(internal_dir: Path) -> list[str]:
 
 
 def _pause(message: str = "続行するには Enter キーを押してください . . . ") -> None:
-    # 旧 `build.bat` の `cmd /c pause` に相当。ダブルクリック起動でウィンドウが
+    # ダブルクリック起動でウィンドウが
     # 即閉じしないよう待つ。
     try:
         input(message)

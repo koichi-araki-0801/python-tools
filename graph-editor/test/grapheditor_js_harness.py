@@ -1,9 +1,6 @@
 # =============================================================================
-# grapheditor_js_harness.py — JS 移植テストの共通ヘルパ（設計書 §4.2）
+# grapheditor_js_harness.py — JS の単体テストの共通ヘルパ
 # =============================================================================
-# pdftosvg/test/pdftosvg_js_harness.py からのコピー流用（設計書 §6 の道具複製枠。
-# 改善はコピー元と相互反映する）に、graph-editor 固有の classic script 読込
-# （UMD の leader_geom.cjs）を加えたもの。
 
 
 def js(page, expr, *args):

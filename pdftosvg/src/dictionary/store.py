@@ -1,13 +1,10 @@
 """辞書の永続化 (JSON ファイル)。
 
-exe と同じフォルダの `data/dictionary.json` に保存する (config 側でパス決定)。
-人が直接開いて編集・差分管理・共有できる形式 ``[{"source","target","enabled","joined"}]``
-(``joined`` は折返し連結由来の印。旧形式のキー無しは False として読む)。
-SQLite からの移行: バックエンドのみ差し替え、公開 API は据え置き
-(`add/upsert/delete/all/lookup/import_json/close`)。
+`dictionary.json` に保存する (置き場は `config.py` が決める。既定は `%LOCALAPPDATA%`)。
+人が直接開いて編集・共有できる形式 ``[{"source","target","enabled","joined"}]``
+(``joined`` は折返し連結由来の印。キーが無ければ False として読む)。
 
 実装方針: 起動時にファイルを読み込みメモリ上で操作し、変更のたびにアトミック保存する。
-単一ユーザーのデスクトップ用途のため、これで十分かつ堅牢。
 """
 
 from __future__ import annotations
@@ -117,9 +114,6 @@ class DictionaryStore:
         # 辞書の版番号 (`_rebuild_index` が進める)。
         self.version = 0
         self._load()
-
-    def close(self) -> None:
-        """API 互換のため残す。変更のたびに保存済みなので no-op。"""
 
     # ── 読み込み / 保存 ──
     def _load(self) -> None:

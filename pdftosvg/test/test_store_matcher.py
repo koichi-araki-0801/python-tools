@@ -21,7 +21,6 @@ def test_add_and_lookup(tmp_path):
     s = make_store(tmp_path)
     s.add("Sales", "売上")
     assert s.lookup("Sales") == "売上"
-    s.close()
 
 
 def test_lookup_normalizes_fullwidth(tmp_path):
@@ -29,7 +28,6 @@ def test_lookup_normalizes_fullwidth(tmp_path):
     s.add("ABC", "エービーシー")
     # 全角で引いても一致する
     assert s.lookup("ＡＢＣ") == "エービーシー"
-    s.close()
 
 
 def test_upsert_updates_existing(tmp_path):
@@ -38,14 +36,12 @@ def test_upsert_updates_existing(tmp_path):
     s.upsert("Qty", "個数")
     assert s.lookup("Qty") == "個数"
     assert len(s.all()) == 1
-    s.close()
 
 
 def test_disabled_not_matched(tmp_path):
     s = make_store(tmp_path)
     s.add("Total", "合計", enabled=False)
     assert s.lookup("Total") is None
-    s.close()
 
 
 def test_json_roundtrip(tmp_path):
@@ -57,8 +53,6 @@ def test_json_roundtrip(tmp_path):
     n = s2.import_json(tmp_path / "d.json")
     assert (n.imported, n.skipped) == (2, 0)
     assert s2.lookup("A") == "あ"
-    s.close()
-    s2.close()
 
 
 def test_lookup_wrap_matches_joined_entries_only(tmp_path):
@@ -68,8 +62,7 @@ def test_lookup_wrap_matches_joined_entries_only(tmp_path):
     s.add("備考", "Note")  # 手入力相当 (非連結)
     assert s.lookup_wrap("商品名称") == "Product"
     assert s.lookup_wrap("備考") is None  # 非連結エントリは連結照合に使わない
-    assert s.lookup("備考") == "Note"  # 単独照合では従来どおり引ける
-    s.close()
+    assert s.lookup("備考") == "Note"  # 単独照合では引ける
 
 
 def test_joined_flag_persists_roundtrip(tmp_path):
@@ -83,9 +76,6 @@ def test_joined_flag_persists_roundtrip(tmp_path):
     s3 = DictionaryStore(tmp_path / "d3.json")
     s3.import_json(tmp_path / "d.json")
     assert s3.lookup_wrap("商品名称") == "Product"
-    s.close()
-    s2.close()
-    s3.close()
 
 
 def test_legacy_json_without_joined_key(tmp_path):
@@ -97,7 +87,6 @@ def test_legacy_json_without_joined_key(tmp_path):
     s = DictionaryStore(legacy)
     assert s.lookup("Total") == "合計"
     assert s.lookup_wrap("Total") is None  # 連結照合の対象にはならない
-    s.close()
 
 
 # ── 壊れた辞書ファイルで起動不能にしない ──────────────────────────────────
@@ -124,7 +113,6 @@ def test_broken_entry_is_skipped_instead_of_crashing_startup(tmp_path):
     # 黙って消さない: 捨てた件数を利用者へ返す経路 (`_rpc_dictList` → `app.js`)。
     assert s.load_skipped == 5
     assert s.load_failed is False
-    s.close()
 
 
 def test_unparsable_file_is_reported_rather_than_silently_empty(tmp_path):
@@ -136,14 +124,12 @@ def test_unparsable_file_is_reported_rather_than_silently_empty(tmp_path):
 
     assert s.all() == []
     assert s.load_failed is True
-    s.close()
 
 
 def test_missing_file_is_not_reported_as_a_failure(tmp_path):
     """初回起動 (ファイル未作成) は異常ではない (通知を出さない)。"""
     s = DictionaryStore(tmp_path / "not-created-yet.json")
     assert s.load_failed is False and s.load_skipped == 0
-    s.close()
 
 
 def test_import_reports_skipped_broken_entries(tmp_path):
@@ -157,7 +143,6 @@ def test_import_reports_skipped_broken_entries(tmp_path):
     result = s.import_json(src)
 
     assert (result.imported, result.skipped) == (1, 2)
-    s.close()
 
 
 # ── ネットワークドライブ共有運用のゲート: 読めない/古い状態からの全件上書きを止める ──
@@ -185,7 +170,6 @@ def test_transient_read_failure_blocks_saving(tmp_path, monkeypatch):
 
     # 本物のファイルは無傷 (空で上書きされていない)
     assert "A" in path.read_text(encoding="utf-8")
-    s.close()
 
 
 def test_concurrent_update_by_another_user_is_not_overwritten(tmp_path):
@@ -207,8 +191,6 @@ def test_concurrent_update_by_another_user_is_not_overwritten(tmp_path):
     # 相手 (s1) の追加が残っている (s2 の古い全量で上書きされていない)
     text = path.read_text(encoding="utf-8")
     assert "B" in text and "C" not in text
-    s1.close()
-    s2.close()
 
 
 def test_deleted_file_is_not_recreated_from_memory(tmp_path):
@@ -222,7 +204,6 @@ def test_deleted_file_is_not_recreated_from_memory(tmp_path):
     with pytest.raises(ValueError, match="見つかりません"):
         s.add("B", "い")
     assert not path.exists()
-    s.close()
 
 
 def test_upsert_updates_joined(tmp_path):
@@ -233,7 +214,6 @@ def test_upsert_updates_joined(tmp_path):
     s.upsert("商品名称", "Product", joined=True)
     assert s.lookup_wrap("商品名称") == "Product"
     assert len(s.all()) == 1
-    s.close()
 
 
 def test_import_json_normalizes_target_newlines(tmp_path):
@@ -244,7 +224,6 @@ def test_import_json_normalizes_target_newlines(tmp_path):
     s.import_json(src)
 
     assert s.lookup("X") == "A\nB"
-    s.close()
 
 
 def test_store_version_changes_on_add_delete_import(tmp_path):
@@ -267,4 +246,3 @@ def test_store_version_changes_on_add_delete_import(tmp_path):
     )
     store.import_json(src)
     assert store.version > v2
-    store.close()

@@ -47,14 +47,13 @@ PAPER = CoverColors(_FALLBACK_BACKGROUND, _FALLBACK_FOREGROUND, False)
 _FALLBACK = CoverColors(_FALLBACK_BACKGROUND, _FALLBACK_FOREGROUND, True)
 
 
-def decode_image(img_bytes: bytes, ext: str) -> Optional[Image.Image]:
+def decode_image(img_bytes: bytes) -> Optional[Image.Image]:
     """画像バイト列を RGB の Pillow 画像へ。上限超過・壊れたバイト列は ``None``。
 
     画像は PDF 由来 = 攻撃者が用意できる入力なので、デコードの前に画素数を
     ``MAX_COVER_IMAGE_PIXELS`` で切る (``Image.open`` はヘッダしか読まない)。例外は外へ出さない
     (1 枚の画像で書き出し全体を止めない)。
     """
-    del ext  # 形式は Pillow がヘッダから判定する
     try:
         with Image.open(io.BytesIO(img_bytes)) as im:
             if im.width * im.height > MAX_COVER_IMAGE_PIXELS:

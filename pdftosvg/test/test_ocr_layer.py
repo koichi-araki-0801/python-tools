@@ -10,7 +10,6 @@ from __future__ import annotations
 import io
 import re
 
-from dictionary import apply as dict_apply
 from dictionary.store import DictionaryStore
 from engine.pdf_engine import load_document
 from export import cover
@@ -18,6 +17,8 @@ from export.svg_exporter import ExportReport, page_to_svg
 from model.document import Page, RasterBackground
 from model.elements import DictMatch, Rect, TextElement
 from PIL import Image
+
+from .builders import apply_dict
 
 
 def _texts(page):
@@ -31,15 +32,14 @@ def _line_with(svg: str, needle: str) -> str:
 def _replace(pg, tmp_path, source, target):
     store = DictionaryStore(tmp_path / "d.json")
     store.add(source, target)
-    n = dict_apply.auto_apply(pg, store)
-    store.close()
+    n = apply_dict(pg, store)
     assert n == 1
 
 
 def test_invisible_spans_are_flagged(ocr_layer_pdf):
     doc = load_document(str(ocr_layer_pdf))
     pg = doc.pages[0]
-    assert not pg.is_scanned  # 文字が 10 文字以上あるのでベクター扱い (従来どおり)
+    assert not pg.is_scanned  # 文字が 10 文字以上あるのでベクター扱い
     texts = _texts(pg)
     assert texts["Header Text"].invisible is True
     assert texts["Body line one"].invisible is True
@@ -58,7 +58,7 @@ def test_unreplaced_invisible_text_is_omitted_from_export(ocr_layer_pdf):
     pg = load_document(str(ocr_layer_pdf)).pages[0]
     svg = page_to_svg(pg)
     assert "Header Text" not in svg and "Body line one" not in svg
-    assert "visible text" in svg  # 可視文字は従来どおり
+    assert "visible text" in svg  # 可視文字は
 
 
 def test_unreplaced_invisible_text_is_transparent_in_annotate(ocr_layer_pdf):
@@ -129,9 +129,7 @@ def test_grayscale_cover_matches_the_grayscaled_image(ocr_layer_pdf, tmp_path):
 
     # 期待値: 書き出しに乗るのと同じ灰色画像から、同じ領域を採色した色
     gray_bytes, gray_ext = to_gray_image(img.img_bytes, img.ext)
-    expected = cover.sample_colors(
-        cover.decode_image(gray_bytes, gray_ext), img.rect, el.bbox
-    )
+    expected = cover.sample_colors(cover.decode_image(gray_bytes), img.rect, el.bbox)
 
     line = _line_with(page_to_svg(pg, grayscale=True), "見出し")
     # トーンカーブ定数の変更時は自動的に値が変わり、修正差分として diff に現れるようにする。
@@ -141,7 +139,7 @@ def test_grayscale_cover_matches_the_grayscaled_image(ocr_layer_pdf, tmp_path):
 
 
 def test_color_cover_is_unchanged_by_the_grayscale_fix(ocr_layer_pdf, tmp_path):
-    """カラー書き出しの採色は従来どおり元画像から採る (帯色 `#c8dcf0`)。"""
+    """カラー書き出しの採色は元画像から採る (帯色 `#c8dcf0`)。"""
     pg = load_document(str(ocr_layer_pdf)).pages[0]
     _replace(pg, tmp_path, "Header Text", "見出し")
     line = _line_with(page_to_svg(pg), "見出し")

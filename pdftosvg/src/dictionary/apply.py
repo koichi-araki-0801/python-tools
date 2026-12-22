@@ -2,7 +2,8 @@
 
 PDF には意味的な「表ヘッダ」が無いため、ヒューリスティックで is_header を推定する
 (太字、または最上段の行バンド)。取りこぼしは UI から手動トグルで救済する。
-適用は「置換案 (_Replacement) のリスト」を返し、UndoStack 経由で反映できるようにする。
+ここは「置換案 (_Replacement) のリスト」を返すだけで、反映は `web/commands.py` の
+`ReplaceTextCommand` が行う (Undo できるように)。
 """
 
 from __future__ import annotations
@@ -14,7 +15,6 @@ from typing import List, Optional, Sequence, Tuple
 
 from model.document import Page
 from model.elements import (
-    DictMatch,
     Element,
     Rect,
     TextElement,
@@ -31,8 +31,8 @@ _ROW_TOLERANCE = 3.0  # 同一行とみなす baseline の許容差(pt)
 
 # 折返しヘッダ (複数行に分割されたセル) を 1 語として連結照合するためのしきい値。
 # PyMuPDF は折返し各行を別 span = 別 TextElement に分けるため、縦に隣接する
-# 同一列・同一サイズの要素を 1 グループに束ねて辞書を引く (照合・置換時のみ連結。
-# 描画は従来どおり行ごとの <text> のまま)。
+# 同一列・同一サイズの要素を 1 グループに束ねて辞書を引く (照合と置換のときだけ
+# 連結し、描くときは行ごとの <text> のまま)。
 _COLUMN_OVERLAP_RATIO = 0.5  # 同一列とみなす bbox 横方向オーバーラップ率 (狭い方基準)
 # 縦隣接とみなす baseline 差 (フォントサイズ比)。折返し leading は実測で font*1.0〜1.2
 # が標準。表の行ピッチ (= 別行のセル) を巻き込んで誤連結しないよう上限を 1.3 に絞る。
@@ -396,19 +396,15 @@ def _has_hand_edit(group: List[TextElement]) -> bool:
     return any(is_hand_worded(t) for t in group)
 
 
-def _iter_replacements(page: Page, store: DictionaryStore):
-    """辞書に一致する置換案を出現順に生成する (`plan_replacements` の生成器版)。
-
-    `has_replacement_candidate` が `next(..., None)` で最初の 1 件だけ取り出して
-    打ち切れるよう、判定ロジック本体をここへ集約する
-    (`plan_replacements` は全件を消費してリスト化するだけの薄いラッパ)。
-    """
+def plan_replacements(page: Page, store: DictionaryStore) -> List[_Replacement]:
+    """辞書に一致する置換案を列挙する (実際の書き換えはしない)。ヘッダ・本文を問わない。"""
+    plans: List[_Replacement] = []
     texts = _text_elements(page)
     consumed: set = set()
 
     # 折返し連結照合 (要素単位より優先)。一致は連結由来エントリのみ (`_lookup_joined`
-    # 参照)。連結で一致しなければグループは解放され、
-    # 各行が従来どおり単独照合される (後方互換)。
+    # 参照)。連結で一致しなければグループを解き、
+    # 各行を 1 つずつ照合する。
     for group in _wrap_groups(texts):
         # つないだ文字は隠した後続行を自分の復元情報に持つ。さらに畳むとその情報が食い違う。
         if len(group) < 2 or any(t.reflow for t in group):
@@ -425,26 +421,28 @@ def _iter_replacements(page: Page, store: DictionaryStore):
             # (最終行のベースライン) 固定、横は元の折返し行の揃えを検出して踏襲する。
             box = _merged_bbox(group)
             pitch = (group[-1].origin_y - top.origin_y) / (len(group) - 1)
-            yield _Replacement(
-                top,
-                source,
-                target,
-                extras=group[1:],
-                new_bbox=box,
-                align=_detect_wrap_align(group),
-                baseline_y=group[-1].origin_y,
-                line_pitch=pitch,
-                first_baseline=top.origin_y,
-                line_count=len(group),
-                warning=target_overflow(
+            plans.append(
+                _Replacement(
+                    top,
+                    source,
                     target,
-                    top.font_size,
-                    # 置換後は先頭行の伸び率のまま合成領域へ組む
-                    layout_box(replace(top, bbox=box)),
-                    pitch,
-                    auto=True,
-                    max_lines=len(group),
-                ),
+                    extras=group[1:],
+                    new_bbox=box,
+                    align=_detect_wrap_align(group),
+                    baseline_y=group[-1].origin_y,
+                    line_pitch=pitch,
+                    first_baseline=top.origin_y,
+                    line_count=len(group),
+                    warning=target_overflow(
+                        target,
+                        top.font_size,
+                        # 置換後は先頭行の伸び率のまま合成領域へ組む
+                        layout_box(replace(top, bbox=box)),
+                        pitch,
+                        auto=True,
+                        max_lines=len(group),
+                    ),
+                )
             )
         for t in group:
             consumed.add(id(t))
@@ -454,68 +452,20 @@ def _iter_replacements(page: Page, store: DictionaryStore):
             continue
         target = store.lookup(el.text)
         if target is not None and target != el.text:
-            yield _Replacement(
-                el,
-                el.text,
-                target,
-                # 置換後の警告 (`element_overflow`) と同じく「回転前の箱」で測る。
-                warning=target_overflow(
+            plans.append(
+                _Replacement(
+                    el,
+                    el.text,
                     target,
-                    el.font_size,
-                    layout_box(el),
-                    None,
-                    auto=False,
-                    max_lines=1,
-                ),
+                    # 置換後の警告 (`element_overflow`) と同じく「回転前の箱」で測る。
+                    warning=target_overflow(
+                        target,
+                        el.font_size,
+                        layout_box(el),
+                        None,
+                        auto=False,
+                        max_lines=1,
+                    ),
+                )
             )
-
-
-def plan_replacements(page: Page, store: DictionaryStore) -> List[_Replacement]:
-    """辞書に一致する置換案を列挙する (実際の書き換えはしない)。ヘッダ・本文を問わない。"""
-    return list(_iter_replacements(page, store))
-
-
-def has_replacement_candidate(page: Page, store: DictionaryStore) -> bool:
-    """置換候補が 1 件でもあるかだけを判定する (`plan_replacements` の軽量版)。
-
-    存在だけを知りたい呼び出し側のための述語で、現在はテスト (`test_wrap_header.py`) が使う。
-    `_iter_replacements` を最初の 1 件で打ち切り、辞書が空なら (`store.all()` が空)
-    ページの走査自体を省く。
-    """
-    if not store.all():
-        return False
-    return next(_iter_replacements(page, store), None) is not None
-
-
-def _apply_replacement(rep: _Replacement) -> None:
-    """置換案をモデルへ反映 (初期自動適用用。Undo が要る場面では Command を使う)。"""
-    # 箇所単位の「戻す」が復元に使う置換前状態 (`ReplaceTextCommand` と同じ内容)。
-    if rep.element.dict_revert is None:
-        rep.element.dict_revert = revert_info_of(rep.element, rep.extras)
-    rep.element.text = rep.target
-    rep.element.dict_match = DictMatch(source=rep.source, target=rep.target)
-    if rep.new_bbox is not None:  # 折返し畳み込み: 合成領域へ据え直す
-        rep.element.bbox = rep.new_bbox
-    if rep.baseline_y is not None:  # 縦は下揃え (最終行のベースライン)
-        rep.element.origin_y = rep.baseline_y
-    if rep.align is not None:  # 横は元の行揃えを踏襲 (SVG 出力の据え方が変わる)
-        rep.element.wrap_align = rep.align
-    if rep.line_count is not None:  # 折返しの元の行情報 (複数行描画用)
-        rep.element.line_pitch = rep.line_pitch
-        rep.element.wrap_first_baseline = rep.first_baseline
-        rep.element.wrap_line_count = rep.line_count
-    for ex in rep.extras:  # 折返し 2 行目以降は描画から除外
-        ex.deleted = True
-
-
-def auto_apply(page: Page, store: DictionaryStore) -> int:
-    """ヘッダ検出 → 一致を直接適用。適用件数を返す。
-
-    テスト・バッチ用の一括ヘルパ。本番 UI はアップロード時に辞書を適用せず、
-    再適用ボタン (Undo 可能な Command マクロ経路) からのみ適用する。
-    """
-    detect_headers(page)
-    plans = plan_replacements(page, store)
-    for rep in plans:
-        _apply_replacement(rep)
-    return len(plans)
+    return plans

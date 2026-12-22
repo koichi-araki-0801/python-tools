@@ -2,12 +2,13 @@
 // editor-io.js — SVG 読込 / 保存 (bake) / ファイル選択・ドロップ
 // =============================================================================
 // `editor.js` の `Editor` インスタンス (`ed`) を第 1 引数に取るファイル I/O 群。
-// 開く = `<input type=file>` + D&D / 保存 = ダウンロード固定 (VDI 方針。`hasFsAccess()`
-// は常に false — utils.js 参照) という入出力の関所を本モジュールに集める。
+// 開くのは `<input type=file>` とドラッグ&ドロップ、保存はダウンロードフォルダ固定。File System
+// Access API のネイティブピッカー (`showOpenFilePicker` / `showSaveFilePicker`) は、VDI /
+// リモートデスクトップの管理された Edge でレンダラごとクラッシュするため使わない。
 
 import { CONFIG } from "./constants.js";
 import { parseTranslate } from "./geom.js";
-import { round, createSvgEl, safeGetBBox, sanitizeSvg, removedCount, hasFsAccess, SVG_PICKER_TYPES } from "./utils.js";
+import { round, createSvgEl, safeGetBBox, sanitizeSvg, removedCount } from "./utils.js";
 import { LabelState } from "./label-state.js";
 
 // ── 1. SVG 読込 & セットアップ (メモリ上の `content` を直接インライン挿入) ──
@@ -202,37 +203,14 @@ async function save(ed) {
     ed.setStatus("保存を中止しました: 出力に許可されていない内容が含まれています", "err");
     return;
   }
-  const markSaved = () => {
-    const it = ed.items.find((i) => i.id === ed.currentId);
-    if (it) { it.edited = true; }
-    ed.renderList();
-    ed.highlightActiveInList();
-  };
-  if (hasFsAccess()) {
-    ed.setStatus("保存先を選択してください…");
-    try {
-      const handle = await window.showSaveFilePicker({
-        suggestedName: ed.name || "edited.svg",
-        types: SVG_PICKER_TYPES,
-      });
-      const w = await handle.createWritable();
-      await w.write(out);
-      await w.close();
-      ed.setStatus(`保存しました → ${handle.name}`, "ok");
-      markSaved();
-    } catch (e) {
-      if (e && e.name === "AbortError") { ed.setStatus("保存をキャンセルしました"); }
-      else { ed.setStatus(`保存に失敗しました: ${e}`, "err"); }
-    }
-  } else {
-    // 非対応ブラウザ: `Blob` をダウンロード (ブラウザの保存先へ)
-    downloadSvg(out, ed.name || "edited.svg");
-    ed.setStatus("ダウンロードフォルダに保存しました", "ok");
-    markSaved();
-  }
+  downloadSvg(out, ed.name || "edited.svg");
+  ed.setStatus("ダウンロードフォルダに保存しました", "ok");
+  const it = ed.items.find((i) => i.id === ed.currentId);
+  if (it) { it.edited = true; }
+  ed.renderList();
 }
 
-/** FS Access API 非対応時のフォールバック保存 (`Blob` ダウンロード) */
+/** SVG をダウンロードフォルダへ保存する */
 function downloadSvg(text, name) {
   const blob = new Blob([text], { type: "image/svg+xml" });
   const url = URL.createObjectURL(blob);
@@ -298,28 +276,8 @@ function bakeSvg(ed) {
 
 async function openFiles(ed) {
   ed.setStatus("ファイルを選択してください…");
-  let files = [];
-  if (hasFsAccess()) {
-    let handles;
-    try {
-      handles = await window.showOpenFilePicker({ multiple: true, types: SVG_PICKER_TYPES });
-    } catch (e) {
-      if (e && e.name === "AbortError") { ed.setStatus("ファイルが選択されませんでした"); return; }
-      ed.setStatus(`読込に失敗しました: ${e}`, "err");
-      return;
-    }
-    for (const h of handles) {
-      try {
-        const file = await h.getFile();
-        files.push({ name: file.name, content: await file.text() });
-      } catch (e) {
-        files.push({ name: h.name || "(no name)", content: "", error: String(e) });
-      }
-    }
-  } else {
-    files = await pickFilesFallback();
-  }
-  if (!files || !files.length) {
+  const files = await pickFiles();
+  if (!files.length) {
     ed.setStatus("ファイルが選択されませんでした");
     return;
   }
@@ -352,8 +310,8 @@ async function addAndOpen(ed, files) {
   ed.goPhase(2);
 }
 
-/** FS Access API 非対応時のフォールバック: `<input type=file>` で複数選択 */
-function pickFilesFallback() {
+/** `<input type=file>` で SVG を選ぶ (複数可)。選ばなければ空の配列 */
+function pickFiles() {
   return new Promise((resolve) => {
     const input = document.createElement("input");
     input.type = "file";

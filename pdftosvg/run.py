@@ -2,7 +2,7 @@
 
 `src/` を `sys.path` 先頭へ挿入してから `app.main` を起動する。
 
-    python run.py            # アプリ起動 (要 PYTHONPATH=src か editable install)
+    python run.py            # アプリ起動
 """
 
 import os

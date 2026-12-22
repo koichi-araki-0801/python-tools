@@ -10,7 +10,6 @@ import io
 
 import pymupdf
 import pytest
-from dictionary import apply as dict_apply
 from dictionary.store import DictionaryStore
 from engine import sys_fonts
 from engine.pdf_engine import PdfWriter, _remap_cmap, load_document
@@ -22,6 +21,8 @@ from fontTools.ttLib import TTFont
 from model.elements import Rect, TextElement
 from model.pdf_ops import FontFace, ImageOp, LineOp, PathOp, PdfPageSpec, RectOp, TextOp
 from PIL import Image
+
+from .builders import apply_dict
 
 _SIZES = [(400.0, 300.0), (300.0, 200.0), (250.0, 350.0)]
 _SOURCE = "Net asset ratio (%)"
@@ -87,8 +88,7 @@ def written(tmp_path):
     doc = load_document(str(_source_pdf(tmp_path / "src.pdf")))
     store = DictionaryStore(tmp_path / "d.json")
     store.add(_SOURCE, _TARGET, joined=True)
-    assert dict_apply.auto_apply(doc.pages[0], store) == 1
-    store.close()
+    assert apply_dict(doc.pages[0], store) == 1
     specs = [page_to_pdf_spec(pg) for pg in doc.pages]
     writer = PdfWriter(pdf_fonts.font_bytes)
     try:

@@ -104,7 +104,7 @@
           <div class="dropzone" style="border-style:solid;background:var(--surface);border-color:var(--border)">
             <div class="dz-ic"><i data-ic="download"></i></div>
             <div class="dz-t">SVGとして書き出す</div>
-            <!-- 保存先は選べない(FS Access API 無効化 — `utils.js` の `hasFsAccess` 参照)ため事前に予告する。 -->
+            <!-- 保存先は選べない(理由は `editor-io.js` の冒頭)ため事前に予告する。 -->
             <div class="dz-s">調整したラベル位置を反映したファイルを、ダウンロードフォルダに保存します（保存先は選択できません）。</div>
             <button class="btn primary" id="btnSave" style="margin:0 auto" disabled><i data-ic="download"></i>保存する</button>
           </div>
@@ -125,7 +125,7 @@
 </div>
 <!-- role/aria-live: 保存完了などの通知をスクリーンリーダーにも読み上げさせる。 -->
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <!-- DOM 非依存の純粋関数 (引出線ジオメトリ/パース)。ui.html と vitest 単体テストで共有。
+  <!-- DOM 非依存の純粋関数 (引出線ジオメトリ/パース)。画面と単体テスト (`test_grapheditor_leader_geom_js.py`) が同じ実装を使う。
        classic script として global `LeaderGeom` を生やすため、main スクリプトより前に読み込む。 -->
   <script src="lib/leader_geom.cjs"></script>
   <script type="module" src="js/main.js"></script>

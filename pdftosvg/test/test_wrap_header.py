@@ -13,6 +13,8 @@ from model.document import Page
 from model.elements import DictMatch, Rect, TextElement
 from model.text_wrap import LINE_PITCH_RATIO
 
+from .builders import apply_dict
+
 
 def _text(s, x, oy, size=12.0, w=20.0):
     """origin (x, oy)・幅 w pt の TextElement を作る。bbox は列判定用。"""
@@ -39,7 +41,7 @@ def test_wrapped_header_joined_no_separator(tmp_path):
     store = DictionaryStore(tmp_path / "d.json")
     store.add("商品名称", "Product", joined=True)
 
-    n = dict_apply.auto_apply(pg, store)
+    n = apply_dict(pg, store)
 
     assert n == 1
     assert top.text == "Product"
@@ -50,7 +52,6 @@ def test_wrapped_header_joined_no_separator(tmp_path):
     assert (top.bbox.x, top.bbox.y, top.bbox.w, top.bbox.h) == (50.0, 28.0, 20.0, 24.0)
     # 縦は下揃え (最終行のベースライン)、横は元の行揃え (両行とも左端 50 → 左揃え)。
     assert top.origin_y == 52.0 and top.wrap_align == "left"
-    store.close()
 
 
 def test_wrapped_header_joined_with_space(tmp_path):
@@ -76,7 +77,6 @@ def test_wrapped_header_joined_with_space(tmp_path):
         24.0,
     )
     assert rep.align == "left" and rep.baseline_y == 52.0
-    store.close()
 
 
 def test_non_joined_entry_not_wrap_matched(tmp_path):
@@ -87,11 +87,10 @@ def test_non_joined_entry_not_wrap_matched(tmp_path):
     store = DictionaryStore(tmp_path / "d.json")
     store.add("商品名称", "Product")  # joined 指定なし = 手入力相当
 
-    n = dict_apply.auto_apply(pg, store)
+    n = apply_dict(pg, store)
 
     assert n == 0
     assert top.text == "商品" and bottom.deleted is False
-    store.close()
 
 
 def test_wide_gap_stack_not_joined(tmp_path):
@@ -104,27 +103,25 @@ def test_wide_gap_stack_not_joined(tmp_path):
     store.add("商品名称", "Product", joined=True)
 
     # 連結由来エントリでも幾何条件を満たさなければ当たらない。各行は元のまま。
-    n = dict_apply.auto_apply(pg, store)
+    n = apply_dict(pg, store)
 
     assert n == 0
     assert top.text == "商品" and not bottom.deleted
     # 束ねられていないので候補は連結文字列でなく単独テキストを返す。
     assert dict_apply.joined_candidate(pg, top, join_wrapped=True) == ("商品", False)
-    store.close()
 
 
 def test_single_line_header_still_matches(tmp_path):
-    """単独行ヘッダは従来どおり要素単位で照合される (折返し化の回帰防止)。"""
+    """単独行ヘッダは要素単位で照合される (折返し化の回帰防止)。"""
     head = _text("Qty", x=50, oy=40)
     pg = _page([head])
     store = DictionaryStore(tmp_path / "d.json")
     store.add("Qty", "数量")
 
-    n = dict_apply.auto_apply(pg, store)
+    n = apply_dict(pg, store)
 
     assert n == 1
     assert head.text == "数量"
-    store.close()
 
 
 def test_body_stack_joined(tmp_path):
@@ -136,13 +133,12 @@ def test_body_stack_joined(tmp_path):
     store = DictionaryStore(tmp_path / "d.json")
     store.add("商品名称", "Product", joined=True)
 
-    n = dict_apply.auto_apply(pg, store)
+    n = apply_dict(pg, store)
 
     assert n == 1
     assert a.text == "Product"
     assert a.dict_match is not None and a.dict_match.source == "商品名称"
     assert b.deleted is True  # 2 行目は描画から除外
-    store.close()
 
 
 def test_wrap_align_detected_center(tmp_path):
@@ -158,7 +154,6 @@ def test_wrap_align_detected_center(tmp_path):
 
     assert len(plans) == 1
     assert plans[0].align == "center" and plans[0].baseline_y == 52.0
-    store.close()
 
 
 def test_wrap_align_detected_right(tmp_path):
@@ -173,7 +168,6 @@ def test_wrap_align_detected_right(tmp_path):
 
     assert len(plans) == 1
     assert plans[0].align == "right"
-    store.close()
 
 
 def test_svg_joined_replacement_bottom_left(tmp_path):
@@ -183,8 +177,7 @@ def test_svg_joined_replacement_bottom_left(tmp_path):
     pg = _page([top, bottom])
     store = DictionaryStore(tmp_path / "d.json")
     store.add("商品名称", "品", joined=True)  # 短い置換語 → 幅超過なし = 圧縮しない
-    dict_apply.auto_apply(pg, store)
-    store.close()
+    apply_dict(pg, store)
 
     svg = page_to_svg(pg)
     line = next(ln for ln in svg.splitlines() if "品" in ln and "<text" in ln)
@@ -201,8 +194,7 @@ def test_svg_joined_replacement_bottom_center(tmp_path):
     pg = _page([top, bottom])
     store = DictionaryStore(tmp_path / "d.json")
     store.add("Grand Total", "計", joined=True)
-    dict_apply.auto_apply(pg, store)
-    store.close()
+    apply_dict(pg, store)
 
     svg = page_to_svg(pg)
     line = next(ln for ln in svg.splitlines() if "計" in ln and "<text" in ln)
@@ -259,49 +251,6 @@ def _detect(pg):
     return pg
 
 
-def test_apply_replacement_writes_dict_revert(tmp_path):
-    """バッチ用 `_apply_replacement` も Command と同じく復元情報を残す。"""
-    top = _text("商品", x=50, oy=40)
-    bottom = _text("名称", x=50, oy=52)
-    pg = _page([top, bottom])
-    store = DictionaryStore(tmp_path / "d.json")
-    store.add("商品名称", "Product", joined=True)
-    dict_apply.auto_apply(pg, store)
-    assert top.dict_revert is not None
-    assert top.dict_revert.text == "商品" and top.dict_revert.extra_ids == [bottom.id]
-    assert top.dict_revert.origin_y == 40 and top.dict_revert.wrap_align is None
-    store.close()
-
-
-def test_has_replacement_candidate_true_for_page_with_hit(tmp_path):
-    """`state` RPC 用の軽量判定: 辞書に一致する要素が 1 件でもあれば True。"""
-    el = _text("Qty", x=50, oy=40)
-    pg = _page([el])
-    store = DictionaryStore(tmp_path / "d.json")
-    store.add("Qty", "数量")
-    assert dict_apply.has_replacement_candidate(pg, store) is True
-    store.close()
-
-
-def test_has_replacement_candidate_false_for_empty_store(tmp_path):
-    """辞書が空なら、置換対象になりうる要素があっても走査せず False を返す。"""
-    el = _text("Qty", x=50, oy=40)
-    pg = _page([el])
-    store = DictionaryStore(tmp_path / "d.json")
-    assert dict_apply.has_replacement_candidate(pg, store) is False
-    store.close()
-
-
-def test_has_replacement_candidate_false_for_no_hits(tmp_path):
-    """辞書に登録があってもページ内のどの要素とも一致しなければ False。"""
-    el = _text("Qty", x=50, oy=40)
-    pg = _page([el])
-    store = DictionaryStore(tmp_path / "d.json")
-    store.add("Amount", "金額")
-    assert dict_apply.has_replacement_candidate(pg, store) is False
-    store.close()
-
-
 def test_manual_cover_adjacent_to_text_is_not_folded_into_wrap_group(tmp_path):
     """手動の上書き (`manual_cover`) は直下・同列・同サイズの通常テキストへ隣接しても
     折返し連結の対象にならない (畳み込まれると 2 行目扱いで `deleted` になり、
@@ -321,12 +270,11 @@ def test_manual_cover_adjacent_to_text_is_not_folded_into_wrap_group(tmp_path):
     store = DictionaryStore(tmp_path / "d.json")
     store.add("商品上書き", "Product", joined=True)  # 畳み込まれれば一致してしまう語
 
-    n = dict_apply.auto_apply(pg, store)
+    n = apply_dict(pg, store)
 
     assert n == 0  # 連結照合は成立しない (cover は候補集合から除外される)
     assert cover.deleted is False and cover.text == "上書き"
     assert top.text == "商品" and top.deleted is False
-    store.close()
 
 
 def test_wrap_replacement_records_line_info(tmp_path):
@@ -346,7 +294,6 @@ def test_wrap_replacement_records_line_info(tmp_path):
     assert (wrap.line_pitch, wrap.first_baseline, wrap.line_count) == (12, 100, 2)
     one = by_el[id(single)]
     assert (one.line_pitch, one.first_baseline, one.line_count) == (None, None, None)
-    store.close()
 
 
 _TSPAN_Y = re.compile(r'<tspan x="[^"]*" y="([^"]*)"')
@@ -363,8 +310,7 @@ def _wrap_group_svg(tmp_path, target, w=60.0):
     pg = _page([top, bottom])
     store = DictionaryStore(tmp_path / "d.json")
     store.add("商品名称", target, joined=True)
-    assert dict_apply.auto_apply(pg, store) == 1
-    store.close()
+    assert apply_dict(pg, store) == 1
     return page_to_svg(pg)
 
 
@@ -392,8 +338,7 @@ def _single_line_svg(tmp_path, target):
     pg = _page([el])
     store = DictionaryStore(tmp_path / "d.json")
     store.add("Qty", target)
-    assert dict_apply.auto_apply(pg, store) == 1
-    store.close()
+    assert apply_dict(pg, store) == 1
     return page_to_svg(pg)
 
 
@@ -436,8 +381,7 @@ def test_wrapped_target_fewer_lines_is_bottom_aligned_with_k_lt_n(tmp_path):
     pg = _page(els)
     store = DictionaryStore(tmp_path / "d.json")
     store.add("あいう", "A\nB", joined=True)
-    assert dict_apply.auto_apply(pg, store) == 1
-    store.close()
+    assert apply_dict(pg, store) == 1
     line = _text_line(page_to_svg(pg), "<tspan")
     assert _TSPAN_Y.findall(line) == [_fmt(112), _fmt(124)]
 

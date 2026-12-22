@@ -246,20 +246,6 @@ class _Wrapper:
         return self.lines
 
 
-def wrap_lines(text: str, font_size: float, box_w: float, *, auto: bool) -> List[str]:
-    r"""`\n` で段に分け、`auto` なら各段を `box_w` 以内に折って行のリストを返す。
-
-    空文字は `[""]`。
-    """
-    paras = text.split("\n")
-    if not auto:
-        return paras
-    out: List[str] = []
-    for para in paras:
-        out.extend(_Wrapper(font_size, box_w).run(para))
-    return out
-
-
 def _target_lines(
     text: str, font_size: float, box_w: float, *, auto: bool
 ) -> List[str]:
@@ -277,7 +263,7 @@ def _layout_lines(
     text: str, font_size: float, box_w: float, *, auto: bool, keep_runs: bool = False
 ) -> Tuple[List[str], bool]:
     """`_target_lines` の本体。行と、語を文字単位へ落とした段があったかを返す。"""
-    paras = wrap_lines(text, font_size, box_w, auto=False)
+    paras = text.split("\n")
     if not auto:
         return paras, False
     out: List[str] = []

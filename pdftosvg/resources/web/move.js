@@ -59,13 +59,13 @@ var ARROW_DIRS = Object.freeze({
   ArrowDown: [0, 1],
 });
 
-let ui = null;     // { rpc, afterEdit, toast, host } を app.js が注入する
+let ui = null;     // { rpc, afterEdit, toast, host, hasPendingText, onSelection } を app.js が注入する
 let selKey = null; // `S.moveSel` を選んだページのキー (`pkey()`)
 let drag = null;   // 選択枠のドラッグ中の状態 { origin, nodes, box, delta }
 // 送ったが応答待ちの選択の id。続けて Ctrl+クリックしたとき、先のクリックの分を落とさないために使う
 let wantedIds = null;
 let selSeq = 0;    // 選択を引く RPC の通し番号 (古い応答を捨てる)
-let scaling = null; // つまみのドラッグ中の状態 { corner, off, nodes, box, svgEl, m }
+let scaling = null; // つまみのドラッグ中の状態 { handle, off, nodes, box, svgEl, m, reflow }
 // 矢印キーの移動を 1 本ずつ順に送るための待ち行列。押しっぱなしで RPC が重なると、前の移動の
 // 結果 (ずらした選択枠) を待たずに次を送り、選択枠と実際の位置が食い違う。
 let keyQueue = Promise.resolve();

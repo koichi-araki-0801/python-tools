@@ -63,7 +63,7 @@ const MAX_SVG_DEPTH = 128;
 // 出力ツリーへ組み立てるノード数 (要素 + テキスト) の上限。入力長 8MiB の制限だけでは
 // 「小さなノードを大量に詰める」形 (`<g/>` の 10 万個並び) を止められず、そのまま
 // アプリ origin の DOM へ挿すとレイアウトと以降の全描画が実用外の重さになる。
-// pie-chart の実出力は数百ノード規模なので、2 桁以上の余裕を見てもここで切れる。
+// 実際の円グラフの SVG は数百ノード規模なので、2 桁以上の余裕を見てもここで切れる。
 // 超過したら**部分的に読み込まず** `sanitizeSvg` ごと `null` を返す (呼び出し側が
 // 「解釈できませんでした」として利用者へ通知する) — 途中まで表示して編集させると、
 // 保存時に欠けたノードごと書き出してしまうため。
@@ -159,19 +159,7 @@ function removedCount(removed) {
   return removed.elements + removed.attrs + removed.styles;
 }
 
-// ── 3. 入出力の方針と編集状態フィールド ──
-
-// File System Access API のネイティブピッカー (`showOpenFilePicker` / `showSaveFilePicker`) を
-// 使うか。VDI/リモートデスクトップの管理された Edge ではこのピッカーがレンダラごとクラッシュ
-// するため、常に `false` にして従来型 `<input type=file>` / `<a download>` のフォールバック経路
-// へ流す (`editor.js` の `openFiles` / `save` 参照)。本ツールは開いたハンドルを使わず内容だけ
-// 扱うので機能差は実質「保存先がダウンロードフォルダ固定」になる点のみ。安定性を優先する判断。
-function hasFsAccess() {
-  return false;
-}
-
-// 開く/保存ダイアログのファイル種別フィルタ。
-const SVG_PICKER_TYPES = [{ description: "SVG ファイル", accept: { "image/svg+xml": [".svg"] } }];
+// ── 3. 編集状態フィールド ──
 
 // 編集で変化し Undo/リセット対象となるフィールドと、その複製方法・等値判定を一元定義。
 // `label-state.js` の `LabelState` の `snapshot` / `apply` と、下の `stateEquals` が
@@ -272,6 +260,6 @@ function acceptsShortcut(active, phase, scope) {
 }
 
 export {
-  escapeHtml, round, createSvgEl, safeGetBBox, sanitizeSvg, removedCount, hasFsAccess,
-  SVG_PICKER_TYPES, STATE_FIELDS, stateEquals, extractPercentText, acceptsShortcut, MAX_SVG_NODES,
+  escapeHtml, round, createSvgEl, safeGetBBox, sanitizeSvg, removedCount,
+  STATE_FIELDS, stateEquals, extractPercentText, acceptsShortcut, MAX_SVG_NODES,
 };

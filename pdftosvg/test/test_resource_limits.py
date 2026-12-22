@@ -26,7 +26,7 @@ from engine.pdf_engine import (
     MIN_RENDER_SCALE,
     ElementBudget,
     RasterBudget,
-    _match_seqno,
+    _best_seqno,
     _PageElements,
     _render_background,
     _SeqnoIndex,
@@ -153,7 +153,6 @@ def running_server(tmp_path):
     finally:
         server.shutdown()
         server.server_close()
-        session.store.close()
 
 
 def test_oversized_upload_is_refused_without_reading_the_body(running_server):
@@ -235,6 +234,12 @@ def _rect(x, y, w, h) -> Rect:
     return Rect(x, y, w, h)
 
 
+def _all_scan(q, candidates):
+    """索引を使わず、候補を全部見た答え。"""
+    entries = ((i, seqno, r) for i, (seqno, r) in enumerate(candidates))
+    return _best_seqno(q, entries, -1, len(candidates))
+
+
 def test_seqno_index_returns_the_same_answer_as_the_linear_scan():
     """索引化は**結果を変えない**高速化であること (同点の解決順まで含めて)。"""
     candidates = []
@@ -250,7 +255,7 @@ def test_seqno_index_returns_the_same_answer_as_the_linear_scan():
     ]
     index = _SeqnoIndex(candidates)
     for q in queries:
-        assert index.match(q, -1) == _match_seqno(q, candidates, -1)
+        assert index.match(q, -1) == _all_scan(q, candidates)
 
 
 def _count_overlap_calls(monkeypatch) -> list:
@@ -372,7 +377,6 @@ def test_dictionary_import_writes_the_file_once_regardless_of_entry_count(tmp_pa
     assert result.imported == 300
     assert len(saves) == 1 and len(rebuilds) == 1
     assert s.lookup("w299") == "t299"
-    s.close()
 
 
 def test_dictionary_import_beyond_the_entry_cap_is_refused_without_changing_anything(
@@ -393,7 +397,6 @@ def test_dictionary_import_beyond_the_entry_cap_is_refused_without_changing_anyt
     assert "上限" in str(ei.value)
     assert [m.source_raw for m in s.all()] == ["keep"]
     assert json.loads(path.read_text(encoding="utf-8"))[0]["source"] == "keep"
-    s.close()
 
 
 def test_dictionary_import_of_duplicates_is_not_counted_against_the_cap(tmp_path):
@@ -409,7 +412,6 @@ def test_dictionary_import_of_duplicates_is_not_counted_against_the_cap(tmp_path
 
     assert first.imported == second.imported == store_mod.MAX_DICT_ENTRIES
     assert len(s.all()) == store_mod.MAX_DICT_ENTRIES
-    s.close()
 
 
 def test_oversized_dictionary_file_is_not_loaded_into_memory(tmp_path, monkeypatch):
@@ -426,7 +428,6 @@ def test_oversized_dictionary_file_is_not_loaded_into_memory(tmp_path, monkeypat
     assert s.load_failed is True  # 黙って空にせず「読めなかった」を伝える
     with pytest.raises(ValueError):
         s.import_json(path)
-    s.close()
 
 
 def test_dictionary_add_beyond_the_entry_cap_is_refused(tmp_path, monkeypatch):
@@ -440,7 +441,6 @@ def test_dictionary_add_beyond_the_entry_cap_is_refused(tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         s.add("c", "う")
     assert len(s.all()) == 2
-    s.close()
 
 
 def test_dictionary_load_drops_entries_beyond_the_cap(tmp_path, monkeypatch):
@@ -455,7 +455,6 @@ def test_dictionary_load_drops_entries_beyond_the_cap(tmp_path, monkeypatch):
 
     assert len(s.all()) == 2
     assert s.load_skipped == 3
-    s.close()
 
 
 # ── 折返しグループ化の走査上限 ────────────────────────────────────────
@@ -497,7 +496,7 @@ def test_wrap_groups_stops_scanning_once_the_vertical_gap_is_exceeded(monkeypatc
     texts = _stacked_texts(500, y_step=100.0)  # gap 100 >> 12 * _LINE_GAP_RATIO
     checks = _count_follower_checks(monkeypatch)
     groups = dict_apply._wrap_groups(texts)
-    assert len(groups) == 500  # どれも連結しない (結果は従来どおり)
+    assert len(groups) == 500  # どれも連結しない (結果は)
     # 打ち切りが効いていれば要素数の定数倍。効かなければ n^2/2 = 124,750 回。
     assert len(checks) <= 2 * len(texts)
 
@@ -577,7 +576,6 @@ def session(tmp_path):
 
     s = WebSession(DictionaryStore(tmp_path / "dict.json"), UndoStack())
     yield s
-    s.store.close()
 
 
 def test_silent_connection_is_closed_by_the_handler_timeout(monkeypatch, session):
@@ -785,7 +783,7 @@ def test_clip_over_item_limit_degrades_to_no_clip():
     """item 数が上限を超えるクリップは適用しない (読み込みは止めず矩形で貼る)。
 
     クリップの item 数は PDF 作成者が決められるので、巨大なパスで `d` 文字列を
-    膨らませられないようにする。候補が 1 つしかないときは、上限超なら従来どおり
+    膨らませられないようにする。候補が 1 つしかないときは、上限超なら今までどおり
     "" になる (フォールバックする下位候補が無いため)。
     """
     box = pymupdf.Rect(0, 0, 10, 10)
@@ -1058,7 +1056,7 @@ def test_reconnect_from_the_same_port_after_a_large_request_is_not_ignored(sessi
 
 
 def test_page_limit_message_is_japanese(monkeypatch, ocr_layer_two_page_pdf):
-    monkeypatch.setattr(pdf_engine, "_MAX_PAGES", 1)
+    monkeypatch.setattr(pdf_engine, "MAX_PAGES", 1)
     with pytest.raises(ValueError) as ei:
         pdf_engine.load_document(str(ocr_layer_two_page_pdf))
     assert str(ei.value) == (

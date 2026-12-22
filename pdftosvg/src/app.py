@@ -1,12 +1,10 @@
 """アプリのエントリポイント。
 
-QtWebEngine を同梱せず、OS 標準の Edge を「アプリモード」で開いて UI を表示する
+OS 標準の Edge を「アプリモード」で開いて UI を表示する
 (graph-editor と同方式)。本ファイルは小さなローカル HTTP サーバ (web.server) を
 起動し、Edge を起動・常駐管理する。ファイル入出力は UI 側 (resources/web) が
-従来型の `<input type=file>` / `<a download>` で行う — File System Access API は
-VDI の管理された Edge でクラッシュするため無効化してある (app.js `hasFsSave` 参照)。
-
-これにより PySide6 / QtWebEngine ランタイムを同梱せずに済み、配布物が大幅に小さくなる。
+`<input type=file>` / `<a download>` で行う — File System Access API は
+VDI の管理された Edge でクラッシュするため使わない (`resources/web/app.js` の「ファイル入出力」参照)。
 """
 
 from __future__ import annotations
@@ -236,7 +234,7 @@ def _watch_proc(proc, log):
 def main() -> int:
     log = _setup_logging()
     # 実行時に書く一時データ (PDF・JSON 一時) を専用フォルダに集約する (置き場の決め方は
-    # `config.run_tmp_dir`)。`tempfile` の既定先をここへ付け替えることで `loader.py` /
+    # `config.run_tmp_dir`)。`tempfile` の既定先をここへ付け替えることで、
     # `rpc_methods.py` の `tempfile.*` が一括で C:/``%TEMP%`` を避ける (各呼び出し側は
     # 無改修)。Edge は端末標準の既定プロファイルを使うため、ここに Edge プロファイルは
     # 置かない。終了時に丸ごと削除する。
@@ -315,7 +313,6 @@ def main() -> int:
         # opt-in 時のみ存在する Edge ログの後始末 (上限超過分の切り詰め)。
         _trim_edge_log(edge_log, log)
         session.close()
-        store.close()
     return 0
 
 

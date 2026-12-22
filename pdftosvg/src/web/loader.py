@@ -19,7 +19,7 @@ def open_document_bytes(name: str, data: bytes) -> Document:
     表示名 `name` を `source_path` へ、バイト長を `byte_size` へ載せる。
     """
     lazy = open_lazy(data)
-    doc = Document(
+    return Document(
         # source_path は実パスではなく「元の表示名」。書き出しファイル名の stem に使う。
         source_path=name,
         pages=[
@@ -27,7 +27,5 @@ def open_document_bytes(name: str, data: bytes) -> Document:
             for i in range(lazy.page_count)
         ],
         lazy=lazy,
+        byte_size=len(data),
     )
-    # ファイルカードのサイズ表示用にバイト長を保持 (実パスが無く getsize できないため)。
-    doc.byte_size = len(data)  # type: ignore[attr-defined]
-    return doc

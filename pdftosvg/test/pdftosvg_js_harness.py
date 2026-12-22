@@ -1,9 +1,8 @@
 # =============================================================================
-# pdftosvg_js_harness.py — JS 移植テストの共通ヘルパ（設計書 §4.2）
+# pdftosvg_js_harness.py — JS の単体テストの共通ヘルパ
 # =============================================================================
 # conftest.py に置かないのは、テストコードから `from test.conftest import ...` する形が
 # stdlib `test` パッケージの shadow と pytest の import mode に依存する壊れやすい経路のため。
-# フェーズ 3(graph-editor)はこのファイルと conftest の fixtures をコピーして流用する。
 
 
 def js(page, expr, *args):

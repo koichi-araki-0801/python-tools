@@ -39,7 +39,6 @@ def session(tmp_path):
     store.add("Beta", "ベータ")
     rpc_methods.dispatch(s, "parsePages", {"fileId": s.docs[0].file_id})
     yield s
-    store.close()
 
 
 def _fresh_matches(s: WebSession) -> list:
