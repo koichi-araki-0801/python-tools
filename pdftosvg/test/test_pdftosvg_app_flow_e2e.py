@@ -201,7 +201,7 @@ def test_four_step_flow(e2e_page):
     expect(page.locator("#pagenav-4")).to_be_hidden()
     expect(page.locator("#fig-selist-box")).to_be_hidden()
     # ファイル名の案内は色モードの文言のまま (グレーモード専用の _fig1_gray. にならない)
-    expect(page.locator("#exp-name-hint")).to_contain_text("_p1.svg")
+    expect(page.locator("#exp-name")).to_have_value(re.compile("_p1$"))
 
     # フッターの案内は書き出す範囲を変えるたびに追従する (範囲のボタンとページ指定の
     # 入力は `render()` を通らないため、古い件数が残る退行をここで止める)
@@ -512,8 +512,8 @@ def test_gray_figure_flow(e2e_page, stewardship_pdf):
     # 検出できたページは最初から採用済み (実線 1 つ)
     expect(page.locator("#fig-stage .fig-cand.sel")).to_have_count(1)
     expect(page.locator("#pagenav-4 .pg-row2.done")).to_have_count(1)
-    # 書き出しファイル名の案内はグレーモード専用の文言になる
-    expect(page.locator("#exp-name-hint")).to_contain_text("_fig1_gray.svg")
+    # 書き出しファイル名の欄はグレーモード専用の名前になる
+    expect(page.locator("#exp-name")).to_have_value("stewardship_sample_p2_fig1_gray")
     # 右ペインの「採用した図」一覧にもファイル名 (書き出し予定名) が出る
     expect(page.locator("#fig-selist .serow")).to_have_count(1)
     expect(page.locator("#fig-selist .serow")).to_contain_text(
@@ -2372,7 +2372,7 @@ def test_pdf_export_all_pages_uses_default_name(e2e_page, many_page_pdf):
     expect(page.locator('#exp-format [data-format="svg"]')).to_have_attribute(
         "aria-pressed", "true"
     )
-    expect(page.locator("#exp-pdf-name")).to_be_hidden()
+    expect(page.locator("#exp-name")).to_have_value("many_pages")
 
     page.click('#exp-format [data-format="pdf"]')
     expect(page.locator('#exp-format [data-format="pdf"]')).to_have_attribute(
@@ -2384,8 +2384,8 @@ def test_pdf_export_all_pages_uses_default_name(e2e_page, many_page_pdf):
     expect(page.locator("#nav-hint")).to_contain_text(
         f"{_MANY_PAGES} ページを 1 個の PDF に保存します"
     )
-    expect(page.locator("#exp-pdf-name")).to_be_visible()
-    expect(page.locator("#exp-pdf-name")).to_have_value("many_pages_抽出")
+    expect(page.locator("#exp-name")).to_be_visible()
+    expect(page.locator("#exp-name")).to_have_value("many_pages_抽出")
 
     _log_rpc_calls(page)
     name, path = _download_pdf(page)
@@ -2405,13 +2405,13 @@ def test_pdf_export_uses_the_name_typed_in_the_input(e2e_page, many_page_pdf):
     page = e2e_page
     _goto_step4(page, many_page_pdf)
     page.click('#exp-format [data-format="pdf"]')
-    page.fill("#exp-pdf-name", "月報まとめ")
+    page.fill("#exp-name", "月報まとめ")
     name, _path = _download_pdf(page)
     assert name == "月報まとめ.pdf"
 
     page.click('#exp-format [data-format="svg"]')
     page.click('#exp-format [data-format="pdf"]')
-    expect(page.locator("#exp-pdf-name")).to_have_value("many_pages_抽出")
+    expect(page.locator("#exp-name")).to_have_value("many_pages_抽出")
 
 
 def test_pdf_name_follows_the_source_file_after_removal(
@@ -2422,7 +2422,7 @@ def test_pdf_name_follows_the_source_file_after_removal(
     _goto_step4(page, vector_pdf, many_page_pdf)
     page.click('#exp-format [data-format="pdf"]')
     page.click("#exp-page")
-    expect(page.locator("#exp-pdf-name")).to_have_value("vector_sample_抽出")
+    expect(page.locator("#exp-name")).to_have_value("vector_sample_抽出")
 
     page.click('#stepbar .step[data-step="1"]')
     expect(page.locator('[data-screen="1"]')).to_have_class(re.compile("on"))
@@ -2434,7 +2434,7 @@ def test_pdf_name_follows_the_source_file_after_removal(
     expect(page.locator('[data-screen="3"]')).to_have_class(re.compile("on"))
     _advance_step3_to_step4(page)
     page.click("#exp-page")
-    expect(page.locator("#exp-pdf-name")).to_have_value("many_pages_抽出")
+    expect(page.locator("#exp-name")).to_have_value("many_pages_抽出")
 
 
 def test_pdf_export_of_specified_pages(e2e_page, many_page_pdf):
@@ -2467,7 +2467,7 @@ def test_pdf_export_of_two_sources_is_a_zip(e2e_page, vector_pdf, many_page_pdf)
     page = e2e_page
     _goto_step4(page, vector_pdf, many_page_pdf)
     page.click('#exp-format [data-format="pdf"]')
-    expect(page.locator("#exp-pdf-name")).to_be_hidden()
+    expect(page.locator("#exp-name")).to_be_hidden()
     expect(page.locator("#exp-name-hint")).to_have_text(
         "元ファイル名_抽出.pdf（元が複数なら pdf_export.zip にまとめます）"
     )
@@ -2516,9 +2516,9 @@ def test_switching_back_to_svg_exports_svg_as_before(e2e_page, many_page_pdf):
     expect(page.locator("#step4-label")).to_have_text("SVGに書き出す")
     expect(page.locator("#export-title")).to_have_text("SVG に書き出す")
     expect(page.locator("#btn-export")).to_have_text("SVGに書き出す")
-    expect(page.locator("#exp-pdf-name")).to_be_hidden()
-    expect(page.locator("#exp-name-hint")).to_have_text(
-        "元ファイル名_p1.svg, _p2.svg …（複数は元ファイル名_svg.zip にまとめます）"
+    expect(page.locator("#exp-name")).to_have_value("many_pages")
+    expect(page.locator("#exp-name-suffix")).to_have_text(
+        "_p1.svg, _p2.svg …（ZIP は _svg.zip）"
     )
     page.click("#exp-spec-btn")
     page.fill("#exp-spec", "1-2")
@@ -2531,6 +2531,112 @@ def test_switching_back_to_svg_exports_svg_as_before(e2e_page, many_page_pdf):
     assert download.suggested_filename == "many_pages_svg.zip"
     with zipfile.ZipFile(download.path()) as z:
         assert sorted(z.namelist()) == ["many_pages_p1.svg", "many_pages_p2.svg"]
+
+
+def _export_name(page):
+    with page.expect_download(timeout=60_000) as dl_info:
+        page.click("#btn-export")
+    return dl_info.value
+
+
+def test_svg_export_uses_the_typed_name(e2e_page, many_page_pdf):
+    """SVG も名前を決められる。1 個ならその名前、2 個以上なら ZIP と中の SVG の前半になる。"""
+    page = e2e_page
+    _goto_step4(page, many_page_pdf)
+    name, suffix = page.locator("#exp-name"), page.locator("#exp-name-suffix")
+    page.click("#exp-spec-btn")
+    page.fill("#exp-spec", "1-2")
+    name.fill("月報")
+    # ページ指定を打ち直す途中 (対象 0 件) を通っても、名前は残る
+    page.fill("#exp-spec", "1-")
+    expect(name).to_be_hidden()
+    page.fill("#exp-spec", "1-3")
+    expect(name).to_have_value("月報")
+    dl = _export_name(page)
+    assert dl.suggested_filename == "月報_svg.zip"
+    with zipfile.ZipFile(dl.path()) as z:
+        assert z.namelist() == ["月報_p1.svg", "月報_p2.svg", "月報_p3.svg"]
+
+    # 1 個に替わると欄の意味が変わるので、既定に戻る
+    page.click("#exp-page")
+    expect(name).to_have_value("many_pages_p1")
+    expect(suffix).to_have_text(".svg")
+    assert _export_name(page).suggested_filename == "many_pages_p1.svg"
+    name.fill("表紙/案.svg")
+    assert _export_name(page).suggested_filename == "表紙_案.svg"
+    # 書き換えた名前はページを移っても残り、書き換えていなければページに付いていく
+    page.evaluate("() => { window.__state.page = 1; }")
+    page.click("#exp-page")  # 書き出しの欄を描き直す
+    expect(name).to_have_value("表紙/案.svg")
+    page.click("#exp-all")
+    page.click("#exp-page")
+    expect(name).to_have_value("many_pages_p2")
+
+
+def test_split_zip_keeps_the_typed_name(e2e_page, many_page_pdf):
+    """1 回に送れる量を超えて ZIP が分かれても、番号の前は入れた名前になる。"""
+    page = e2e_page
+    _goto_step4(page, many_page_pdf)
+    page.click("#exp-spec-btn")
+    page.fill("#exp-spec", "1-2")
+    page.fill("#exp-name", "月報")
+    page.evaluate("""() => {
+        const orig = window.rpc;
+        window.rpc = async (method, args) => {
+            const r = await orig(method, args);
+            if (method === "exportSvg") { r.svg += "<!--" + "x".repeat(5e6) + "-->"; }
+            return r;
+        };
+    }""")
+    names = []
+    page.on("download", lambda d: names.append(d.suggested_filename))
+    page.click("#btn-export")
+    expect(page.locator("#toast")).to_contain_text("2 ファイルに分けて", timeout=60_000)
+    page.wait_for_timeout(500)
+    assert sorted(names) == ["月報_svg_1.zip", "月報_svg_2.zip"]
+
+
+def test_svg_name_input_is_hidden_for_two_sources(e2e_page, vector_pdf, many_page_pdf):
+    page = e2e_page
+    _goto_step4(page, vector_pdf, many_page_pdf)
+    expect(page.locator("#exp-name")).to_be_hidden()
+    expect(page.locator("#exp-name-hint")).to_have_text(
+        "元ファイル名_p1.svg, _p2.svg …（svg_export.zip にまとめます）"
+    )
+    assert _export_name(page).suggested_filename == "svg_export.zip"
+
+
+def test_gray_export_uses_the_typed_name(e2e_page, stewardship_pdf):
+    """図だけの書き出しでも名前を決められ、「採用した図」の一覧もその名前になる。"""
+    page = e2e_page
+    page.goto(f"/?token={TOKEN}")
+    reset_session(page)
+    page.check("#mode-gray")
+    with page.expect_file_chooser() as fc_info:
+        page.click("#btn-pick")
+    fc_info.value.set_files(stewardship_pdf)
+    expect(page.locator("#filelist-count")).to_contain_text(
+        "1 ファイル", timeout=30_000
+    )
+    page.click("#btn-next")
+    expect(page.locator("#exp-num")).to_have_text("1", timeout=15_000)
+    page.fill("#exp-name", "図A")
+    row = page.locator("#fig-selist .serow .fn")
+    expect(row).to_have_text("図A.svg")
+    assert _export_name(page).suggested_filename == "図A.svg"
+    # 図を 1 つ足すと 2 個になり、前半だけを決める欄に替わる
+    page.evaluate("""() => {
+        const S = window.__state, k = Object.keys(S.figSel).find((k) => S.figSel[k].length);
+        S.figSel[k].push({ x: 10, y: 10, w: 40, h: 40 });
+    }""")
+    page.click('#exp-modes-gray [data-mode="all"]')  # 書き出しの欄を描き直す
+    expect(page.locator("#exp-name")).to_have_value("stewardship_sample")
+    page.fill("#exp-name", "図B")
+    expect(row).to_have_text(["図B_p2_fig1_gray.svg", "図B_p2_fig2_gray.svg"])
+    dl = _export_name(page)
+    assert dl.suggested_filename == "図B_gray_svg.zip"
+    with zipfile.ZipFile(dl.path()) as z:
+        assert z.namelist() == ["図B_p2_fig1_gray.svg", "図B_p2_fig2_gray.svg"]
 
 
 def test_gray_mode_hides_format_and_exports_svg(e2e_page, stewardship_pdf):
@@ -2553,8 +2659,7 @@ def test_gray_mode_hides_format_and_exports_svg(e2e_page, stewardship_pdf):
     expect(page.locator("#export-title")).to_have_text("図をグレーで書き出す")
     expect(page.locator("#exp-format")).to_be_hidden()
     expect(page.locator("#btn-export")).to_have_text("SVGに書き出す")
-    expect(page.locator("#exp-pdf-name")).to_be_hidden()
-    expect(page.locator("#exp-name-hint")).to_contain_text("_fig1_gray.svg")
+    expect(page.locator("#exp-name")).to_have_value("stewardship_sample_p2_fig1_gray")
     expect(page.locator("#fig-selist .serow")).to_contain_text(
         "stewardship_sample_p2_fig1_gray.svg"
     )

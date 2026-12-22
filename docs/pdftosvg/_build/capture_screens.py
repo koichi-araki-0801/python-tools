@@ -372,7 +372,7 @@ def main():
 
                 # ---- ステップ4: 形式を PDF に切り替えた画面 (6.2 節「PDF にして保存する」) ----
                 page.click('#exp-format [data-format="pdf"]')
-                page.wait_for_selector("#exp-pdf-name:not([hidden])", timeout=5000)
+                page.wait_for_selector("#exp-name:not([hidden])", timeout=5000)
                 time.sleep(0.4)
                 _shot(page, "step4d_export_pdf.png")
                 page.click('#exp-format [data-format="svg"]')  # SVG に戻す

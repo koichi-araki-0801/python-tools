@@ -9,7 +9,7 @@ import { clientToPage, parseSpec, rectFromDrag, pageSizeOf } from "./geometry.js
 import {
   S, curElSel, pkey,
   applyState, applyParsed, syncParsed, parseProgress, resetPhaseUi, advancePhase,
-  exportPageList, expCount, zipName, chunkBySize, pdfJobs, exportFormat,
+  exportPageList, expCount, zipName, chunkBySize, pdfJobs, exportFormat, svgNameTail,
   figKey, svgKey, svgKeys, figSelOf, figSelPeek, figCount, seedFigSel, exportFigureList, adoptedFigures,
   phaseAfterLoad, phaseBeforeExport, phaseBeforeTrim, stepAllowed, skipsPhase2, firstEditablePage2, landOnPhase2,
   matchCount, nextMatched, scannedCountOf, scannedTotal, matchTotals, editTotals,
@@ -1192,7 +1192,6 @@ import {
     }
     if (S.phase === 4 && S.gray && S.TOTAL) {
       buildFigRail("pagenav-4");
-      buildFigSelist("fig-selist");
       document.getElementById("pgnav-4").innerHTML = pageLabel();
       var host4 = document.getElementById("fig-stage");
       ensureFigCand(S.page);
@@ -1548,11 +1547,14 @@ import {
     });
     document.getElementById("exp-file").addEventListener("change", function () { S.expFile = +this.value; refreshExport(); });
     document.getElementById("exp-spec").addEventListener("input", refreshExport);
+    document.getElementById("exp-name").addEventListener("input", function () {
+      expName.edited = true;
+      if (S.gray) { buildFigSelist("fig-selist"); }
+    });
     app.querySelectorAll("#exp-format [data-format]").forEach(function (b) {
       b.addEventListener("click", function () {
         if (S.expFormat === b.dataset.format) { return; }
         S.expFormat = b.dataset.format;
-        pdfNameKey = null;  // 形式を切り替えたら名前の入力欄を既定値に戻す
         render();
       });
     });
@@ -1595,8 +1597,8 @@ import {
     if (exportFormat() === "pdf") {
       return "元ファイル名_抽出.pdf（元が複数なら pdf_export.zip にまとめます）";
     }
-    return S.gray ? "元ファイル名_p8_fig1_gray.svg …（複数は元ファイル名_gray_svg.zip）"
-      : "元ファイル名_p1.svg, _p2.svg …（複数は元ファイル名_svg.zip にまとめます）";
+    return S.gray ? "元ファイル名_p8_fig1_gray.svg …（svg_export_gray.zip にまとめます）"
+      : "元ファイル名_p1.svg, _p2.svg …（svg_export.zip にまとめます）";
   }
 
   // 今の設定で書き出す一覧 ([{fileIndex, pageInFile}]、グレーモードは図ごとに clip 付き)。
@@ -1610,24 +1612,49 @@ import {
     return exportPageList(expSpecValue(), parseSpec);
   }
 
-  // PDF の名前の入力欄に既定値を入れたときの「番号:元ファイル名」。これと今の対象が違えば
-  // 既定値に戻す (対象の元ファイル・形式の切り替えで利用者の入力を持ち越さない)。
-  var pdfNameKey = null;
+  // 名前の入力欄の状態。`key` は欄の意味を決める「形式・元ファイル・1 個か複数か」、`def` は
+  // 既定値、`edited` は利用者が書き換えたか。`key` が替わったら入れた名前を持ち越さず既定値に戻す。
+  // 書き換えていない間は、既定値の変化 (1 個のときのページの移動など) に付いていく。
+  var expName = { key: null, def: "", edited: false };
 
-  // PDF を選んでいて対象の元ファイルが 1 本のときだけ、名前の入力欄を案内の代わりに出す。
-  function syncPdfName(jobs) {
-    var input = document.getElementById("exp-pdf-name");
-    var show = exportFormat() === "pdf" && jobs.length === 1;
-    input.hidden = !show;
+  function stemOf(fi) { return S.FILES[fi] ? S.FILES[fi].name.replace(/\.pdf$/i, "") : ""; }
+
+  // 対象の元ファイルが 1 本のときだけ、名前の入力欄を案内の代わりに出す。
+  function syncExportName(list, jobs) {
+    var input = document.getElementById("exp-name");
+    var suffix = document.getElementById("exp-name-suffix");
+    var show = jobs.length === 1;
+    input.hidden = suffix.hidden = !show;
     document.getElementById("exp-name-hint").hidden = show;
-    if (!show) { pdfNameKey = null; return; }
-    var fi = jobs[0].fileIndex;
+    // 0 件はページ指定を打ち直す途中でも通るので、入れた名前を残す
+    if (!show) { if (jobs.length) { expName.key = null; } return; }
+    var fi = jobs[0].fileIndex, pdf = exportFormat() === "pdf", single = list.length === 1;
     // 元ファイルを外すと後ろのファイルが同じ番号に来るので、名前も鍵に入れる
-    var key = fi + ":" + (S.FILES[fi] ? S.FILES[fi].name : "");
-    if (key === pdfNameKey) { return; }
-    pdfNameKey = key;
-    var stem = S.FILES[fi] ? S.FILES[fi].name.replace(/\.pdf$/i, "") : "";
-    input.value = stem + "_抽出";
+    var kind = pdf ? "pdf" : (S.gray ? "gray" : "svg") + (single ? "-single" : "");
+    var key = [kind, fi, stemOf(fi)].join(":");
+    if (key !== expName.key) { expName.key = key; expName.edited = false; }
+    expName.def = stemOf(fi) + (pdf ? "_抽出" : single ? svgNameTail(list[0]) : "");
+    if (!expName.edited) { input.value = expName.def; }
+    suffix.textContent = pdf ? ".pdf" : single ? ".svg"
+      : S.gray ? svgNameTail(list[0]) + ".svg …（ZIP は _gray_svg.zip）" : "_p1.svg, _p2.svg …（ZIP は _svg.zip）";
+  }
+
+  // SVG の書き出しに使う、利用者が決めた名前。既定のままなら `null` (今までの名前の付け方に任せる)
+  function typedSvgName() {
+    var input = document.getElementById("exp-name");
+    if (input.hidden || !expName.edited || exportFormat() === "pdf") { return null; }
+    var name = input.value.trim().replace(/\.svg$/i, "");
+    return name && name !== expName.def ? name : null;
+  }
+
+  // 「採用した図」の一覧に出す書き出し予定名。今の範囲に入らない図は元の名前のまま
+  function figName(it) {
+    var list = exportItems(), typed = typedSvgName();
+    var inRange = list.some(function (x) {
+      return x.fileIndex === it.fileIndex && x.pageInFile === it.pageInFile && x.figIndex === it.figIndex;
+    });
+    if (typed === null || !inRange) { return stemOf(it.fileIndex) + svgNameTail(it) + ".svg"; }
+    return typed + (list.length === 1 ? "" : svgNameTail(it)) + ".svg";
   }
 
   function refreshExport() {
@@ -1646,8 +1673,10 @@ import {
     }
     var num = S.gray ? (S.expMode === "page" ? figSelOf(S.page).length : figCount()) : expCount(expSpecValue(), parseSpec);
     document.getElementById("exp-num").textContent = num;
-    var jobs = pdfJobs(exportItems());
-    syncPdfName(jobs);
+    var items = exportItems();
+    var jobs = pdfJobs(items);
+    syncExportName(items, jobs);
+    if (S.gray) { buildFigSelist("fig-selist"); }
     // 書き出す個数はフッターの案内にも出す。範囲のボタン・ファイル選択・ページ指定の
     // 入力は `render()` を通らずここだけを呼ぶため、案内の文言もここで作らないと古い件数が残る。
     // グレーモードの案内は採用した図の数を出す別の文言なので、`render()` 側に置いたままにする。
@@ -1695,7 +1724,7 @@ import {
       }
       if (S.expMode === "page") {
         var pg = S.PAGES[S.page] || { fileIndex: 0, pageInFile: 0 };
-        var one = await rpc("exportSvg", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile });
+        var one = await rpc("exportSvg", withSvgName({ fileIndex: pg.fileIndex, pageInFile: pg.pageInFile }, typedSvgName(), true));
         var ok = await saveTextFile(one.name, one.svg, "SVG", "image/svg+xml", ".svg");
         if (!ok) { return; }
         setHint('<b style="color:var(--good-ink)">1個のSVGを書き出しました。</b>');
@@ -1717,6 +1746,11 @@ import {
     }
   }
 
+  // `exportSvg` の引数に利用者の名前を足す。`single` ならその名前のまま、複数なら元ファイル名の代わり
+  function withSvgName(args, name, single) {
+    return name === null ? args : Object.assign({ name: name, nameAs: single ? "file" : "prefix" }, args);
+  }
+
   // `exportSvg` をページ (または図) ごとに呼び、1 件なら直接ダウンロード、複数は ZIP へ集約する。
   // 既存の全ページ書き出しと図の書き出しで同じ経路を使う (進捗・ZIP 分割・文言を二重に持たない)。
   async function exportEntries(list, btn, prog) {
@@ -1726,19 +1760,21 @@ import {
     if (prog) { prog.hidden = false; prog.max = list.length; prog.value = 0; }
     var entries = [];
     var coverFallbackTotal = 0;
+    var typed = typedSvgName(); // 書き出しの途中で欄を書き換えても、名前が混ざらないよう先に採る
     for (var i = 0; i < list.length; i++) {
       setHint("書き出し中 " + (i + 1) + "/" + list.length);
+      var svgArgs = withSvgName(list[i], typed, list.length === 1);
       var item;
       if (list[i].clip) {
         // グレーモード (図の切り出し) はどのページ・どの図で失敗したかが分からないと
         // 探し直せない。カラー側 (clip 無し) は従来どおりの文言のまま変えない。
         try {
-          item = await rpc("exportSvg", list[i]);
+          item = await rpc("exportSvg", svgArgs);
         } catch (e) {
           throw new Error((list[i].pageInFile + 1) + " ページ目の図 " + (list[i].figIndex || "") + ": " + String((e && e.message) || e));
         }
       } else {
-        item = await rpc("exportSvg", list[i]);
+        item = await rpc("exportSvg", svgArgs);
       }
       coverFallbackTotal += item.coverFallback || 0;
       entries.push({ name: item.name, text: item.svg });
@@ -1761,8 +1797,9 @@ import {
     for (var c = 0; c < chunks.length; c++) {
       setHint(chunks.length === 1 ? "ZIP にまとめています…"
         : "ZIP にまとめています… " + (c + 1) + "/" + chunks.length);
-      var z = await rpc("zipEntries", { entries: chunks[c] });
-      downloadBlob(chunks.length === 1 ? base : zipPartName(base, c + 1),
+      var z = await rpc("zipEntries", Object.assign({ entries: chunks[c] }, typed === null ? {} : { name: typed, grayscale: S.gray }));
+      var zipFile = z.name || base;
+      downloadBlob(chunks.length === 1 ? zipFile : zipPartName(zipFile, c + 1),
         b64ToBytes(z.zipBase64), "application/zip");
       total += z.count;
     }
@@ -1785,7 +1822,7 @@ import {
     if (S.expMode !== "page" && !(await waitParsed(allParsed))) { return; }
     var jobs = pdfJobs(list);
     // 名前の入力欄は元が 1 本のときだけ出ている。サーバは元が 2 本以上なら名前を読まない
-    var name = jobs.length === 1 ? document.getElementById("exp-pdf-name").value : null;
+    var name = jobs.length === 1 ? document.getElementById("exp-name").value : null;
     if (btn) { btn.disabled = true; }
     if (prog) { prog.hidden = false; prog.max = list.length; prog.value = 0; }
     var jobId = (await rpc("exportPdfBegin", {})).jobId;
@@ -1851,7 +1888,7 @@ import {
     window.__waitParsed = waitParsed; // E2E: 解析待ちを重ねたときの待ち画面を直接確かめる
     initRail({ render: render });
     initPageJump({ render: render });
-    initFigure({ render: render });
+    initFigure({ render: render, figName: figName });
     initCover({ rpc: rpc, afterEdit: afterEdit, pageOf: function () { return S.PAGES[S.page]; }, syncDeleteButton: syncDeleteButton, toast: toast });
     initBorder({ rpc: rpc, afterEdit: afterEdit, pageOf: function () { return S.PAGES[S.page]; }, syncDeleteButton: syncDeleteButton });
     initMove({

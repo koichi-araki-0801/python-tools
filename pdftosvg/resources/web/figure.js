@@ -12,7 +12,7 @@ import { esc } from "./dom.js";
 import { clientToPage, rectIoU, copyRect, pageSizeOf, placeRect, rectFromDrag, resizeFromPointer, CORNER_HANDLES_HTML } from "./geometry.js";
 import { S, figKey, figSelOf, figSelPeek, figCount, adoptedFigures } from "./state.js";
 
-var ui = { render: function () {} };
+var ui = { render: function () {}, figName: function () { return ""; } };
 function initFigure(deps) { ui = deps; }
 
 // 採用済みと大きく重なる候補は隠す。伸縮しても隠れたまま、採用を外せば戻る
@@ -57,12 +57,8 @@ function buildFigSelist(elId) {
     return;
   }
   el.innerHTML = list.map(function (it) {
-    var f = S.FILES[it.fileIndex];
-    var stem = f ? f.name.replace(/\.pdf$/i, "") : "";
-    // グレーモードは図ごとの SVG だけを書き出す (形式の切り替えは出さない)
-    var name = stem + "_p" + (it.pageInFile + 1) + "_fig" + it.figIndex + "_gray.svg";
     var g = (S.FILE_START[it.fileIndex] || 0) + it.pageInFile;
-    return '<div class="serow" data-g="' + g + '"><span class="sw"></span><span class="fn">' + esc(name) +
+    return '<div class="serow" data-g="' + g + '"><span class="sw"></span><span class="fn">' + esc(ui.figName(it)) +
       '</span><span class="dim">' + Math.round(it.rect.w) + " × " + Math.round(it.rect.h) + "</span></div>";
   }).join("");
   el.querySelectorAll("[data-g]").forEach(function (row) {

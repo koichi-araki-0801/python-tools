@@ -8,6 +8,7 @@ import base64
 import io
 import zipfile
 
+import pytest
 from web.rpc_methods import _rpc_zipEntries
 
 
@@ -68,3 +69,19 @@ def test_中身は名前の変更後も対応するエントリのまま():
     with zipfile.ZipFile(buf) as zf:
         assert zf.read("s_p1.svg").decode() == "<svg>first</svg>"
         assert zf.read("s_p1_2.svg").decode() == "<svg>second</svg>"
+
+
+@pytest.mark.parametrize(
+    "args,want",
+    [
+        ({"name": "月報"}, "月報_svg.zip"),
+        ({"name": "月報", "grayscale": True}, "月報_gray_svg.zip"),
+        ({"name": "a:b.svg"}, "a_b_svg.zip"),
+        ({"name": "月報.zip"}, "月報.zip_svg.zip"),
+        ({"name": " "}, None),
+        ({}, None),
+    ],
+)
+def test_利用者の名前からZIPの名前を作る(args, want):
+    """名前が無い・整えると空になるときは返さない (画面が既定の名前を使う)。"""
+    assert _rpc_zipEntries(None, {"entries": [], **args}).get("name") == want

@@ -1651,6 +1651,41 @@ def _rpc_redo(s: WebSession, _args: dict) -> dict:
     return {"pages": _pages_touched(s, cmd)}
 
 
+# ---- 書き出しファイル名 (利用者の名前を整えるのはサーバだけ。画面に同じ規則を持たない) ----
+
+_FILE_NAME_MAX = 116  # 利用者の名前の上限 (".pdf" を足して 120 文字)
+_FILE_NAME_BAD = re.compile(r'[\\/:*?"<>|\x00-\x1f\x7f]')
+# Windows がファイル名に使わせない装置名 (大文字小文字を問わない)。
+_RESERVED_NAMES = frozenset(
+    ["CON", "PRN", "AUX", "NUL"]
+    + [f"COM{i}" for i in range(1, 10)]
+    + [f"LPT{i}" for i in range(1, 10)]
+)
+
+
+def _trim_name(s: str) -> str:
+    """前後の空白と末尾のピリオドを落とす (Windows は末尾のピリオドと空白を黙って消す)。"""
+    s = s.strip()
+    while s.endswith("."):
+        s = s[:-1].rstrip()
+    return s
+
+
+def _clean_name(user: object, ext: str) -> str:
+    """利用者の名前から拡張子 ``ext`` と使えない文字を除く。文字列でなければ空にする。"""
+    if not isinstance(user, str):
+        return ""
+    s = _trim_name(user)  # 前後の空白で拡張子の判定を外さないよう、先に落とす
+    if s.lower().endswith(ext):
+        s = s[: -len(ext)]
+    s = _trim_name(_FILE_NAME_BAD.sub("_", s))
+    return _trim_name(s[:_FILE_NAME_MAX])
+
+
+def _avoid_reserved(name: str) -> str:
+    return "_" + name if name.upper() in _RESERVED_NAMES else name
+
+
 # ---- 書き出し (SVG 文字列を返す。ファイル保存はブラウザの FSA が行う) ----
 
 
@@ -1658,7 +1693,9 @@ def _rpc_exportSvg(s: WebSession, args: dict) -> dict:
     """指定ページの SVG 文字列と推奨ファイル名を返す (annotate なし=書き出し用。``page_to_svg`` の docstring 参照)。
 
     ``clip`` があれば ``_fig<k>``、``grayscale`` なら ``_gray`` をファイル名に足す。
-    Downloads でカラー版の ``_p<N>.svg`` と衝突させないため。
+    Downloads でカラー版の ``_p<N>.svg`` と衝突させないため。利用者の名前 ``name`` は、
+    ``nameAs`` が ``"file"`` ならそのままファイル名に、``"prefix"`` (既定) なら元ファイル名の
+    代わりに使う。整えて空になる名前は無いものとして扱う。
     """
     fi = _int_arg(args["fileIndex"])
     pi = _int_arg(args["pageInFile"])
@@ -1666,12 +1703,17 @@ def _rpc_exportSvg(s: WebSession, args: dict) -> dict:
     pg = s.page(fi, pi)
     grayscale = bool(args.get("grayscale"))
     clip = _parse_clip(args, pg)
-    stem = Path(d.source_path).stem
-    name = f"{stem}_p{pi + 1}"
+    name_as = args.get("nameAs", "prefix")
+    if name_as not in ("file", "prefix"):
+        raise ValueError(f"nameAs の指定が正しくありません: {name_as}")
+    user = _clean_name(args.get("name"), ".svg")
+    name = f"{user or Path(d.source_path).stem}_p{pi + 1}"
     if clip is not None:
         name += f"_fig{_int_arg(args.get('figIndex', 1))}"
     if grayscale:
         name += "_gray"
+    if user and name_as == "file":
+        name = _avoid_reserved(user)
     report = ExportReport()
     svg = page_to_svg(pg, grayscale=grayscale, clip=clip, report=report)
     return {"svg": svg, "name": name + ".svg", "coverFallback": report.cover_fallback}
@@ -1709,6 +1751,9 @@ def _rpc_zipEntries(_s: WebSession, args: dict) -> dict:
     阻まれるため、標準ライブラリ ``zipfile`` でサーバ側集約する (追加依存なし)。進捗表示の
     ため SVG 変換自体はクライアントが ``exportSvg`` をページごとに呼び、集めた結果だけを
     ここへ渡す (ローカル HTTP なので往復コストは無視できる)。
+
+    利用者の名前 ``name`` があれば、整えた ZIP のファイル名を ``name`` で返す
+    (``grayscale`` なら ``_gray`` を挟む)。無ければ返さず、画面が既定の名前を付ける。
     """
     entries = args.get("entries") or []
     buf = io.BytesIO()
@@ -1716,10 +1761,14 @@ def _rpc_zipEntries(_s: WebSession, args: dict) -> dict:
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         for e in entries:
             zf.writestr(_unique_entry_name(str(e["name"]), used), str(e["text"]))
-    return {
+    res = {
         "zipBase64": base64.b64encode(buf.getvalue()).decode("ascii"),
         "count": len(entries),
     }
+    user = _clean_name(args.get("name"), ".svg")
+    if user:
+        res["name"] = user + ("_gray_svg.zip" if args.get("grayscale") else "_svg.zip")
+    return res
 
 
 # ---- PDF 書き出し (開始 -> ページ追加 -> 完了。PDF はサーバの一時フォルダに置く) ----
@@ -1729,40 +1778,14 @@ def _rpc_zipEntries(_s: WebSession, args: dict) -> dict:
 # 長く待たせない。
 
 _PDF_ITEMS_MAX = 200  # 1 回の exportPdfAdd で受け付けるページの数
-_PDF_NAME_MAX = 116  # 利用者の名前の上限 (".pdf" を足して 120 文字)
-_PDF_NAME_BAD = re.compile(r'[\\/:*?"<>|\x00-\x1f\x7f]')
-# Windows がファイル名に使わせない装置名 (大文字小文字を問わない)。
-_PDF_RESERVED = frozenset(
-    ["CON", "PRN", "AUX", "NUL"]
-    + [f"COM{i}" for i in range(1, 10)]
-    + [f"LPT{i}" for i in range(1, 10)]
-)
-
-
-def _trim_name(s: str) -> str:
-    """前後の空白と末尾のピリオドを落とす (Windows は末尾のピリオドと空白を黙って消す)。"""
-    s = s.strip()
-    while s.endswith("."):
-        s = s[:-1].rstrip()
-    return s
-
-
-def _clean_name(s: str) -> str:
-    s = _trim_name(s)  # 前後の空白で ".pdf" の判定を外さないよう、先に落とす
-    if s.lower().endswith(".pdf"):
-        s = s[: -len(".pdf")]
-    s = _trim_name(_PDF_NAME_BAD.sub("_", s))
-    return _trim_name(s[:_PDF_NAME_MAX])
 
 
 def _pdf_file_name(user: Optional[str], stem: str, grayscale: bool) -> str:
     """書き出す PDF のファイル名。利用者の名前を整え、空なら ``<stem>_抽出`` にする。"""
-    name = _clean_name(user or "")
+    name = _clean_name(user, ".pdf")
     if not name:
-        name = _clean_name(f"{stem}_抽出_gray" if grayscale else f"{stem}_抽出")
-    if name.upper() in _PDF_RESERVED:
-        name = "_" + name
-    return name + ".pdf"
+        name = _clean_name(f"{stem}_抽出_gray" if grayscale else f"{stem}_抽出", ".pdf")
+    return _avoid_reserved(name) + ".pdf"
 
 
 def _pdf_job_arg(s: WebSession, args: dict) -> _PdfJob:

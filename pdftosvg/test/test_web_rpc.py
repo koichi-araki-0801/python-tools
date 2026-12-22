@@ -951,6 +951,35 @@ def test_export_svg_name_and_clip(session):
     )
 
 
+_FIG = {"grayscale": True, "clip": {"x": 0, "y": 0, "w": 9, "h": 9}, "figIndex": 2}
+
+
+@pytest.mark.parametrize(
+    "extra,want",
+    [
+        ({"name": "月報"}, "月報_p1.svg"),
+        ({"name": "月報", **_FIG}, "月報_p1_fig2_gray.svg"),
+        ({"name": "月報", "nameAs": "file"}, "月報.svg"),
+        ({"name": "月報", "nameAs": "file", **_FIG}, "月報.svg"),
+        ({"name": " a/b.SVG ", "nameAs": "file"}, "a_b.svg"),
+        ({"name": "月報.zip", "nameAs": "file"}, "月報.zip.svg"),
+        ({"name": "con", "nameAs": "file"}, "_con.svg"),
+        ({"name": " . ", "nameAs": "file"}, "部品表_p1.svg"),
+        ({"name": "", "nameAs": "prefix"}, "部品表_p1.svg"),
+        ({"name": None}, "部品表_p1.svg"),
+    ],
+)
+def test_export_svg_uses_the_given_name(session, extra, want):
+    args = {"fileIndex": 0, "pageInFile": 0, **extra}
+    assert rpc_methods.dispatch(session, "exportSvg", args)["name"] == want
+
+
+def test_export_svg_rejects_unknown_name_kind(session):
+    args = {"fileIndex": 0, "pageInFile": 0, "name": "a", "nameAs": "x"}
+    with pytest.raises(ValueError):
+        rpc_methods.dispatch(session, "exportSvg", args)
+
+
 @pytest.mark.parametrize(
     "clip",
     [

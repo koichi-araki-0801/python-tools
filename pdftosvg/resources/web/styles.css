@@ -772,6 +772,10 @@ textarea.multiline {
 
   html, body { height: 100%; margin: 0; background: var(--canvas-bg); }
   #app { height: 100vh; }
+/* 「ファイル名：」の行。幅の狭い右パネル (グレーモード) では、後ろに付く部分が長いときだけ次の行へ送る */
+.exp-name-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); margin-top: 10px; }
+#exp-name-hint { flex: 1 1 0; color: var(--ink); }
+#exp-name { flex: 1 1 180px; max-width: 280px; height: 30px; }
 /* ---- 書き出し進捗 (フッター) ---- */
 .exp-progress { width: 170px; height: 8px; accent-color: var(--good); }
 
