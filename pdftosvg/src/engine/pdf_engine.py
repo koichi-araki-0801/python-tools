@@ -169,7 +169,7 @@ def _pt(p) -> str:
 class RasterBudget:
     """解析済みページの合計のラスタ化ピクセル予算。1 ページの上限だけでは「上限内のページを
     大量に並べる」形を止められないので、開いている全 PDF で 1 つの予算を持ち回る
-    (`web/rpc_methods.WebSession` が持つ)。ファイルを閉じたら `give_back` で戻す。"""
+    (`web/rpc_common.WebSession` が持つ)。ファイルを閉じたら `give_back` で戻す。"""
 
     def __init__(self, total: int = _MAX_TOTAL_RASTER_PIXELS) -> None:
         self.total = total
@@ -272,7 +272,7 @@ class _LazyPdf:
     """開いたままの PDF。ページは `parse` で 1 ページずつ解析する。
 
     大きな PDF を開くときに全ページを解析すると待たせるので、開く時点ではページ数だけを
-    数え、ページは使うときに解析する (呼び出し側は `web/rpc_methods.WebSession`)。
+    数え、ページは使うときに解析する (呼び出し側は `web/rpc_common.WebSession`)。
     PyMuPDF の文書はスレッド安全ではないため、呼び出し側は RPC のロックの中から 1 本ずつ
     呼ぶ。予算は開いている全 PDF で共有するものを呼び出し側が渡す。
     """

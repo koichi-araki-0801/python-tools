@@ -21,7 +21,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 import config  # noqa: E402
 from dictionary.store import DictionaryStore  # noqa: E402
-from web.rpc_methods import WebSession  # noqa: E402
+from web.rpc_common import WebSession  # noqa: E402
 from web.server import create_server  # noqa: E402
 from web.undo_stack import UndoStack  # noqa: E402
 

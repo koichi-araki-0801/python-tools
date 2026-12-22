@@ -94,7 +94,7 @@ def _detect_wrap_align(group: List[TextElement]) -> str:
 
 def _text_elements(page: Page) -> List[TextElement]:
     # 手動の上書き (`manual_cover`) は利用者が手順 3 で置いたもので辞書由来ではないため、
-    # 折返し連結・置換候補のどちらの対象からも外す (`rpc_methods._page_match_counts`
+    # 折返し連結・置換候補のどちらの対象からも外す (`rpc_common._page_match_counts`
     # の除外と対で保つ)。
     return [
         e

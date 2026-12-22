@@ -3,7 +3,7 @@
 ブラウザで選んだ PDF は `/upload` でバイト列として届く。大きな PDF (最大 2,500 ページ) を
 開くときに待たせないよう、ここでは開けるかとページ数の上限だけを確かめ、ページは解析
 しない。各ページは `index` だけを持つ空の `Page` (`parsed=False`) として並べ、使うときに
-`rpc_methods.WebSession.ensure_parsed` が解析した `Page` へ差し替える。開いた PDF は
+`rpc_common.WebSession.ensure_parsed` が解析した `Page` へ差し替える。開いた PDF は
 `Document.lazy` に持たせ、ファイルを一覧から外すときに閉じる。
 """
 

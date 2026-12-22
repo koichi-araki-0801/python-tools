@@ -7,7 +7,7 @@ from dictionary.store import DictionaryStore
 from model.document import Document, Page
 from model.elements import LineElement, Rect, RectElement, TextElement
 from web import rpc_methods
-from web.rpc_methods import WebSession
+from web.rpc_common import WebSession
 from web.undo_stack import UndoStack
 
 

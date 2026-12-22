@@ -13,8 +13,8 @@ import pytest
 from dictionary import apply as dict_apply
 from dictionary.store import DictionaryStore
 from model.elements import DictMatch, ManualStyle
-from web import loader, rpc_methods
-from web.rpc_methods import WebSession
+from web import loader, rpc_common, rpc_methods
+from web.rpc_common import WebSession
 
 from .test_web_rpc import FakeUndo
 
@@ -132,6 +132,6 @@ def test_fingerprint_sees_what_the_dictionary_match_reads(session, name, value):
     page = session.docs[0].pages[0]
     el = next(e for e in page.elements if getattr(e, "text", None) == "Alpha")
     el.dict_match = DictMatch(source="Alpha", target="アルファ")
-    before = rpc_methods._page_fingerprint(page)
+    before = rpc_common._page_fingerprint(page)
     setattr(el, name, value)
-    assert rpc_methods._page_fingerprint(page) != before
+    assert rpc_common._page_fingerprint(page) != before

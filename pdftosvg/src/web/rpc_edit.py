@@ -1,0 +1,881 @@
+"""手順 3「移動・編集」の RPC: 削除・移動・拡大縮小・貼り付け・枠線・文字の編集・元に戻す。
+
+引数を検査し、`web/commands.py` の操作を作って `s.undo.push` に渡す。書き換えは操作の側で行う。
+"""
+
+from __future__ import annotations
+
+import copy
+import dataclasses
+import math
+from typing import Callable, Dict, List, Optional, Tuple
+
+from engine import pdf_engine
+from model import fonts, text_style
+from model.document import Page
+from model.elements import (
+    DictMatch,
+    Element,
+    ManualStyle,
+    Rect,
+    RectElement,
+    TextElement,
+    cover_origin,
+    local_box,
+    sanitize_color,
+    sanitize_text,
+)
+from model.text_wrap import cover_line_count, normalize_newlines
+
+from web.commands import (
+    AddElementCommand,
+    DeleteCommand,
+    EditTextCommand,
+    MoveCommand,
+    PasteCopyCommand,
+    RestoreCommand,
+    ScaleCommand,
+    TransferCommand,
+    UpdateBorderCommand,
+    UpdateCoverCommand,
+    clone_for_paste,
+    fit_move,
+    pinned_axes,
+)
+from web.reflow import ReflowCommand, can_reflow, fit_width
+from web.rpc_common import (
+    Clipboard,
+    WebSession,
+    edit_filter,
+    find_text_element,
+    id_set_arg,
+    int_arg,
+    is_move_blocked,
+    parse_rect_arg,
+    unfold_command,
+)
+
+
+# ---- 編集 ----
+def _rpc_applyDelete(s: WebSession, args: dict) -> dict:
+    pg = s.page(args["fileIndex"], args["pageInFile"])
+    ids = id_set_arg(args)
+    els = [e for e in pg.elements if e.id in ids and not e.deleted]
+    if els:
+        s.undo.push(DeleteCommand(els))
+        _drop_cut(s, pg)
+    return {}
+
+
+def _drop_cut(s: WebSession, pg: Page) -> None:
+    """切り取り待ちの要素が 1 つも残っていなければ、置き場を空にする (残りがあれば、それは貼れる)。"""
+    clip = s.clipboard
+    if clip is None or clip.kind != "cut" or clip.page is not pg:
+        return
+    if not any(e.id in clip.ids for e in pg.live_elements()):
+        s.clipboard = None
+
+
+def _rpc_restoreElements(s: WebSession, args: dict) -> dict:
+    """削除一覧の行ごとの「戻す」。指定要素だけを再表示する (Undo 可)。
+
+    グローバルな ``undo`` は直近 1 件しか戻せず、複数回に分けて削除した後や別ページで
+    削除した後に押すと無関係な操作を取り消す。要素 id で対象を固定する。
+    """
+    pg = s.page(args["fileIndex"], args["pageInFile"])
+    ids = id_set_arg(args)
+    els = [e for e in pg.elements if e.id in ids and e.deleted]
+    if els:
+        s.undo.push(RestoreCommand(els))
+    return {}
+
+
+def _bbox_hits(bbox: Rect, rect: Rect) -> bool:
+    """要素の箱が矩形 `rect` に重なるか。点 (大きさ 0) は、中に入っていれば拾う。"""
+    if bbox.w == 0 and bbox.h == 0:
+        return rect.touches(bbox)
+    return bbox.intersects(rect)
+
+
+def _rpc_deleteRegion(s: WebSession, args: dict) -> dict:
+    """ドラッグした矩形に重なる live 要素をまとめて削除する (範囲削除)。
+
+    ``textOnly`` (省略時 true) が true なら文字 (TextElement) だけを消し、罫線・図形・
+    手動の枠線は残す。false なら範囲内の全要素を消す。
+    """
+    pg = s.page(args["fileIndex"], args["pageInFile"])
+    rect = parse_rect_arg(args, "rect", pg, inside_page=False)
+    if rect is None:
+        raise ValueError("範囲を指定してください。")
+    text_only = args.get("textOnly", True)
+    if not isinstance(text_only, bool):
+        raise ValueError("textOnly は true か false で指定してください。")
+    els = [
+        e
+        for e in pg.live_elements()
+        if _bbox_hits(e.bbox, rect) and (not text_only or isinstance(e, TextElement))
+    ]
+    if els:
+        s.undo.push(DeleteCommand(els))
+        _drop_cut(s, pg)
+    return {"deleted": len(els)}
+
+
+def _union_bbox(els) -> Optional[Rect]:
+    return Rect.around([e.bbox for e in els]) if els else None
+
+
+def _rect_payload(r: Optional[Rect]) -> Optional[dict]:
+    return None if r is None else {"x": r.x, "y": r.y, "w": r.w, "h": r.h}
+
+
+def _rpc_selectRegion(s: WebSession, args: dict) -> dict:
+    """ドラッグした矩形に完全に入る live 要素の id と、その外接矩形を返す (読み取りのみ)。
+
+    ``drawnIds`` は、画面に描かれた大きさで矩形に入った要素の id。短い訳語に置換した文字は
+    元の文字列の箱を持ち続けるので、箱だけで判定すると見えている文字を囲んでも選べない。
+    live でない id は黙って落とす (描き直しと行き違うことがある)。``drawnIds`` があれば
+    ``rect`` は省ける (クリックで選ぶときと、Undo の後に選択を作り直すとき)。
+    """
+    pg = s.page(int_arg(args["fileIndex"]), int_arg(args["pageInFile"]))
+    rect = parse_rect_arg(args, "rect", pg, inside_page=False)
+    drawn = id_set_arg(args, "drawnIds")
+    if rect is None and not drawn:
+        raise ValueError("範囲を指定してください。")
+    els = [
+        e
+        for e in pg.live_elements()
+        if e.id in drawn or (rect is not None and rect.contains(e.bbox))
+    ]
+    if is_move_blocked(pg):  # 見えている字が画像のページでは、直せる文字だけを選ばせる
+        can_edit = edit_filter(pg)
+        els = [e for e in els if can_edit(e)]
+    return {
+        "elIds": [e.id for e in els],
+        "bbox": _rect_payload(_union_bbox(els)),
+        "reflow": not is_move_blocked(pg) and can_reflow(els),
+    }
+
+
+def _num_arg(value, what: str = "移動量") -> float:
+    """``what`` の値を有限の数値にする。bool と非数は日本語の ``ValueError``。"""
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+    ):
+        raise ValueError(f"{what}の指定が正しくありません: {value!r}")
+    return float(value)
+
+
+def _clamp_move(u: Rect, pg: Page, dx: float, dy: float) -> Tuple[float, float]:
+    """外接矩形 u がページ内に収まる範囲へ dx / dy を丸める。もとからはみ出している向きへ
+    無理に押し戻しはしない (上下限に 0 を含める)。"""
+    dx = max(min(-u.x, 0.0), min(max(pg.width_pt - u.x - u.w, 0.0), dx))
+    dy = max(min(-u.y, 0.0), min(max(pg.height_pt - u.y - u.h, 0.0), dy))
+    return dx, dy
+
+
+def _rpc_moveElements(s: WebSession, args: dict) -> dict:
+    """選んだ要素を平行移動する (Undo 可)。ページ外へ出る分は丸め、実際の量を返す。"""
+    pg = s.page(int_arg(args["fileIndex"]), int_arg(args["pageInFile"]))
+    if is_move_blocked(pg):
+        raise ValueError("スキャンした画像のページでは、文字や線を動かせません。")
+    dx = _num_arg(args.get("dx"))
+    dy = _num_arg(args.get("dy"))
+    ids = id_set_arg(args)
+    live = {e.id: e for e in pg.live_elements()}
+    if not ids or any(i not in live for i in ids):
+        raise ValueError("対象の要素が見つかりません。")
+    els = [live[i] for i in ids]
+    dx, dy = _clamp_move(_union_bbox(els), pg, dx, dy)
+    if dx == 0 and dy == 0:
+        return {"dx": 0, "dy": 0}
+    s.undo.push(MoveCommand(pg, els, dx, dy))
+    return {"dx": dx, "dy": dy}
+
+
+# 拡大縮小したあとの長い辺の下限 (pt)。画面の `geometry.js` の `MIN_SIZE_PT` と同じ値に保つ。
+_SCALE_MIN_PT = 4.0
+
+
+def _axis_cap(lo: float, hi: float, o: float, size: float) -> float:
+    """区間 lo〜hi を点 o のまわりに s 倍しても 0〜size に収まる最大の s (1 以上)。
+
+    端 e は o + (e - o) * s へ動く。もとからはみ出している端は数えない (押し戻さない)。
+    """
+    cap = math.inf
+    if hi > o and hi <= size:
+        cap = min(cap, (size - o) / (hi - o))
+    if lo < o and lo >= 0:
+        cap = min(cap, o / (o - lo))
+    return max(cap, 1.0)
+
+
+def _axis_floor(length: float) -> float:
+    return min(1.0, _SCALE_MIN_PT / length) if length > 0 else 1.0
+
+
+def _clamp_scale(
+    u: Rect, pg: Page, ox: float, oy: float, sx: float, sy: float
+) -> Tuple[float, float]:
+    """箱 u がページに収まり、小さくなりすぎない比へ丸める。
+
+    縦横が同じ比なら、きつい方に合わせて同じ比のまま丸める。別々なら軸ごとに丸め、
+    長さの無い軸 (水平線の縦など) は 1 にする。画面の `scaleLimit` と同じ式に保つ。
+    """
+    cap_x = _axis_cap(u.x, u.x1, ox, pg.width_pt)
+    cap_y = _axis_cap(u.y, u.y1, oy, pg.height_pt)
+    if sx == sy:
+        s = max(_axis_floor(max(u.w, u.h)), min(cap_x, cap_y, sx))
+        return (s, s) if max(u.w, u.h) > 0 else (1.0, 1.0)
+    return (
+        max(_axis_floor(u.w), min(cap_x, sx)) if u.w > 0 else 1.0,
+        max(_axis_floor(u.h), min(cap_y, sy)) if u.h > 0 else 1.0,
+    )
+
+
+def _rpc_scaleElements(s: WebSession, args: dict) -> dict:
+    """選んだ要素を点 (ox, oy) を基準に拡大縮小する (Undo 可)。
+
+    ページの外へ出る分と小さくなりすぎる分は丸め、実際の比と、動いた後の箱の和を返す。
+    """
+    pg = s.page(int_arg(args["fileIndex"]), int_arg(args["pageInFile"]))
+    if is_move_blocked(pg):
+        raise ValueError("スキャンした画像のページでは、文字や線を動かせません。")
+    ox, oy, sx, sy = (
+        _num_arg(args.get(k), "拡大縮小") for k in ("ox", "oy", "sx", "sy")
+    )
+    if sx <= 0 or sy <= 0:
+        raise ValueError("拡大縮小の比は 0 より大きい数値で指定してください。")
+    ids = id_set_arg(args)
+    live = {e.id: e for e in pg.live_elements()}
+    if not ids or any(i not in live for i in ids):
+        raise ValueError("対象の要素が見つかりません。")
+    els = [live[i] for i in ids]
+    u = _union_bbox(els)
+    pin_x, pin_y = pinned_axes(els, u)
+    sx, sy = _clamp_scale(u, pg, ox, oy, 1.0 if pin_x else sx, 1.0 if pin_y else sy)
+    if sx == 1.0 and sy == 1.0:
+        return {"sx": 1, "sy": 1}
+    s.undo.push(ScaleCommand(pg, els, ox, oy, sx, sy))
+    return {
+        "sx": sx,
+        "sy": sy,
+        "bbox": _rect_payload(_union_bbox(els)),
+        "reflow": can_reflow(els),
+    }
+
+
+def _rpc_reflowText(s: WebSession, args: dict) -> dict:
+    """折り返した文字の箱を横 x0〜x1 に引き直し、行を分け直す (Undo 可)。
+
+    元の文字の行を 2 つ以上選んでいれば 1 つにつなぐ。残った要素の id と新しい箱を返す。
+    """
+    pg = s.page(int_arg(args["fileIndex"]), int_arg(args["pageInFile"]))
+    if is_move_blocked(pg):
+        raise ValueError("スキャンした画像のページでは、文字や線を動かせません。")
+    x0, x1 = (_num_arg(args.get(k), "幅") for k in ("x0", "x1"))
+    ids = id_set_arg(args)
+    live = {e.id: e for e in pg.live_elements()}
+    if not ids or any(i not in live for i in ids):
+        raise ValueError("対象の要素が見つかりません。")
+    els = [live[i] for i in ids]
+    if not can_reflow(els):
+        raise ValueError("この選択は行を分け直せません。")
+    x0, x1 = fit_width(els, _union_bbox(els), pg.width_pt, x0, x1)
+    cmd = ReflowCommand(pg, els, x0, x1)
+    s.undo.push(cmd)
+    _drop_cut(s, pg)
+    head = cmd.head
+    return {"elIds": [head.id], "bbox": _rect_payload(head.bbox), "reflow": True}
+
+
+_PASTE_OFFSET_PT = 10.0  # 同じページへコピーを貼るときの右下へのずらし
+
+
+def _set_clipboard(s: WebSession, kind: str, args: dict) -> dict:
+    """copy / cut 共通。検証は `moveElements` と同じ (動かせないページ → 対象の生存)。"""
+    fi = int_arg(args["fileIndex"])
+    pg = s.page(fi, int_arg(args["pageInFile"]))
+    if is_move_blocked(pg):
+        raise ValueError("スキャンした画像のページでは、文字や線を動かせません。")
+    ids = id_set_arg(args)
+    live = {e.id: e for e in pg.live_elements()}
+    if not ids or any(i not in live for i in ids):
+        raise ValueError("対象の要素が見つかりません。")
+    els = sorted((live[i] for i in ids), key=lambda e: e.z)
+    # copy はこの時点の写しを持つ (あとで元を編集しても貼る中身は変わらない)。
+    snapshot = [copy.deepcopy(e) for e in els] if kind == "copy" else []
+    s.clipboard = Clipboard(kind, s.docs[fi].file_id, pg, [e.id for e in els], snapshot)
+    return {}
+
+
+def _rpc_copyElements(s: WebSession, args: dict) -> dict:
+    return _set_clipboard(s, "copy", args)
+
+
+def _rpc_cutElements(s: WebSession, args: dict) -> dict:
+    return _set_clipboard(s, "cut", args)
+
+
+def _rpc_clearClipboard(s: WebSession, _args: dict) -> dict:
+    s.clipboard = None
+    return {}
+
+
+def _check_paste_room(dst: Page, count: int) -> None:
+    if len(dst.elements) + count > pdf_engine.MAX_PAGE_ELEMENTS:
+        raise ValueError("このページの要素数が上限を超えるため、貼り付けられません。")
+
+
+def _paste_cut(s: WebSession, clip: Clipboard, dst: Page) -> dict:
+    live = {e.id: e for e in clip.page.live_elements()}
+    els = [live[i] for i in clip.ids if i in live]
+    if not els:
+        s.clipboard = None
+        raise ValueError("対象の要素が見つかりません。")
+    if dst is clip.page:
+        s.clipboard = None
+        return {"elIds": [], "cleared": True}
+    _check_paste_room(dst, len(els))
+    dx, dy = fit_move(_union_bbox(els), dst, 0.0, 0.0)
+    s.undo.push(TransferCommand(clip.page, dst, els, dx, dy))
+    s.clipboard = None
+    return {
+        "elIds": [e.id for e in els],
+        "cleared": True,
+        "bbox": _rect_payload(_union_bbox(els)),
+        "reflow": can_reflow(els),
+    }
+
+
+def _paste_copy(s: WebSession, clip: Clipboard, dst: Page, file_id: int) -> dict:
+    n = len(clip.snapshot)
+    _check_paste_room(dst, n)
+    off = _PASTE_OFFSET_PT if dst is clip.page else 0.0
+    dx, dy = fit_move(_union_bbox(clip.snapshot), dst, off, off)
+    top_z = max((e.z for e in dst.elements), default=0)
+    clones = clone_for_paste(clip.snapshot, dx, dy, top_z)
+    if not s.element_budget.take(n):
+        raise ValueError("このページの要素数が上限を超えるため、貼り付けられません。")
+    # Undo しても予算は戻さない (ファイルを外すと戻る)。
+    s._taken.setdefault(file_id, [0, 0])[0] += n
+    s.undo.push(PasteCopyCommand(dst, clones))
+    return {
+        "elIds": [c.id for c in clones],
+        "cleared": False,
+        "bbox": _rect_payload(_union_bbox(clones)),
+        "reflow": can_reflow(clones),
+    }
+
+
+def _rpc_pasteElements(s: WebSession, args: dict) -> dict:
+    """置き場の要素を指定ページへ貼る。cut は移動、copy は複製 (どちらも Undo 可)。"""
+    clip = s.clipboard
+    if clip is None:
+        raise ValueError("貼り付けるものがありません。")
+    fi = int_arg(args["fileIndex"])
+    dst = s.page(fi, int_arg(args["pageInFile"]))
+    file_id = s.docs[fi].file_id
+    if file_id != clip.file_id:
+        raise ValueError("別の PDF へは貼り付けられません。")
+    if is_move_blocked(dst):
+        raise ValueError("スキャンした画像のページには貼り付けられません。")
+    if clip.kind == "cut":
+        return _paste_cut(s, clip, dst)
+    return _paste_copy(s, clip, dst, file_id)
+
+
+def _border_width(args: dict) -> float:
+    """``args["width"]`` を枠線の太さ (pt) にする。外部由来なので範囲を見る —
+    ``float()`` は ``inf`` / ``nan`` を通し、``_fmt`` がそれを書いて SVG が壊れる。
+    未指定 (``None``) だけを既定 1.0 とみなす (``or`` だと明示的な ``0`` が「未指定」に
+    化けて範囲検査をすり抜ける)。``addBorder`` と ``updateBorder`` が同じ検査を共有する
+    (片方だけ緩むのを防ぐ)。"""
+    raw = args.get("width")
+    try:
+        width = float(raw) if raw is not None else 1.0
+    except (TypeError, ValueError):
+        width = math.nan
+    if not math.isfinite(width) or not (
+        _BORDER_WIDTH_MIN <= width <= _BORDER_WIDTH_MAX
+    ):
+        raise ValueError(
+            f"枠線の太さは {_BORDER_WIDTH_MIN}〜{_BORDER_WIDTH_MAX} の数値で指定してください: {raw!r}"
+        )
+    return width
+
+
+def _rpc_addBorder(s: WebSession, args: dict) -> dict:
+    """ドラッグした矩形に塗りなしの枠線 (RectElement) を 1 つ追加する (Undo 可)。"""
+    pg = s.page(args["fileIndex"], args["pageInFile"])
+    rect = parse_rect_arg(args, "rect", pg)
+    if rect is None:
+        raise ValueError("範囲を指定してください。")
+    # 外部由来の色は必ず ``sanitize_color`` を通す (入口)。出口の ``_paint`` にも同じ検証が
+    # あるのは、入口だけだと別の入口が生えたときに漏れるため。
+    color = sanitize_color(args.get("color") or "#000000")
+    width = _border_width(args)
+    z = max((e.z for e in pg.elements), default=0) + 1
+    el = RectElement(
+        bbox=rect,
+        z=z,
+        rect=rect,
+        stroke=color,
+        fill=None,
+        stroke_width=width,
+        manual_border=True,
+    )
+    s.undo.push(AddElementCommand(pg, el))
+    return {}
+
+
+def _is_manual_border(el: Element) -> bool:
+    return isinstance(el, RectElement) and el.manual_border
+
+
+def _is_manual_cover(el: Element) -> bool:
+    return isinstance(el, TextElement) and el.manual_cover
+
+
+def _placed_element(pg: Page, el_id, is_kind: Callable[[Element], bool]) -> Element:
+    """利用者が置いた要素 (枠線・追加した文字) を id で引く。無ければ ``ValueError``。"""
+    missing = f"対象の要素が見つかりません（{el_id!r}）。"
+    try:
+        eid = int(el_id)
+    except (TypeError, ValueError):
+        raise ValueError(missing) from None
+    for e in pg.elements:
+        if e.id == eid and is_kind(e) and not e.deleted:
+            return e
+    raise ValueError(missing)
+
+
+def _rpc_borderList(s: WebSession, args: dict) -> dict:
+    """ページ上の枠線 (未削除) を要素の並び順で返す。UI のオーバーレイの元データ
+    (表示 SVG から座標を拾わず、モデルを正にする)。"""
+    pg = s.page(args["fileIndex"], args["pageInFile"])
+    borders = [
+        {
+            "elId": e.id,
+            "rect": {"x": e.bbox.x, "y": e.bbox.y, "w": e.bbox.w, "h": e.bbox.h},
+            "color": e.stroke or "#000000",
+            "width": e.stroke_width,
+        }
+        for e in pg.elements
+        if isinstance(e, RectElement) and e.manual_border and not e.deleted
+    ]
+    return {"borders": borders}
+
+
+def _rpc_updateBorder(s: WebSession, args: dict) -> dict:
+    """枠線の矩形 (`rect`)・色 (`color`)・太さ (`width`) のどれか以上を変える (Undo 可)。
+
+    3 つとも省かれた呼び出しは拒否する。受け入れると変化の無い 1 段が Undo スタックへ積まれ、
+    次の Ctrl+Z が「何も起きない」ように見える (`updateCover` と同じ方針)。
+    """
+    pg = s.page(args["fileIndex"], args["pageInFile"])
+    el = _placed_element(pg, args.get("elId"), _is_manual_border)
+    rect = parse_rect_arg(args, "rect", pg)
+    color = sanitize_color(args["color"]) if "color" in args else None
+    width = _border_width(args) if "width" in args else None
+    if rect is None and color is None and width is None:
+        raise ValueError("範囲・色・太さのいずれかを指定してください。")
+    s.undo.push(UpdateBorderCommand(el, rect, color, width))
+    return {}
+
+
+# 手動の上書きの置換語の上限文字数 (外部由来の入力なので上限を置く)。
+MAX_COVER_TEXT_CHARS = 200
+# 枠線の太さの範囲 (pt)。正典は `resources/web/index.html` の `#border-width` の `min` / `max` で、
+# クライアントはその属性を読んで検査する。サーバは HTML を読めないので同じ値をここに持つ。
+# 片方だけ変えると、UI で打てる値がサーバで拒否される (または逆)。
+_BORDER_WIDTH_MIN = 0.5
+_BORDER_WIDTH_MAX = 20.0
+
+
+def _cover_font_size(
+    rect: Rect, text: str, rotation: int = 0, stretch_x: float = 1.0
+) -> float:
+    """上書きの文字サイズ。1 行なら高さの 0.7 倍 (4〜200pt に丸める)。折り返す語は、
+    行数 n に対して `rect.h * 0.7 / n` で n 行以内に収まる最初の n を採る。
+
+    改行で分けた段数が n の下限になる。4pt に張り付いたらそこで止める。高さと幅は
+    `local_box(rect, rotation)` (横に戻した箱) のもので、幅は組むときの幅 (伸び率で割る)。
+    """
+    box = local_box(rect, rotation)
+    box_w = box.w / stretch_x
+    n = max(1, text.count("\n") + 1)
+    while True:
+        size = min(200.0, max(4.0, box.h * 0.7 / n))
+        if size <= 4.0 or cover_line_count(text, size, box_w) <= n:
+            return size
+        n += 1
+
+
+def _cover_rotation(pg: Page, rect: Rect) -> int:
+    """`rect` と重なる文字要素のうち重なり面積が最大のものの `rotation`。無ければ 0。
+
+    削除済みと手動の上書きは数えない。面積が同じならページの並びで先のものを採る。
+    """
+    best_area = 0.0
+    best = 0
+    for e in pg.elements:
+        if not isinstance(e, TextElement) or e.deleted or e.manual_cover:
+            continue
+        w = min(rect.x1, e.bbox.x1) - max(rect.x, e.bbox.x)
+        h = min(rect.y1, e.bbox.y1) - max(rect.y, e.bbox.y)
+        if w <= 0 or h <= 0 or w * h <= best_area:
+            continue
+        best_area = w * h
+        best = e.rotation
+    return best
+
+
+def _cover_text(args: dict) -> str:
+    """``args["text"]`` を上書きの語へ整形する。無い・``None`` なら空 (矩形だけの上書き)。
+
+    クライアントが送る値なので信用しない: `parse_rect_arg` と同じ方針で、文字列以外が
+    明示的に渡されたら ``str()`` で黙って文字列化せず ``ValueError`` にする (数値・配列・
+    オブジェクトの上書き語を許すと保存後の `text` が意図と食い違う。falsy な `0` が
+    "or" 判定で空文字へ化けるのも同じ理由で避ける)。
+    """
+    text = args.get("text")
+    if text is None:
+        text = ""
+    elif not isinstance(text, str):
+        raise ValueError("追加する文字の指定が正しくありません。")
+    # 切り詰めた末尾が改行や空白で終わると空の末尾行が残るので、切った後にも strip する。
+    return (
+        normalize_newlines(sanitize_text(text)).strip()[:MAX_COVER_TEXT_CHARS].strip()
+    )
+
+
+def _bool_arg(args: dict, key: str, *, default: bool) -> bool:
+    value = args.get(key, default)
+    if not isinstance(value, bool):
+        raise ValueError("背景の四角の指定が正しくありません。")
+    return value
+
+
+def _check_visible(text: str, has_box: bool) -> None:
+    """文字も四角も無いものは、見えず選べもしないので作らせない。"""
+    if not text and not has_box:
+        raise ValueError("文字が空欄のときは、背景の四角を外せません。")
+
+
+def _rpc_addCover(s: WebSession, args: dict) -> dict:
+    """ドラッグした矩形へ手動の上書き (背景色の矩形 + 置換語) を 1 つ置く (Undo 可)。
+
+    要素は「不可視かつ置換済み扱いの `TextElement`」で、描画は自動置換と同じ経路
+    (`svg_exporter._cover_svg`) を通る。辞書置換ではないので `dict_revert` は持たない。
+    """
+    pg = s.page(args["fileIndex"], args["pageInFile"])
+    rect = parse_rect_arg(args, "rect", pg)
+    if rect is None:
+        raise ValueError("範囲を指定してください。")
+    text = _cover_text(args)
+    # 四角を付けない指定だけを持つ (None = 既定の「付ける」)
+    cover_box = None if _bool_arg(args, "coverBox", default=True) else False
+    _check_visible(text, cover_box is None)
+    mapped = fonts.map_font(
+        "sans-serif", text
+    )  # フォント名は無いので文字種の既定へ倒す
+    z = max((e.z for e in pg.elements), default=0) + 1
+    rotation = _cover_rotation(pg, rect)  # 下の文字の向きを継ぐ
+    origin_x, origin_y = cover_origin(rect, rotation)
+    el = TextElement(
+        bbox=rect,
+        z=z,
+        text=text,
+        font_family=mapped.family,
+        font_size=_cover_font_size(rect, text, rotation),
+        weight=mapped.weight,
+        italic=mapped.italic,
+        origin_x=origin_x,
+        origin_y=origin_y,
+        invisible=True,
+        manual_cover=True,
+        dict_match=DictMatch(source="", target=text),
+        rotation=rotation,
+        cover_box=cover_box,
+    )
+    s.undo.push(AddElementCommand(pg, el))
+    return {"elId": el.id}
+
+
+def _rpc_coverList(s: WebSession, args: dict) -> dict:
+    """ページ上の手動の上書き (未削除) を要素の並び順で返す。UI のオーバーレイの元データ
+    (表示 SVG から座標を拾わず、モデルを正にする)。"""
+    pg = s.page(args["fileIndex"], args["pageInFile"])
+    covers = [
+        {
+            "elId": e.id,
+            "rect": {"x": e.bbox.x, "y": e.bbox.y, "w": e.bbox.w, "h": e.bbox.h},
+            "text": e.text,
+            "coverBox": text_style.has_cover_box(e),
+        }
+        for e in pg.elements
+        if isinstance(e, TextElement) and e.manual_cover and not e.deleted
+    ]
+    return {"covers": covers}
+
+
+def _rpc_updateCover(s: WebSession, args: dict) -> dict:
+    """手動の上書きの矩形 (`rect`) と置換語 (`text`) のどちらか以上を変える (Undo 可)。"""
+    pg = s.page(args["fileIndex"], args["pageInFile"])
+    el = _placed_element(pg, args.get("elId"), _is_manual_cover)
+    rect = parse_rect_arg(args, "rect", pg)
+    text = _cover_text(args) if "text" in args else None
+    if rect is None and text is None:
+        raise ValueError("範囲か文字のどちらかを指定してください。")
+    if text is not None:
+        _check_visible(text, text_style.has_cover_box(el))
+    font_size = _cover_font_size(
+        rect or el.bbox,
+        el.text if text is None else text,
+        el.rotation,
+        # 枠を引き直したら伸び率は捨てる (`UpdateCoverCommand`)
+        el.stretch_x if rect is None else 1.0,
+    )
+    s.undo.push(UpdateCoverCommand(el, rect, text, font_size))
+    return {}
+
+
+# ---- 文字の編集 (文言と書体・大きさ・太さ・背景の四角) ----
+_EDIT_SIZE_MIN = 4.0  # 手で決める文字の大きさの範囲 (pt)
+_EDIT_SIZE_MAX = 72.0
+_BOLD_WEIGHT = 700
+_REGULAR_WEIGHT = 400
+_EDIT_SCOPES = ("one", "page")
+_NOT_EDITABLE = "この文字は直せません。画像の中の文字は「文字追加」で直してください。"
+_NO_BOLD_FONT = "太字の無い書体の箇所が含まれています。"
+_EMPTY_TEXT = "文字は空にできません。消すときは「削除」を使ってください。"
+_BOX_LOCKED = "画像の上に描いた文字の四角は外せません。"
+_NOT_REVERTABLE = "元の文字に戻せるのは、直した元の文字だけです。"
+
+
+def _edit_target(pg: Page, el_id) -> TextElement:
+    el = find_text_element(pg, int_arg(el_id))
+    if el is None or not edit_filter(pg)(el):
+        raise ValueError(_NOT_EDITABLE)
+    return el
+
+
+def _same_word(pg: Page, el: TextElement) -> List[TextElement]:
+    """`el` と文言が同じ編集対象 (自分を含む、ページの並び順)。空の上書きは自分だけ。"""
+    if not el.text:
+        return [el]
+    can_edit = edit_filter(pg)
+    return [e for e in pg.elements if can_edit(e) and e.text == el.text]
+
+
+def _rpc_textFontChoices(_s: WebSession, _args: dict) -> dict:
+    """書体の選択肢。先頭は「元のフォント」(family=None)。bold = 太字を選べるか。"""
+    head = {"family": None, "label": "元のフォント（既定）", "bold": True}
+    rest = [
+        {"family": f.family, "label": f.label, "bold": f.has_bold}
+        for f in fonts.EDIT_FONTS
+    ]
+    return {"fonts": [head, *rest]}
+
+
+def _rpc_editableText(s: WebSession, args: dict) -> dict:
+    """編集欄に出す今の値。family / size / bold の None は「元のフォント」「自動」。
+    origBoldAllowed = 元の書体で太字を選べるか (「元のフォント」の太字の可否)。"""
+    pg = s.page(int_arg(args["fileIndex"]), int_arg(args["pageInFile"]))
+    el = _edit_target(pg, args.get("elId"))
+    ms = el.manual_style or ManualStyle()
+    return {
+        "elId": el.id,
+        "text": el.text,
+        "family": ms.family,
+        "size": ms.size,
+        "bold": None if ms.weight is None else ms.weight >= fonts.BOLD_MIN_WEIGHT,
+        "origBold": el.bold,
+        # 「元のフォント」を選んだときに太字を選べるか (手の書体ではなく元の書体で決める)
+        "origBoldAllowed": text_style.allows_bold(el.font_family),
+        "sameCount": len(_same_word(pg, el)),
+        "coverBox": text_style.has_cover_box(el),
+        "coverBoxLocked": text_style.is_cover_box_locked(el),
+        "canRevert": text_style.is_raw_edited(el),
+    }
+
+
+def _edit_changes(raw) -> dict:
+    """``changes`` を検査して、渡された鍵だけの dict にする (クライアントの値は信用しない)。"""
+    if not isinstance(raw, dict):
+        raise ValueError("変更の指定が正しくありません。")
+    out: dict = {}
+    if "text" in raw:
+        if not isinstance(raw["text"], str):
+            raise ValueError("文言が文字列ではありません。")
+        out["text"] = _cover_text(raw)
+    if "family" in raw:
+        family = raw["family"]
+        if family is not None and (
+            not isinstance(family, str) or fonts.edit_font(family) is None
+        ):
+            raise ValueError("書体の指定が正しくありません。")
+        out["family"] = family
+    if "size" in raw:
+        size = raw["size"]
+        if size is not None:
+            if isinstance(size, bool) or not isinstance(size, (int, float)):
+                raise ValueError("文字の大きさの指定が正しくありません。")
+            if not _EDIT_SIZE_MIN <= size <= _EDIT_SIZE_MAX:
+                raise ValueError("文字の大きさは 4〜72 pt で指定してください。")
+            size = float(size)
+        out["size"] = size
+    if "bold" in raw:
+        bold = raw["bold"]
+        if bold is not None and not isinstance(bold, bool):
+            raise ValueError("太字の指定が正しくありません。")
+        out["bold"] = bold
+    if "coverBox" in raw:
+        out["coverBox"] = _bool_arg(raw, "coverBox", default=False)
+    if not out:
+        raise ValueError("変更する項目がありません。")
+    return out
+
+
+def _edited_style(el: TextElement, ch: dict) -> ManualStyle:
+    """``ch`` にある項目だけを今の手の値へ重ねる。太さは ``bold`` を変えたときだけ書く
+    (太字の無い書体で細く描くのは `text_style.draw_weight` が描くときに抑える)。"""
+    old = el.manual_style or ManualStyle()
+    family = ch["family"] if "family" in ch else old.family
+    size = ch["size"] if "size" in ch else old.size
+    weight = old.weight
+    if "bold" in ch:
+        bold = ch["bold"]
+        weight = None if bold is None else (_BOLD_WEIGHT if bold else _REGULAR_WEIGHT)
+        if bold is True and not text_style.allows_bold(family or el.font_family):
+            raise ValueError(_NO_BOLD_FONT)
+    return ManualStyle(family, size, weight)
+
+
+def _text_edit(el: TextElement, ch: dict) -> dict:
+    """要素 1 つへ書く項目 (項目名 -> 値)。置換文字の `font_size` などの元の値は書き換えない
+    (辞書の照合が見るため)。「文字追加」の文言を変えるときだけ、大きさを計算し直す。"""
+    style: Optional[ManualStyle] = _edited_style(el, ch)
+    if text_style.is_raw_text(el) and style == ManualStyle():
+        style = None  # 元の文字は、手の値が何も無ければ「直していない」に戻す
+    new = {"manual_style": style, "cover_box": _edited_box(el, ch)}
+    text = ch.get("text", el.text)
+    if not text and not el.manual_cover:
+        raise ValueError(_EMPTY_TEXT)
+    _check_visible(text, ch.get("coverBox", text_style.has_cover_box(el)))
+    if "text" not in ch:
+        return new
+    new["text"] = text
+    if text_style.is_raw_text(el):
+        return new
+    source = el.dict_match.source if el.dict_match is not None else ""
+    new["dict_match"] = DictMatch(source=source, target=text)
+    if el.manual_cover:
+        new["original_text"] = text
+        new["font_size"] = _cover_font_size(el.bbox, text, el.rotation, el.stretch_x)
+    return new
+
+
+def _edited_box(el: TextElement, ch: dict) -> Optional[bool]:
+    """背景の四角の新しい値。既定と同じになる指定は None (既定) で持つ。"""
+    if "coverBox" not in ch:
+        return el.cover_box
+    want = ch["coverBox"]
+    if not want and text_style.is_cover_box_locked(el):
+        raise ValueError(_BOX_LOCKED)
+    plain = dataclasses.replace(el, cover_box=None)
+    return None if text_style.has_cover_box(plain) == want else want
+
+
+def _rpc_revertText(s: WebSession, args: dict) -> dict:
+    """手で直した元の文字を、元の文言と書体へ戻す (Undo 可)。位置と拡大縮小は戻さない。
+
+    行をつないだ文字は、つなぐ前の行へ戻す。先頭の行を先に手で直していたら、それも戻す。
+    """
+    pg = s.page(int_arg(args["fileIndex"]), int_arg(args["pageInFile"]))
+    el = _edit_target(pg, args.get("elId"))
+    if not text_style.is_raw_edited(el):
+        raise ValueError(_NOT_REVERTABLE)
+    s.undo.beginMacro()
+    if text_style.is_joined_raw(el):
+        s.undo.push(unfold_command(pg, el))
+    old = {"text": el.original_text, "manual_style": None, "cover_box": None}
+    s.undo.push(EditTextCommand(pg, [(el, old)]))
+    s.undo.endMacro()
+    return {}
+
+
+def _rpc_editText(s: WebSession, args: dict) -> dict:
+    """文字を手で直す (Undo 1 回で戻る)。``scope="page"`` は押した時点で
+    選んだ要素と文言が同じ編集対象すべてへ、``changes`` にある項目だけを当てる。"""
+    pg = s.page(int_arg(args["fileIndex"]), int_arg(args["pageInFile"]))
+    el = _edit_target(pg, args.get("elId"))
+    scope = args.get("scope")
+    if scope not in _EDIT_SCOPES:
+        raise ValueError("適用の範囲の指定が正しくありません。")
+    ch = _edit_changes(args.get("changes"))
+    targets = [el] if scope == "one" else _same_word(pg, el)
+    # 全要素の値を先に求める。1 つでも弾かれたら何も変えない。
+    edits = []
+    for t in targets:
+        part = ch
+        locked = t is not el and text_style.is_cover_box_locked(t)
+        if locked and ch.get("coverBox") is False:
+            # まとめての適用では、四角を外せない文字の四角だけを飛ばす
+            part = {k: v for k, v in ch.items() if k != "coverBox"}
+        if part:
+            edits.append((t, _text_edit(t, part)))
+    s.undo.push(EditTextCommand(pg, edits))
+    return {"count": len(edits)}
+
+
+def _pages_touched(s: WebSession, cmd) -> List[dict]:
+    """コマンドが触ったページを {fileIndex, pageInFile} に直す (画面の描き直し用)。"""
+    out: List[dict] = []
+    for pg in getattr(cmd, "pages", ()):
+        for fi, d in enumerate(s.docs):
+            for pi, cand in enumerate(d.pages):
+                if cand is pg:
+                    out.append({"fileIndex": fi, "pageInFile": pi})
+    return out
+
+
+def _rpc_undo(s: WebSession, _args: dict) -> dict:
+    cmd = s.undo.undo() if s.undo.canUndo() else None
+    return {"pages": _pages_touched(s, cmd)}
+
+
+def _rpc_redo(s: WebSession, _args: dict) -> dict:
+    cmd = s.undo.redo() if s.undo.canRedo() else None
+    return {"pages": _pages_touched(s, cmd)}
+
+
+# 画面から呼ぶ名前 -> 関数 (`rpc_methods.py` が 1 つの表に合わせる)
+HANDLERS: Dict[str, Callable[[WebSession, dict], dict]] = {
+    "applyDelete": _rpc_applyDelete,
+    "restoreElements": _rpc_restoreElements,
+    "deleteRegion": _rpc_deleteRegion,
+    "selectRegion": _rpc_selectRegion,
+    "moveElements": _rpc_moveElements,
+    "scaleElements": _rpc_scaleElements,
+    "reflowText": _rpc_reflowText,
+    "copyElements": _rpc_copyElements,
+    "cutElements": _rpc_cutElements,
+    "pasteElements": _rpc_pasteElements,
+    "clearClipboard": _rpc_clearClipboard,
+    "addBorder": _rpc_addBorder,
+    "borderList": _rpc_borderList,
+    "updateBorder": _rpc_updateBorder,
+    "addCover": _rpc_addCover,
+    "coverList": _rpc_coverList,
+    "updateCover": _rpc_updateCover,
+    "textFontChoices": _rpc_textFontChoices,
+    "editableText": _rpc_editableText,
+    "editText": _rpc_editText,
+    "revertText": _rpc_revertText,
+    "undo": _rpc_undo,
+    "redo": _rpc_redo,
+}

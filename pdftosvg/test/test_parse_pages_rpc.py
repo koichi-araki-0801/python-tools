@@ -10,8 +10,8 @@ import pymupdf
 import pytest
 from dictionary.store import DictionaryStore
 from engine.pdf_engine import load_document
-from web import loader, rpc_methods
-from web.rpc_methods import WebSession
+from web import loader, rpc_common, rpc_methods
+from web.rpc_common import WebSession
 
 from .test_web_rpc import FakeUndo
 
@@ -169,7 +169,7 @@ def test_parse_pages_parses_in_order_and_reports_counts(session):
     assert res["fileIndex"] == 0
     for p in res["pages"]:
         pg = doc.pages[p["pageInFile"]]
-        assert p["matches2"] == list(rpc_methods._page_match_counts(pg, session.store))
+        assert p["matches2"] == list(rpc_common._page_match_counts(pg, session.store))
         assert p["edits3"] == [0, 0, 0, 0]
         assert p["scanned"] is False
         assert p["moveBlocked"] is False

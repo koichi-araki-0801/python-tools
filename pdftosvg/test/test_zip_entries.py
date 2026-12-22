@@ -9,7 +9,7 @@ import io
 import zipfile
 
 import pytest
-from web.rpc_methods import _rpc_zipEntries
+from web.rpc_export import _rpc_zipEntries
 
 
 def _names(entries):

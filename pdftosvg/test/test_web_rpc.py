@@ -8,8 +8,8 @@ import pytest
 from dictionary.store import DictionaryStore
 from model.document import Document, Page, RasterBackground
 from model.elements import DictMatch, ImageElement, LineElement, Rect, TextElement
-from web import rpc_methods
-from web.rpc_methods import WebSession
+from web import rpc_common, rpc_edit, rpc_methods
+from web.rpc_common import WebSession
 
 from .test_figure_detect import make_stewardship_page
 
@@ -1044,7 +1044,7 @@ def test_add_cover_sanitizes_and_caps_text(session):
         ),
     )
     el = next(e for e in session.docs[0].pages[0].elements if e.id == res["elId"])
-    assert "\x00" not in el.text and len(el.text) == rpc_methods.MAX_COVER_TEXT_CHARS
+    assert "\x00" not in el.text and len(el.text) == rpc_edit.MAX_COVER_TEXT_CHARS
 
 
 @pytest.mark.parametrize("bad_text", [0, False, ["a"], {"a": "b"}, 3.5])
@@ -1210,7 +1210,7 @@ def test_dict_reapply_does_not_rewrite_a_matching_manual_cover(session):
 def test_rect_arg_errors_are_japanese():
     pg = Page(index=0, width_pt=100, height_pt=100)
     with pytest.raises(ValueError) as ei:
-        rpc_methods._parse_rect_arg({"rect": "x"}, "rect", pg)
+        rpc_common.parse_rect_arg({"rect": "x"}, "rect", pg)
     assert not re.search("must", str(ei.value))
     assert "範囲" in str(ei.value)
 
@@ -1218,13 +1218,13 @@ def test_rect_arg_errors_are_japanese():
 @pytest.mark.parametrize("raw", ["abc", [1], {}])
 def test_border_width_non_numeric_is_japanese(raw):
     with pytest.raises(ValueError) as ei:
-        rpc_methods._border_width({"width": raw})
+        rpc_edit._border_width({"width": raw})
     assert "枠線の太さ" in str(ei.value)
 
 
 def test_int_arg_error_is_japanese():
     with pytest.raises(ValueError) as ei:
-        rpc_methods._int_arg("abc")
+        rpc_common.int_arg("abc")
     assert "invalid literal" not in str(ei.value) and "数値" in str(ei.value)
 
 
@@ -1329,21 +1329,21 @@ def test_plan_page_single_line_word_with_newline_warns_height(tmp_path):
 
 
 def test_cover_font_size_fits_single_line_unchanged():
-    size = rpc_methods._cover_font_size(Rect(10, 100, 80, 20), "置換語")
+    size = rpc_edit._cover_font_size(Rect(10, 100, 80, 20), "置換語")
     assert size == pytest.approx(14.0)
 
 
 def test_cover_font_size_halves_for_two_lines():
-    size = rpc_methods._cover_font_size(Rect(10, 100, 80, 20), "あいうえおかき")
+    size = rpc_edit._cover_font_size(Rect(10, 100, 80, 20), "あいうえおかき")
     assert size == pytest.approx(7.0)
 
 
 def test_cover_font_size_floor_4pt():
-    assert rpc_methods._cover_font_size(Rect(10, 100, 80, 20), "あ" * 200) == 4.0
+    assert rpc_edit._cover_font_size(Rect(10, 100, 80, 20), "あ" * 200) == 4.0
 
 
 def test_cover_font_size_explicit_newlines_set_min_lines():
-    size = rpc_methods._cover_font_size(Rect(10, 100, 80, 20), "上\n下")
+    size = rpc_edit._cover_font_size(Rect(10, 100, 80, 20), "上\n下")
     assert size == pytest.approx(7.0)
 
 

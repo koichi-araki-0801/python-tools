@@ -11,8 +11,8 @@ from export import pdf_layout, svg_exporter
 from model import text_style, text_wrap
 from model.document import Document, Page
 from model.elements import DictMatch, ManualStyle, Rect, RectElement, TextElement
-from web import rpc_methods
-from web.rpc_methods import WebSession
+from web import rpc_common, rpc_methods
+from web.rpc_common import WebSession
 from web.undo_stack import UndoStack
 
 _LINES = ("外国債券", "投資信託")
@@ -336,7 +336,7 @@ def test_locked_page_and_missing_element_are_refused(tmp_path):
     with pytest.raises(ValueError):
         _call(s, "reflowText", elIds=[-1], x0=40, x1=100)
     page.elements.append(_raw("透明な文字", 300.0, invisible=True))
-    assert rpc_methods._move_blocked(page)
+    assert rpc_common.is_move_blocked(page)
     with pytest.raises(ValueError):
         _reflow(s, [el], 40, 100)
     assert _call(s, "selectRegion", drawnIds=[el.id])["reflow"] is False

@@ -10,9 +10,9 @@ from model.document import Document, Page
 from model.elements import DictMatch, ManualStyle, Rect, TextElement
 from model.fonts import EDIT_FONTS
 from model.text_style import draw_size, draw_weight
-from web import rpc_methods
+from web import rpc_common, rpc_edit, rpc_methods
 from web.commands import ReplaceTextCommand
-from web.rpc_methods import WebSession
+from web.rpc_common import WebSession
 
 from .test_web_rpc import FakeUndo
 
@@ -267,7 +267,7 @@ def test_edit_cover_text_recomputes_font_size(tmp_path):
     s = _session(tmp_path, [cover])
     _call(s, "editText", elId=cover.id, scope="one", changes={"text": "新しい語"})
     assert cover.text == "新しい語" and cover.original_text == "新しい語"
-    assert cover.font_size == rpc_methods._cover_font_size(cover.bbox, "新しい語", 0)
+    assert cover.font_size == rpc_edit._cover_font_size(cover.bbox, "新しい語", 0)
     assert cover.dict_match.target == "新しい語"
     _call(s, "undo")
     assert cover.text == "上書き" and cover.font_size == 8.0
@@ -337,7 +337,7 @@ def test_reapply_keeps_hand_edit(tmp_path):
     s = _session(tmp_path, [el])
     s.store.add("Alpha", "アルファ")
     pg = s.docs[0].pages[0]
-    counts = rpc_methods._page_match_counts(pg, s.store)
+    counts = rpc_common._page_match_counts(pg, s.store)
     _call(
         s,
         "editText",
@@ -345,12 +345,12 @@ def test_reapply_keeps_hand_edit(tmp_path):
         scope="one",
         changes={"text": "Alpha", "family": "Meiryo"},
     )
-    assert rpc_methods._page_match_counts(pg, s.store) == counts
+    assert rpc_common._page_match_counts(pg, s.store) == counts
     assert s.match_counts(pg) == counts
     _call(s, "reapplyDictPage")
     assert el.text == "Alpha"
     assert el.manual_style == ManualStyle("Meiryo", None, None)
-    assert rpc_methods._page_match_counts(pg, s.store) == counts
+    assert rpc_common._page_match_counts(pg, s.store) == counts
 
 
 def test_revert_clears_manual_style_and_undo_restores(tmp_path):

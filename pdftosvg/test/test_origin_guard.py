@@ -29,7 +29,7 @@ import config
 import pytest
 from dictionary.store import DictionaryStore
 from web import origin_guard
-from web.rpc_methods import WebSession
+from web.rpc_common import WebSession
 from web.server import _Handler, create_server
 from web.undo_stack import UndoStack
 

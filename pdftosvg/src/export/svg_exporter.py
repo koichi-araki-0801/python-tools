@@ -565,7 +565,7 @@ def _box_attrs(box: Rect) -> Tuple[Tuple[str, str], ...]:
 _MIDDLE_DOT = "・"
 
 
-def fullwidth_punct_anchor(text: str) -> Optional[str]:
+def _fullwidth_punct_anchor(text: str) -> Optional[str]:
     """全角約物 1 文字なら字面を寄せる向き ("start"/"middle"/"end")、それ以外は None。
 
     元 PDF は等幅の和文フォントで組まれ、開き約物は全角枠の右半分・閉じ約物と句読点は
@@ -706,7 +706,7 @@ def text_layout(el: TextElement, is_edited: bool) -> TextLayout:
     width = box.w if box.w > 0 else None
     if not is_edited:
         x, anchor, fit = el.origin_x, "start", width
-        punct = fullwidth_punct_anchor(el.text) if width else None
+        punct = _fullwidth_punct_anchor(el.text) if width else None
         if punct is not None:
             fit = None
             if punct != "start":

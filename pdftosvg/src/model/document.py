@@ -35,7 +35,7 @@ class Page:
     unreadable_text: bool = False
     # 解析済みか。大きな PDF は開くときに解析せず、未解析のページを index だけ持つ空の
     # `Page` として並べておき、使うときに解析した `Page` へ差し替える
-    # (`web/rpc_methods.WebSession.ensure_parsed`)。
+    # (`web/rpc_common.WebSession.ensure_parsed`)。
     parsed: bool = True
 
     def live_elements(self) -> List[Element]:

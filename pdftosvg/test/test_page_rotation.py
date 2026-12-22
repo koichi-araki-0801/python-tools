@@ -23,7 +23,7 @@ from model.elements import (
     TextElement,
     local_box,
 )
-from web import rpc_methods
+from web import rpc_edit
 
 from .rotation_pdfs import (
     FILL_RECT,
@@ -253,23 +253,23 @@ def test_cover_rotation_skips_deleted_and_manual():
         _text(Rect(0, 0, 100, 100), 180, manual_cover=True),
         _text(Rect(0, 0, 10, 10), 270),
     )
-    assert rpc_methods._cover_rotation(pg, Rect(0, 0, 100, 100)) == 270
+    assert rpc_edit._cover_rotation(pg, Rect(0, 0, 100, 100)) == 270
 
 
 def test_cover_rotation_nothing_under_is_zero():
     pg = _cover_page(
         _text(Rect(200, 200, 10, 10), 90), _text(Rect(0, 0, 10, 10), 180, deleted=True)
     )
-    assert rpc_methods._cover_rotation(pg, Rect(0, 0, 100, 100)) == 0
+    assert rpc_edit._cover_rotation(pg, Rect(0, 0, 100, 100)) == 0
 
 
 def test_cover_rotation_takes_largest_overlap():
     # 並びの後ろでも、重なり面積が大きいほうの向きを採る。
     pg = _cover_page(_text(Rect(0, 0, 10, 10), 90), _text(Rect(20, 20, 50, 50), 270))
-    assert rpc_methods._cover_rotation(pg, Rect(0, 0, 100, 100)) == 270
+    assert rpc_edit._cover_rotation(pg, Rect(0, 0, 100, 100)) == 270
 
 
 def test_cover_rotation_tie_takes_first():
     # 重なり面積が同じなら、ページの並びで先の要素の向き。
     pg = _cover_page(_text(Rect(0, 0, 10, 10), 270), _text(Rect(50, 50, 10, 10), 90))
-    assert rpc_methods._cover_rotation(pg, Rect(0, 0, 100, 100)) == 270
+    assert rpc_edit._cover_rotation(pg, Rect(0, 0, 100, 100)) == 270

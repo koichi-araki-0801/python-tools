@@ -27,7 +27,7 @@ from web.commands import (
     UpdateCoverCommand,
     clone_for_paste,
 )
-from web.rpc_methods import WebSession
+from web.rpc_common import WebSession
 from web.undo_stack import UndoStack
 
 from .test_export_stretch import _KINDS, _el

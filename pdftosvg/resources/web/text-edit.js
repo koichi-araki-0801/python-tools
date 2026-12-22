@@ -19,7 +19,7 @@ var boxLocked = false; // 背景の四角を外せない文字か (画像の字�
 var wantBold = false; // 太字を選べる書体で描く太さ (手の値、無ければ元の太さ。欄で変えたらその値)
 
 // 大きさの入力の範囲と刻み (pt)。正典は index.html の `#te-size` の min / max / step。
-// サーバ (`rpc_methods._EDIT_SIZE_MIN/MAX`) は範囲だけを検査するので、刻みはここで丸める。
+// サーバ (`rpc_edit._EDIT_SIZE_MIN/MAX`) は範囲だけを検査するので、刻みはここで丸める。
 function sizeLimits() {
   var inp = document.getElementById("te-size");
   return { lo: parseFloat(inp.min), hi: parseFloat(inp.max), step: parseFloat(inp.step) };

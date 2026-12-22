@@ -21,7 +21,7 @@ from urllib.parse import quote
 
 import config
 from dictionary.store import DictionaryStore
-from web.rpc_methods import WebSession
+from web.rpc_common import WebSession
 from web.server import create_server
 from web.undo_stack import UndoStack
 
