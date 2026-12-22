@@ -19,7 +19,11 @@ import unicodedata
 from typing import List, Literal, Optional, Tuple
 
 from .elements import Rect, TextElement, local_box
-from .fonts import WIDTH_OVERFLOW_TOL, estimate_text_width, is_width_overflow
+from .fonts import (
+    WIDTH_OVERFLOW_TOL,
+    fits_width,
+    is_width_overflow,
+)
 from .text_style import draw_pitch, fixed_size
 
 # 改行・上書きの行間隔 = `font_size * LINE_PITCH_RATIO`。
@@ -186,7 +190,7 @@ class _Wrapper:
         self._pulled = False
 
     def _fits(self, s: str) -> bool:
-        return estimate_text_width(s, self._fs) <= self._box_w
+        return fits_width(s, self._fs, self._box_w)
 
     def _flush(self) -> None:
         """現在行を確定して次行を始める。行末禁則の文字は次行の先頭へ送る。"""
@@ -425,6 +429,18 @@ def _place_lines(
     return _target_lines(text, size, box_w, auto=auto), size
 
 
+def layout_box(el: TextElement) -> Rect:
+    """文字を組むときの箱。「回転前の箱」(`local_box`) の幅を `stretch_x` で割ったもの。
+
+    描くときに左端を動かさず横だけ `stretch_x` 倍するので、組む幅はその分だけ狭い。
+    行分け・警告・上書きの字の大きさは、描く結果と食い違わないよう必ずこの幅で決める。
+    """
+    box = local_box(el.bbox, el.rotation)
+    if el.stretch_x == 1.0:
+        return box
+    return Rect(box.x, box.y, box.w / el.stretch_x, box.h)
+
+
 def element_layout(el: TextElement) -> Tuple[List[str], float]:
     """置換済みの要素が描く行と字の大きさ。書き出しと警告の判定が同じ分け方を使うための入口。
 
@@ -432,9 +448,9 @@ def element_layout(el: TextElement) -> Tuple[List[str], float]:
     折返し連結の置換は元の行数へ収まるよう字を小さくすることがある (`_fit_lines`)。
     手で大きさを固定した要素はその大きさで分け、縮めない。
     大きさはモデルへ書き込まず、呼ぶたびに求める。
-    幅は「回転前の箱」(`local_box`) の幅 (向きのある文字では表示上の bbox の高さになる)。
+    幅は `layout_box` の幅 (向きのある文字では表示上の bbox の高さから決まる)。
     """
-    box_w = local_box(el.bbox, el.rotation).w
+    box_w = layout_box(el).w
     max_lines = el.wrap_line_count if el.wrap_align is not None else None
     return _place_lines(
         el.text,
@@ -518,7 +534,7 @@ def element_overflow(el: TextElement) -> Optional[str]:
     return target_overflow(
         el.text,
         el.font_size,
-        local_box(el.bbox, el.rotation),
+        layout_box(el),
         draw_pitch(el),
         auto=auto,
         max_lines=max_lines,

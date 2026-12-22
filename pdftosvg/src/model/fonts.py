@@ -428,11 +428,20 @@ def estimate_text_width(text: str, font_size: float) -> float:
     )
 
 
+# 幅の比較で同じとみなす相対誤差。字数 x 字の大きさが箱の幅とちょうど等しい語は、拡大縮小の
+# 掛け算と縮めた大きさの丸め (`text_wrap._shrink`) の誤差で「収まる」が反転するので、収まる側へ
+# 倒す。
+_WIDTH_EPS = 1e-6
+
+
+def fits_width(text: str, font_size: float, box_w: float) -> bool:
+    """`text` の推定幅が `box_w` 以下か (誤差の分は収まるとみなす)。"""
+    return estimate_text_width(text, font_size) <= box_w * (1 + _WIDTH_EPS)
+
+
 def is_width_overflow(text: str, font_size: float, box_w: float) -> bool:
     """`text` の推定幅が収め先の箱幅 `box_w` を許容倍率超えるか (置換の幅超過警告)。"""
-    return (
-        box_w > 0 and estimate_text_width(text, font_size) > box_w * WIDTH_OVERFLOW_TOL
-    )
+    return box_w > 0 and not fits_width(text, font_size, box_w * WIDTH_OVERFLOW_TOL)
 
 
 @dataclass(frozen=True)

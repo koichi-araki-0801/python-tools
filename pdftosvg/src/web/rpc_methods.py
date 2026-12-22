@@ -1149,18 +1149,21 @@ _BORDER_WIDTH_MIN = 0.5
 _BORDER_WIDTH_MAX = 20.0
 
 
-def _cover_font_size(rect: Rect, text: str, rotation: int = 0) -> float:
+def _cover_font_size(
+    rect: Rect, text: str, rotation: int = 0, stretch_x: float = 1.0
+) -> float:
     """上書きの文字サイズ。1 行なら高さの 0.7 倍 (4〜200pt に丸める)。折り返す語は、
     行数 n に対して `rect.h * 0.7 / n` で n 行以内に収まる最初の n を採る。
 
     改行で分けた段数が n の下限になる。4pt に張り付いたらそこで止める。高さと幅は
-    `local_box(rect, rotation)` (横に戻した箱) のものを使う。
+    `local_box(rect, rotation)` (横に戻した箱) のもので、幅は組むときの幅 (伸び率で割る)。
     """
     box = local_box(rect, rotation)
+    box_w = box.w / stretch_x
     n = max(1, text.count("\n") + 1)
     while True:
         size = min(200.0, max(4.0, box.h * 0.7 / n))
-        if size <= 4.0 or cover_line_count(text, size, box.w) <= n:
+        if size <= 4.0 or cover_line_count(text, size, box_w) <= n:
             return size
         n += 1
 
@@ -1280,7 +1283,11 @@ def _rpc_updateCover(s: WebSession, args: dict) -> dict:
     if rect is None and text is None:
         raise ValueError("範囲か上書きの語のどちらかを指定してください。")
     font_size = _cover_font_size(
-        rect or el.bbox, el.text if text is None else text, el.rotation
+        rect or el.bbox,
+        el.text if text is None else text,
+        el.rotation,
+        # 枠を引き直したら伸び率は捨てる (`UpdateCoverCommand`)
+        el.stretch_x if rect is None else 1.0,
     )
     s.undo.push(UpdateCoverCommand(el, rect, text, font_size))
     return {}
@@ -1411,7 +1418,7 @@ def _text_edit(el: TextElement, ch: dict) -> TextEdit:
     match = DictMatch(source=source, target=text)
     if not el.manual_cover:
         return TextEdit(text, el.original_text, match, el.font_size, style)
-    size = _cover_font_size(el.bbox, text, el.rotation)
+    size = _cover_font_size(el.bbox, text, el.rotation, el.stretch_x)
     return TextEdit(text, text, match, size, style)
 
 

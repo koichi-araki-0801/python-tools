@@ -241,6 +241,9 @@ class TextElement(Element):
     # 手で編集した印と値。None = 編集していない。文言だけ直したときも全項目 None の
     # ManualStyle() を入れ、「手で編集した」印を兼ねる。
     manual_style: Optional[ManualStyle] = None
+    # 文字の進む向きだけに掛ける伸び率。縦横を別々の比で拡大縮小したときの、縦の比に対する
+    # 横の比 (縦の比は `font_size` などへ掛け終えている)。1.0 = 字形を伸ばさない。
+    stretch_x: float = 1.0
 
     def __post_init__(self) -> None:
         if not self.original_text:
@@ -303,3 +306,5 @@ class ImageElement(Element):
     # 8 通りのどれか。`/Rotate` 付きページのスキャン画像は画素が縦長のまま保存されていて、
     # 表示上の向きと食い違う。
     orient: Tuple[int, int, int, int] = UPRIGHT_ORIENT
+    # 縦横を別々の比で拡大縮小したか。真なら、画素の縦横比を保たずに `rect` いっぱいへ描く。
+    stretched: bool = False

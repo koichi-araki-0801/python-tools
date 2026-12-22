@@ -267,7 +267,8 @@ class UpdateCoverCommand:
     """手動の上書き (`TextElement.manual_cover`) の位置・大きさ・置換語を変える。
 
     ``rect`` を渡すと bbox とベースライン原点 (`cover_origin`。回さないなら左下) を据え直し、
-    文字サイズを新しい矩形の文字方向と直交する辺 (回さないなら高さ) から計算し直す。
+    文字サイズを新しい矩形の文字方向と直交する辺 (回さないなら高さ) から計算し直し、
+    拡大縮小で付いた伸び率は 1 に戻す (字の大きさだけ作り直して横の伸びが残らないように)。
     ``text`` を渡すと置換語と `dict_match.target` を変える。矩形色・文字色は
     書き出し時に新しい bbox から採り直されるので、ここでは持たない。
     """
@@ -288,6 +289,7 @@ class UpdateCoverCommand:
         self.old_bbox = el.bbox
         self.old_origin = (el.origin_x, el.origin_y)
         self.old_font_size = el.font_size
+        self.old_stretch = el.stretch_x
         self.old_text = el.text
         self.old_original_text = el.original_text
         self.old_match = el.dict_match
@@ -298,6 +300,7 @@ class UpdateCoverCommand:
             self.el.origin_x, self.el.origin_y = cover_origin(
                 self.new_bbox, self.el.rotation
             )
+            self.el.stretch_x = 1.0
         if self.new_font_size is not None:
             self.el.font_size = self.new_font_size
         if self.new_text is not None:
@@ -309,6 +312,7 @@ class UpdateCoverCommand:
         self.el.bbox = self.old_bbox
         self.el.origin_x, self.el.origin_y = self.old_origin
         self.el.font_size = self.old_font_size
+        self.el.stretch_x = self.old_stretch
         self.el.text = self.old_text
         self.el.original_text = self.old_original_text
         self.el.dict_match = self.old_match

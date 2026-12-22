@@ -543,7 +543,7 @@ def _element_to_svg(
         clip_id = _image_clip_id(el.clip_d) if el.clip_d else None
         if el.orient != UPRIGHT_ORIENT:
             return _oriented_image_tag(el, data, ext, clip_id)
-        return _image_tag(el.rect, data, ext, clip_id)
+        return _image_tag(el.rect, data, ext, clip_id, stretched=el.stretched)
     return ""
 
 
@@ -606,24 +606,53 @@ def _text_to_svg(
     回す中心は、未編集なら元のベースライン原点、置換後は bbox の中心。回転前の箱も同じ中心で
     bbox を逆に回して作る (未編集の箱を bbox の中心で作ると、全角約物の寄せ先が origin から
     ずれる)。``rotation == 0`` は従来の出力を 1 バイトも変えない (単位の transform も付けない)。
+
+    横に伸ばした文字 (``stretch_x != 1``) は、回転前の箱を狭めて組み (`unstretch`)、回転の内側で
+    横だけ引き伸ばす。属性を 2 つ書くと XML として壊れるので、transform は 1 つにまとめる。
     """
-    if el.rotation == 0:
+    if el.rotation == 0 and el.stretch_x == 1.0:
         return _text_body_svg(
             el, color_fn, fill=fill, transparent=transparent, edited=edited
         )
     is_edited = edited if edited is not None else is_drawn_edited(el)
-    if is_edited:
-        cx, cy = _center(el.bbox)
-        local = _local_copy(el)
-    else:
-        cx, cy = el.origin_x, el.origin_y
-        back = _turn_box(el.bbox, -el.rotation % 360, cx, cy)
-        local = replace(el, bbox=back, rotation=0)
+    local, (cx, cy) = _unrotate(el, is_edited)
+    moves = []
+    if el.rotation:
+        moves.append(f"rotate({el.rotation} {_fmt(cx)} {_fmt(cy)})")
+    if el.stretch_x != 1.0:
+        local, x0 = _unstretch(local, is_edited)
+        # 先に丸めた比から平行移動を出す (別々に丸めると、x の大きい所で左端がずれる)
+        k = round(el.stretch_x, 6)
+        moves.append(f"matrix({k:g} 0 0 1 {_fmt(x0 * (1 - k))} 0)")
     svg = _text_body_svg(
         local, color_fn, fill=fill, transparent=transparent, edited=is_edited
     )
-    rotate = _attr("transform", f"rotate({el.rotation} {_fmt(cx)} {_fmt(cy)})")
-    return "<text " + rotate + " " + svg[len("<text ") :]
+    return "<text " + _attr("transform", " ".join(moves)) + " " + svg[len("<text ") :]
+
+
+def _unrotate(
+    el: TextElement, is_edited: bool
+) -> Tuple[TextElement, Tuple[float, float]]:
+    """「回転前の箱」を持つ向き 0 の写しと、回す中心。向きの無い文字はそのまま返す。"""
+    if is_edited:
+        pivot = _center(el.bbox)
+        return (_local_copy(el) if el.rotation else el), pivot
+    pivot = (el.origin_x, el.origin_y)
+    if not el.rotation:
+        return el, pivot
+    back = _turn_box(el.bbox, -el.rotation % 360, *pivot)
+    return replace(el, bbox=back, rotation=0), pivot
+
+
+def _unstretch(local: TextElement, is_edited: bool) -> Tuple[TextElement, float]:
+    """横に伸ばす前の箱を持つ `stretch_x = 1` の写しと、伸ばすときに動かさない x。
+
+    動かさない x は、置換後は箱の左端、未編集は描き始めの `origin_x`。
+    """
+    b, k = local.bbox, local.stretch_x
+    x0 = b.x if is_edited else local.origin_x
+    box = Rect(x0 + (b.x - x0) / k, b.y, b.w / k, b.h)
+    return replace(local, bbox=box, stretch_x=1.0), x0
 
 
 def _local_copy(el: TextElement) -> TextElement:
@@ -832,7 +861,9 @@ def _oriented_image_tag(
     e = cx - a * cx - c * cy
     f = cy - b * cx - d * cy
     matrix = "matrix(" + " ".join(_fmt(v) for v in (a, b, c, d, e, f)) + ")"
-    tag = _image_tag(image_local_rect(el), data, ext, transform=matrix)
+    tag = _image_tag(
+        image_local_rect(el), data, ext, transform=matrix, stretched=el.stretched
+    )
     if not clip_id:
         return tag
     return "<g " + _attr("clip-path", "url(#" + clip_id + ")") + ">" + tag + "</g>"
@@ -844,11 +875,15 @@ def _image_tag(
     ext: str,
     clip_id: Optional[str] = None,
     transform: Optional[str] = None,
+    *,
+    stretched: bool = False,
 ) -> str:
     b64 = base64.b64encode(data).decode("ascii")
     href = f"data:{_mime(ext)};base64,{b64}"
     clip = " " + _attr("clip-path", "url(#" + clip_id + ")") if clip_id else ""
     turn = " " + _attr("transform", transform) if transform else ""
+    # 既定では画素の縦横比を保って余白が出るので、比を変えた画像だけ箱いっぱいに描かせる
+    fill = " " + _attr("preserveAspectRatio", "none") if stretched else ""
     return (
         "<image "
         + _attr("x", _fmt(rect.x))
@@ -860,6 +895,7 @@ def _image_tag(
         + _attr("height", _fmt(rect.h))
         + " "
         + _attr("xlink:href", href)
+        + fill
         + clip
         + turn
         + "/>"
@@ -876,6 +912,8 @@ cover_sampler = _cover_sampler
 mergeable_fill = _mergeable_fill
 fullwidth_punct_anchor = _fullwidth_punct_anchor
 local_copy = _local_copy
+unrotate = _unrotate
+unstretch = _unstretch
 turn_box = _turn_box
 line_ys = _line_ys
 identity_image = _identity_image

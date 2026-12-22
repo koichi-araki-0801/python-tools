@@ -12,6 +12,7 @@ SVG の属性と命令の対応:
     text-anchor           -> TextOp.x から幅の半分 / 全部を引く
     dominant-baseline     -> TextOp.y を「字面の縦の中心が y に来るベースライン」へ下げる
     transform="rotate()"  -> TextOp.rotation / pivot
+    transform="matrix()"  -> TextOp.x / scale_x (横に伸ばした文字)
     <image transform>     -> ImageOp.rotate (反転は Pillow で画素を並べ替えて済ませる)
 """
 
@@ -312,17 +313,24 @@ def _text_ops(
     """文字要素 1 個の命令 (1 行 1 個)。向きのある文字は `_text_to_svg` と同じく回転前の箱で
     組み、命令に回転の角度と中心を持たせる。"""
     is_edited = edited if edited is not None else is_drawn_edited(el)
-    if el.rotation == 0:
-        return _body_ops(el, color_fn, fill, is_edited)
-    if is_edited:
-        pivot = svg.center(el.bbox)
-        local = svg.local_copy(el)
+    local, pivot = svg.unrotate(el, is_edited)
+    if el.stretch_x != 1.0:
+        local, x0 = svg.unstretch(local, is_edited)
+        ops = [
+            _stretch_op(op, x0, el.stretch_x)
+            for op in _body_ops(local, color_fn, fill, is_edited)
+        ]
     else:
-        pivot = (el.origin_x, el.origin_y)
-        back = svg.turn_box(el.bbox, -el.rotation % 360, *pivot)
-        local = replace(el, bbox=back, rotation=0)
-    ops = _body_ops(local, color_fn, fill, is_edited)
+        ops = _body_ops(local, color_fn, fill, is_edited)
+    if not el.rotation:
+        return ops
     return [replace(op, rotation=el.rotation, pivot=pivot) for op in ops]
+
+
+def _stretch_op(op: TextOp, x0: float, k: float) -> TextOp:
+    """横書きの命令を、x0 を動かさずに横だけ k 倍する。"""
+    x = x0 + (op.x - x0) * k
+    return replace(op, x=x, scale_x=op.scale_x * k, pivot=(x, op.y))
 
 
 def _body_ops(
