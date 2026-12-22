@@ -22,7 +22,7 @@ from model.elements import Rect, TextElement
 from model.pdf_ops import FontFace, ImageOp, LineOp, PathOp, PdfPageSpec, RectOp, TextOp
 from PIL import Image
 
-from .builders import apply_dict
+from .builders import apply_dict, png
 
 _SIZES = [(400.0, 300.0), (300.0, 200.0), (250.0, 350.0)]
 _SOURCE = "Net asset ratio (%)"
@@ -35,6 +35,7 @@ _MAX_TEXT_PAGE_BYTES = 300_000
 _RED, _BLUE = (255, 0, 0), (0, 0, 255)
 _RED_F, _BLUE_F = (1.0, 0.0, 0.0, 1.0), (0.0, 0.0, 1.0, 1.0)
 _BLACK = (0.0, 0.0, 0.0, 1.0)
+_RED_PNG = png(Image.new("RGB", (1, 1), _RED))
 
 
 @pytest.fixture(autouse=True)
@@ -49,20 +50,12 @@ def _fonts(monkeypatch, tmp_path):
     pdf_fonts._reset()
 
 
-def _png(w, h, pixels):
-    im = Image.new("RGB", (w, h))
-    im.putdata(pixels)
-    out = io.BytesIO()
-    im.save(out, format="PNG")
-    return out.getvalue()
-
-
 def _source_pdf(path):
     """3 ページの合成 PDF。1 ページ目に切り抜いた画像・2 行の見出し・太字・縦の文字を置く。"""
     doc = pymupdf.open()
     w, h = _SIZES[0]
     page = doc.new_page(width=w, height=h)
-    page.insert_image(pymupdf.Rect(*_IMAGE_RECT), stream=_png(1, 1, [_RED]))
+    page.insert_image(pymupdf.Rect(*_IMAGE_RECT), stream=_RED_PNG)
     page.clean_contents()
     xref = page.get_contents()[0]
     # 内容ストリームの座標は PDF の空間 (y 上向き) なので y を h から引く。
@@ -231,36 +224,12 @@ def _text_op(text, x, y, scale, rotation=0, pivot=None):
     )
 
 
-def test_lines_with_different_scale_keep_x(tmp_path):
-    a = _text_op("abcdefgh", 40, 60, 0.5)
-    b = _text_op("efghabcd", 70, 120, 0.8)
-    pdf = _write(tmp_path, [a, b], origin=(10.0, 20.0))
-    for op in (a, b):
-        text = op.runs[0][0]
-        width = op.runs[0][1].advance(text) * op.size * op.scale_x
-        x0, _y0, x1, _y1 = _find_line(pdf[0], text)["bbox"]
-        assert x0 == pytest.approx(op.x - 10, abs=_TOL)
-        assert x1 == pytest.approx(op.x - 10 + width, abs=_TOL)
-    pdf.close()
-
-
-def test_scaled_rotated_line_scales_about_origin(tmp_path):
-    # (60, 100) を基点に半分へ縮め、(100, 100) を中心に時計回りに 90 度回す。
-    # 先頭は (100, 60) に来て、そこから下へ幅の半分だけ伸びる。
-    op = _text_op("abcdefgh", 60, 100, 0.5, rotation=90, pivot=(100, 100))
-    width = op.runs[0][1].advance("abcdefgh") * op.size * 0.5
-    pdf = _write(tmp_path, [op])
-    line = _find_line(pdf[0], "abcdefgh")
-    assert line["dir"] == pytest.approx((0.0, 1.0), abs=1e-3)
-    _x0, y0, _x1, y1 = line["bbox"]
-    assert (y0, y1) == pytest.approx((60, 60 + width), abs=_TOL)
-    pdf.close()
-
-
 @pytest.mark.parametrize("turn,top,bottom", [(90, _RED, _BLUE), (270, _BLUE, _RED)])
 def test_image_rotate_is_clockwise(tmp_path, turn, top, bottom):
     # 左が赤・右が青の横長の画像を時計回りに回して縦長の矩形へ貼る。
-    op = ImageOp(Rect(20, 20, 20, 40), _png(2, 1, [_RED, _BLUE]), turn, None)
+    image = Image.new("RGB", (2, 1), _RED)
+    image.putpixel((1, 0), _BLUE)
+    op = ImageOp(Rect(20, 20, 20, 40), png(image), turn, None)
     pdf = _write(tmp_path, [op], size=(100.0, 100.0))
     pix = pdf[0].get_pixmap()
     assert pix.pixel(30, 25) == top
@@ -325,14 +294,13 @@ def test_later_ops_cover_earlier_ones(tmp_path):
     cover = RectOp(Rect(5, 5, 120, 35), _RED_F, None, 0.0)
     under = RectOp(Rect(5, 45, 120, 35), _RED_F, None, 0.0)
     shown = _text_op("abcdefgh", 10, 70, 1.0)
-    red = _png(1, 1, [_RED])
     image_then_rect = [
-        ImageOp(Rect(10, 100, 40, 40), red, 0, None),
+        ImageOp(Rect(10, 100, 40, 40), _RED_PNG, 0, None),
         RectOp(Rect(10, 100, 20, 40), _BLUE_F, None, 0.0),
     ]
     rect_then_image = [
         RectOp(Rect(60, 100, 40, 40), _BLUE_F, None, 0.0),
-        ImageOp(Rect(60, 100, 20, 40), red, 0, None),
+        ImageOp(Rect(60, 100, 20, 40), _RED_PNG, 0, None),
     ]
     ops = [hidden, cover, under, shown, *image_then_rect, *rect_then_image]
     pdf = _write(tmp_path, ops, size=(200.0, 200.0))
@@ -354,7 +322,7 @@ def test_bezier_path_and_clip(tmp_path):
         (c, tuple(v + (100 if k % 2 == 0 else 0) for k, v in enumerate(p)))
         for c, p in _DOME
     ]
-    image = ImageOp(Rect(110, 10, 80, 40), _png(1, 1, [_RED]), 0, shifted)
+    image = ImageOp(Rect(110, 10, 80, 40), _RED_PNG, 0, shifted)
     pdf = _write(tmp_path, [fill, image], size=(200.0, 100.0))
     pix = pdf[0].get_pixmap()
     assert pix.pixel(50, 40) == _BLUE and pix.pixel(12, 12) == (255, 255, 255)
@@ -377,15 +345,15 @@ def test_mixed_scale_and_rotation_lines(tmp_path):
         _text_op(texts[4], 200, 250, 0.6, rotation=270, pivot=(230, 230)),
         _text_op(texts[5], 30, 280, 1.0),
     ]
-    pdf = _write(tmp_path, ops, size=(300.0, 300.0))
+    pdf = _write(tmp_path, ops, size=(300.0, 300.0), origin=(10.0, 5.0))
     for op in ops:
         text = op.runs[0][0]
         width = op.runs[0][1].advance(text) * op.size * op.scale_x
         dx, dy = _DIRS[op.rotation]
         px, py = op.pivot
-        # 起点 (x, y) を支点の周りに回した位置から、向き (dx, dy) へ幅だけ伸びる。
+        # 起点 (x, y) を支点の周りに回し、ページの原点を引いた位置から、向き (dx, dy) へ幅だけ伸びる。
         ox, oy = op.x - px, op.y - py
-        sx, sy = px + ox * dx - oy * dy, py + ox * dy + oy * dx
+        sx, sy = px + ox * dx - oy * dy - 10, py + ox * dy + oy * dx - 5
         line = _find_line(pdf[0], text)
         assert line["dir"] == pytest.approx((dx, dy), abs=1e-3)
         x0, y0, x1, y1 = line["bbox"]
@@ -411,13 +379,12 @@ def test_alternating_page_never_rescans_contents(tmp_path, monkeypatch):
     # 密なページで時間が命令数の二乗で伸びる。先頭へ差し込む書き方ではこれが呼ばれない。
     monkeypatch.setattr(pymupdf.Page, "wrap_contents", _no_wrap)
     face = _face("0123456789,")
-    red = _png(1, 1, [_RED])
     ops = []
     for i in range(_ALTERNATING_OPS // 4):
         x, y = 10 + (i % 10) * 50, 10 + (i // 10) * 5
         ops.append(TextOp([("12,345", face)], x, y, 4.0, _BLACK, 1.0, 0, (x, y)))
         ops.append(LineOp(0, i * 0.5, 500, i * 0.5, 0.5, _BLACK))
-        ops.append(ImageOp(Rect(x, y, 4, 4), red, 0, None))
+        ops.append(ImageOp(Rect(x, y, 4, 4), _RED_PNG, 0, None))
         ops.append(RectOp(Rect(x, y, 2, 2), _BLUE_F, None, 0.0))
     _write(tmp_path, ops, size=(600.0, 800.0)).close()
 
@@ -491,13 +458,6 @@ def test_distinct_nbsp_glyph_is_kept(tmp_path):
     assert _written_text(tmp_path, text, face) == text
 
 
-def test_serif_font_space_reads_as_space(tmp_path):
-    # 明朝系 (同梱の Noto Serif JP) は空白と NBSP が同じ字形を指す。
-    ((_, face),) = pdf_fonts.pick_runs("Noto Serif JP", 400, False, _SPACED)
-    assert face.path.endswith("NotoSerifJP-VF.ttf")
-    assert _written_text(tmp_path, _SPACED, face) == _SPACED
-
-
 _CMAP = (
     "1 beginbfchar\n<0005> <0041>\nendbfchar\n"
     "1 beginbfrange\n<0002> <0004> <009f>\nendbfrange\n"
@@ -549,6 +509,8 @@ _SHARED_GLYPHS = "現金 -1,234"
 
 
 def test_written_chars_read_back_as_written(tmp_path):
-    # 字形を共有する文字 (金と互換漢字、- と U+2011) でも、読み直すと書いた文字になる。
+    # 同梱の明朝で字形を共有する文字 (金と互換漢字、- と U+2011、空白と NBSP) でも、
+    # 読み直すと書いた文字になる。
     ((_, face),) = pdf_fonts.pick_runs("Noto Serif JP", 400, False, _SHARED_GLYPHS)
+    assert face.path.endswith("NotoSerifJP-VF.ttf")
     assert _written_text(tmp_path, _SHARED_GLYPHS, face) == _SHARED_GLYPHS

@@ -1,240 +1,136 @@
-"""`export/cover.py` (上書き矩形の採色) の単体テスト。
+"""文字を隠す矩形の色と、その上の文字の色を画像から決める (`export/cover.py`)。
 
-画像は Pillow で小さく合成する。最頻色 = 背景、2 番目 = 文字色、コントラスト不足と
-採取不能のときの黒/白への倒し、画素上限、bbox のクランプを確認する。
+いちばん多い色を背景、次に多い色を文字の色にする。色を採れないときは白と黒にする。
 """
 
-from __future__ import annotations
-
-import io
 import math
 
+import pytest
 from export import cover
+from export.grayscale import to_gray_image
 from model.elements import Rect
 from PIL import Image
 
+from .builders import png
 
-def _png(im: Image.Image) -> bytes:
-    buf = io.BytesIO()
-    im.save(buf, format="PNG")
-    return buf.getvalue()
+_BOX = Rect(0, 0, 8, 8)
+_DARK = (10, 20, 30)
+_FALLBACK = cover.CoverColors("#ffffff", "#000000", True)
 
 
-def _image(w: int, h: int, color, marks=()) -> Image.Image:
-    im = Image.new("RGB", (w, h), color)
-    for (x, y), c in marks:
-        im.putpixel((x, y), c)
+def _image(w, h, color, mark_box=None, mark=(0, 0, 0), mode="RGB") -> Image.Image:
+    """1 色の画像。`mark_box` (左, 上, 右, 下) の中だけを `mark` の色にする。"""
+    im = Image.new(mode, (w, h), color)
+    if mark_box:
+        im.paste(mark, mark_box)
     return im
 
 
-def test_two_colors_background_is_mode_and_text_is_runner_up():
-    marks = [((x, 5), (0, 0, 0)) for x in range(3, 8)]  # 5 px の黒
-    im = _image(20, 10, (200, 220, 240), marks)
-    c = cover.sample_colors(im, Rect(0, 0, 20, 10), Rect(0, 0, 20, 10))
-    assert c.background == "#c8dcf0"
-    assert c.foreground == "#000000"
-    assert c.fallback is False
+@pytest.mark.parametrize(
+    "image, box, background, foreground",
+    [
+        (_image(8, 8, (200, 220, 240), (3, 5, 8, 6)), _BOX, "#c8dcf0", "#000000"),
+        # 色が 1 つなら、文字は明るさで黒か白にする
+        (_image(8, 8, (255, 255, 255)), _BOX, "#ffffff", "#000000"),
+        (_image(8, 8, (240, 240, 240)), _BOX, "#f0f0f0", "#000000"),
+        (_image(8, 8, (20, 30, 40)), _BOX, "#141e28", "#ffffff"),
+        # 2 番目の色が背景に近ければ、文字の色に使わない
+        (
+            _image(8, 8, (200, 200, 200), (0, 2, 4, 3), (215, 215, 215)),
+            _BOX,
+            "#c8c8c8",
+            "#000000",
+        ),
+        # 同じ数なら、値の小さい色を背景にする
+        (_image(8, 8, (255, 255, 255), (0, 0, 4, 8)), _BOX, "#000000", "#ffffff"),
+        # 箱が画像からはみ出していれば、内側だけを見る (最後は 1 画素)
+        (_image(8, 8, _DARK), Rect(4, 0, 8, 8), "#0a141e", "#ffffff"),
+        (_image(8, 8, _DARK), Rect(7, 7, 8, 8), "#0a141e", "#ffffff"),
+        # 16 画素の画像を 8pt に貼ったときは、箱を 2 倍して画素を見る
+        (
+            _image(16, 16, (255, 255, 255), (8, 0, 16, 16)),
+            Rect(0, 0, 4, 8),
+            "#ffffff",
+            "#000000",
+        ),
+        (
+            _image(16, 16, (255, 255, 255), (8, 0, 16, 16)),
+            Rect(4, 0, 4, 8),
+            "#000000",
+            "#ffffff",
+        ),
+    ],
+)
+def test_sample_colors(image, box, background, foreground):
+    got = cover.sample_colors(image, _BOX, box)
+    assert got == cover.CoverColors(background, foreground, False)
 
 
-def test_mean_of_box_not_box_center():
-    """白い紙 (255) は箱の中心値 248 ではなく平均値 255 になる。"""
-    im = _image(8, 8, (255, 255, 255))
-    c = cover.sample_colors(im, Rect(0, 0, 8, 8), Rect(0, 0, 8, 8))
-    assert c.background == "#ffffff"
+@pytest.mark.parametrize(
+    "image_box, box",
+    [
+        (_BOX, Rect(50, 50, 4, 4)),  # 画像の外
+        (Rect(0, 0, math.inf, 8), _BOX),
+        (Rect(0, 0, 8, math.inf), _BOX),
+        (Rect(0, 0, math.nan, 8), _BOX),
+        (Rect(math.nan, 0, 8, 8), _BOX),
+        (_BOX, Rect(0, 0, math.inf, 4)),
+        (_BOX, Rect(0, 0, 4, math.nan)),
+        (_BOX, Rect(math.inf, math.inf, 4, 4)),
+    ],
+)
+def test_unusable_box_falls_back_to_black_on_white(image_box, box):
+    assert cover.sample_colors(_image(8, 8, _DARK), image_box, box) == _FALLBACK
+    assert cover.sample_colors(None, _BOX, _BOX) == _FALLBACK
 
 
-def test_single_color_picks_text_by_luma():
-    light = cover.sample_colors(
-        _image(8, 8, (240, 240, 240)), Rect(0, 0, 8, 8), Rect(0, 0, 8, 8)
-    )
-    dark = cover.sample_colors(
-        _image(8, 8, (20, 30, 40)), Rect(0, 0, 8, 8), Rect(0, 0, 8, 8)
-    )
-    assert light.foreground == "#000000"
-    assert dark.foreground == "#ffffff"
-    assert light.fallback is False and dark.fallback is False
-
-
-def test_low_contrast_runner_up_falls_back_to_black_or_white():
-    marks = [
-        ((x, 2), (215, 215, 215)) for x in range(0, 4)
-    ]  # 背景 200 との差 15 < _MIN_CONTRAST
-    im = _image(8, 8, (200, 200, 200), marks)
-    c = cover.sample_colors(im, Rect(0, 0, 8, 8), Rect(0, 0, 8, 8))
-    assert c.background == "#c8c8c8"
-    assert c.foreground == "#000000"
-
-
-def test_bbox_maps_through_img_rect_scale():
-    """画像 40×20px を 20×10pt に貼った場合、pt の bbox は 2 倍して画素へ写す。"""
-    marks = [
-        ((x, y), (0, 0, 0)) for x in range(20, 40) for y in range(0, 20)
-    ]  # 右半分が黒
-    im = _image(40, 20, (255, 255, 255), marks)
-    left = cover.sample_colors(im, Rect(0, 0, 20, 10), Rect(0, 0, 10, 10))
-    right = cover.sample_colors(im, Rect(0, 0, 20, 10), Rect(10, 0, 10, 10))
-    assert left.background == "#ffffff"
-    assert right.background == "#000000"
-
-
-def test_bbox_outside_image_is_fallback():
-    im = _image(8, 8, (10, 10, 10))
-    c = cover.sample_colors(im, Rect(0, 0, 8, 8), Rect(50, 50, 4, 4))
-    assert c == cover.CoverColors("#ffffff", "#000000", True)
-
-
-def test_none_image_is_fallback():
-    c = cover.sample_colors(None, Rect(0, 0, 8, 8), Rect(0, 0, 8, 8))
-    assert c == cover.CoverColors("#ffffff", "#000000", True)
-
-
-def test_decode_image_returns_rgb():
-    im = cover.decode_image(_png(_image(4, 4, (1, 2, 3))))
-    assert im is not None and im.mode == "RGB" and im.size == (4, 4)
+def test_sample_colors_follows_the_image_orientation():
+    # 上半分が赤・下半分が青の画像を、時計回りに 90 度回して貼る。赤は表示上の右に来る。
+    im = _image(20, 20, (0, 0, 255), (0, 0, 20, 10), (255, 0, 0))
+    orient = (0, 1, -1, 0)
+    whole = Rect(0, 0, 20, 20)
+    right = cover.sample_colors(im, whole, Rect(12, 2, 6, 16), orient)
+    left = cover.sample_colors(im, whole, Rect(2, 2, 6, 16), orient)
+    assert (right.background, left.background) == ("#ff0000", "#0000ff")
 
 
 def test_decode_image_rejects_broken_and_oversized(monkeypatch):
+    im = cover.decode_image(png(_image(4, 4, (1, 2, 3))))
+    assert (im.mode, im.size) == ("RGB", (4, 4))
     assert cover.decode_image(b"\x89PNG broken") is None
     monkeypatch.setattr(cover, "MAX_GRAY_IMAGE_PIXELS", 8)
-    assert cover.decode_image(_png(_image(4, 4, (0, 0, 0)))) is None
+    assert cover.decode_image(png(_image(4, 4, (0, 0, 0)))) is None
 
 
-def test_deterministic_tie_break_prefers_smaller_color():
-    """同数の 2 色は量子化値の小さい方が背景 (走査順に依存しない)。"""
-    marks = [
-        ((x, y), (0, 0, 0)) for x in range(0, 4) for y in range(0, 8)
-    ]  # 左半分が黒
-    im = _image(8, 8, (255, 255, 255), marks)
-    c = cover.sample_colors(im, Rect(0, 0, 8, 8), Rect(0, 0, 8, 8))
-    assert c.background == "#000000"
-    assert c.foreground == "#ffffff"
+def _see_through(color) -> bytes:
+    """左上の 2x2 だけが不透明な、8x8 の画像。"""
+    im = _image(8, 8, (*color, 0), (0, 0, 2, 2), (*color, 255), mode="RGBA")
+    return png(im)
 
 
-def test_non_finite_img_rect_is_fallback_not_exception():
-    """`img_rect` が非有限 (inf/nan) でも例外を投げず fallback へ倒す。
-
-    非有限は `sx`/`sy` を inf・nan にし、`math.floor`/`math.ceil` の結果を
-    `int()` へ渡す段で `OverflowError`/`ValueError` になる (対策前は `page_to_svg`
-    全体を止めていた)。
-    """
-    im = _image(8, 8, (10, 10, 10))
-    for bad_rect in (
-        Rect(0, 0, math.inf, 8),
-        Rect(0, 0, 8, math.inf),
-        Rect(0, 0, math.nan, 8),
-        Rect(math.nan, 0, 8, 8),
-    ):
-        c = cover.sample_colors(im, bad_rect, Rect(0, 0, 8, 8))
-        assert c == cover.CoverColors("#ffffff", "#000000", True)
-
-
-def test_non_finite_bbox_is_fallback_not_exception():
-    """`bbox` (置換箇所の矩形) が非有限でも fallback へ倒す。"""
-    im = _image(8, 8, (10, 10, 10))
-    for bad_bbox in (
-        Rect(0, 0, math.inf, 4),
-        Rect(0, 0, 4, math.nan),
-        Rect(math.inf, math.inf, 4, 4),
-    ):
-        c = cover.sample_colors(im, Rect(0, 0, 8, 8), bad_bbox)
-        assert c == cover.CoverColors("#ffffff", "#000000", True)
-
-
-def test_bbox_partially_overlapping_image_is_clamped():
-    """bbox が画像の右端を越えるとき、画像内側だけへクランプして採色する。"""
-    im = _image(8, 8, (10, 20, 30))
-    c = cover.sample_colors(im, Rect(0, 0, 8, 8), Rect(4, 0, 8, 8))  # 右半分は画像の外
-    assert c == cover.CoverColors("#0a141e", "#ffffff", False)  # 輝度 18 → 暗色: 白
-
-
-def test_one_pixel_crop_still_samples():
-    """1px × 1px までクランプされても採色できる (空クロップにならない)。"""
-    im = _image(8, 8, (10, 20, 30))
-    c = cover.sample_colors(
-        im, Rect(0, 0, 8, 8), Rect(7, 7, 8, 8)
-    )  # クランプで 1x1 になる
-    assert c == cover.CoverColors("#0a141e", "#ffffff", False)
-
-
-def _rgba(w: int, h: int, color, alpha_box=None) -> Image.Image:
-    """`alpha_box` (x0, y0, x1, y1) の内側だけ不透明、外は完全透明の RGBA 画像。"""
-    im = Image.new("RGBA", (w, h), color + (0,))
-    if alpha_box is not None:
-        x0, y0, x1, y1 = alpha_box
-        for x in range(x0, x1):
-            for y in range(y0, y1):
-                im.putpixel((x, y), color + (255,))
-    return im
-
-
-def test_transparent_pixels_composite_onto_white():
-    """透明画素は格納 RGB ではなく白として数える (合成せずに捨てると黒い当て板になる)。"""
-    im = cover.decode_image(_png(_rgba(8, 8, (0, 0, 0), alpha_box=(0, 0, 2, 2))))
-    assert im is not None and im.mode == "RGB"
-    assert im.getpixel((7, 7)) == (255, 255, 255)  # 透明部分 → 白
-    assert im.getpixel((0, 0)) == (0, 0, 0)  # 不透明部分 → そのまま
-
-
-def test_mostly_transparent_image_samples_white_background():
-    """透明が多数派の画像では背景色が白になる (黒い矩形で隠さない)。"""
-    im = cover.decode_image(_png(_rgba(8, 8, (0, 0, 0), alpha_box=(0, 0, 2, 2))))
-    c = cover.sample_colors(im, Rect(0, 0, 8, 8), Rect(0, 0, 8, 8))
-    assert c.background == "#ffffff"
-    assert c.fallback is False
-
-
-def test_grayscale_output_is_la_and_composites_to_white():
-    """`to_gray_image` は透明を持つ画像を `LA` で返す。グレー書き出しの採色はこの分岐を通る。"""
-    from export.grayscale import to_gray_image
-
-    src = _png(_rgba(8, 8, (200, 30, 30), alpha_box=(0, 0, 3, 3)))
-    gray_bytes, gray_ext = to_gray_image(src, "png")
-    with Image.open(io.BytesIO(gray_bytes)) as g:
-        assert g.mode == "LA"
-    im = cover.decode_image(gray_bytes)
-    assert im is not None and im.mode == "RGB"
-    assert im.getpixel((7, 7)) == (255, 255, 255)  # 透明部分 → 白
-    assert im.getpixel((0, 0)) != (255, 255, 255)  # 不透明部分 → 灰色が残る
-
-
-def test_palette_transparency_composites_to_white():
-    """透過色を持つパレット画像も白へ合成する (`P` + `transparency`)。"""
+def _see_through_palette() -> bytes:
     im = Image.new("P", (8, 8), 0)
     im.putpalette([255, 0, 0] + [0, 0, 0] * 255)
     im.info["transparency"] = 0
-    decoded = cover.decode_image(_png(im))
-    assert decoded is not None
-    assert decoded.getpixel((0, 0)) == (255, 255, 255)
+    im.paste(1, (0, 0, 2, 2))
+    return png(im)
 
 
-def test_cover_rect_grows_to_cover_all_lines():
-    """OCR 層の置換で行が増えたら、背景矩形を最後の行の下端まで広げる (元の字を透かさない)。"""
-    import re
-
-    from export.svg_exporter import page_to_svg
-    from model.document import Page
-    from model.elements import DictMatch, TextElement
-
-    el = TextElement(
-        bbox=Rect(50, 88, 20, 12),
-        text="A\nB\nC",
-        original_text="Qty",
-        font_size=12.0,
-        origin_x=50,
-        origin_y=100,
-        invisible=True,
-        dict_match=DictMatch(source="Qty", target="A\nB\nC"),
-    )
-    pg = Page(index=0, width_pt=300.0, height_pt=200.0)
-    pg.elements.append(el)
-    svg = page_to_svg(pg)
-
-    rect = re.search(
-        r'<rect x="([^"]*)" y="([^"]*)" width="([^"]*)" height="([^"]*)"', svg
-    )
-    assert rect is not None
-    y, h = float(rect.group(2)), float(rect.group(4))
-    ys = [float(v) for v in re.findall(r'<tspan x="[^"]*" y="([^"]*)"', svg)]
-    assert len(ys) == 3
-    assert h > el.bbox.h
-    assert y <= el.bbox.y and y + h >= ys[-1] + 0.25 * el.font_size
+@pytest.mark.parametrize(
+    "data",
+    [
+        _see_through((0, 0, 0)),
+        _see_through_palette(),
+        to_gray_image(_see_through((200, 30, 30)), "png")[
+            0
+        ],  # グレーの書き出しで通る形
+    ],
+    ids=["RGBA", "palette", "LA"],
+)
+def test_transparent_pixels_become_white(data):
+    """透明な画素を元の値のまま数えると、黒い矩形で隠してしまう。"""
+    im = cover.decode_image(data)
+    assert im.mode == "RGB"
+    assert im.getpixel((7, 7)) == (255, 255, 255)
+    assert im.getpixel((0, 0)) != (255, 255, 255)
+    assert cover.sample_colors(im, _BOX, _BOX).background == "#ffffff"

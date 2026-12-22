@@ -1,5 +1,7 @@
 """テストが共有する準備の関数。"""
 
+import io
+
 from dictionary.store import DictionaryStore
 from model.document import Document, Page
 from model.elements import DictMatch, LineElement, Rect, TextElement
@@ -29,6 +31,29 @@ def text(s: str, x: float, y: float, *, size=12.0, w=40.0, **kw) -> TextElement:
     """1 行の文字。`y` はベースラインで、箱はその上へ `size` の高さを取る。"""
     box = Rect(x, y - size, w, size)
     return TextElement(bbox=box, text=s, font_size=size, origin_x=x, origin_y=y, **kw)
+
+
+def wrapped(s: str, w: float, **kw) -> TextElement:
+    """2 行に折り返した文字 (ベースライン 61 と 72・右揃え) を、1 つの語 `s` に置換した要素。"""
+    base = dict(
+        bbox=Rect(100, 50, w, 22),
+        original_text="x",
+        font_size=9.0,
+        wrap_align="right",
+        line_pitch=11.0,
+        wrap_first_baseline=61.0,
+        wrap_line_count=2,
+        origin_x=100,
+        origin_y=72.0,
+    )
+    return TextElement(text=s, **{**base, **kw})
+
+
+def png(image) -> bytes:
+    """Pillow の画像を PNG のバイト列にする。"""
+    buf = io.BytesIO()
+    image.save(buf, format="PNG")
+    return buf.getvalue()
 
 
 def sample_page() -> Page:

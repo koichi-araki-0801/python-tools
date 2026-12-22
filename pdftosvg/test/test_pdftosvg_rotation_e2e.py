@@ -11,7 +11,7 @@ import pytest
 from playwright.sync_api import expect
 
 from . import test_pdftosvg_app_flow_e2e as _app_flow
-from .rotation_pdfs import (
+from .pdfs import (
     PAGE_H,
     PAGE_W,
     VERTICAL_LABEL,

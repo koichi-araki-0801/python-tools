@@ -1,4 +1,3 @@
-# pdftosvg/test/test_figure_detect.py
 """スチュワードシップ図の文字アンカー検出 (``model/figure_detect.py``)。
 
 幾何の指紋ではなく、見出し「当社のスチュワードシップ活動」と図内ラベルの文言で
@@ -8,6 +7,7 @@
 
 from __future__ import annotations
 
+import pytest
 from model.document import Page
 from model.elements import (
     ImageElement,
@@ -133,41 +133,35 @@ def test_detects_figure_bounded_by_labels_shapes_and_frame():
     assert (r.x, r.y, r.x1, r.y1) == (85, 249, 483, 650)
 
 
-def test_background_and_header_band_are_not_absorbed():
-    r = detect_stewardship_figure(make_stewardship_page())
-    assert r.y > 40 and r.x > 0 and r.y1 < 790
+_HEADING = _text(40, 140, 180, 14, "当社のスチュワードシップ活動")
 
 
-def test_heading_only_returns_none():
-    pg = Page(index=0, width_pt=600, height_pt=800)
-    pg.elements = [_text(40, 140, 180, 14, "当社のスチュワードシップ活動")]
-    assert detect_stewardship_figure(pg) is None
-
-
-def test_fewer_than_min_labels_returns_none():
-    pg = Page(index=0, width_pt=600, height_pt=800)
-    pg.elements = [
-        _text(40, 140, 180, 14, "当社のスチュワードシップ活動"),
-        _text(100, 300, 100, 12, "エンゲージメント"),
-        _text(100, 320, 100, 12, "議決権行使"),
-    ]
+@pytest.mark.parametrize(
+    "elements",
+    [
+        [_HEADING],
+        [
+            _HEADING,
+            _text(100, 300, 100, 12, "エンゲージメント"),
+            _text(100, 320, 100, 12, "議決権行使"),
+        ],
+        # 幅の広い本文に語が並んでいても、図のラベルとは数えない
+        [
+            _HEADING,
+            _text(
+                40,
+                160,
+                510,
+                14,
+                "エンゲージメント、議決権行使、ESGの考慮、投資リターンの最大化、フィデューシャリー",
+            ),
+        ],
+    ],
+    ids=["heading_only", "two_labels", "wide_body"],
+)
+def test_too_few_labels_returns_none(elements):
     assert MIN_LABEL_HITS == 3
-    assert detect_stewardship_figure(pg) is None
-
-
-def test_wide_body_paragraph_does_not_count_as_label():
-    pg = Page(index=0, width_pt=600, height_pt=800)
-    pg.elements = [
-        _text(40, 140, 180, 14, "当社のスチュワードシップ活動"),
-        _text(
-            40,
-            160,
-            510,
-            14,
-            "エンゲージメント、議決権行使、ESGの考慮、投資リターンの最大化、フィデューシャリー",
-        ),
-    ]
-    assert detect_stewardship_figure(pg) is None
+    assert detect_stewardship_figure(Page(0, 600, 800, elements=elements)) is None
 
 
 def test_labels_above_heading_are_ignored():

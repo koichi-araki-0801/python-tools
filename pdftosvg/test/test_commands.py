@@ -35,7 +35,7 @@ from web.commands import (
 from web.undo_stack import UndoStack
 
 from .builders import call, open_session, text
-from .test_export_stretch import _KINDS, _el
+from .test_pdf_layout import _KINDS, _el
 
 _BOX = {"x": 150, "y": 200, "w": 60, "h": 30}
 

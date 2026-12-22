@@ -112,9 +112,7 @@ def test_cmap_entry_cap(monkeypatch):
 def test_symbol_codes_kept():
     font = _build_font({0x41: "A"})
     # (3,0) だけの cmap にする
-    from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
-
-    sub = CmapSubtable.newSubtable(4)
+    sub = _c_m_a_p.CmapSubtable.newSubtable(4)
     sub.platformID, sub.platEncID, sub.language = 3, 0, 0
     sub.cmap = {0xF0B7: "A"}
     font["cmap"].tables = [sub]
@@ -131,25 +129,16 @@ def test_ps_name_and_keys():
     assert "timesnewromanpsbolditalic" in keys  # 末尾 mt を落とした形
 
 
-def _write_font(directory, file_name, ps_name):
-    font = _build_font({0x41: "A"}, ps_name=ps_name)
-    font.save(str(directory / file_name))
-
-
-def test_find_system_truncated_name(tmp_path, monkeypatch):
-    _write_font(tmp_path, "a.ttf", "TimesNewRomanPS-BoldItalicMT")
+@pytest.mark.parametrize("others, found", [([], True), (["XX"], False)])
+def test_find_system_by_truncated_name(tmp_path, monkeypatch, others, found):
+    """31 字で切られた名前は、当てはまる書体が 1 つだけのときに使う。"""
+    for tail in ["MT", *others]:
+        ps_name = f"TimesNewRomanPS-BoldItalic{tail}"
+        font = _build_font({0x41: "A"}, ps_name=ps_name)
+        font.save(str(tmp_path / f"{tail}.ttf"))
     monkeypatch.setattr(sys_fonts, "_font_dirs", lambda: [tmp_path])
     truncated = "ABCDEF+TimesNewRomanPS-BoldItalicMT"[:31]
-    assert len(truncated) == 31
-    assert sys_fonts.find_system(truncated) is not None
-
-
-def test_truncated_name_ambiguous_gives_none(tmp_path, monkeypatch):
-    _write_font(tmp_path, "a.ttf", "TimesNewRomanPS-BoldItalicMT")
-    _write_font(tmp_path, "b.ttf", "TimesNewRomanPS-BoldItalicXX")
-    monkeypatch.setattr(sys_fonts, "_font_dirs", lambda: [tmp_path])
-    truncated = "ABCDEF+TimesNewRomanPS-BoldItalicMT"[:31]
-    assert sys_fonts.find_system(truncated) is None
+    assert (sys_fonts.find_system(truncated) is not None) == found
 
 
 _CHAIN_DEPTH = 20  # 部品の上限 (8 段) を大きく超える深さ
@@ -281,32 +270,6 @@ def _font_with_raw_cmap(raw: bytes) -> bytes:
     return _to_bytes(font)
 
 
-@pytest.mark.parametrize(
-    "raw",
-    [
-        _raw_cmap(_group_subtable(12, [(0x20, 0x10FFFF, 1)])),
-        _raw_cmap(_group_subtable(12, [(0x20, 0x10FFFF, 1)]), records=2),
-        _raw_cmap(_group_subtable(13, [(0x20, 0xFFFFFFFF, 1)])),
-        _raw_cmap(_format4_subtable([(0x0000, 0xFFFE), (0x0000, 0xFFFE)])),
-    ],
-    ids=["format12", "shared", "format13", "format4"],
-)
-def test_huge_cmap_not_expanded(monkeypatch, raw):
-    calls = []
-
-    def _refuse(self, data, ttFont):
-        calls.append(self.format)
-        raise AssertionError("cmap を展開した")
-
-    for cls in (_c_m_a_p.cmap_format_4, _c_m_a_p.cmap_format_12_or_13):
-        monkeypatch.setattr(cls, "decompile", _refuse)
-    table = sys_fonts.table_from_bytes(_font_with_raw_cmap(raw))
-    assert calls == []
-    assert table is not None
-    assert table.to_unicode == {} and table.symbol_codes == {}
-    assert table.widths
-
-
 def _stacked_cmap(subtable: bytes, count: int) -> bytes:
     """同じ中身の副表を、別々の位置に `count` 個並べた cmap。"""
     offset = 4 + 8 * count
@@ -325,16 +288,20 @@ _ONE_CHAR_GROUPS = [
 @pytest.mark.parametrize(
     "raw",
     [
-        # 副表の数が上限を超える (1 つずつは小さい)。
+        _raw_cmap(_group_subtable(12, [(0x20, 0x10FFFF, 1)])),
+        _raw_cmap(_group_subtable(12, [(0x20, 0x10FFFF, 1)]), records=2),
+        _raw_cmap(_group_subtable(13, [(0x20, 0xFFFFFFFF, 1)])),
+        _raw_cmap(_format4_subtable([(0x0000, 0xFFFE), (0x0000, 0xFFFE)])),
+        # 副表の数が上限を超える (1 つずつは小さい)
         _stacked_cmap(
             _group_subtable(12, [(0x41, 0x41, 1)]), sys_fonts._MAX_CMAP_SUBTABLES + 1
         ),
-        # 1 つずつは上限ちょうどで、数えた字数の合計が予算を超える。
+        # 1 つずつは上限ちょうどで、数えた字数の合計が予算を超える
         _stacked_cmap(_group_subtable(12, _ONE_CHAR_GROUPS), 5),
     ],
-    ids=["subtables", "scan_budget"],
+    ids=["format12", "shared", "format13", "format4", "subtables", "scan_budget"],
 )
-def test_stacked_cmap_rejected_fast(monkeypatch, raw):
+def test_huge_cmap_is_not_expanded(monkeypatch, raw):
     calls = []
 
     def _refuse(self, data, ttFont):
@@ -348,4 +315,5 @@ def test_stacked_cmap_rejected_fast(monkeypatch, raw):
     table = sys_fonts.table_from_bytes(data)
     assert time.perf_counter() - started < 1.0
     assert calls == []
-    assert table is not None and table.to_unicode == {}
+    assert table.to_unicode == {} and table.symbol_codes == {}
+    assert table.widths

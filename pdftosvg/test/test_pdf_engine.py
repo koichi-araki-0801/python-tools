@@ -1,0 +1,481 @@
+"""PDF からページの要素を取り出す (`engine/pdf_engine.py`) と、読み込みの上限。
+
+上限のテストは、かかった時間ではなく、上限で必ず止まることを見る (時間は端末で変わるため)。
+"""
+
+import re
+import time
+
+import pymupdf
+import pytest
+from engine import classify, pdf_engine
+from engine.pdf_engine import (
+    MAX_RASTER_PIXELS,
+    ElementBudget,
+    PdfOpenError,
+    RasterBudget,
+    _PageElements,
+    _render_background,
+    _SeqnoIndex,
+    load_document,
+    open_lazy,
+)
+from export.grayscale import MAX_GRAY_IMAGE_PIXELS
+from export.svg_exporter import page_to_svg
+from model.document import Page
+from model.elements import (
+    ImageElement,
+    LineElement,
+    PathElement,
+    Rect,
+    RectElement,
+    TextElement,
+    local_box,
+)
+
+from .builders import text
+from .pdfs import FILL_RECT, LINE_FROM, LINE_TO, PAGE_H, build_rotated_pdf
+
+
+def _extract(path) -> Page:
+    with pymupdf.open(str(path)) as doc:
+        return pdf_engine._extract_page(doc[0], 0, RasterBudget(), ElementBudget())
+
+
+def _of(page, kind) -> list:
+    return [e for e in page.elements if isinstance(e, kind)]
+
+
+def _texts(page) -> dict:
+    return {e.text: e for e in _of(page, TextElement)}
+
+
+# ---- PDF を開く ----
+
+
+def test_open_lazy_parses_one_page_at_a_time(vector_two_page_pdf):
+    lazy = open_lazy(vector_two_page_pdf.read_bytes())
+    assert lazy.page_count == 2
+    page = lazy.parse(1, RasterBudget(), ElementBudget())
+    assert (page.index, page.parsed) == (1, True)
+    assert set(_texts(page)) == {"Header A", "Value 123"}
+    lazy.close()
+    lazy.close()  # 2 回閉じてもよい
+
+
+def test_too_many_pages_is_refused(monkeypatch, vector_two_page_pdf):
+    assert pdf_engine.MAX_PAGES == 2_500  # 操作手順書に書いてある数
+    monkeypatch.setattr(pdf_engine, "MAX_PAGES", 1)
+    with pytest.raises(ValueError) as e:
+        open_lazy(vector_two_page_pdf.read_bytes())
+    assert str(e.value) == (
+        "PDF のページ数（2 ページ）が、読み込める上限（1 ページ）を超えています。"
+        "必要なページだけを別の PDF に保存してから読み込んでください。"
+    )
+
+
+@pytest.mark.parametrize("data", [b"%PDF-1.4 broken", b"not a pdf"])
+def test_broken_pdf_is_refused(data):
+    with pytest.raises(PdfOpenError) as e:
+        open_lazy(data)
+    assert str(e.value) == (
+        "PDF を開けませんでした。ファイルが壊れているか、PDF ではない可能性があります。"
+    )
+
+
+def _encrypted(source, path, user_pw) -> str:
+    with pymupdf.open(str(source)) as doc:
+        doc.save(
+            str(path),
+            encryption=pymupdf.PDF_ENCRYPT_AES_256,
+            user_pw=user_pw,
+            owner_pw="owner",
+            permissions=0,
+        )
+    return str(path)
+
+
+def test_only_a_pdf_that_needs_a_password_is_refused(vector_pdf, tmp_path):
+    with pytest.raises(ValueError, match="パスワード"):
+        load_document(_encrypted(vector_pdf, tmp_path / "locked.pdf", "secret"))
+    # 印刷などの制限だけなら、制限の無い PDF と同じに読む
+    limited = load_document(_encrypted(vector_pdf, tmp_path / "limited.pdf", ""))
+    plain = load_document(str(vector_pdf))
+    assert page_to_svg(limited.pages[0]) == page_to_svg(plain.pages[0])
+
+
+# ---- 要素の抽出 ----
+
+
+def test_vector_page(vector_pdf):
+    page = _extract(vector_pdf)
+    assert {"text", "line", "rect"} <= {e.kind for e in page.elements}
+    assert not page.is_scanned
+
+
+def test_scanned_page_has_a_background(scanned_pdf):
+    page = _extract(scanned_pdf)
+    assert page.is_scanned and page.background.png_bytes
+    assert "data:image/png;base64," in page_to_svg(page)
+
+
+@pytest.mark.parametrize(
+    "chars, page_area, image_area, expected",
+    [
+        (9, 100.0, 50.0, True),  # 9 文字は「ほぼ無い」、画像の割合はちょうど 0.5
+        (10, 100.0, 100.0, False),
+        (0, 100.0, 49.9, False),
+        (0, 0.0, 10.0, False),
+        (0, -1.0, 10.0, False),
+    ],
+)
+def test_is_scanned(chars, page_area, image_area, expected):
+    assert classify.is_scanned(chars, page_area, image_area) is expected
+
+
+def test_paint_order(banner_pdf):
+    page = _extract(banner_pdf)
+    assert _of(page, TextElement)[0].z > _of(page, RectElement)[0].z
+
+
+def test_ocr_text_is_marked_invisible(ocr_layer_pdf):
+    page = _extract(ocr_layer_pdf)
+    assert not page.is_scanned  # 文字が 10 字以上ある
+    assert {s: (e.invisible, e.manual_cover) for s, e in _texts(page).items()} == {
+        "Header Text": (True, False),
+        "Body line one": (True, False),
+        "visible text": (False, False),
+    }
+
+
+def test_text_stays_visible_when_matching_is_given_up(ocr_layer_pdf, monkeypatch):
+    """照合を諦めたページで見えない側へ倒すと、文字が全部消えて白紙になる。"""
+    monkeypatch.setattr(pdf_engine, "_SEQNO_MAX_CANDIDATES", 1)
+    texts = _texts(_extract(ocr_layer_pdf))
+    assert set(texts) == {"Header Text", "Body line one", "visible text"}
+    assert all(not e.invisible for e in texts.values())
+
+
+# ---- 空白を詰めた文字 ----
+# 財務諸表には、金額を空白で右寄せにした文字や、列の間を空白で埋めた行がある。SVG は空白を
+# 詰めて描くので、空白を含む幅のまま渡すと字が横へ引き伸ばされる。
+
+_SIZE = 8.21
+
+
+@pytest.fixture
+def spaced_pdf(tmp_path):
+    path = tmp_path / "spaced.pdf"
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    for x, y, s in (
+        (450.63, 174, "         360,165 "),
+        (60, 174, "Interest income"),
+        (300, 200, "5,624,978          -          -          5,624,978"),
+        (60, 200, "Income from investments"),
+    ):
+        page.insert_text((x, y), s, fontsize=_SIZE)
+    doc.save(str(path))
+    doc.close()
+    return path
+
+
+def _char_lefts(path, char) -> list:
+    """PyMuPDF が返す、`char` の左端の位置。"""
+    with pymupdf.open(str(path)) as doc:
+        return [
+            c["bbox"][0]
+            for block in doc[0].get_text("rawdict")["blocks"]
+            for line in block.get("lines", [])
+            for span in line["spans"]
+            for c in span["chars"]
+            if c["c"] == char
+        ]
+
+
+def test_padding_spaces_are_trimmed(spaced_pdf):
+    page = _extract(spaced_pdf)
+    texts = _texts(page)
+    number, label = texts["360,165"], texts["Interest income"]
+    left = _char_lefts(spaced_pdf, "3")[0]
+    assert (number.bbox.x, number.origin_x) == pytest.approx((left, left), abs=0.01)
+    assert (label.bbox.x, label.origin_x) == pytest.approx((60, 60), abs=0.01)
+    line = next(ln for ln in page_to_svg(page).splitlines() if ">360,165</text>" in ln)
+    width = float(re.search(r'textLength="([^"]*)"', line).group(1))
+    assert width == pytest.approx(number.bbox.w, abs=0.01)
+    assert width < _SIZE * 0.6 * 7  # 数字 7 字分 (空白を含む幅は約 52pt)
+
+
+def test_text_is_split_at_runs_of_spaces(spaced_pdf):
+    page = _extract(spaced_pdf)
+    assert "Income from investments" in _texts(page)  # 空白 1 つでは分けない
+    row = [e for e in _of(page, TextElement) if e.origin_y > 190 and e.origin_x >= 300]
+    row.sort(key=lambda e: e.origin_x)
+    assert [e.text for e in row] == ["5,624,978", "-", "-", "5,624,978"]
+    dashes = _char_lefts(spaced_pdf, "-")
+    assert [e.origin_x for e in row[1:3]] == pytest.approx(dashes, abs=0.01)
+    assert all(e.bbox.w < _SIZE * 0.6 * 9 for e in row)
+
+
+# ---- `/Rotate` 付きのページ ----
+# PyMuPDF は座標を回転前の空間で返す。取り出した要素は、表示上の空間に写っている。
+
+
+def _in_box(x, y, box, tol=0.5) -> bool:
+    return box.x - tol <= x <= box.x1 + tol and box.y - tol <= y <= box.y1 + tol
+
+
+def _corners(box) -> list:
+    return [(box.x, box.y), (box.x1, box.y1)]
+
+
+def _drawing_points(el) -> list:
+    if isinstance(el, LineElement):
+        return [(el.x0, el.y0), (el.x1, el.y1)]
+    if isinstance(el, RectElement):
+        return _corners(el.rect)
+    return [(float(x), float(y)) for x, y in re.findall(r"(-?[\d.]+),(-?[\d.]+)", el.d)]
+
+
+@pytest.mark.parametrize("rotate", [0, 90, 180, 270])
+def test_rotated_page_is_extracted_as_shown(tmp_path, rotate):
+    path = build_rotated_pdf(
+        tmp_path / "r.pdf", rotate, counter_rotated=True, with_path=True
+    )
+    page = _extract(path)
+    whole = Rect(0, 0, page.width_pt, page.height_pt)
+    (label,) = [e for e in _of(page, TextElement) if not e.invisible]
+    assert label.rotation == 0 and label.bbox.w > label.bbox.h
+    points = [*_corners(label.bbox), (label.origin_x, label.origin_y)]
+    assert all(_in_box(x, y, whole) for x, y in points)
+
+    drawings = [e for e in page.elements if not isinstance(e, TextElement)]
+    assert {type(e) for e in drawings} == {LineElement, RectElement, PathElement}
+    for el in drawings:
+        points = _drawing_points(el)
+        assert len(points) >= 2
+        assert all(_in_box(x, y, el.bbox) for x, y in points)
+        assert all(_in_box(x, y, whole) for x, y in [*points, *_corners(el.bbox)])
+
+
+@pytest.mark.parametrize("rotate, expected", [(0, 270), (90, 0), (180, 90), (270, 180)])
+def test_text_rotation_as_shown(tmp_path, rotate, expected):
+    # 回転前の空間で、下から上へ書いた文字
+    path = build_rotated_pdf(tmp_path / "u.pdf", rotate, counter_rotated=False)
+    (label,) = [e for e in _of(_extract(path), TextElement) if not e.invisible]
+    assert label.rotation == expected
+
+
+def test_page_rotation_does_not_change_the_paint_order(tmp_path):
+    def order(rotate):
+        path = build_rotated_pdf(tmp_path / f"{rotate}.pdf", rotate, True)
+        return [
+            (type(e), e.z, getattr(e, "invisible", None))
+            for e in _extract(path).elements
+        ]
+
+    assert order(0) == order(90)
+
+
+def test_rotated_page_with_cropbox(tmp_path):
+    # CropBox の左上を (off, off) へずらすと、回転前の点 (x, y) は (x - off, y - off) になり、
+    # 時計回りの 90 度は、回転前の高さ h を使って (x, y) を (h - y, x) へ写す。
+    off = 30.0
+    path = build_rotated_pdf(tmp_path / "c.pdf", 90, True, cropbox_offset=off)
+    page = _extract(path)
+
+    def shown(x, y):
+        return (PAGE_H - off - (y - off), x - off)
+
+    whole = Rect(0, 0, page.width_pt, page.height_pt)
+    assert all(_in_box(x, y, whole) for e in page.elements for x, y in _corners(e.bbox))
+    (line,), (rect,) = _of(page, LineElement), _of(page, RectElement)
+    assert (line.x0, line.y0, line.x1, line.y1) == pytest.approx(
+        (*shown(*LINE_FROM), *shown(*LINE_TO)), abs=0.01
+    )
+    x0, y0, x1, y1 = FILL_RECT
+    (right, top), (left, bottom) = shown(x0, y0), shown(x1, y1)
+    box = rect.rect
+    assert (box.x, box.y, box.x1, box.y1) == pytest.approx(
+        (left, top, right, bottom), abs=0.01
+    )
+
+
+def test_local_box_swaps_for_quarter_turns():
+    box = Rect(10, 20, 4, 30)
+    assert local_box(box, 0) == local_box(box, 180) == box
+    assert local_box(box, 90) == Rect(-3, 33, 30, 4)
+
+
+# ---- 画像の切り抜き ----
+
+
+def test_image_clip_is_extracted(clipped_image_pdf, scanned_pdf):
+    page = _extract(clipped_image_pdf)
+    (img,) = _of(page, ImageElement)
+    assert "M50,50" in img.clip_d and "L150,50" in img.clip_d
+    svg = page_to_svg(page)
+    assert '<clipPath id="imgclip-' in svg and 'clip-path="url(#imgclip-' in svg
+    assert all(img.clip_d == "" for img in _of(_extract(scanned_pdf), ImageElement))
+
+
+_CLIP_BOX = pymupdf.Rect(0, 0, 10, 10)
+
+
+def _lines(*points) -> list:
+    pts = [pymupdf.Point(*p) for p in points]
+    return [("l", a, b) for a, b in zip(pts, pts[1:])]
+
+
+_OUTER = _lines((0, 0), (10, 0), (10, 10))
+_INNER = _lines((1, 1), (9, 1), (9, 9))
+_TOO_MANY = _lines((0, 0), (0, 0)) * (pdf_engine.MAX_CLIP_ITEMS + 1)
+
+
+@pytest.mark.parametrize(
+    "clips, start",
+    [
+        ([(1, _OUTER)], "M0,0"),
+        ([(1, _OUTER), (3, _INNER)], "M1,1"),  # 最も内側 (level が大きい) を採る
+        ([(3, _TOO_MANY), (1, _INNER)], "M1,1"),  # 使えなければ外側へ
+        ([(1, _TOO_MANY)], ""),
+        # 画像と同じ矩形だけの形はページ全体に付くので、拾わない
+        ([(1, [("re", _CLIP_BOX)])], ""),
+        ([(1, [])], ""),
+    ],
+)
+def test_which_clip_is_used(clips, start):
+    drawings = [
+        {"type": "clip", "scissor": _CLIP_BOX, "items": items, "level": level}
+        for level, items in clips
+    ]
+    d = pdf_engine._clip_path_for(pdf_engine._clip_index(drawings), Rect(0, 0, 10, 10))
+    assert d.startswith(start) and bool(d) == bool(start)
+
+
+# ---- 描画順の照合 ----
+
+_BIG = 2_147_483_648.0
+_INFINITE = Rect(-_BIG, -_BIG, _BIG * 2, _BIG * 2)  # 影の塗りなどが持つ、果ての無い箱
+
+
+@pytest.mark.parametrize(
+    "query, candidates, expected",
+    [
+        # 軸ラベル全体の大きな箱より、ぴったり合う凡例の箱を選ぶ (凡例が背景に隠れない)
+        (
+            Rect(105, 238, 66, 14),
+            [(12, Rect(62, 214, 413, 60)), (26, Rect(105, 243, 90, 8))],
+            26,
+        ),
+        (Rect(105, 243, 66, 8), [(7, Rect(100, 240, 100, 15))], 7),
+        (Rect(0, 0, 10, 10), [(3, Rect(100, 100, 100, 100))], -1),
+        (Rect(100, 100, 20, 10), [(0, _INFINITE), (5, Rect(99, 99, 22, 12))], 5),
+        # 同じくらい合うときは、見る順ではなく元の並びで先のほう
+        (Rect(0, 0, 10, 10), [(9, Rect(0, 0, 10, 10)), (4, Rect(0, 0, 10, 10))], 9),
+        (Rect(0, 0, 10, 32), [(9, Rect(0, 20, 10, 4)), (4, Rect(0, 2, 10, 4))], 9),
+        (Rect(0, 0, 10, 10), [(9, Rect(0, 0, 10, 1000)), (4, Rect(1, 1, 1, 1))], 9),
+    ],
+)
+def test_seqno_match(query, candidates, expected):
+    assert _SeqnoIndex(candidates).match(query, -1) == expected
+
+
+@pytest.mark.parametrize(
+    "count, step, query_y, expected, limit",
+    [
+        (5_000, 20.0, 4_000.0, 200, 8),  # 見るのは同じ高さの候補だけ
+        (pdf_engine._SEQNO_MAX_SCAN * 3, 0, 0, 0, pdf_engine._SEQNO_MAX_SCAN),
+    ],
+)
+def test_seqno_scan_is_bounded(monkeypatch, count, step, query_y, expected, limit):
+    index = _SeqnoIndex([(i, Rect(10, i * step, 30, 9)) for i in range(count)])
+    calls = []
+    original = pdf_engine._overlap_area
+
+    def counting(a, b):
+        calls.append(1)
+        return original(a, b)
+
+    monkeypatch.setattr(pdf_engine, "_overlap_area", counting)
+    assert index.match(Rect(10, query_y, 30, 9), -1) == expected
+    assert len(calls) <= limit
+
+
+def test_seqno_index_gives_up_on_too_many_candidates(monkeypatch):
+    """諦めたときは既定値を返す。多すぎるときは、索引も組まない。"""
+    tall = _SeqnoIndex([(i, _INFINITE) for i in range(pdf_engine._SEQNO_MAX_TALL + 1)])
+    assert tall.degraded and tall.match(Rect(0, 0, 10, 10), 7) == 7
+    monkeypatch.setattr(pdf_engine, "_SEQNO_MAX_CANDIDATES", 10)
+    many = _SeqnoIndex([(i, Rect(0, i * 20.0, 10, 10)) for i in range(11)])
+    assert many.degraded and many.bands == {}
+    assert many.match(Rect(0, 0, 10, 10), 3) == 3
+
+
+# ---- 画素数と要素数の上限 ----
+
+
+def test_pixel_limits_are_the_same():
+    # `grayscale.py` は PyMuPDF を読み込めないので、同じ値を 2 か所に書いてある
+    assert MAX_RASTER_PIXELS == MAX_GRAY_IMAGE_PIXELS
+
+
+def _backgrounds(width, height, budget, count=1) -> list:
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=width, height=height)
+        return [_render_background(page, budget) for _ in range(count)]
+
+
+@pytest.mark.parametrize(
+    "size, drawn",
+    [
+        (595, True),
+        (5_000, True),  # 解像度を下げれば収まる
+        (20_000, False),  # 下限まで下げても収まらない。背景は諦める
+    ],
+)
+def test_background_of_a_huge_page(size, drawn):
+    started = time.perf_counter()
+    (background,) = _backgrounds(size, size, RasterBudget())
+    assert time.perf_counter() - started < 5.0
+    assert (background is not None) == drawn
+    if drawn:
+        assert background.rect.w == pytest.approx(size)
+
+
+def test_pixel_budget_covers_all_pages():
+    # 2000x2000 のページは、1 枚でちょうど 1 ページ分の上限になる
+    first, second = _backgrounds(2_000, 2_000, RasterBudget(MAX_RASTER_PIXELS), 2)
+    assert first is not None and second is None
+
+
+@pytest.mark.parametrize("budget_type", [RasterBudget, ElementBudget])
+def test_budget_is_given_back_up_to_the_total(budget_type):
+    budget = budget_type(total=5)
+    assert budget.take(3) and not budget.take(3)
+    budget.give_back(3)
+    assert budget.remaining == 5
+    budget.give_back(10)
+    assert budget.remaining == 5
+
+
+def test_page_is_truncated_at_the_element_limit(monkeypatch, vector_pdf):
+    monkeypatch.setattr(pdf_engine, "MAX_PAGE_ELEMENTS", 3)
+    page = Page(0, 100, 100)
+    sink = _PageElements(page, ElementBudget())
+    added = [sink.add(text("字", 0, 10)) for _ in range(5)]
+    assert added == [True, True, True, False, False]
+    assert (len(page.elements), page.truncated, sink.full) == (3, True, True)
+    for limit in (1, 2):  # 文字の途中と、図形の途中で当たる
+        monkeypatch.setattr(pdf_engine, "MAX_PAGE_ELEMENTS", limit)
+        extracted = _extract(vector_pdf)
+        assert (len(extracted.elements), extracted.truncated) == (limit, True)
+
+
+def test_element_budget_covers_all_pages():
+    budget = ElementBudget(total=2)
+    first, second = Page(0, 1, 1), Page(1, 1, 1)
+    a, b = _PageElements(first, budget), _PageElements(second, budget)
+    assert [a.add(text("x", 0, 10)), b.add(text("y", 0, 10))] == [True, True]
+    assert b.add(text("z", 0, 10)) is False
+    assert (first.truncated, second.truncated) == (False, True)

@@ -533,7 +533,7 @@ def _attr(name: str, value) -> str:
 
     **SVG 属性はこの関数経由でのみ書く**。f-string で属性を直接組む箇所を残すと、
     そこがエスケープ漏れの入口になる。漏れは「この関数を使っていない箇所」として機械検出できる
-    (``test/test_export_escaping.py``)。
+    (``test/test_svg_exporter.py``)。
 
     """
     return f"{name}={quoteattr(str(value))}"
