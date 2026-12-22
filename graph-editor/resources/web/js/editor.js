@@ -496,6 +496,9 @@ class Editor {
     return !stateEquals(s, s.initial);
   }
 
+  /** 開いているファイルに、保存していない調整があるか */
+  hasUnsavedEdits() { return this.labels.some((s) => s.hasUnsavedEdits()); }
+
   // レール / 開いたファイル一覧 / クロームの描画は editor-render.js が担う。
   // 呼び出し元 (load / save / openFiles / goPhase) 向けの薄い委譲のみ置く。
   updateChrome() { render.updateChrome(this); }

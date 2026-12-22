@@ -282,7 +282,7 @@ class _GuardedHandler(http.server.BaseHTTPRequestHandler):
         安全メソッドは Origin 無しでも通す (G3/G4) ため、`do_GET` 側で無条件に更新すると
         クロスオリジンの no-cors GET (`<img src>` / `<link href>` の連打) で
         `_IDLE_TIMEOUT` を永久に先送りでき、ゾンビサーバを維持できてしまう。正規の
-        ハートビートは `resources/web/js/main.js` の `POST /ping` で必ず Origin を伴うので、
+        ハートビートは `resources/web/js/ping-worker.js` の `POST /ping` で必ず Origin を伴うので、
         Origin 無しの経路を延命へ使わせない。
         """
         origin = self._single_header("Origin")

@@ -43,7 +43,7 @@ function abortLoad(ed, message) {
 async function switchTo(ed, item) {
   if (!item) { return false; }
   if (item.id === ed.currentId) { return true; }
-  if (ed.labels.some((s) => s.hasUnsavedEdits())) {
+  if (ed.hasUnsavedEdits()) {
     const ok = window.confirm(
       `「${ed.name}」の調整は保存されていません。破棄して「${item.name}」を開きます。よろしいですか？`,
     );

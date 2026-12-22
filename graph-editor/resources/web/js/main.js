@@ -49,11 +49,10 @@ window.addEventListener("pagehide", () => {
   try { navigator.sendBeacon(authUrl("/quit")); } catch { /* 失敗してもプロセス監視側で終了する */ }
 });
 
-// 生存ハートビート。Edge アプリ窓ではプロセス監視で終了するが、既定ブラウザ(フォールバック)
-// 経路にはプロセスハンドルが無く、終了契機が pagehide ビーコンのみになる。ビーコン不達/タブ
-// クラッシュ時にサーバ側 watchdog が自動終了できるよう、定期的に生存を知らせる。
-setInterval(() => {
-  fetch("/ping", {
-    method: "POST", keepalive: true, headers: { "X-Session-Token": SESSION_TOKEN },
-  }).catch(() => { });
-}, 10000);
+// 保存していない調整があるまま閉じようとしたら、Edge の標準の確認を出す (文は変えられない)。
+window.addEventListener("beforeunload", (e) => {
+  if (editor.hasUnsavedEdits()) { e.preventDefault(); }
+});
+
+// 生存の知らせ。とだえると、サーバの見張り (`app.py` の `_IDLE_TIMEOUT`) がサーバを終わらせる。
+new Worker("/js/ping-worker.js").postMessage({ "X-Session-Token": SESSION_TOKEN });

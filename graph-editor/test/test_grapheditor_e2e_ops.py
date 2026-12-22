@@ -293,6 +293,34 @@ def test_file_reset_goes_back_to_the_opened_state_even_after_saving(e2e_page):
     assert alpha.get_attribute("x") == "529"
 
 
+def test_closing_with_unsaved_edits_asks_first(edge_browser, e2e_server):
+    """確認の間もサーバへの知らせは続く (とだえると 60 秒でサーバが終了する)。保存すれば聞かない。"""
+    context = edge_browser.new_context(base_url=e2e_server)
+    page = context.new_page()
+    page.goto("/ui.html")
+    page.wait_for_function("() => !!window.__editor")
+    _open_two(page)
+    page.locator(
+        '#labels g[data-name="Alpha"] .label-hit'
+    ).click()  # 操作の無い画面では確認が出ない
+    _move_alpha(page)
+    dialogs = []
+    page.on("dialog", lambda dialog: dialogs.append(dialog))
+    with context.expect_event(
+        "request", lambda r: r.url.endswith("/ping") and dialogs, timeout=25_000
+    ):
+        page.close(run_before_unload=True)
+    dialogs.pop().dismiss()
+    assert _alpha(page) == {"x": 25, "y": 15, "id": 1}
+
+    with page.expect_download():
+        page.evaluate("() => window.__editor.save()")
+    with page.expect_event("close"):
+        page.close(run_before_unload=True)
+    assert dialogs == []
+    context.close()
+
+
 def test_opening_the_current_file_again_keeps_the_edits(e2e_page):
     page = e2e_page
     _open_two(page)
