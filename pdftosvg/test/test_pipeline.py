@@ -6,7 +6,7 @@ from io import BytesIO
 from dictionary.store import DictionaryStore
 from engine.pdf_engine import load_document
 from export import font_embed
-from export.svg_exporter import _fmt, page_to_svg
+from export.svg_exporter import fmt_num, page_to_svg
 from fontTools.ttLib import TTFont
 from model.elements import TextElement
 
@@ -95,7 +95,7 @@ def test_svg_unedited_text_uses_baseline(vector_pdf):
     svg = page_to_svg(pg)
     line = next(ln for ln in svg.splitlines() if "Value 123" in ln)
     assert "dominant-baseline" not in line
-    assert f'y="{_fmt(el.origin_y)}"' in line
+    assert f'y="{fmt_num(el.origin_y)}"' in line
 
 
 def test_svg_replaced_text_centered_in_box(vector_pdf, tmp_path):
@@ -118,7 +118,7 @@ def test_svg_replaced_text_centered_in_box(vector_pdf, tmp_path):
     assert 'dominant-baseline="central"' in line
     assert 'text-anchor="middle"' in line
     assert "textLength" not in line
-    assert f'x="{_fmt(cx)}"' in line and f'y="{_fmt(cy)}"' in line
+    assert f'x="{fmt_num(cx)}"' in line and f'y="{fmt_num(cy)}"' in line
 
 
 def test_svg_replaced_text_overflow_keeps_textlength(vector_pdf, tmp_path):
@@ -138,7 +138,7 @@ def test_svg_replaced_text_overflow_keeps_textlength(vector_pdf, tmp_path):
     assert "textLength=" in line
     assert 'lengthAdjust="spacingAndGlyphs"' in line
     assert "text-anchor" not in line
-    assert f'x="{_fmt(cx)}"' in line
+    assert f'x="{fmt_num(cx)}"' in line
 
 
 def test_svg_strips_xml_invalid_control_chars(vector_pdf):

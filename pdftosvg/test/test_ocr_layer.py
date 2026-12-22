@@ -150,7 +150,7 @@ def test_cover_fallback_is_counted(ocr_layer_pdf, tmp_path, monkeypatch):
     pg = load_document(str(ocr_layer_pdf)).pages[0]
     _replace(pg, tmp_path, "Header Text", "見出し")
     monkeypatch.setattr(
-        cover, "MAX_COVER_IMAGE_PIXELS", 10
+        cover, "MAX_GRAY_IMAGE_PIXELS", 10
     )  # 画像をデコードできない状況
     report = ExportReport()
     svg = page_to_svg(pg, report=report)

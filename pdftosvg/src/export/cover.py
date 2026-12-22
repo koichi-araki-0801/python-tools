@@ -19,10 +19,8 @@ from typing import List, Optional, Tuple
 from model.elements import UPRIGHT_ORIENT, Rect, local_box
 from PIL import Image, ImageChops, ImageColor, ImageStat
 
-from export.grayscale import has_alpha_channel
+from export.grayscale import MAX_GRAY_IMAGE_PIXELS, has_alpha_channel, luma
 
-# 画像 1 枚あたりのデコード上限画素数。`grayscale.MAX_GRAY_IMAGE_PIXELS` と同値 (片方を変えたら両方)。
-MAX_COVER_IMAGE_PIXELS = 16_000_000
 # 量子化の右シフト量。4 = 各チャンネル 16 階調 (JPEG ノイズで最頻色が割れるのを防ぐ)。
 _QUANT_SHIFT = 4
 # 文字色と背景色のチャンネル差の最大がこれ未満なら、文字色を黒/白へ倒す。
@@ -51,12 +49,12 @@ def decode_image(img_bytes: bytes) -> Optional[Image.Image]:
     """画像バイト列を RGB の Pillow 画像へ。上限超過・壊れたバイト列は ``None``。
 
     画像は PDF 由来 = 攻撃者が用意できる入力なので、デコードの前に画素数を
-    ``MAX_COVER_IMAGE_PIXELS`` で切る (``Image.open`` はヘッダしか読まない)。例外は外へ出さない
+    ``MAX_GRAY_IMAGE_PIXELS`` で切る (``Image.open`` はヘッダしか読まない)。例外は外へ出さない
     (1 枚の画像で書き出し全体を止めない)。
     """
     try:
         with Image.open(io.BytesIO(img_bytes)) as im:
-            if im.width * im.height > MAX_COVER_IMAGE_PIXELS:
+            if im.width * im.height > MAX_GRAY_IMAGE_PIXELS:
                 return None
             if has_alpha_channel(im):
                 # alpha は捨てずに白へ合成する。`convert("RGB")` は合成せず捨てるので、完全に
@@ -74,11 +72,6 @@ def decode_image(img_bytes: bytes) -> Optional[Image.Image]:
         return None
 
 
-def _luma(r: int, g: int, b: int) -> int:
-    # `grayscale._luma` と同じ固定小数点式 (ITU-R 601-2)。
-    return (r * 19595 + g * 38470 + b * 7471 + 0x8000) >> 16
-
-
 def _rgb(color: str) -> Tuple[int, int, int]:
     return ImageColor.getrgb(color)[:3]
 
@@ -86,7 +79,7 @@ def _rgb(color: str) -> Tuple[int, int, int]:
 def on_fill(color: str) -> CoverColors:
     """塗り `color` の上に置くときの色。文字は背景の輝度で黒か白にする。"""
     rgb = _rgb(color)
-    fg = (0, 0, 0) if _luma(*rgb) >= 128 else (255, 255, 255)
+    fg = (0, 0, 0) if luma(*rgb) >= 128 else (255, 255, 255)
     return CoverColors(_hex(rgb), _hex(fg), False)
 
 
@@ -202,5 +195,5 @@ def sample_colors(
         if max(abs(a - b) for a, b in zip(bg, fg)) < _MIN_CONTRAST:
             fg = None
     if fg is None:
-        fg = (0, 0, 0) if _luma(*bg) >= 128 else (255, 255, 255)
+        fg = (0, 0, 0) if luma(*bg) >= 128 else (255, 255, 255)
     return CoverColors(_hex(bg), _hex(fg), False)

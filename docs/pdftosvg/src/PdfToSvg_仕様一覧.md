@@ -151,8 +151,8 @@ title: PdfToSvg 仕様一覧（画面項目 / 入出力 / RPC・HTTP / テスト
 | 14 | `test_export_clip.py` | `clip`のviewBox/width/height、交差外要素の除外、`<clipPath>`、`grayscale=True`でカラーhexが残らないこと、既定OFFのバイト一致、画像の`clip_d`の`<defs>`集約・同一形状の重複排除・`annotate`との併存・ページclipとの組合せ | クロップ・グレー化出力が正しい | 未 |
 | 15 | `test_pdftosvg_app_flow_e2e.py::test_gray_figure_flow` | チェックON→手順4直行→候補が採用済み→書き出しファイル名に`_fig1_gray`が付く（E2E） | 一連の動線が通る | 未 |
 | 16 | `test_image_clip.py` | クリップ下で描かれた画像に`clip_d`が入る、SVGに`<clipPath>`と`clip-path`が出る、クリップ無しの画像は`clip_d`が空、items が矩形1個だけのclipは索引へ入れない | 切り抜き形状が再現される | 未 |
-| 17 | `test_ocr_layer.py` | 不可視span への`invisible`付与、未置換の書き出し省略/編集画面の透明描画、置換済みの`<g><rect><text>`と採色（帯色・単色領域の黒白倒し）、グレー化での灰色化、`MAX_COVER_IMAGE_PIXELS`超過時の白フォールバックと`ExportReport.cover_fallback`、不可視文字を持たないPDFのバイト一致、書き出さない不可視文字をフォント埋込対象から除外、スキャン背景からの採色 | 不可視OCR文字層の検出・隠し描画が正しい | 未 |
-| 18 | `test_cover.py` | 量子化16階調での最頻色/次点色の決定性、代表色は箱の平均値、`_MIN_CONTRAST`未満での黒/白への倒し、bboxの画像範囲へのクランプ、`MAX_COVER_IMAGE_PIXELS`超過・壊れた画像の`None`化 | `cover.py`の採色ロジックが正しい | 未 |
+| 17 | `test_ocr_layer.py` | 不可視span への`invisible`付与、未置換の書き出し省略/編集画面の透明描画、置換済みの`<g><rect><text>`と採色（帯色・単色領域の黒白倒し）、グレー化での灰色化、`MAX_GRAY_IMAGE_PIXELS`超過時の白フォールバックと`ExportReport.cover_fallback`、不可視文字を持たないPDFのバイト一致、書き出さない不可視文字をフォント埋込対象から除外、スキャン背景からの採色 | 不可視OCR文字層の検出・隠し描画が正しい | 未 |
+| 18 | `test_cover.py` | 量子化16階調での最頻色/次点色の決定性、代表色は箱の平均値、`_MIN_CONTRAST`未満での黒/白への倒し、bboxの画像範囲へのクランプ、`MAX_GRAY_IMAGE_PIXELS`超過・壊れた画像の`None`化 | `cover.py`の採色ロジックが正しい | 未 |
 | 19 | `test_pdftosvg_app_flow_e2e.py::test_ocr_layer_upload_notifies` | 画像+不可視OCR文字層のPDFアップロード時のトースト通知（E2E） | 検出ページ数が通知される | 未 |
 | 20 | `test_pdftosvg_app_flow_e2e.py::test_manual_cover_tool_places_cover` ほか | 「文字追加」ツールでのドラッグ配置、角ハンドルでの伸縮、置換語の変更（選択中の編集が次の上書きへ漏れないこと含む）、Undoでの巻き戻し（E2E） | 手動の上書きの配置・編集が正しく反映される | 未 |
 | 21 | `test_ocr_layer.py::test_grayscale_cover_matches_the_grayscaled_image` ほか | グレー書き出しの上書き矩形の色が、書き出しに乗るグレー化後の画像から採った色と一致する（元のカラー画像から採らない）、カラー書き出しの採色は従来どおり元画像から採ったまま変わらない（`test_color_cover_is_unchanged_by_the_grayscale_fix`） | 採色元と書き出し画像の色が一致 | 未 |

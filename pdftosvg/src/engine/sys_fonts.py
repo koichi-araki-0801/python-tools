@@ -53,17 +53,15 @@ _ON_CURVE = 0x01  # glyf の点の印のうちオンカーブの桁
 _UNITS_PER_ADVANCE = 1000.0  # 送り幅の換算先 (PDF の 1000 単位)
 _ASCII_FIRST = 0x20
 _ASCII_LAST = 0x7E
-_NO_BREAK_SPACE = 0x00A0
-_SOFT_HYPHEN = 0x00AD
-_PUA_FIRST = 0xE000
-_PUA_LAST = 0xF8FF
-_C0_LAST = 0x1F
-_C1_FIRST = 0x7F
-_C1_LAST = 0x9F
-_SURROGATE_FIRST = 0xD800  # サロゲートは単独では文字にならない
-_SURROGATE_LAST = 0xDFFF
-_NONCHAR_FIRST = 0xFDD0  # Unicode が非文字と定めた範囲
-_NONCHAR_LAST = 0xFDEF
+# 文字として戻さない範囲
+_UNUSABLE_RANGES = (
+    (0x0000, 0x001F),  # 制御文字
+    (0x007F, 0x00A0),  # 制御文字と、改行しない空白
+    (0x00AD, 0x00AD),  # 見えないハイフン
+    (0xD800, 0xDFFF),  # サロゲート (単独では文字にならない)
+    (0xE000, 0xF8FF),  # 私用領域
+    (0xFDD0, 0xFDEF),  # Unicode が非文字と定めた範囲
+)
 _NONCHAR_TAIL = 0xFFFE  # 各面の末尾 2 字 (下位 16 ビットが FFFE / FFFF) も非文字
 _MAX_CODE_POINT = 0x10FFFF
 _SYMBOL_FIRST = 0xF020  # 記号フォントの cmap (3,0) の値の範囲
@@ -126,18 +124,13 @@ def _pick_char(candidates: List[int]) -> Optional[int]:
     ascii_chars = [c for c in candidates if _ASCII_FIRST <= c <= _ASCII_LAST]
     if ascii_chars:
         return min(ascii_chars)
-    usable = [
-        c
-        for c in candidates
-        if c not in (_NO_BREAK_SPACE, _SOFT_HYPHEN)
-        and c > _C0_LAST
-        and not _C1_FIRST <= c <= _C1_LAST
-        and not _PUA_FIRST <= c <= _PUA_LAST
-        and not _SURROGATE_FIRST <= c <= _SURROGATE_LAST
-        and not _NONCHAR_FIRST <= c <= _NONCHAR_LAST
-        and (c & _NONCHAR_TAIL) != _NONCHAR_TAIL
-    ]
-    return min(usable) if usable else None
+    return min((c for c in candidates if _is_usable(c)), default=None)
+
+
+def _is_usable(c: int) -> bool:
+    if (c & _NONCHAR_TAIL) == _NONCHAR_TAIL:
+        return False
+    return not any(lo <= c <= hi for lo, hi in _UNUSABLE_RANGES)
 
 
 def _format4_size(raw: bytes, at: int) -> int:

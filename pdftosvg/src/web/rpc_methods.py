@@ -251,31 +251,26 @@ class WebSession:
 # ---- 状態のスナップショット ----
 
 
+def _live_texts(page: Page) -> List[TextElement]:
+    """未削除の文字 (リストの並び順)。"""
+    return [e for e in page.elements if isinstance(e, TextElement) and not e.deleted]
+
+
 def _page_match_counts(page: Page, store: DictionaryStore) -> Tuple[int, int]:
     """手順 2 のページ件数 `[置換済み, 未置換]`。`_rpc_planPage` が返す行と同じ述語で数える
     (置換済み = `dict_match` を持つ文字要素、未置換 = 辞書に一致するが未適用の候補)。
     レールのタグ・件数カード・手順 4 のまとめはこの数から描くため、`planPage` の行数と
     ここの数が食い違うと画面の中で件数が合わなくなる。"""
-    applied = sum(
-        1
-        for e in page.elements
-        if isinstance(e, TextElement)
-        and not e.deleted
-        and not e.manual_cover
-        and e.dict_match is not None
-    )
+    texts = [e for e in _live_texts(page) if not e.manual_cover]
+    applied = sum(e.dict_match is not None for e in texts)
     if not store.all():
         return applied, 0
     # 候補 (未置換) は `plan_replacements` の結果から直接数える。`_rpc_planPage` は候補を
     # 「`dict_match` が無い文字要素」の側からも絞るが、`_iter_replacements` が返す要素は
     # その条件を満たすものだけなので、再走査せずに数えても行数は一致する。
-    pending = sum(
-        1
-        for rep in dict_apply.plan_replacements(page, store)
-        if rep.element.dict_match is None
-        and not rep.element.deleted
-        and not rep.element.manual_cover
-    )
+    waiting = {id(e) for e in texts if e.dict_match is None}
+    plans = dict_apply.plan_replacements(page, store)
+    pending = sum(id(rep.element) in waiting for rep in plans)
     return applied, pending
 
 
@@ -283,9 +278,10 @@ def _page_fingerprint(page: Page) -> int:
     """辞書の一致数 (`_page_match_counts`) を左右する、ページの文字要素の値の指紋。
 
     `dictionary/apply.py` の照合が見る値だけを入れる: 対象の絞り込み (`_text_elements` の
-    deleted / manual_cover)、折返しの判定 (`_is_wrap_follower` の bbox / origin_y /
+    deleted / manual_cover)、折返しの判定 (`is_wrap_follower` の bbox / origin_y /
     font_size / stretch_x)、行の中の並び (origin_x)、照合する文字 (text)、置換済みか (dict_match)、
-    文字の向き (rotation。向きのある文字は折返し連結から外れる)、手で文言を
+    文字の向き (rotation。向きのある文字は折返し連結から外れる)、行を分け直したか (reflow。
+    分け直した文字はまとめ直さない)、手で文言を
     決めたか (`text_style.is_hand_worded`。決めた要素は置換し直さない)。
     照合が新しい値を見るようになったら、ここにも足すこと (足し忘れると覚えた古い件数が返る)。
     """
@@ -306,6 +302,7 @@ def _page_fingerprint(page: Page) -> int:
                 e.font_size,
                 e.stretch_x,
                 e.rotation,
+                e.reflow,
                 text_style.is_hand_worded(e),
             )
             for e in page.elements
@@ -318,23 +315,15 @@ def _folded_ids(page: Page) -> set:
     """辞書の折返し畳み込みで隠した後続行の id。利用者が削除したものではないので
     「削除した要素」から除く (`_rpc_removedList` と `_page_edit_counts` が共有する)。"""
     folded = set()
-    for el in page.elements:
-        if (
-            isinstance(el, TextElement)
-            and not el.deleted
-            and el.dict_revert is not None
-        ):
+    for el in _live_texts(page):
+        if el.dict_revert is not None:
             folded.update(el.dict_revert.extra_ids)
     return folded
 
 
 def _raw_edited(page: Page) -> List[TextElement]:
     """手で直した元の文字 (未削除)。"""
-    return [
-        e
-        for e in page.elements
-        if isinstance(e, TextElement) and not e.deleted and text_style.is_raw_edited(e)
-    ]
+    return [e for e in _live_texts(page) if text_style.is_raw_edited(e)]
 
 
 def _page_edit_counts(page: Page) -> Tuple[int, int, int, int]:
@@ -778,14 +767,10 @@ def _rpc_reapplyDictPage(s: WebSession, args: dict) -> dict:
 
 
 def _find_text_element(pg: Page, el_id: int) -> Optional[TextElement]:
-    return next(
-        (
-            e
-            for e in pg.elements
-            if e.id == el_id and isinstance(e, TextElement) and not e.deleted
-        ),
-        None,
-    )
+    for e in pg.elements:
+        if e.id == el_id and isinstance(e, TextElement) and not e.deleted:
+            return e
+    return None
 
 
 def _rpc_revertDictMatch(s: WebSession, args: dict) -> dict:
@@ -855,9 +840,9 @@ def _rpc_restoreElements(s: WebSession, args: dict) -> dict:
 
 
 def _bbox_hits(bbox: Rect, rect: Rect) -> bool:
-    """要素 bbox が矩形 rect に重なるか。ゼロ寸法 (罫線/点) は内包判定で拾う。"""
+    """要素の箱が矩形 `rect` に重なるか。点 (大きさ 0) は、中に入っていれば拾う。"""
     if bbox.w == 0 and bbox.h == 0:
-        return rect.x <= bbox.x <= rect.x1 and rect.y <= bbox.y <= rect.y1
+        return rect.touches(bbox)
     return bbox.intersects(rect)
 
 
@@ -885,24 +870,8 @@ def _rpc_deleteRegion(s: WebSession, args: dict) -> dict:
     return {"deleted": len(els)}
 
 
-def _bbox_inside(bbox: Rect, rect: Rect) -> bool:
-    """要素 bbox が矩形 rect に完全に収まるか (かすめるだけの要素は含めない)。"""
-    return (
-        rect.x <= bbox.x
-        and rect.y <= bbox.y
-        and bbox.x + bbox.w <= rect.x1
-        and bbox.y + bbox.h <= rect.y1
-    )
-
-
 def _union_bbox(els) -> Optional[Rect]:
-    if not els:
-        return None
-    x0 = min(e.bbox.x for e in els)
-    y0 = min(e.bbox.y for e in els)
-    x1 = max(e.bbox.x + e.bbox.w for e in els)
-    y1 = max(e.bbox.y + e.bbox.h for e in els)
-    return Rect(x0, y0, x1 - x0, y1 - y0)
+    return Rect.around([e.bbox for e in els]) if els else None
 
 
 def _rect_payload(r: Optional[Rect]) -> Optional[dict]:
@@ -925,7 +894,7 @@ def _rpc_selectRegion(s: WebSession, args: dict) -> dict:
     els = [
         e
         for e in pg.live_elements()
-        if e.id in drawn or (rect is not None and _bbox_inside(e.bbox, rect))
+        if e.id in drawn or (rect is not None and rect.contains(e.bbox))
     ]
     if _move_blocked(pg):  # 見えている字が画像のページでは、直せる文字だけを選ばせる
         can_edit = _edit_filter(pg)
@@ -1236,21 +1205,25 @@ def _rpc_addBorder(s: WebSession, args: dict) -> dict:
     return {}
 
 
-def _manual_border(pg: Page, el_id) -> RectElement:
-    """ページ上の未削除の枠線 (利用者が置いたもの) を id で引く。それ以外は ``ValueError``。"""
+def _is_manual_border(el: Element) -> bool:
+    return isinstance(el, RectElement) and el.manual_border
+
+
+def _is_manual_cover(el: Element) -> bool:
+    return isinstance(el, TextElement) and el.manual_cover
+
+
+def _placed_element(pg: Page, el_id, is_kind: Callable[[Element], bool]) -> Element:
+    """利用者が置いた要素 (枠線・追加した文字) を id で引く。無ければ ``ValueError``。"""
+    missing = f"対象の要素が見つかりません（{el_id!r}）。"
     try:
         eid = int(el_id)
     except (TypeError, ValueError):
-        raise ValueError(f"対象の要素が見つかりません（{el_id!r}）。") from None
+        raise ValueError(missing) from None
     for e in pg.elements:
-        if (
-            e.id == eid
-            and isinstance(e, RectElement)
-            and e.manual_border
-            and not e.deleted
-        ):
+        if e.id == eid and is_kind(e) and not e.deleted:
             return e
-    raise ValueError(f"対象の要素が見つかりません（{el_id!r}）。")
+    raise ValueError(missing)
 
 
 def _rpc_borderList(s: WebSession, args: dict) -> dict:
@@ -1277,7 +1250,7 @@ def _rpc_updateBorder(s: WebSession, args: dict) -> dict:
     次の Ctrl+Z が「何も起きない」ように見える (`updateCover` と同じ方針)。
     """
     pg = s.page(args["fileIndex"], args["pageInFile"])
-    el = _manual_border(pg, args.get("elId"))
+    el = _placed_element(pg, args.get("elId"), _is_manual_border)
     rect = _parse_rect_arg(args, "rect", pg)
     color = sanitize_color(args["color"]) if "color" in args else None
     width = _border_width(args) if "width" in args else None
@@ -1354,22 +1327,6 @@ def _cover_text(args: dict) -> str:
     )
 
 
-def _manual_cover(pg: Page, el_id) -> TextElement:
-    try:
-        eid = int(el_id)
-    except (TypeError, ValueError):
-        raise ValueError(f"対象の要素が見つかりません（{el_id!r}）。") from None
-    for e in pg.elements:
-        if (
-            e.id == eid
-            and isinstance(e, TextElement)
-            and e.manual_cover
-            and not e.deleted
-        ):
-            return e
-    raise ValueError(f"対象の要素が見つかりません（{el_id!r}）。")
-
-
 def _bool_arg(args: dict, key: str, *, default: bool) -> bool:
     value = args.get(key, default)
     if not isinstance(value, bool):
@@ -1443,7 +1400,7 @@ def _rpc_coverList(s: WebSession, args: dict) -> dict:
 def _rpc_updateCover(s: WebSession, args: dict) -> dict:
     """手動の上書きの矩形 (`rect`) と置換語 (`text`) のどちらか以上を変える (Undo 可)。"""
     pg = s.page(args["fileIndex"], args["pageInFile"])
-    el = _manual_cover(pg, args.get("elId"))
+    el = _placed_element(pg, args.get("elId"), _is_manual_cover)
     rect = _parse_rect_arg(args, "rect", pg)
     text = _cover_text(args) if "text" in args else None
     if rect is None and text is None:
@@ -1467,7 +1424,6 @@ _EDIT_SIZE_MIN = 4.0  # 手で決める文字の大きさの範囲 (pt)
 _EDIT_SIZE_MAX = 72.0
 _BOLD_WEIGHT = 700
 _REGULAR_WEIGHT = 400
-_BOLD_MIN_WEIGHT = 600  # これ以上を太字とみなす (`TextElement.bold` と同じ)
 _EDIT_SCOPES = ("one", "page")
 _NOT_EDITABLE = "この文字は直せません。画像の中の文字は「文字追加」で直してください。"
 _NO_BOLD_FONT = "太字の無い書体の箇所が含まれています。"
@@ -1512,7 +1468,7 @@ def _rpc_editableText(s: WebSession, args: dict) -> dict:
         "text": el.text,
         "family": ms.family,
         "size": ms.size,
-        "bold": None if ms.weight is None else ms.weight >= _BOLD_MIN_WEIGHT,
+        "bold": None if ms.weight is None else ms.weight >= fonts.BOLD_MIN_WEIGHT,
         "origBold": el.bold,
         # 「元のフォント」を選んだときに太字を選べるか (手の書体ではなく元の書体で決める)
         "origBoldAllowed": text_style.allows_bold(el.font_family),

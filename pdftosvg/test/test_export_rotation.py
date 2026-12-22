@@ -12,7 +12,7 @@ import pytest
 from dictionary import apply as dict_apply
 from dictionary.store import DictionaryStore
 from export import cover, svg_exporter
-from export.svg_exporter import _fmt
+from export.svg_exporter import fmt_num
 from model import text_wrap
 from model.document import Page
 from model.elements import Rect, TextElement
@@ -47,7 +47,7 @@ def test_replaced_rotated_text_rotates_about_center():
     el = _el(90, text="置換語", original_text="Hello World 12345")
     svg = svg_exporter._text_to_svg(el)
     cx, cy = 100 + 16.5 / 2, 601.3 + 98.7 / 2
-    assert f'transform="rotate(90 {_fmt(cx)} {_fmt(cy)})"' in svg
+    assert f'transform="rotate(90 {fmt_num(cx)} {fmt_num(cy)})"' in svg
 
 
 def test_short_word_fits_local_box():

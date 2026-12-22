@@ -273,11 +273,3 @@ def test_cover_rotation_tie_takes_first():
     # 重なり面積が同じなら、ページの並びで先の要素の向き。
     pg = _cover_page(_text(Rect(0, 0, 10, 10), 270), _text(Rect(50, 50, 10, 10), 90))
     assert rpc_methods._cover_rotation(pg, Rect(0, 0, 100, 100)) == 270
-
-
-def test_fingerprint_sees_rotation():
-    el = TextElement(bbox=Rect(0, 0, 10, 10), text="a")
-    page = Page(index=0, width_pt=100, height_pt=100, elements=[el])
-    before = rpc_methods._page_fingerprint(page)
-    el.rotation = 90
-    assert rpc_methods._page_fingerprint(page) != before

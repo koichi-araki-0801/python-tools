@@ -37,6 +37,7 @@ from model.elements import (
     TextElement,
     sanitize_text,
 )
+from model.geometry_ops import fmt_num
 from model.pdf_ops import (
     FontFace,
     ImageOp,
@@ -161,12 +162,8 @@ def _map_xyxy(box, rot: "pymupdf.Matrix | None") -> tuple:
     return tuple(pymupdf.Rect(box) * rot)
 
 
-def _fmt(v: float) -> str:
-    return f"{v:.3f}".rstrip("0").rstrip(".")
-
-
 def _pt(p) -> str:
-    return f"{_fmt(p.x)},{_fmt(p.y)}"
+    return f"{fmt_num(p.x)},{fmt_num(p.y)}"
 
 
 class RasterBudget:
@@ -632,7 +629,7 @@ def _text_element(
     # ウェイトはフォント名由来 (Light/Regular/Medium/Bold) を尊重し、名前に重み指定が
     # 無く PyMuPDF の bold フラグだけ立つ場合に限り太字へ持ち上げる。
     weight = mapped.weight
-    if (flags & _FLAG_BOLD) and weight < 600:
+    if (flags & _FLAG_BOLD) and weight < fonts.BOLD_MIN_WEIGHT:
         weight = 700
     bbox = _map_xyxy(bbox, rot)
     if rot is not None:
@@ -1314,7 +1311,7 @@ def _items_to_path_d(
         elif op == "re":
             r = _to_display(it[1], rot)
             parts.append(
-                f"M{_fmt(r.x0)},{_fmt(r.y0)}H{_fmt(r.x1)}V{_fmt(r.y1)}H{_fmt(r.x0)}Z"
+                f"M{fmt_num(r.x0)},{fmt_num(r.y0)}H{fmt_num(r.x1)}V{fmt_num(r.y1)}H{fmt_num(r.x0)}Z"
             )
             last = None
         elif op == "qu":
@@ -1599,7 +1596,7 @@ class _SpecPage:
         h = self._spec.height
 
         def pt(x: float, y: float) -> str:
-            return f"{_fmt(x - ox)} {_fmt(h - (y - oy))}"
+            return f"{fmt_num(x - ox)} {fmt_num(h - (y - oy))}"
 
         parts: List[str] = []
         for cmd, v in segments:

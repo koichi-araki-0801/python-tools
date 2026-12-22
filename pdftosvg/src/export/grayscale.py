@@ -73,7 +73,7 @@ def _is_chromatic(im: "Image.Image") -> bool:
     )
 
 
-def _luma(r: int, g: int, b: int) -> int:
+def luma(r: int, g: int, b: int) -> int:
     # Pillow の convert("L") と同じ固定小数点式 (ITU-R 601-2)。整数式 (R*299+G*587+B*114)//1000
     # では端数の丸めが Pillow と 1 だけずれる (例: #00ff00 は 149 vs 150) ので、画像と同じ式を使う。
     return (r * 19595 + g * 38470 + b * 7471 + 0x8000) >> 16
@@ -121,7 +121,7 @@ def to_gray_color(value: Optional[str]) -> Optional[str]:
         # 既に灰色なら動かさない。輝度変換を通すと、同社が黒に使う #231f20 (R-B 差 4) が
         # #202020 へ寄ってしまい、モノクロ版の報告書を通しただけで色が変わる。
         return f"#{r:02x}{g:02x}{b:02x}{alpha}"
-    y = _luma(r, g, b)
+    y = luma(r, g, b)
     return f"#{y:02x}{y:02x}{y:02x}{alpha}"
 
 

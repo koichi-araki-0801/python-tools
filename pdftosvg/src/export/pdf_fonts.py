@@ -27,8 +27,6 @@ _GENERICS = ("serif", "sans-serif", "monospace")
 _SERIF = "serif"
 _SERIF_FALLBACK = "Noto Serif JP"  # 総称名が serif のときの最後の書体 (同梱)
 _SANS_FALLBACK = "BIZ UDPGothic"  # それ以外の総称名の最後の書体 (同梱)
-# この太さ以上は太字の名前で引く (`fonts.STATIC_WEIGHT_RANGE` と同じ境目)
-_BOLD_FROM = 600
 _FS_TYPE_RESTRICTED = 0x0002  # OS/2 fsType の bit 1: 埋め込み禁止
 
 
@@ -106,7 +104,7 @@ def _find_bundled(name: str, weight: int) -> Optional[_Found]:
 
 def _system_names(name: str, weight: int, italic: bool) -> List[Tuple[str, bool]]:
     """システムのフォントを引く名前の候補と、その名前が斜体の書体か。最後は名前そのもの。"""
-    bold = weight >= _BOLD_FROM
+    bold = weight >= fonts.BOLD_MIN_WEIGHT
     names: List[Tuple[str, bool]] = []
     if bold and italic:
         names.append((f"{name} Bold Italic", True))

@@ -196,7 +196,7 @@ def test_clip_page_uses_clip_size(session):
 
 
 def test_cover_fallback_count(session, monkeypatch):
-    monkeypatch.setattr(cover_colors, "MAX_COVER_IMAGE_PIXELS", 0)  # 色を採らせない
+    monkeypatch.setattr(cover_colors, "MAX_GRAY_IMAGE_PIXELS", 0)  # 色を採らせない
     cover = TextElement(
         bbox=Rect(10, 10, 30, 12),
         text="",

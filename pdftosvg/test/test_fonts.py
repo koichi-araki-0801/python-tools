@@ -1,5 +1,6 @@
 """フォント名マッピング (model.fonts) のユニットテスト。Qt 不要。"""
 
+import pytest
 from model import fonts
 from model.fonts import MappedFont, estimate_text_width, is_width_overflow, map_font
 
@@ -82,6 +83,24 @@ def test_morisawa_ud_fonts():
         "Noto Serif JP", weight=400
     )
     assert map_font("ShinGoPro-DB", "あ") == MappedFont("BIZ UDPGothic", weight=600)
+
+
+@pytest.mark.parametrize(
+    "name,family",
+    [
+        ("FooMing", "Noto Serif JP"),
+        ("UD黎ミンXyz", "Noto Serif JP"),
+        ("A-OTF-Futogo-Xyz", "BIZ UDPGothic"),
+        ("ほげゴシック", "BIZ UDPGothic"),
+        ("FooTypewriter", "Courier New"),
+        ("Foo-Sans-Serif", "Arial"),  # "sans" を "serif" より先に見る
+        ("FooGothic", "Arial"),  # 名前だけでは和文と決めない
+        ("ほげGothic", "BIZ UDPGothic"),
+        ("FooGaramond", "Times New Roman"),
+    ],
+)
+def test_unknown_name_is_guessed_from_words(name, family):
+    assert map_font(name).family == family
 
 
 def test_unmatched_heuristics():

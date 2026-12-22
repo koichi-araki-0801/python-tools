@@ -9,7 +9,7 @@ from __future__ import annotations
 import io
 import math
 
-from export import cover, grayscale
+from export import cover
 from model.elements import Rect
 from PIL import Image
 
@@ -95,7 +95,7 @@ def test_decode_image_returns_rgb():
 
 def test_decode_image_rejects_broken_and_oversized(monkeypatch):
     assert cover.decode_image(b"\x89PNG broken") is None
-    monkeypatch.setattr(cover, "MAX_COVER_IMAGE_PIXELS", 8)
+    monkeypatch.setattr(cover, "MAX_GRAY_IMAGE_PIXELS", 8)
     assert cover.decode_image(_png(_image(4, 4, (0, 0, 0)))) is None
 
 
@@ -154,27 +154,6 @@ def test_one_pixel_crop_still_samples():
         im, Rect(0, 0, 8, 8), Rect(7, 7, 8, 8)
     )  # クランプで 1x1 になる
     assert c == cover.CoverColors("#0a141e", "#ffffff", False)
-
-
-def test_max_image_pixels_matches_grayscale():
-    """`MAX_COVER_IMAGE_PIXELS` は `grayscale.MAX_GRAY_IMAGE_PIXELS` のコメント同期コピー
-    (設計正典に「片方を変えたら両方」とある)。値がずれたら片側の編集漏れなので、
-    黙って別の画素数上限になる前にここで落とす。"""
-    assert cover.MAX_COVER_IMAGE_PIXELS == grayscale.MAX_GRAY_IMAGE_PIXELS
-
-
-def test_luma_matches_grayscale():
-    """`cover._luma` は `grayscale._luma` のコメント同期コピー。実装がずれると
-    上書き矩形の背景色から求める文字色の白黒判定がグレースケール書き出しと食い違う。"""
-    for rgb in [
-        (0, 0, 0),
-        (255, 255, 255),
-        (10, 20, 30),
-        (200, 220, 240),
-        (128, 64, 32),
-        (1, 254, 77),
-    ]:
-        assert cover._luma(*rgb) == grayscale._luma(*rgb)
 
 
 def _rgba(w: int, h: int, color, alpha_box=None) -> Image.Image:

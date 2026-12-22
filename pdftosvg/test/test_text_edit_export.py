@@ -104,17 +104,17 @@ def test_svg_single_line_fixed_fits():
 def test_line_ys_scales_recorded_pitch_with_fixed_size():
     # 折返し連結の行間は記録した line_pitch を固定した大きさの比で縮める
     base = dict(wrap_align="left", line_pitch=14.4, wrap_line_count=3)
-    ys, _ = svg_exporter._line_ys(_replaced(**base), 2)
+    ys, _ = svg_exporter.line_ys(_replaced(**base), 2)
     assert abs((ys[1] - ys[0]) - 14.4) < 1e-9
     el = _replaced(**base, manual_style=ManualStyle(size=6.0))
-    ys, _ = svg_exporter._line_ys(el, 2)
+    ys, _ = svg_exporter.line_ys(el, 2)
     assert abs((ys[1] - ys[0]) - 7.2) < 1e-9
 
 
 def test_line_ys_pitch_without_record_uses_fixed_size():
     el = _replaced(manual_cover=True, manual_style=ManualStyle(size=6.0))
-    ys, _ = svg_exporter._line_ys(el, 2)
-    plain, _ = svg_exporter._line_ys(_replaced(manual_cover=True), 2)
+    ys, _ = svg_exporter.line_ys(el, 2)
+    plain, _ = svg_exporter.line_ys(_replaced(manual_cover=True), 2)
     assert ys[1] - ys[0] < plain[1] - plain[0]
 
 
@@ -187,7 +187,7 @@ def _wrapped_fixed(**kw):
 
 
 def _assert_lines_match(el):
-    lines, size = element_layout(svg_exporter._local_copy(el))
+    lines, size = element_layout(svg_exporter.local_copy(el))
     assert len(lines) > 1 and size == 7.0
     svg = svg_exporter._text_to_svg(el)
     spans = _tspans(svg)

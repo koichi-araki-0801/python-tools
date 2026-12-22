@@ -13,7 +13,8 @@ _XY_CMDS = "MLC"
 _UNMOVABLE = "移動できない図形が含まれています"
 
 
-def _fmt(v: float) -> str:
+def fmt_num(v: float) -> str:
+    """SVG に書く数値。小数点以下 3 桁までで、末尾の 0 は付けない。"""
     return f"{v:.3f}".rstrip("0").rstrip(".")
 
 
@@ -103,7 +104,7 @@ def map_path_d(d: str, m: AxisMap) -> str:
             is_x = cmd == "H" or (cmd != "V" and idx % 2 == 0)
             idx += 1
             v = float(n.group(0))
-            return _fmt(m.x(v) if is_x else m.y(v))
+            return fmt_num(m.x(v) if is_x else m.y(v))
 
         return cmd + _NUM_RE.sub(_num, args)
 

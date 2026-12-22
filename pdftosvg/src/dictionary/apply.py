@@ -66,22 +66,13 @@ def wrap_fields(group: Sequence[TextElement]) -> dict:
     """
     first, last = group[0].origin_y, group[-1].origin_y
     return {
-        "bbox": _merged_bbox(group),
+        "bbox": Rect.around([t.bbox for t in group]),
         "origin_y": last,
         "wrap_align": _detect_wrap_align(group),
         "line_pitch": (last - first) / (len(group) - 1),
         "wrap_first_baseline": first,
         "wrap_line_count": len(group),
     }
-
-
-def _merged_bbox(group: List[TextElement]) -> Rect:
-    """折返しグループ全体を包む合成 bbox (置換後テキストの据え直し領域)。"""
-    x0 = min(t.bbox.x for t in group)
-    y0 = min(t.bbox.y for t in group)
-    x1 = max(t.bbox.x1 for t in group)
-    y1 = max(t.bbox.y1 for t in group)
-    return Rect(x0, y0, x1 - x0, y1 - y0)
 
 
 def _detect_wrap_align(group: List[TextElement]) -> str:

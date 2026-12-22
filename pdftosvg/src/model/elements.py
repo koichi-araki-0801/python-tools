@@ -11,6 +11,8 @@ import re
 from dataclasses import dataclass, field, fields
 from typing import List, Optional, Sequence, Tuple
 
+from .fonts import BOLD_MIN_WEIGHT
+
 # 要素 ID 採番 (プロセス内で一意であれば十分)
 _id_counter = itertools.count(1)
 
@@ -102,9 +104,29 @@ class Rect:
             or other.y1 <= self.y
         )
 
+    def touches(self, other: "Rect") -> bool:
+        """重なるか。辺が触れるだけでも真 (`intersects` は、辺に乗った高さ 0 の罫線を拾えない)。"""
+        across = self.x <= other.x1 and other.x <= self.x1
+        return across and self.y <= other.y1 and other.y <= self.y1
+
+    def contains(self, other: "Rect") -> bool:
+        """`other` を丸ごと含むか (辺が重なっていてもよい)。"""
+        across = self.x <= other.x and other.x1 <= self.x1
+        return across and self.y <= other.y and other.y1 <= self.y1
+
     @classmethod
     def from_xyxy(cls, x0: float, y0: float, x1: float, y1: float) -> "Rect":
         return cls(x0, y0, x1 - x0, y1 - y0)
+
+    @classmethod
+    def around(cls, rects: Sequence["Rect"]) -> "Rect":
+        """`rects` (1 つ以上) を全部含む最小の矩形。"""
+        return cls.from_xyxy(
+            min(r.x for r in rects),
+            min(r.y for r in rects),
+            max(r.x1 for r in rects),
+            max(r.y1 for r in rects),
+        )
 
 
 def local_box(bbox: Rect, rotation: int) -> Rect:
@@ -273,8 +295,8 @@ class TextElement(Element):
 
     @property
     def bold(self) -> bool:
-        """太字相当か (weight>=600)。weight を単一ソースとする (辞書ヘッダ判定・エディタ表示の互換用)。"""
-        return self.weight >= 600
+        """太字相当か (`fonts.BOLD_MIN_WEIGHT` 以上)。weight を単一ソースとする (辞書ヘッダ判定・エディタ表示の互換用)。"""
+        return self.weight >= BOLD_MIN_WEIGHT
 
 
 def revert_info_of(el: TextElement, extras: Sequence[Element]) -> DictRevertInfo:

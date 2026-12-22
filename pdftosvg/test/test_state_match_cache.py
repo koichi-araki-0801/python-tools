@@ -12,6 +12,7 @@ import pymupdf
 import pytest
 from dictionary import apply as dict_apply
 from dictionary.store import DictionaryStore
+from model.elements import DictMatch, ManualStyle
 from web import loader, rpc_methods
 from web.rpc_methods import WebSession
 
@@ -87,24 +88,6 @@ def test_cached_state_equals_fresh_after_each_edit(session):
     assert cached == _fresh_matches(s)
 
 
-def test_fingerprint_changes_with_origin_x(session):
-    """照合は行の中の並びを `origin_x` で決めるので、`origin_x` だけが変わっても数え直す。"""
-    page = session.docs[0].pages[0]
-    before = rpc_methods._page_fingerprint(page)
-    el = next(e for e in page.elements if getattr(e, "text", None) == "Alpha")
-    el.origin_x += 5
-    assert rpc_methods._page_fingerprint(page) != before
-
-
-def test_fingerprint_changes_with_stretch(session):
-    """折返しの束ね方は `stretch_x` も見るので、`stretch_x` だけが変わっても数え直す。"""
-    page = session.docs[0].pages[0]
-    before = rpc_methods._page_fingerprint(page)
-    el = next(e for e in page.elements if getattr(e, "text", None) == "Alpha")
-    el.stretch_x = 1.5
-    assert rpc_methods._page_fingerprint(page) != before
-
-
 def _count_plans(monkeypatch) -> list:
     calls = []
     real = dict_apply.plan_replacements
@@ -130,3 +113,25 @@ def test_dict_change_replans_all_pages(session, monkeypatch):
     calls = _count_plans(monkeypatch)
     rpc_methods.dispatch(session, "state", {})
     assert len(calls) == 2
+
+
+@pytest.mark.parametrize(
+    "name,value",
+    [
+        ("text", "Beta"),
+        ("deleted", True),
+        ("origin_x", 99.0),  # 行の中の並び
+        ("stretch_x", 1.5),  # 折返しの束ね方
+        ("rotation", 90),
+        ("manual_style", ManualStyle("Meiryo", None, None)),
+        ("reflow", True),  # 手で行を分け直した文字は、辞書でまとめ直さない
+    ],
+)
+def test_fingerprint_sees_what_the_dictionary_match_reads(session, name, value):
+    """照合が見る値が 1 つでも変われば数え直す (見落とすと、覚えた古い件数を返す)。"""
+    page = session.docs[0].pages[0]
+    el = next(e for e in page.elements if getattr(e, "text", None) == "Alpha")
+    el.dict_match = DictMatch(source="Alpha", target="アルファ")
+    before = rpc_methods._page_fingerprint(page)
+    setattr(el, name, value)
+    assert rpc_methods._page_fingerprint(page) != before

@@ -31,7 +31,7 @@ from model.elements import (
     sanitize_color,
     sanitize_text,
 )
-from model.geometry_ops import path_contains
+from model.geometry_ops import fmt_num, path_contains
 from model.text_style import (
     draw_family,
     draw_pitch,
@@ -61,10 +61,6 @@ class ExportReport:
     cover_fallback: int = 0
 
 
-def _fmt(v: float) -> str:
-    return f"{v:.3f}".rstrip("0").rstrip(".")
-
-
 def with_margin(clip: Rect, page: Page) -> Rect:
     """clip の四辺へ `CLIP_MARGIN` を足す。ページの外へは出さない。"""
     x = max(0.0, clip.x - CLIP_MARGIN)
@@ -83,7 +79,7 @@ def _clip_id(rect: Rect) -> str:
     固定の id だと、複数ページの SVG を 1 文書へ inline したときに衝突し、後勝ちの
     `<clipPath>` だけが効いてしまう。XML id として安全な文字だけに寄せる (`.` は `_` へ畳む)。
     """
-    raw = "-".join(["clip", *(_fmt(v) for v in (rect.x, rect.y, rect.w, rect.h))])
+    raw = "-".join(["clip", *(fmt_num(v) for v in (rect.x, rect.y, rect.w, rect.h))])
     return re.sub(r"[^0-9A-Za-z_-]", "_", raw)
 
 
@@ -127,12 +123,12 @@ def identity_image(data: bytes, ext: str) -> Tuple[bytes, str]:
 
 def _open_svg(rect: Rect) -> List[str]:
     """XML 宣言と、`rect` を書き出し領域にした `<svg>` の開きタグ。"""
-    view = " ".join(_fmt(v) for v in (rect.x, rect.y, rect.w, rect.h))
+    view = " ".join(fmt_num(v) for v in (rect.x, rect.y, rect.w, rect.h))
     root = _attrs(
         ("xmlns", "http://www.w3.org/2000/svg"),
         ("xmlns:xlink", "http://www.w3.org/1999/xlink"),
-        ("width", _fmt(rect.w)),
-        ("height", _fmt(rect.h)),
+        ("width", fmt_num(rect.w)),
+        ("height", fmt_num(rect.h)),
         ("viewBox", view),
     )
     return ['<?xml version="1.0" encoding="UTF-8"?>', f"<svg {root}>"]
@@ -300,16 +296,10 @@ def _with_data_el(svg: str, el_id: int) -> str:
 
 
 def intersects_export(bbox: Rect, export: Rect) -> bool:
-    # 幅または高さが 0 の要素 (水平・垂直の罫線、点) は閉区間で判定する。`Rect.intersects` は
-    # 半開区間なので、書き出し領域の辺にちょうど乗る罫線を「交差しない」と見なして落として
-    # しまう。図の外枠の下辺は図の最下端と同じ座標にあるのが普通で、切り出すと枠が開く。
+    # 幅か高さが 0 の要素 (罫線、点) は、辺に乗っているだけでも含める。図の外枠の下辺は図の最下端と
+    # 同じ座標にあるのが普通で、落とすと枠が開く。
     if bbox.w == 0 or bbox.h == 0:
-        return (
-            export.x <= bbox.x1
-            and bbox.x <= export.x1
-            and export.y <= bbox.y1
-            and bbox.y <= export.y1
-        )
+        return export.touches(bbox)
     return bbox.intersects(export)
 
 
@@ -497,7 +487,7 @@ def _merged_rects_svg(run: List[RectElement], color_fn: _ColorFn) -> str:
     ``pdf_engine._items_to_path_d`` の ``re`` と同じ ``M x0,y0 H x1 V y1 H x0 Z`` を、同じく
     空白で区切って並べる。"""
     d = " ".join(
-        f"M{_fmt(r.rect.x)},{_fmt(r.rect.y)}H{_fmt(r.rect.x1)}V{_fmt(r.rect.y1)}H{_fmt(r.rect.x)}Z"
+        f"M{fmt_num(r.rect.x)},{fmt_num(r.rect.y)}H{fmt_num(r.rect.x1)}V{fmt_num(r.rect.y1)}H{fmt_num(r.rect.x)}Z"
         for r in run
     )
     paint = _paint("fill", run[0].fill, color_fn), _paint("stroke", None, color_fn)
@@ -511,12 +501,12 @@ def _element_to_svg(
         return _text_to_svg(el, color_fn)
     if isinstance(el, LineElement):
         attrs = _attrs(
-            ("x1", _fmt(el.x0)),
-            ("y1", _fmt(el.y0)),
-            ("x2", _fmt(el.x1)),
-            ("y2", _fmt(el.y1)),
+            ("x1", fmt_num(el.x0)),
+            ("y1", fmt_num(el.y0)),
+            ("x2", fmt_num(el.x1)),
+            ("y2", fmt_num(el.y1)),
             ("stroke", color_fn(el.color)),
-            ("stroke-width", _fmt(el.width)),
+            ("stroke-width", fmt_num(el.width)),
         )
         return f"<line {attrs}/>"
     if isinstance(el, (RectElement, PathElement)):
@@ -526,7 +516,7 @@ def _element_to_svg(
             *shape,
             _paint("fill", el.fill, color_fn),
             _paint("stroke", el.stroke, color_fn),
-            ("stroke-width", _fmt(el.stroke_width)),
+            ("stroke-width", fmt_num(el.stroke_width)),
         )
         return f"<{'rect' if is_rect else 'path'} {attrs}/>"
     if isinstance(el, ImageElement):
@@ -564,10 +554,10 @@ def _paint(name: str, color, color_fn: _ColorFn = sanitize_color) -> Tuple[str, 
 
 def _box_attrs(box: Rect) -> Tuple[Tuple[str, str], ...]:
     return (
-        ("x", _fmt(box.x)),
-        ("y", _fmt(box.y)),
-        ("width", _fmt(box.w)),
-        ("height", _fmt(box.h)),
+        ("x", fmt_num(box.x)),
+        ("y", fmt_num(box.y)),
+        ("width", fmt_num(box.w)),
+        ("height", fmt_num(box.h)),
     )
 
 
@@ -620,12 +610,12 @@ def _text_to_svg(
     local, (cx, cy) = unrotate(el, is_edited)
     moves = []
     if el.rotation:
-        moves.append(f"rotate({el.rotation} {_fmt(cx)} {_fmt(cy)})")
+        moves.append(f"rotate({el.rotation} {fmt_num(cx)} {fmt_num(cy)})")
     if el.stretch_x != 1.0:
         local, x0 = unstretch(local, is_edited)
         # 先に丸めた比から平行移動を出す (別々に丸めると、x の大きい所で左端がずれる)
         k = round(el.stretch_x, 6)
-        moves.append(f"matrix({k:g} 0 0 1 {_fmt(x0 * (1 - k))} 0)")
+        moves.append(f"matrix({k:g} 0 0 1 {fmt_num(x0 * (1 - k))} 0)")
     svg = _text_body_svg(
         local, color_fn, fill=fill, transparent=transparent, edited=is_edited
     )
@@ -755,13 +745,13 @@ def _text_body_svg(
     central = ("dominant-baseline", "central" if layout.central else None)
     first, single = layout.lines[0], len(layout.lines) == 1
     attrs = _attrs(
-        ("x", _fmt(first.x)),
-        ("y", _fmt(first.y)),
+        ("x", fmt_num(first.x)),
+        ("y", fmt_num(first.y)),
         central,
         ("text-anchor", None if layout.anchor == "start" else layout.anchor),
         # 代わりの書体でも崩れないよう、和文の補完と汎用名を後ろに並べる
         ("font-family", fonts.fallback_css(draw_family(el), el.text)),
-        ("font-size", _fmt(layout.size)),
+        ("font-size", fmt_num(layout.size)),
         ("fill", color_fn(fill if fill is not None else el.color)),
         ("fill-opacity", 0 if transparent else None),
         ("font-weight", weight if weight != 400 else None),
@@ -773,7 +763,7 @@ def _text_body_svg(
     # y は行ごとの絶対値で書く (`dy` の積み上げはビューアで誤差が出やすい)。SVG 1.1 のビューアは
     # dominant-baseline を <tspan> へ継承しないので、各行にも付ける。
     spans = "".join(
-        f"<tspan {_attrs(('x', _fmt(n.x)), ('y', _fmt(n.y)), central, *_fit_attrs(n))}>"
+        f"<tspan {_attrs(('x', fmt_num(n.x)), ('y', fmt_num(n.y)), central, *_fit_attrs(n))}>"
         f"{escape(sanitize_text(n.text))}</tspan>"
         for n in layout.lines
     )
@@ -783,7 +773,7 @@ def _text_body_svg(
 def _fit_attrs(line: TextLine) -> Tuple[Tuple[str, str], ...]:
     if line.fit is None:
         return ()
-    return ("textLength", _fmt(line.fit)), ("lengthAdjust", "spacingAndGlyphs")
+    return ("textLength", fmt_num(line.fit)), ("lengthAdjust", "spacingAndGlyphs")
 
 
 # 行の字面の縦の広がり (font_size に対する比)。上端 = ベースライン - 1.0 倍、下端 =
@@ -849,7 +839,7 @@ def _oriented_image_tag(
     cy = el.rect.y + el.rect.h / 2
     e = cx - a * cx - c * cy
     f = cy - b * cx - d * cy
-    matrix = f"matrix({' '.join(_fmt(v) for v in (a, b, c, d, e, f))})"
+    matrix = f"matrix({' '.join(fmt_num(v) for v in (a, b, c, d, e, f))})"
     tag = _image_tag(
         image_local_rect(el), data, ext, transform=matrix, stretched=el.stretched
     )

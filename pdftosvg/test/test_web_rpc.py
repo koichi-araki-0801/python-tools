@@ -518,7 +518,7 @@ def test_add_border_marks_the_element_as_a_manual_border(session):
 
 @pytest.mark.parametrize("method", ["deleteRegion", "addBorder"])
 def test_rect_arg_rejects_non_finite_values(session, method):
-    """非有限の矩形はどの入口でも拒否する (`_fmt` が SVG へ書き込む値になる)。"""
+    """非有限の矩形はどの入口でも拒否する (`fmt_num` が SVG へ書き込む値になる)。"""
     args = {
         "fileIndex": 0,
         "pageInFile": 0,

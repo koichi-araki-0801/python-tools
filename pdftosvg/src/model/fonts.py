@@ -44,6 +44,7 @@ BUNDLED_FONTS: Dict[Tuple[str, int], str] = {
 }
 
 # 静的フォントの @font-face font-weight 範囲。bucket → "min max"。
+BOLD_MIN_WEIGHT = 600  # この太さ以上を太字とみなす (下の表の境目と同じ)
 STATIC_WEIGHT_RANGE: Dict[int, str] = {400: "1 599", 700: "600 1000"}
 
 # 同梱・可変フォント。family → VF ファイル名。wght 軸を保持したままサブセット埋め込み
@@ -308,50 +309,50 @@ def _strip_style(key: str) -> Tuple[str, Optional[int], bool]:
     return key, weight, italic
 
 
+# 和文とみなす文字の範囲
+_JAPANESE_RANGES = (
+    (0x3000, 0x30FF),  # CJK 記号・ひらがな・カタカナ
+    (0x3400, 0x9FFF),  # 漢字 (拡張 A を含む)
+    (0xF900, 0xFAFF),  # 互換漢字
+    (0xFF00, 0xFFEF),  # 全角英数・半角カナ
+)
+
+
 def contains_japanese(text: str) -> bool:
     """和文文字 (かな・漢字・全角形・CJK 記号) を含むか。"""
-    for ch in text:
-        o = ord(ch)
-        if (
-            0x3000 <= o <= 0x30FF  # CJK 記号・ひらがな・カタカナ
-            or 0x3400 <= o <= 0x9FFF  # CJK 統合漢字 (拡張 A 含む)
-            or 0xF900 <= o <= 0xFAFF  # CJK 互換漢字
-            or 0xFF00 <= o <= 0xFFEF  # 全角英数・半角カナ
-        ):
-            return True
-    return False
+    return any(lo <= ord(ch) <= hi for ch in text for lo, hi in _JAPANESE_RANGES)
+
+
+# 表に無いフォント名の見分け方: (名前に含まれる語, 総称名, 和文か)。上から順に見て、最初に当たった
+# 行を使う。語を足すときは順番に注意する (例: "sans" は "serif" より先。"sans-serif" は両方に当たる)。
+# 和文かが None の行は、名前だけでは決められない (Century Gothic は欧文、MS Gothic は和文)。
+_NAME_HINTS: Tuple[Tuple[Tuple[str, ...], str, Optional[bool]], ...] = (
+    (("mincho", "明朝", "ming", "song"), "serif", True),
+    # モリサワの明朝 (UD黎ミン・リュウミン・太ミン)
+    (("reimin", "ryumin", "futomin", "黎ミン", "リュウミン"), "serif", True),
+    # モリサワのゴシック (UD新ゴ・太ゴ・見出ゴ)
+    (("shingo", "futogo", "midashigo", "新ゴ"), "sans-serif", True),
+    (("ゴシック", "maru"), "sans-serif", True),
+    (("mono", "courier", "consol", "typewriter"), "monospace", False),
+    (("sans",), "sans-serif", False),
+    (("gothic", "kaku"), "sans-serif", None),
+    (
+        ("serif", "times", "roman", "georgia", "garamond", "century", "book"),
+        "serif",
+        False,
+    ),
+)
 
 
 def _classify(name: str) -> Tuple[str, bool]:
-    """未知フォント名から (generic, 和文ヒント) を推定する。"""
-    n = _norm(name)
-    if "mincho" in n or "明朝" in n or "ming" in n or "song" in n:
-        return "serif", True
-    # モリサワ系明朝 (UD黎ミン・リュウミン・太ミン等)
-    if (
-        "reimin" in n
-        or "ryumin" in n
-        or "futomin" in n
-        or "黎ミン" in n
-        or "リュウミン" in n
-    ):
-        return "serif", True
-    # モリサワ系ゴシック (UD新ゴ・太ゴ・見出ゴ等)
-    if "shingo" in n or "futogo" in n or "midashigo" in n or "新ゴ" in n:
-        return "sans-serif", True
-    if "ゴシック" in n or "maru" in n:
-        return "sans-serif", True
-    if "mono" in n or "courier" in n or "consol" in n or "typewriter" in n:
-        return "monospace", False
-    if "sans" in n:
-        return "sans-serif", False
-    if "gothic" in n or "kaku" in n:
-        # Century Gothic 等の欧文も含むため和文かはテキスト側で判定する
-        return "sans-serif", contains_japanese(name)
-    for kw in ("serif", "times", "roman", "georgia", "garamond", "century", "book"):
-        if kw in n:
-            return "serif", False
-    return "sans-serif", contains_japanese(name)
+    """未知フォント名から (総称名, 和文か) を推定する。"""
+    key = _norm(name)
+    for words, generic, japanese in _NAME_HINTS:
+        if any(word in key for word in words):
+            break
+    else:
+        generic, japanese = "sans-serif", None
+    return generic, contains_japanese(name) if japanese is None else japanese
 
 
 def map_font(pdf_name: str, text: str = "") -> MappedFont:

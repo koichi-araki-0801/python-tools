@@ -353,15 +353,6 @@ def test_reapply_keeps_hand_edit(tmp_path):
     assert rpc_methods._page_match_counts(pg, s.store) == counts
 
 
-def test_fingerprint_sees_manual_style(tmp_path):
-    el = _replaced("Alpha", "アルファ", 10, 20)
-    s = _session(tmp_path, [el])
-    pg = s.docs[0].pages[0]
-    before = rpc_methods._page_fingerprint(pg)
-    el.manual_style = ManualStyle()
-    assert rpc_methods._page_fingerprint(pg) != before
-
-
 def test_revert_clears_manual_style_and_undo_restores(tmp_path):
     el = _replaced("Alpha", "アルファ", 10, 20)
     s = _session(tmp_path, [el])

@@ -8,7 +8,7 @@ import re
 
 from dictionary import apply as dict_apply
 from dictionary.store import DictionaryStore
-from export.svg_exporter import _fmt, page_to_svg
+from export.svg_exporter import fmt_num, page_to_svg
 from model.document import Page
 from model.elements import DictMatch, Rect, TextElement
 from model.text_wrap import LINE_PITCH_RATIO
@@ -189,7 +189,7 @@ def test_svg_joined_replacement_bottom_left(tmp_path):
 
     svg = page_to_svg(pg)
     line = next(ln for ln in svg.splitlines() if "品" in ln and "<text" in ln)
-    assert f'x="{_fmt(50)}"' in line and f'y="{_fmt(52)}"' in line
+    assert f'x="{fmt_num(50)}"' in line and f'y="{fmt_num(52)}"' in line
     assert "text-anchor" not in line  # 左揃えは既定 anchor (start)
     assert "dominant-baseline" not in line  # 縦中央でなくベースライン下揃え
     assert "textLength" not in line  # 全幅への引き伸ばしはしない
@@ -207,7 +207,7 @@ def test_svg_joined_replacement_bottom_center(tmp_path):
     svg = page_to_svg(pg)
     line = next(ln for ln in svg.splitlines() if "計" in ln and "<text" in ln)
     # 合成領域 x=40..80 → 中央 60、最終行ベースライン 52
-    assert f'x="{_fmt(60)}"' in line and f'y="{_fmt(52)}"' in line
+    assert f'x="{fmt_num(60)}"' in line and f'y="{fmt_num(52)}"' in line
     assert 'text-anchor="middle"' in line
 
 
@@ -330,13 +330,13 @@ def test_wrapped_target_with_newline_renders_tspans_bottom_aligned(tmp_path):
     """行数が元の行数以下なら、最後の行を元の最後の行に置いて上へ並べる (下揃え)。"""
     line = _text_line(_wrap_group_svg(tmp_path, "売上\n総利益"), "<tspan")
     assert line.count("<tspan") == 2
-    assert _TSPAN_Y.findall(line) == [_fmt(100), _fmt(112)]
+    assert _TSPAN_Y.findall(line) == [fmt_num(100), fmt_num(112)]
 
 
 def test_wrapped_target_overflow_switches_to_top_aligned(tmp_path):
     """行数が元の行数を超えたら、1 行目を元の 1 行目に置いて下へ並べる (上揃え)。"""
     line = _text_line(_wrap_group_svg(tmp_path, "A\nB\nC"), "<tspan")
-    assert _TSPAN_Y.findall(line) == [_fmt(100), _fmt(112), _fmt(124)]
+    assert _TSPAN_Y.findall(line) == [fmt_num(100), fmt_num(112), fmt_num(124)]
 
 
 def test_wrapped_long_target_auto_wraps(tmp_path):
@@ -358,7 +358,7 @@ def test_single_line_target_with_newline_renders_two_tspans(tmp_path):
     """1 行の語の改行: 1 行目は箱の縦中央、2 行目は font_size * 1.2 下。"""
     line = _text_line(_single_line_svg(tmp_path, "A\nB"), "<tspan")
     assert line.count("<tspan") == 2
-    assert _TSPAN_Y.findall(line) == [_fmt(94), _fmt(94 + 12 * LINE_PITCH_RATIO)]
+    assert _TSPAN_Y.findall(line) == [fmt_num(94), fmt_num(94 + 12 * LINE_PITCH_RATIO)]
     assert 'dominant-baseline="central"' in line and 'text-anchor="middle"' in line
     # SVG 1.1 のビューアは tspan へ継承しないので、各 tspan にも付ける。
     assert line.count('dominant-baseline="central"') == 3
@@ -395,7 +395,7 @@ def test_wrapped_target_fewer_lines_is_bottom_aligned_with_k_lt_n(tmp_path):
     store.add("あいう", "A\nB", joined=True)
     assert apply_dict(pg, store) == 1
     line = _text_line(page_to_svg(pg), "<tspan")
-    assert _TSPAN_Y.findall(line) == [_fmt(112), _fmt(124)]
+    assert _TSPAN_Y.findall(line) == [fmt_num(112), fmt_num(124)]
 
 
 def test_manual_cover_two_lines_centered_on_bbox(tmp_path):

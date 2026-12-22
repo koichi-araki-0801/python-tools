@@ -57,28 +57,8 @@ def normalize_label_text(s: str) -> str:
     return "".join(unicodedata.normalize("NFKC", s).split())
 
 
-def _union(a: Rect, b: Rect) -> Rect:
-    return Rect.from_xyxy(
-        min(a.x, b.x), min(a.y, b.y), max(a.x1, b.x1), max(a.y1, b.y1)
-    )
-
-
 def _grow(r: Rect, tol: float) -> Rect:
     return Rect(r.x - tol, r.y - tol, r.w + 2 * tol, r.h + 2 * tol)
-
-
-def _overlaps(a: Rect, b: Rect) -> bool:
-    """辺が触れるだけでも真 (``Rect.intersects`` は開区間なので高さ 0 の罫線を拾えない)。"""
-    return not (a.x1 < b.x or b.x1 < a.x or a.y1 < b.y or b.y1 < a.y)
-
-
-def _contains(outer: Rect, inner: Rect) -> bool:
-    return (
-        outer.x <= inner.x
-        and outer.y <= inner.y
-        and inner.x1 <= outer.x1
-        and inner.y1 <= outer.y1
-    )
 
 
 def detect_stewardship_figure(page: Page) -> Optional[Rect]:
@@ -108,9 +88,7 @@ def detect_stewardship_figure(page: Page) -> Optional[Rect]:
     if len(labels) < MIN_LABEL_HITS:
         return None
 
-    box = labels[0].bbox
-    for e in labels[1:]:
-        box = _union(box, e.bbox)
+    box = Rect.around([e.bbox for e in labels])
 
     # 近傍の図形・画像を不動点まで取り込む (背景と帯は除外)。
     # 最悪計算量は図形数の 2 乗 (外側 while が最大 n 周・内側 for が毎周 pending を全走査)。
@@ -129,9 +107,9 @@ def detect_stewardship_figure(page: Page) -> Optional[Rect]:
         probe = _grow(box, _FIGURE_EXPAND_TOL)
         rest = []
         for e in pending:
-            if _overlaps(e.bbox, probe):
-                if not _contains(box, e.bbox):
-                    box = _union(box, e.bbox)
+            if e.bbox.touches(probe):
+                if not box.contains(e.bbox):
+                    box = Rect.around([box, e.bbox])
                     grew = True
             else:
                 rest.append(e)
@@ -139,10 +117,6 @@ def detect_stewardship_figure(page: Page) -> Optional[Rect]:
 
     # 領域に掛かる短い文字行 (ラベルの説明文) を取り込む
     for _t, e in texts:
-        if (
-            e.bbox.w < max_label_w
-            and _overlaps(e.bbox, box)
-            and not _contains(box, e.bbox)
-        ):
-            box = _union(box, e.bbox)
+        if e.bbox.w < max_label_w and e.bbox.touches(box) and not box.contains(e.bbox):
+            box = Rect.around([box, e.bbox])
     return box
