@@ -71,7 +71,8 @@ def test_rotated_cover_rect_widens_across_lines():
         manual_cover=True,
         invisible=True,
     )
-    svg = svg_exporter._cover_svg(el, cover.CoverColors("#ffffff", "#000000", False))
+    colors = cover.CoverColors("#ffffff", "#000000", False)
+    svg = svg_exporter._cover_svg(el, colors, colors.foreground)
     m = re.search(
         r'<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"', svg
     )
