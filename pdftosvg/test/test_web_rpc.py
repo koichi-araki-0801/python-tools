@@ -1413,6 +1413,29 @@ def test_select_region_only_fully_inside(session):
     assert empty == {"elIds": [], "bbox": None}
 
 
+def test_select_region_adds_drawn_ids(session):
+    """画面で範囲に入って見えた要素 (`drawnIds`) は、箱が範囲に入らなくても選ぶ。"""
+    pg = session.page(0, 0)
+    body = pg.elements[1]  # bbox(10,40,60,12)
+    inside = {"x": 30, "y": 42, "w": 20, "h": 8}
+    r = rpc_methods.dispatch(
+        session, "selectRegion", _args(rect=inside, drawnIds=[body.id, 999999])
+    )
+    assert r == {"elIds": [body.id], "bbox": {"x": 10, "y": 40, "w": 60, "h": 12}}
+    body.deleted = True
+    r = rpc_methods.dispatch(
+        session, "selectRegion", _args(rect=inside, drawnIds=[body.id])
+    )
+    assert r == {"elIds": [], "bbox": None}
+
+
+@pytest.mark.parametrize("bad", ["12", 3, ["a"], [None]])
+def test_select_region_rejects_bad_drawn_ids(session, bad):
+    rect = {"x": 30, "y": 42, "w": 20, "h": 8}
+    with pytest.raises(ValueError):
+        rpc_methods.dispatch(session, "selectRegion", _args(rect=rect, drawnIds=bad))
+
+
 def test_move_elements_clamps_to_page(session):
     body = session.page(0, 0).elements[1]
     r = rpc_methods.dispatch(
@@ -1565,7 +1588,11 @@ def test_cut_paste_moves_to_other_page_and_clears(session):
         "elIds": [body.id],
     }
     r = rpc_methods.dispatch(session, "pasteElements", _p(1))
-    assert r == {"elIds": [body.id], "cleared": True}
+    assert r == {
+        "elIds": [body.id],
+        "cleared": True,
+        "bbox": {"x": 10, "y": 40, "w": 60, "h": 12},
+    }
     assert body not in session.page(0, 0).elements and body in pg2.elements
     assert rpc_methods.dispatch(session, "state", {})["clipboard"] is None
     u = rpc_methods.dispatch(session, "undo", {})

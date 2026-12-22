@@ -482,12 +482,12 @@ def _int_arg(value) -> int:
         raise ValueError(f"数値の指定が正しくありません: {value!r}") from None
 
 
-def _id_set_arg(args: dict) -> set:
-    """``args["elIds"]`` を要素 id の集合にする。配列以外 (文字列など) は ``ValueError``。"""
-    raw = args.get("elIds", [])
+def _id_set_arg(args: dict, key: str = "elIds") -> set:
+    """``args[key]`` を要素 id の集合にする。配列以外 (文字列など) は ``ValueError``。"""
+    raw = args.get(key, [])
     if not isinstance(raw, (list, tuple)):
         raise ValueError(
-            "要素の指定が正しくありません（elIds は配列で指定してください）。"
+            f"要素の指定が正しくありません（{key} は配列で指定してください）。"
         )
     return {_int_arg(i) for i in raw}
 
@@ -867,18 +867,24 @@ def _union_bbox(els) -> Optional[Rect]:
     return Rect(x0, y0, x1 - x0, y1 - y0)
 
 
+def _rect_payload(r: Optional[Rect]) -> Optional[dict]:
+    return None if r is None else {"x": r.x, "y": r.y, "w": r.w, "h": r.h}
+
+
 def _rpc_selectRegion(s: WebSession, args: dict) -> dict:
-    """ドラッグした矩形に完全に入る live 要素の id と、その外接矩形を返す (読み取りのみ)。"""
+    """ドラッグした矩形に完全に入る live 要素の id と、その外接矩形を返す (読み取りのみ)。
+
+    ``drawnIds`` は、画面に描かれた大きさで矩形に入った要素の id。短い訳語に置換した文字は
+    元の文字列の箱を持ち続けるので、箱だけで判定すると見えている文字を囲んでも選べない。
+    live でない id は黙って落とす (描き直しと行き違うことがある)。
+    """
     pg = s.page(_int_arg(args["fileIndex"]), _int_arg(args["pageInFile"]))
     rect = _parse_rect_arg(args, "rect", pg, inside_page=False)
     if rect is None:
         raise ValueError("範囲を指定してください。")
-    els = [e for e in pg.live_elements() if _bbox_inside(e.bbox, rect)]
-    u = _union_bbox(els)
-    return {
-        "elIds": [e.id for e in els],
-        "bbox": None if u is None else {"x": u.x, "y": u.y, "w": u.w, "h": u.h},
-    }
+    drawn = _id_set_arg(args, "drawnIds")
+    els = [e for e in pg.live_elements() if e.id in drawn or _bbox_inside(e.bbox, rect)]
+    return {"elIds": [e.id for e in els], "bbox": _rect_payload(_union_bbox(els))}
 
 
 def _num_arg(value) -> float:
@@ -985,7 +991,11 @@ def _paste_cut(s: WebSession, clip: _Clipboard, dst: Page) -> dict:
     dx, dy = fit_move(_union_bbox(els), dst, 0.0, 0.0)
     s.undo.push(TransferCommand(clip.page, dst, els, dx, dy))
     s.clipboard = None
-    return {"elIds": [e.id for e in els], "cleared": True}
+    return {
+        "elIds": [e.id for e in els],
+        "cleared": True,
+        "bbox": _rect_payload(_union_bbox(els)),
+    }
 
 
 def _paste_copy(s: WebSession, clip: _Clipboard, dst: Page, file_id: int) -> dict:
@@ -1000,7 +1010,11 @@ def _paste_copy(s: WebSession, clip: _Clipboard, dst: Page, file_id: int) -> dic
     # Undo しても予算は戻さない (ファイルを外すと戻る)。
     s._taken.setdefault(file_id, [0, 0])[0] += n
     s.undo.push(PasteCopyCommand(dst, clones))
-    return {"elIds": [c.id for c in clones], "cleared": False}
+    return {
+        "elIds": [c.id for c in clones],
+        "cleared": False,
+        "bbox": _rect_payload(_union_bbox(clones)),
+    }
 
 
 def _rpc_pasteElements(s: WebSession, args: dict) -> dict:

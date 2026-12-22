@@ -12,6 +12,10 @@
 // ページ送りの経路 (レール・ページ移動・前後ボタン) は `S.page` を書き換えて `render()` を呼ぶ
 // だけなので、各経路で解除を足すより、選択を読む所 (`currentSel`) で突き合わせる方が漏れない。
 //
+// 選択は矩形を 2 つ持つ。`bbox` は画面に描かれた大きさで、選択枠の位置に使う。`limit` はモデルの
+// 箱の和で、ページ内へ収める丸めに使う (サーバと同じ箱で丸めないと、プレビューと確定後がずれる)。
+// 短い訳語に置換した文字は元の文字列の箱を持ち続けるので、2 つは一致しないことがある。
+//
 // 切り取り・コピー・貼り付けの置き場はサーバに 1 つだけあり、画面は `state` の `clipboard` の
 // 写し (`S.clipboard`) で貼り付けボタンの可否と切り取り待ちの印を決める。印はページの SVG の
 // ノードに付けるクラスなので、SVG を描き直すたびに `paintCutMarks` で付け直す。
@@ -102,11 +106,9 @@ function drawMoveOverlay() {
   var svgEl = host.querySelector("svg");
   syncClipButtons();
   if (!sel || !svgEl) { return; }
-  // 貼り付けた直後の選択は外接矩形を持たない (`pasteHere`)。描いた SVG のノードから測る
-  if (!sel.bbox) {
-    sel.bbox = nodesBBox(svgEl, sel.elIds);
-    if (!sel.bbox) { clearMoveSel(); return; }
-  }
+  // 枠は描き直すたびに SVG のノードから測る (貼り付けた直後の選択はまだ `bbox` を持たない)
+  sel.bbox = nodesBBox(svgEl, sel.elIds);
+  if (!sel.bbox) { clearMoveSel(); return; }
   var box = document.createElement("div");
   box.className = "move-box";
   placeRect(box, sel.bbox, svgEl, host);
@@ -133,20 +135,35 @@ function nodesBBox(svgEl, elIds) {
   return { x: a.x, y: a.y, w: b.x - a.x, h: b.y - a.y };
 }
 
-/** ラバーバンドで引いた範囲 (ページ座標) に完全に入る要素を選ぶ */
+/** 描かれた大きさがページ座標の矩形 `rect` に完全に入る要素の id。大きさの無いノードは除く */
+function drawnIdsInRect(svgEl, rect) {
+  var ids = [];
+  svgEl.querySelectorAll("[data-el]").forEach(function (n) {
+    var r = n.getBoundingClientRect();
+    if (!r.width && !r.height) { return; }
+    var a = clientToPage(svgEl, r.left, r.top), b = clientToPage(svgEl, r.right, r.bottom);
+    if (a.x >= rect.x && a.y >= rect.y && b.x <= rect.x + rect.w && b.y <= rect.y + rect.h) {
+      ids.push(+n.getAttribute("data-el"));
+    }
+  });
+  return ids;
+}
+
+/** ラバーバンドで引いた範囲 (ページ座標) に、見た目かモデルの箱が完全に入る要素を選ぶ */
 async function selectInRegion(rect) {
   var pg = S.PAGES[S.page];
   var key = pkey();
   var res;
   try {
-    res = await ui.rpc("selectRegion", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, rect: rect });
+    var drawn = drawnIdsInRect(ui.host.querySelector("svg"), rect);
+    res = await ui.rpc("selectRegion", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, rect: rect, drawnIds: drawn });
   } catch (err) {
     ui.toast(String((err && err.message) || "範囲を選べませんでした"), "error");
     return;
   }
   if (key !== pkey() || !isMoveActive()) { return; } // 取得中にページかツールが変わった
   if (!res.elIds.length) { ui.toast(NO_ELEMENTS_MSG); return; }
-  S.moveSel = { elIds: res.elIds, bbox: res.bbox };
+  S.moveSel = { elIds: res.elIds, bbox: null, limit: res.bbox };
   selKey = key;
   drawMoveOverlay();
 }
@@ -193,7 +210,7 @@ async function commitMove(dx, dy) {
   if (!res.dx && !res.dy) { return false; }
   // 待つ間に選択が解かれていなければ、選択を保ったまま枠を動いた先へ
   if (S.moveSel === sel) {
-    sel.bbox = { x: sel.bbox.x + res.dx, y: sel.bbox.y + res.dy, w: sel.bbox.w, h: sel.bbox.h };
+    sel.limit = { x: sel.limit.x + res.dx, y: sel.limit.y + res.dy, w: sel.limit.w, h: sel.limit.h };
   }
   await ui.afterEdit();
   return true;
@@ -207,7 +224,7 @@ function installMoveDrag() {
     var b = clientToPage(drag.svgEl, e.clientX, e.clientY);
     var sz = pageSizeOf(drag.svgEl);
     var bb = S.moveSel.bbox;
-    drag.delta = clampDelta(bb, b.x - a.x, b.y - a.y, sz.w, sz.h);
+    drag.delta = clampDelta(S.moveSel.limit, b.x - a.x, b.y - a.y, sz.w, sz.h);
     S.dragMoved = true;
     previewDelta(drag, drag.delta);
     placeRect(drag.box, { x: bb.x + drag.delta.dx, y: bb.y + drag.delta.dy, w: bb.w, h: bb.h }, drag.svgEl, ui.host);
@@ -267,7 +284,7 @@ async function pasteHere() {
   }
   clearMoveSel();
   if (res.elIds.length && key === pkey()) {
-    S.moveSel = { elIds: res.elIds, bbox: null };
+    S.moveSel = { elIds: res.elIds, bbox: null, limit: res.bbox };
     selKey = key;
   }
   await ui.afterEdit();

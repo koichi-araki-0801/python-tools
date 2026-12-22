@@ -14,6 +14,7 @@ import threading
 import zipfile
 from pathlib import Path
 
+import pymupdf
 import pytest
 from playwright.sync_api import expect
 
@@ -1788,9 +1789,9 @@ def _wait_el_x(page, el_id, old_x, *, changed):
 
 
 def _wait_movesel_x(page, old_x):
-    """選択枠の外接矩形 (`S.moveSel.bbox.x`) が old_x から変わるまで待つ。"""
+    """選んだ要素の箱の和 (`S.moveSel.limit.x`) が old_x から変わるまで待つ。"""
     page.wait_for_function(
-        "(old) => { var s = window.__state.moveSel; return !!s && Math.abs(s.bbox.x - old) > 1e-6; }",
+        "(old) => { var s = window.__state.moveSel; return !!s && Math.abs(s.limit.x - old) > 1e-6; }",
         arg=old_x,
         timeout=10_000,
     )
@@ -1825,6 +1826,69 @@ def test_move_tool_drag_moves_and_undo_restores(e2e_page, vector_pdf):
 
     page.keyboard.press("Control+z")
     _wait_el_x(page, el_id, x0, changed=False)
+
+
+def _replace_and_goto_step3(page, pdf, source, target, joined=False):
+    """`pdf` の `source` を辞書で `target` へ置換してから手順 3 へ進む。`joined` は折返しを
+    連結して取り込んだ語 (複数行に一致させる) として登録する。"""
+    page.goto(f"/?token={TOKEN}")
+    reset_session(page)
+    with page.expect_file_chooser() as fc_info:
+        page.click("#btn-pick")
+    fc_info.value.set_files(str(pdf))
+    expect(page.locator("#filelist-count")).to_contain_text(
+        "1 ファイル", timeout=30_000
+    )
+    page.click("#btn-next")
+    page.evaluate(
+        "(a) => window.rpc('dictAdd', a)",
+        {"source": source, "target": target, "joined": joined},
+    )
+    page.click('[data-tab="dict"]')
+    page.click("#btn-reapply")
+    expect(page.locator("#doc-master")).to_contain_text(target, timeout=15_000)
+    page.click("#btn-next")
+    expect(page.locator("#trim-stage")).to_contain_text(target, timeout=15_000)
+
+
+def _pick_glyphs(page, text, pad=6):
+    """移動ツールで、見えている `text` のすぐ外 (pad px) を囲む。文字の画面上の矩形を返す。"""
+    page.click('[data-tool="move"]')
+    r = page.locator("#trim-stage svg [data-el]", has_text=text).first.bounding_box()
+    page.mouse.move(r["x"] - pad, r["y"] - pad)
+    page.mouse.down()
+    page.mouse.move(r["x"] + r["width"] + pad, r["y"] + r["height"] + pad, steps=5)
+    page.mouse.up()
+    expect(page.locator("#trim-stage .move-box")).to_have_count(1)
+    return r
+
+
+def test_move_selects_replaced_text_by_visible_glyphs(e2e_page):
+    """短い訳語に置換した文字は元の広い箱を持つが、見えている文字だけを囲めば選べる。"""
+    page = e2e_page
+    _replace_and_goto_step3(page, FIXTURE, "Sample body text", "銘柄")
+    r = _pick_glyphs(page, "銘柄")
+    ob = page.locator("#trim-stage .move-box").bounding_box()
+    assert ob["width"] == pytest.approx(r["width"], abs=4)
+    assert ob["x"] == pytest.approx(r["x"], abs=4)
+
+
+def test_move_selects_joined_wrap_by_visible_glyphs(e2e_page, tmp_path):
+    """折返し 3 行を 1 行の訳語へ置換した文字 (縦に大きい箱) も、見えている文字だけで選べる。"""
+    doc = pymupdf.open()
+    pg = doc.new_page(width=300, height=200)
+    for i, line in enumerate(("Name of the", "security held", "by the fund")):
+        pg.insert_text((60, 60 + 12 * i), line, fontsize=10)
+    pdf = tmp_path / "wrap.pdf"
+    doc.save(pdf)
+    doc.close()
+    page = e2e_page
+    _replace_and_goto_step3(
+        page, pdf, "Name of the security held by the fund", "銘柄", True
+    )
+    _pick_glyphs(page, "銘柄", pad=3)
+    box = page.evaluate("() => window.__state.moveSel.limit")
+    assert box["h"] > 25  # 3 行分の箱のまま
 
 
 def test_move_tool_arrow_keys_move_by_1_and_10(e2e_page, vector_pdf):
@@ -1922,7 +1986,7 @@ def test_move_tool_arrow_down_moves_down_by_1(e2e_page, vector_pdf):
 
     page.keyboard.press("ArrowDown")
     page.wait_for_function(
-        "(old) => { var s = window.__state.moveSel; return !!s && Math.abs(s.bbox.y - old) > 1e-6; }",
+        "(old) => { var s = window.__state.moveSel; return !!s && Math.abs(s.limit.y - old) > 1e-6; }",
         arg=y0,
         timeout=10_000,
     )
