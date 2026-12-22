@@ -76,7 +76,7 @@ def _normalized_lines(text: str) -> list[str]:
     return lines
 
 
-def requirements_digest(
+def _requirements_digest(
     root: Path, files: Sequence[str] | None = None
 ) -> dict[str, str]:
     """相対パス → 正規化して並べ替えた行の SHA256。無いファイルは `"missing"`。"""
@@ -104,7 +104,7 @@ def write_stamp(
 ) -> None:
     """stamp を書く。`files` を省くとそのプロジェクトの requirements と pin。"""
     tracked = files if files is not None else _project_files(project)
-    data = {"files": requirements_digest(root, tracked)}
+    data = {"files": _requirements_digest(root, tracked)}
     _stamp_path(root, project).write_text(
         json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
@@ -137,7 +137,7 @@ def check(root: Path, project: str = "root") -> str | None:
             raise TypeError
     except (ValueError, KeyError, TypeError):
         return f"setup-dev の記録 ({stamp.name}) を読めません。"
-    current = requirements_digest(root, _project_files(project))
+    current = _requirements_digest(root, _project_files(project))
     changed = sorted(k for k in current if current[k] != recorded.get(k))
     if changed:
         return f"setup-dev のあとで requirements が変わりました: {', '.join(changed)}"

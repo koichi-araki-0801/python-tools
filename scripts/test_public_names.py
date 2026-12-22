@@ -25,6 +25,8 @@ import subprocess
 import sys
 import tomllib
 
+import pytest
+
 _REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 sys.path.insert(0, str(_REPO_ROOT / "scripts" / "lib"))
@@ -34,17 +36,6 @@ _DOTTED_RE = re.compile(r"[A-Za-z_][\w.]*\.[A-Za-z_]\w*")
 
 # エントリポイントとして外から呼ばれる名前。
 _ALLOWED_NAMES = frozenset({"main"})
-
-# 個別に公開のまま残す (path, name)。
-# `render_markdown` は workspace 側の写しのテスト (`docs/_build/test_md2html.py`) が呼ぶ。
-# `REPO_CONFIGS` は monorepo の `scripts/check-comments.py` と共通の設定表の名前。
-# 対で保守するファイルは名前を両側でそろえるので、このリポジトリの中で参照が無くても公開に残す。
-_ALLOWED_PAIRS = frozenset(
-    {
-        ("docs/_build/md2html.py", "render_markdown"),
-        ("scripts/check_comments.py", "REPO_CONFIGS"),
-    }
-)
 
 
 # ── ファイルの分類 ──
@@ -125,7 +116,7 @@ class _Repo:
         tracked = [
             f
             for f in out.decode("utf-8").split("\0")
-            if f and dev_projects.is_own_path(f)
+            if f and dev_projects.is_own_path(f) and (root / f).is_file()
         ]
         self.files = [
             pathlib.Path(f)
@@ -336,13 +327,14 @@ class _Repo:
             for nm in _defined_names(self.tree(p)):
                 if nm.startswith("_") or nm in _ALLOWED_NAMES:
                     continue
-                key = (p.as_posix(), nm)
-                if key in _ALLOWED_PAIRS or (p, nm) in refs:
-                    continue
-                found.append(f"{key[0]}:{nm}")
+                if (p, nm) not in refs:
+                    found.append(f"{p.as_posix()}:{nm}")
         return found
 
 
+@pytest.mark.skipif(
+    not (_REPO_ROOT / ".git").exists(), reason="ファイルの一覧を git から取るため"
+)
 def test_no_unreferenced_public_names():
     assert _Repo(_REPO_ROOT).unreferenced() == []
 

@@ -2,7 +2,7 @@
 """PdfToSvg 操作手順書向けの実機スクリーンショット自動取得ハーネス。
 
 `pdftosvg/src/web/server.py` の `create_server()` を直接起動し（`app.py` の Edge 起動・
-60 秒アイドル watchdog を経由しないので撮影中にサーバが落ちない）、Playwright(chromium) で
+60 秒アイドル watchdog を経由しないので撮影中にサーバが落ちない）、Playwright + Edge で
 4 ステップの実画面を撮影して `docs/pdftosvg/images/` に PNG 出力する。
 
 - 入力 PDF (色モード): `test/fixtures/vector_sample.pdf`（"Header A" / "Value 123"）。
@@ -233,7 +233,7 @@ def main():
     try:
         # ローカル HTTP サーバ（_start_server）の実画面を撮影するため http: の取得が要る。
         # allowed_schemes=None を明示し、意図的な素通しであることを示す。
-        with shot_helper.chromium() as browser:
+        with shot_helper.edge() as browser:
             with shot_helper.page_context(
                 browser, 1280, 880, allowed_schemes=None
             ) as page:

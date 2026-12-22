@@ -12,7 +12,7 @@ import md2html  # noqa: E402
 
 
 def test_strip_comments_removes_midline_outside_fence():
-    # 行頭に限らず行中のコメントも除去する（従来は行頭開始のみが対象だった）。
+    # 行頭に限らず行中のコメントも除去する。
     body = "before <!-- drop me --> after"
     assert md2html._strip_comments(body) == "before  after"
 
@@ -23,7 +23,7 @@ def test_strip_comments_keeps_backtick_fence_content():
 
 
 def test_strip_comments_keeps_tilde_fence_content():
-    # ~~~ フェンスも ``` と同様に保護対象（従来は ``` のみで誤除去していた）。
+    # ~~~ フェンスも ``` と同様に保護対象。
     body = "~~~\nkept <!-- inside --> as is\n~~~"
     assert md2html._strip_comments(body) == body
 
@@ -65,10 +65,18 @@ def test_audience_of_tolerates_yaml_bool_value(tmp_path):
 
 
 def test_page_embeds_canonical_stamp(tmp_path):
-    # 成果 HTML は monorepo へ複製されるため、鮮度と正典リポジトリを閲覧者が
-    # 判別できる刻印(正典 = python-tools・生成日)を末尾に必ず埋め込む
+    # HTML だけを配ることがあるので、原稿の場所と生成日を末尾に必ず入れる
     out = tmp_path / "stamp.html"
     md2html._page("刻印テスト", "book-guide", "", "<p>本文</p>", False, out, [])
     html = out.read_text(encoding="utf-8")
     assert "この文書の正典は python-tools リポジトリ" in html
     assert "生成日:" in html
+
+
+def test_callout_keeps_lists_as_lists(tmp_path):
+    body = "> [!INFO] 次の点が違います。\n> - 一つめ\n> - 二つめ\n>\n> 続きの段落"
+    html, _toc = md2html._render_markdown(body, 0, tmp_path, [], "x.md")
+    assert html == (
+        '<div class="callout callout-INFO"><span class="callout-tag">INFO</span>'
+        "次の点が違います。<ul><li>一つめ</li><li>二つめ</li></ul>続きの段落</div>"
+    )

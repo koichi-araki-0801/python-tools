@@ -23,11 +23,9 @@ Python から起動されたら止める (作り直しで自分自身を消す�
      検査 (`scripts/lib/venv_isolation.py`) を流し、通ったら stamp を書く。上書きで入れ直さない
      のは、requirements から消した依存が残って「入っていないこと」のテストの前提が崩れるため。
      途中で失敗したら stamp を書かない (次回も必ずやり直しになる)。
-  4. root のときだけ、docs の mermaid ランタイムを GitHub Releases から取得する
-     (`fetch_docs_vendor`。`--ci` で省く)。取得できなくても警告に留めて続行する — docs の
-     HTML ビルドだけが要る依存で、未配置時は整形コード表示へフォールバックするため。
-  5. root のときだけ `git config core.hooksPath scripts/hooks` (`--ci` で省く)。
-  6. 実行内容のサマリを表示する。
+  4. root のときだけ `git config core.hooksPath scripts/hooks` (`--ci` で省く。git の管理下でない
+     フォルダでは知らせて飛ばす)。
+  5. 実行内容のサマリを表示する。
 
 `--list-requirements` / `--list-pins` を付けた場合は上記を一切行わず、導入対象の
 requirements / pin ファイルを 1 行 1 件で出力して終了する (CI が同じ一覧を参照するための入口)。
@@ -68,8 +66,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import build_venv  # noqa: E402
 import dev_venv  # noqa: E402
-import fetch_docs_vendor  # noqa: E402
 from check_requirements import assert_pin_file, assert_requirements_file  # noqa: E402
+
+
+def _enable_hooks() -> str:
+    """コミットと push の前の検査を有効にし、結果の説明を返す。
+
+    git の管理下でないフォルダ (ファイルだけの複製) では使えないので、知らせて飛ばす。
+    """
+    git = shutil.which("git")
+    inside = git is not None and (ROOT / ".git").exists()
+    if not inside:
+        return "git の管理下でないため、コミットと push の前の検査は働きません"
+    _run([git, "config", "core.hooksPath", _HOOKS_PATH])
+    return f"{_HOOKS_PATH} (コミットと push の前に検査が走ります)"
 
 
 def _run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
@@ -194,7 +204,7 @@ def check_requirements(requirements: list[Path]) -> None:
 
 
 # ── 3. セットアップ本体 ──
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--list-requirements",
@@ -209,7 +219,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--ci",
         action="store_true",
-        help="CI 用。Edge の確認・docs vendor の取得・git hooksPath の設定を省く",
+        help="CI 用。Edge の確認と git hooksPath の設定を省く",
     )
     parser.add_argument(
         "--clean",
@@ -225,7 +235,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = parse_args(argv)
+    args = _parse_args(argv)
 
     # 列挙だけを求められた場合は、前提ツールの確認も導入も行わずに一覧を出して終える。
     # CI (`.github/workflows/ci.yml`) はこの出力で対象を受け取り、`REQUIREMENTS` を
@@ -286,12 +296,9 @@ def main(argv: list[str] | None = None) -> int:
     else:
         install_note = "requirements が前回と同じため導入を省きました"
 
-    # docs の mermaid ランタイム。取得できなくてもセットアップは成功で終える。
-    root_duties = not args.ci and name == "root"
-    vendor_ok = fetch_docs_vendor.fetch() if root_duties else None
-
-    if root_duties:
-        _run(["git", "config", "core.hooksPath", _HOOKS_PATH])
+    hooks_note = None
+    if not args.ci and name == "root":
+        hooks_note = _enable_hooks()
 
     print()
     print("=" * 60)
@@ -308,11 +315,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     for pin in pins:
         print(f"    - {pin.relative_to(ROOT).as_posix()}")
-    if root_duties:
-        print(
-            f"  docs vendor  : {'配置済み' if vendor_ok else '未取得 (mermaid 図は整形コード表示)'}"
-        )
-        print(f"  git hooksPath: {_HOOKS_PATH} (pre-commit でコメント規約を検査)")
+    if hooks_note is not None:
+        print(f"  git のフック : {hooks_note}")
     print()
     return 0
 

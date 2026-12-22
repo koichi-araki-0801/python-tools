@@ -12,23 +12,13 @@ ref 行から push するコミットが変えたファイルを集め、表で�
 venv が無い・古いときは、そのプロジェクトの setup-dev.bat を案内して止まる。対象外の
 プロジェクトは飛ばし、飛ばしたことを出力する。
 
-次を順に実行し、1 つでも失敗したら以降を走らせず終了コードをそのまま返す。`pdftosvg` と
-`graph-editor` の `test/` は
-同名モジュール(`test_edge_launch.py` 等)を含むため、1 回の `pytest` 呼び出しへ
-まとめない(import file mismatch。README の検証コマンドと同じ個別実行)。各 pytest の段は、
-そのプロジェクトの venv の Python で回す。
-  0. `python scripts/check_comments.py`(フルツリー。I-5: pre-commit フックは `--staged`
-     でステージ済みファイルだけを見るため、`--no-verify`・`core.hooksPath` 未設定 clone・
-     非 ASCII パスの quotepath 問題(I-1)のいずれでも素通りしうる。push 前に全ツリーを
-     検査し直し、失敗したら pytest 一式は走らせない)
-  0.5. `local-only/hooks/` の手元だけの検査 (git 管理外。置き場が無い端末では何もしない)
-  0.7. `python scripts/check_blocks.py`(JS の if / for / while の本体を波括弧で囲む規範。
-     Node の lint 基盤が無いので、構文木でなく字句で判定する)
-  0.8. `python scripts/check_ruff.py`(会社の複製と同じ規則の ruff lint と format の検査。
-     会社で初めて E402 や import の並び順の違反・未整形が見つかるのを防ぐ)
-  1. `pytest scripts` / `pytest docs/_build` (直下の `.venv`。常に走る)
-  2. `pytest pdftosvg` / `pytest graph-editor` (対象のときだけ)
-  3. `pytest pdftosvg -m e2e` / `pytest graph-editor -m e2e` (対象のときだけ)
+次を順に実行し、1 つでも失敗したら以降を走らせず終了コードをそのまま返す。
+  1. `check_comments.py`   コメントの書き方 (コミット時はステージ済みのファイルだけを見るので、ここで全部を見る)
+  2. `local-only/hooks/`   手元だけの検査 (git 管理外。無ければ何もしない)
+  3. `check_blocks.py`     JS の if / for / while の本体を波括弧で囲む規範
+  4. `check_ruff.py`       会社の複製と同じ規則の ruff (書き方と整形)
+  5. pytest                単体を全部、そのあと E2E。プロジェクトごとに、その venv の Python で回す
+     (`pdftosvg` と `graph-editor` の `test/` には同じ名前のファイルがあるので、1 回にまとめない)
 """
 
 from __future__ import annotations
@@ -107,87 +97,22 @@ def plan_steps(projects: list[str]) -> list[tuple[str, tuple[str, ...]]]:
     return units + e2es
 
 
-def run_pytest_steps(
-    steps: list[tuple[str, tuple[str, ...]]], *, root: Path = _ROOT
-) -> int:
-    """各段をそのプロジェクトの venv の Python で回す。所要を出力し、失敗したら即座に返す。"""
-    for name, extra in steps:
-        cmd = [str(dev_venv.venv_python(root, name)), "-m", "pytest", *extra]
-        print(f"[pre-push] $ {' '.join(cmd)}")
-        started = time.monotonic()
-        result = subprocess.run(cmd, cwd=root)
-        elapsed = time.monotonic() - started
-        print(f"[pre-push]   -> {elapsed:.1f}s (exit {result.returncode})")
-        if result.returncode != 0:
-            return result.returncode
-    return 0
+def _check_scripts(local_dir: Path = _LOCAL_CHECKS_DIR) -> list[Path]:
+    """pytest の前に、この順で走らせる検査のスクリプト。
 
-
-def run_check_comments(*, cwd: Path = _ROOT) -> int:
-    """`scripts/check_comments.py` をフルツリー(`--staged` 無し)で実行する(I-5)。
-
-    pre-commit フック(`pre_commit.py`)は `--staged` でステージ済みファイルだけを見るため、
-    `--no-verify`・`core.hooksPath` 未設定 clone・非 ASCII パスの quotepath 問題(I-1)の
-    いずれでも素通りしうる。push 前に全ツリーを検査し直すことで、pre-commit 1 箇所だけが
-    強制点という「常に緑のガード」化を避ける。
+    `local_dir` は、リポジトリに載せない検査の置き場 (`test_` で始まるものは除く)。無ければ空。
     """
-    cmd = [sys.executable, str(CHECK_COMMENTS_SCRIPT)]
+    local = sorted(p for p in local_dir.glob("*.py") if not p.name.startswith("test_"))
+    return [CHECK_COMMENTS_SCRIPT, *local, CHECK_BLOCKS_SCRIPT, CHECK_RUFF_SCRIPT]
+
+
+def _run(cmd: list[str], *, cwd: Path = _ROOT) -> int:
+    """`cmd` を実行し、所要と終了コードを出力する。"""
     print(f"[pre-push] $ {' '.join(cmd)}")
     started = time.monotonic()
-    result = subprocess.run(cmd, cwd=cwd)
-    elapsed = time.monotonic() - started
-    print(f"[pre-push]   -> {elapsed:.1f}s (exit {result.returncode})")
-    return result.returncode
-
-
-def run_local_checks(*, checks_dir: Path = _LOCAL_CHECKS_DIR, cwd: Path = _ROOT) -> int:
-    """`checks_dir` 直下の `*.py` (`test_` で始まるものを除く) を名前順に 1 本ずつ実行する。
-
-    リポジトリに載せない、その端末の作業環境に紐づく検査の口。リポジトリ側は置き場の場所と
-    流し方だけを知り、中身は知らない。置き場が無ければ何もせず 0 を返す (clone した端末・CI)。
-    1 本でも失敗したら残りは走らせず、その終了コードを返す。
-    """
-    if not checks_dir.is_dir():
-        return 0
-    scripts = sorted(
-        p for p in checks_dir.glob("*.py") if not p.name.startswith("test_")
-    )
-    for script in scripts:
-        cmd = [sys.executable, str(script)]
-        print(f"[pre-push] $ {' '.join(cmd)}")
-        started = time.monotonic()
-        result = subprocess.run(cmd, cwd=cwd)
-        elapsed = time.monotonic() - started
-        print(f"[pre-push]   -> {elapsed:.1f}s (exit {result.returncode})")
-        if result.returncode != 0:
-            return result.returncode
-    return 0
-
-
-def run_check_blocks(*, cwd: Path = _ROOT) -> int:
-    """`scripts/check_blocks.py` を実行する。
-
-    JS の制御構文の本体を波括弧で囲む規範を守らせる。本リポは Node の lint 基盤を持たないので、
-    字句で判定する Python 製の検査をここで走らせる。
-    """
-    cmd = [sys.executable, str(CHECK_BLOCKS_SCRIPT)]
-    print(f"[pre-push] $ {' '.join(cmd)}")
-    started = time.monotonic()
-    result = subprocess.run(cmd, cwd=cwd)
-    elapsed = time.monotonic() - started
-    print(f"[pre-push]   -> {elapsed:.1f}s (exit {result.returncode})")
-    return result.returncode
-
-
-def run_check_ruff(*, cwd: Path = _ROOT) -> int:
-    """`scripts/check_ruff.py` を実行する (会社の複製と同じ規則の ruff lint と format の検査)。"""
-    cmd = [sys.executable, str(CHECK_RUFF_SCRIPT)]
-    print(f"[pre-push] $ {' '.join(cmd)}")
-    started = time.monotonic()
-    result = subprocess.run(cmd, cwd=cwd)
-    elapsed = time.monotonic() - started
-    print(f"[pre-push]   -> {elapsed:.1f}s (exit {result.returncode})")
-    return result.returncode
+    code = subprocess.run(cmd, cwd=cwd).returncode
+    print(f"[pre-push]   -> {time.monotonic() - started:.1f}s (exit {code})")
+    return code
 
 
 def _target_venvs_ready(projects: list[str]) -> bool:
@@ -223,15 +148,15 @@ def main(stdin_text: str | None = None) -> int:
         return 1
 
     started = time.monotonic()
-    code = run_check_comments()
-    if code == 0:
-        code = run_local_checks()
-    if code == 0:
-        code = run_check_blocks()
-    if code == 0:
-        code = run_check_ruff()
-    if code == 0:
-        code = run_pytest_steps(plan_steps(projects))
+    commands = [[sys.executable, str(script)] for script in _check_scripts()]
+    for name, extra in plan_steps(projects):
+        python = dev_venv.venv_python(_ROOT, name)
+        commands.append([str(python), "-m", "pytest", *extra])
+    code = 0
+    for cmd in commands:
+        code = _run(cmd)
+        if code != 0:
+            break
     elapsed = time.monotonic() - started
     print(f"[pre-push] 検証一式 合計 {elapsed:.1f}s (exit {code})")
     if code != 0:

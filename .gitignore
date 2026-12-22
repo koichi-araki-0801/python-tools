@@ -5,10 +5,8 @@ build/
 out/
 test-results/
 coverage/
-docs/_build/vendor/mermaid.min.js
-docs/_build/vendor/mermaid-layout-elk.min.js
 AGENTS.md
 .mcp.json
 
-# 撤去した配布機構の複製
+# 手元だけの作業の置き場
 local-only/

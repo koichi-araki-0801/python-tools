@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="460" viewBox="0 0 1200 460">
-  <!-- SVG ラベル位置エディタ 全体アーキテクチャ図（正典）。変更後は docs/_build/svg2png.py で PNG を再生成する。 -->
+  <!-- SVG ラベル位置エディタ 全体アーキテクチャ図（正典） -->
   <style>
     text { font-family: 'BIZ UDPGothic', sans-serif; fill: #20242C; }
     .mono { font-family: 'BIZ UDGothic', monospace; }

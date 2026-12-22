@@ -129,7 +129,7 @@ _ROOT_ONLY: tuple[str, ...] = ("README.md",)
 # python-tools が持つ最上位のフォルダ。会社の複製にはこの外のフォルダ (別のツール) が同居し、
 # リポジトリ全体を見る検査はこの一覧と直下のファイルだけを対象にする。最上位のフォルダを
 # 増やしたらここへ足す。`scripts/check_comments.py` の `own_dirs` は同じ値の書き写し
-# (あちらは monorepo と同じ実装を保つため import しない。一致はテストが見る)。
+# (一致はテストが見る)。
 OWN_DIRS: tuple[str, ...] = (".github", "docs", "graph-editor", "pdftosvg", "scripts")
 
 _ZERO_SHA = "0" * 40

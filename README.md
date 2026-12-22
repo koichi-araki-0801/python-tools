@@ -60,7 +60,6 @@ graph-editor\setup-dev.bat
    `<venv>/python-tools-setup.json` に書く。次回からは、これが今の requirements と一致すれば
    導入を省く。一致しなければ venv を消して作り直す(上書きで入れ直すと、requirements から
    消した依存が残るため)。
-6. 直下の `setup-dev.bat` だけが、続けて docs の mermaid ランタイムを GitHub Releases から
    取得し(下記「docs の mermaid ランタイム」節。取得できなくても警告に留めて続行する)、
    `git config core.hooksPath scripts/hooks` で下記「開発フロー」節の 3 フックを有効化する。
 
@@ -92,25 +91,9 @@ PyMuPDF が入っていないことを `graph-editor/test/test_no_pymupdf.py` �
 
 ### docs の mermaid ランタイム
 
-`docs/_build/vendor/` の `mermaid.min.js` / `mermaid-layout-elk.min.js`(合わせて約 4MB)は
-git に入れず、GitHub Releases(タグ `docs-vendor-v1`)の `docs-vendor.tar.gz` として配布する。
-`setup-dev.bat` が `scripts/fetch_docs_vendor.py` を呼んで取得し、git 管理下の
-`docs/_build/vendor/manifest.txt` に書かれた sha256 と全件一致したときだけ配置する。
-既に一致していれば取得しない。
-
-取得できなくてもセットアップは成功で終わる。この 2 ファイルは docs の HTML ビルドだけが要る
-依存で、未配置のときは mermaid 図が整形コード表示になる(`md2html.py` が警告を積む)。
-
-`mermaid-layout-elk.min.js` は `@mermaid-js/layout-elk` を esbuild で単一 IIFE へ自前バンドル
-したもので、CDN に同一物は無い。版を差し替えるときはリポジトリ所有者が次を行う。
-
-```bat
-tar -czf docs-vendor.tar.gz -C docs\_build\vendor mermaid.min.js mermaid-layout-elk.min.js
-gh release upload docs-vendor-v1 docs-vendor.tar.gz --clobber
-```
-
-併せて `docs/_build/vendor/manifest.txt` の sha256 を新しい実体の値へ更新してコミットする。
-更新を忘れると他端末の取得は sha256 不一致で配置されず警告が出る(黙って違う実体を使うことはない)。
+`docs/_build/vendor/` の `mermaid.min.js` と `mermaid-layout-elk.min.js` は、手引きの HTML に図を埋め込む部品である。
+新しい版に替えるときは、ファイルを置き換え、同じフォルダの `manifest.txt` の版を書き換えて、
+`docs\_build\build_all.bat` で図が出ることを確かめる。
 
 ## 開発フロー(Git hooks)
 

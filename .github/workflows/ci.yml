@@ -12,8 +12,7 @@ permissions:
 
 # アクションは可変タグでなく**コミット SHA で pin** する。`@v5` のようなタグは指す先が
 # 動くため、上流のタグ移動 1 つで CI ランナー上の任意コード実行に到達する。版は末尾の
-# コメントで残し、更新時は SHA とコメントの両方を書き換える(monorepo `.github/workflows/ci.yml`
-# と同じ方針。SHA はそちらから流用)。
+# コメントで残し、更新時は SHA とコメントの両方を書き換える。
 jobs:
   # 依存を使わない検査。ランナーの `python` で走らせる(venv の作成に失敗しても結果が見える)。
   checks:
@@ -33,8 +32,8 @@ jobs:
 
       # コメント規約 (`docs/コメント規約.md`) の機械判定項目を検査する。pre-commit フック
       # (`scripts/hooks/pre_commit.py`)は `--staged` でステージ済みファイルだけを見るため、
-      # `--no-verify`・`core.hooksPath` 未設定 clone・非 ASCII パスの quotepath 問題(I-1)の
-      # いずれでも素通りしうる(実証済み)。CI では全ツリーを対象に強制点をもう 1 つ置く(I-5)。
+      # `--no-verify`・`core.hooksPath` 未設定 clone・非 ASCII パスの quotepath 問題の
+      # いずれでも素通りしうる。CI では全ツリーを対象に強制点をもう 1 つ置く。
       - name: Check comment conventions
         run: python scripts/check_comments.py
 
@@ -100,7 +99,7 @@ jobs:
           python-version: '3.13'
 
       # 開発機と同じ `setup_dev.py` で、このプロジェクトの開発用 venv だけを作る(分離の検査も
-      # 流れる)。`--ci` は Edge の確認・docs vendor の取得・git hooksPath の設定を省く。
+      # 流れる)。`--ci` は Edge の確認と git hooksPath の設定を省く。
       - name: Set up .venv
         run: python scripts/setup_dev.py --ci --project root
 
@@ -134,7 +133,7 @@ jobs:
           python-version: '3.13'
 
       # 開発機と同じ `setup_dev.py` で、このプロジェクトの開発用 venv だけを作る(分離の検査も
-      # 流れる)。`--ci` は Edge の確認・docs vendor の取得・git hooksPath の設定を省く。
+      # 流れる)。`--ci` は Edge の確認と git hooksPath の設定を省く。
       - name: Set up pdftosvg/.venv
         run: python scripts/setup_dev.py --ci --project pdftosvg
 
@@ -164,7 +163,7 @@ jobs:
           python-version: '3.13'
 
       # 開発機と同じ `setup_dev.py` で、このプロジェクトの開発用 venv だけを作る(分離の検査も
-      # 流れる)。`--ci` は Edge の確認・docs vendor の取得・git hooksPath の設定を省く。
+      # 流れる)。`--ci` は Edge の確認と git hooksPath の設定を省く。
       - name: Set up graph-editor/.venv
         run: python scripts/setup_dev.py --ci --project graph-editor
 

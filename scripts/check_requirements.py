@@ -2,8 +2,7 @@
 # -*- coding: utf-8 -*-
 """requirements.txt が「名前 + 省略可能なバージョン指定子」だけで書かれているかを検査する。
 
-monorepo `offline/lib/verify.ps1` の `Test-OfflineRequirementLine` /
-`Assert-OfflineRequirementsFile` の移植。pip は requirements ファイル内のオプション行
+pip は requirements ファイル内のオプション行
 (`--extra-index-url` / `--find-links` / `-e` 等)・直 URL 参照 (`pkg @ https://...`)・
 ベアなローカルパス (`./downloads/numpy-1.9.2-cp34-none-win32.whl` は pip 公式ドキュメントに
 載る正式な形) をすべて requirement として受け取る。編集 1 行で解決先そのものを差し替え
@@ -13,10 +12,7 @@ monorepo `offline/lib/verify.ps1` の `Test-OfflineRequirementLine` /
 「名前 + 省略可能なバージョン指定子」だけ。extras / 環境マーカ / URL / パス / ハッシュ指定は
 すべて不可。
 
-CLI は `-Path <file>` と位置引数の両方を受け付ける。`-Path` は、monorepo の
-`docs/_build/build_all.bat` (本リポの `docs/_build/` と対で保守する) が monorepo 側の
-`check-requirements.bat` を `-Path` 付きで呼ぶ形と揃えるために残す。
-複数ファイルを渡すと全件を検査する。`--pin <file> ...` で PyMuPDF の pin ファイル
+引数に渡したファイルを全件検査する。`--pin <file> ...` で PyMuPDF の pin ファイル
 (`pdftosvg/pymupdf-pin.txt`) を `assert_pin_file` の形式で検査する。
 
 pip を呼ぶ入口の列挙ガード(`KNOWN_PIP_ENTRYPOINTS` / `find_pip_call_files`)もここに置く。
@@ -138,8 +134,7 @@ def assert_pin_file(path: Path) -> None:
 # ── pip 入口列挙ガード ──
 
 # 「入口」= リポ内で pip install/download を実行するファイル。`.py` / `.yml` / `.yaml` に
-# 加えて `.bat` も走査する(かつて `docs/_build/build_all.bat` が `.bat` から直接 pip を
-# 呼んでいたように、拡張子で機械的に対象外にはできない)。
+# 加えて `.bat` も走査する (`.bat` からも直接 pip を呼べるため)。
 KNOWN_PIP_ENTRYPOINTS = frozenset(
     {
         "scripts/setup_dev.py",
@@ -158,8 +153,7 @@ _GUARD_SELF_EXCLUDE = frozenset(
 _PIP_SCAN_EXTENSIONS = (".py", ".yml", ".yaml", ".bat")
 
 # 走査から外すディレクトリ名。git の管理対象に頼らずファイルシステムを直接歩くため、
-# 生成物・依存物・撤去済み複製の置き場はここで名前によって落とす(列挙しないと
-# `local-only/` に残る撤去済み配布機構等が「未検査の pip 入口」として挙がる)。
+# 生成物・依存物・手元だけの作業の置き場 (`local-only/`) は、ここで名前によって落とす。
 # `scripts/check_comments.py` の `skip_dir_names` と同じ考え方で、集合は各ガードが
 # 自前に持つ(検査どうしを相互 import しない)。
 _SCAN_SKIP_DIR_NAMES = frozenset(
@@ -262,15 +256,9 @@ def find_pip_call_files(repo_root: Path) -> set[str]:
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "-Path",
-        dest="path_flag",
-        default=None,
-        help="検査対象 requirements.txt (monorepo の build_all.bat と同じ -Path 付きの呼び出し形)",
-    )
-    parser.add_argument(
         "paths",
         nargs="*",
-        help="検査対象 requirements.txt (複数可。-Path 未指定時に使う)",
+        help="検査対象 requirements.txt (複数可)",
     )
     parser.add_argument(
         "--pin",
@@ -287,11 +275,10 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
-    targets = [args.path_flag] if args.path_flag else list(args.paths)
+    targets = list(args.paths)
     if not targets and not args.pin:
         print(
-            "[error] 検査対象の requirements.txt か pin ファイルを指定してください"
-            " (-Path・位置引数・--pin)",
+            "[error] 検査対象の requirements.txt か pin ファイルを指定してください",
             file=sys.stderr,
         )
         return 1

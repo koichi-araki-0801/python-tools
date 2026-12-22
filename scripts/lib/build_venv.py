@@ -4,8 +4,7 @@
 
 `graph-editor/scripts/build.py` / `pdftosvg/scripts/build.py` (exe ビルド用の `.venv-build`)
 と `scripts/setup_dev.py` (開発用の `.venv`) から import して使う。venv の作成と pip の呼び出しを
-ここへ集め、pip の入口と形式検査の位置を 1 か所に保つ (monorepo
-`scripts/lib/build-python-venv.ps1` の移植が元)。
+ここへ集め、pip の入口と形式検査の位置を 1 か所に保つ。
 
 依存は PyPI から導入する。requirements の形式検査は導入の前に必ず通す
 (`assert_requirements_file`)。索引がネットワーク上にあるぶん、オプション行や直 URL 参照で

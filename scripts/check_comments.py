@@ -4,15 +4,11 @@
 
 「日本語かどうか」の厳密判定はしない (誤検知を避けるため)。検査項目は 3 ルール族:
 
-  - ハード失敗 (exit 1): `.ps1` の扱い (BOM / `.bat` 併設、またはリポによっては
-    `.ps1` そのものの不在)、コメント・テスト名・docs 原稿に残るレビュー所見番号
+  - 失敗 (exit 1): `.ps1` があること、コメント・テスト名・docs 原稿に残るレビュー所見番号
     (英字 1 文字 + 番号の識別子)。
   - 警告のみ (exit 0): `.ts`/`.js` 系ファイル先頭の装飾ボックスヘッダ有無。
 
-検査ロジックは monorepo `scripts/check-comments.py` と同一実装であり、リポジトリ間の
-差異は本ファイル冒頭の `REPO_CONFIGS` にだけ閉じる。各リポは自分の設定だけを持ち、
-他リポで使う場合はそのリポの設定を `REPO_CONFIGS` へ書き `_ACTIVE_REPO` をそのキーに
-する (ロジック本体は変更しない)。
+検査の設定 (見るフォルダ・除くフォルダ) は、冒頭の `_CFG` にまとめてある。
 """
 
 from __future__ import annotations
@@ -25,60 +21,38 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# ── 0. リポ別設定 ──
-# 「同一実装 + リポ別設定」の要。検査ロジック (§3〜§5) はここを読むだけで、
-# リポジトリ名指しの分岐を持たない。キーの意味:
-#   skip_dir_names / skip_dir_prefixes : 全走査 (§4 box header・§5 所見番号) の除外
-#   ps1_mode        : "forbid" = `.ps1` が 1 つでもあればエラー
-#                      (Python + `.bat` ランチャのみで構成するリポ向け)。
-#                      "check" = 旧来どおり BOM + `.bat` 併設を個別に検査
-#                      (`.ps1` を実際に運用する monorepo 側で使う想定)。
-#   ps1_skip_dir_names / ps1_skip_dir_prefixes : `.ps1` 探索専用の除外
-#   bat_pairing_exceptions : "check" モードで `.bat` 併設を免除するパス集合
-#   box_header_roots : 装飾ボックスヘッダ検査の対象ルート一覧。`None` はリポ全体
-#   shell_shim_prefixes : 拡張子なしファイルをシェルスクリプト扱いする前方一致集合
-#                          (例: git hook シム)
-#   docs_src_pattern : docs 原稿側の所見番号検査を当てるパスの正規表現
-#   finding_id_skip_prefixes : §5 所見番号検査だけを免除する前方一致パス集合
-#                               (ディレクトリ自体は §4 等の走査対象に残る点が
-#                               `skip_dir_names` と違う)。現状はどちらのリポジトリも
-#                               該当ディレクトリが無いため空。
-#   own_dirs : このリポが持つ最上位のフォルダ。`None` はリポ全体。タプルなら、その外の
-#              最上位のフォルダ (同じ作業コピーに同居する別のツールの置き場) は読まない。
-#              直下のファイルは常に読む。
-REPO_CONFIGS: dict[str, dict] = {
-    "python-tools": {
-        "skip_dir_names": frozenset(
-            {
-                ".git",
-                "__pycache__",
-                ".pytest_cache",
-                "local-only",
-                "dist",
-                "build",
-                "out",
-                "coverage",
-                "test-results",
-                "vendor",
-            }
-        ),
-        "skip_dir_prefixes": (".venv",),
-        "ps1_mode": "forbid",
-        "ps1_skip_dir_names": frozenset({".git", "local-only"}),
-        "ps1_skip_dir_prefixes": (".venv",),
-        "bat_pairing_exceptions": frozenset(),
-        "box_header_roots": None,
-        "shell_shim_prefixes": ("scripts/hooks/",),
-        "docs_src_pattern": re.compile(r"^docs/[^/]+/src/"),
-        "finding_id_skip_prefixes": (),
-        # 会社の複製には python-tools の外のフォルダが同居する。値は
-        # `scripts/lib/dev_projects.py` の `OWN_DIRS` と同じ (一致はテストが見る)。
-        "own_dirs": (".github", "docs", "graph-editor", "pdftosvg", "scripts"),
-    },
+# ── 0. 設定 ──
+# キーの意味:
+#   skip_dir_names / skip_dir_prefixes : すべての検査で見ないフォルダ
+#   ps1_skip_dir_names : `.ps1` を探すときに見ないフォルダ (生成物の置き場は見る)
+#   own_dirs : python-tools が持つ最上位のフォルダ。この外のフォルダ (同居する別のツール) は読まない。
+#              直下のファイルは常に読む。`None` は全体 (テスト用)
+_CFG: dict = {
+    "skip_dir_names": frozenset(
+        {
+            ".git",
+            "__pycache__",
+            ".pytest_cache",
+            "local-only",
+            "dist",
+            "build",
+            "out",
+            "coverage",
+            "test-results",
+            "vendor",
+        }
+    ),
+    "skip_dir_prefixes": (".venv",),
+    "ps1_skip_dir_names": frozenset({".git", "local-only"}),
+    # 会社の複製には python-tools の外のフォルダが同居する。値は
+    # `scripts/lib/dev_projects.py` の `OWN_DIRS` と同じ (一致はテストが見る)。
+    "own_dirs": (".github", "docs", "graph-editor", "pdftosvg", "scripts"),
 }
-_ACTIVE_REPO = "python-tools"
-_CFG = REPO_CONFIGS[_ACTIVE_REPO]
 
+# 拡張子の無いファイルをシェルスクリプトとして扱う所 (git のフック)
+_SHELL_SHIM_PREFIXES = ("scripts/hooks/",)
+# 原稿として所見番号を見る所
+_DOCS_SRC_RE = re.compile(r"^docs/[^/]+/src/")
 _LINE_SPLIT_RE = re.compile(r"\r\n|\r|\n")
 
 
@@ -87,7 +61,7 @@ def _rel(f: Path) -> str:
     return f.relative_to(ROOT).as_posix()
 
 
-# ── 1. ファイル収集 (§4 box header・§5 所見番号 共用) ──
+# ── 1. ファイル収集 ──
 def _is_skip_dir(name: str) -> bool:
     if name in _CFG["skip_dir_names"]:
         return True
@@ -101,19 +75,25 @@ def _is_own_rel(rel: str) -> bool:
     return own is None or len(parts) == 1 or parts[0] in own
 
 
+def _is_checked_rel(rel: str, is_skip=_is_skip_dir) -> bool:
+    """検査するパスか (`own_dirs` の内側で、見ないフォルダの中でない)。"""
+    folders = rel.split("/")[:-1]
+    return _is_own_rel(rel) and not any(is_skip(name) for name in folders)
+
+
 def _is_own_dir(d: Path) -> bool:
     """フォルダ `d` が `own_dirs` の内側か (最上位のフォルダ名で決める)。"""
     own = _CFG["own_dirs"]
     return own is None or _rel(d).split("/")[0] in own
 
 
-def _walk(directory: Path, acc: list[Path]) -> None:
+def _walk(directory: Path, acc: list[Path], is_skip=_is_skip_dir) -> None:
     """`directory` 配下のファイルを再帰収集する (`skip_dir_names` 等と `own_dirs` の外は降りない)。"""
     for entry in sorted(directory.iterdir(), key=lambda p: p.name):
         if entry.is_dir():
-            if _is_skip_dir(entry.name) or not _is_own_dir(entry):
+            if is_skip(entry.name) or not _is_own_dir(entry):
                 continue
-            _walk(entry, acc)
+            _walk(entry, acc, is_skip)
         else:
             acc.append(entry)
 
@@ -143,9 +123,7 @@ def _repo_files(is_skip=_is_skip_dir) -> list[Path] | None:
         return None
     files: list[Path] = []
     for rel in sorted(set(out.stdout.split("\0"))):
-        if not rel or not _is_own_rel(rel):
-            continue
-        if any(is_skip(part) for part in rel.split("/")[:-1]):
+        if not rel or not _is_checked_rel(rel, is_skip):
             continue
         f = ROOT / rel
         if f.is_file():  # 追跡中でも作業ツリーから消したものは読まない
@@ -153,77 +131,29 @@ def _repo_files(is_skip=_is_skip_dir) -> list[Path] | None:
     return files
 
 
-# ── 2. PowerShell 検査 (§3: forbid / check の 2 モード) ──
+# ── 2. `.ps1` が無いこと (Python と `.bat` だけで構成する方針) ──
 def _find_ps1_files() -> list[Path]:
-    skip_names = _CFG["ps1_skip_dir_names"]
-    skip_prefixes = _CFG["ps1_skip_dir_prefixes"]
-
     def is_skip(name: str) -> bool:
-        if name in skip_names:
+        if name in _CFG["ps1_skip_dir_names"]:
             return True
-        return any(name.startswith(p) for p in skip_prefixes)
+        return any(name.startswith(p) for p in _CFG["skip_dir_prefixes"])
 
     files = _repo_files(is_skip)
-    if files is not None:
-        return [f for f in files if f.suffix == ".ps1"]
-
-    acc: list[Path] = []
-
-    def walk_ps1(directory: Path) -> None:
-        for entry in sorted(directory.iterdir(), key=lambda p: p.name):
-            if entry.is_dir():
-                if is_skip(entry.name) or not _is_own_dir(entry):
-                    continue
-                walk_ps1(entry)
-            elif entry.suffix == ".ps1":
-                acc.append(entry)
-
-    walk_ps1(ROOT)
-    return acc
+    if files is None:
+        files = []
+        _walk(ROOT, files, is_skip)
+    return [f for f in files if f.suffix == ".ps1"]
 
 
 def _check_ps1(errors: list[str], restrict_to: frozenset[str] | None = None) -> None:
-    mode = _CFG["ps1_mode"]
-    ps1_files = _find_ps1_files()
-    if restrict_to is not None:
-        ps1_files = [f for f in ps1_files if _rel(f) in restrict_to]
-
-    if mode == "forbid":
-        # このリポは Python + `.bat` ランチャだけで構成する方針 (設計正典参照)。
-        # `.ps1` が 1 つでも見つかったら、置き場を間違えたコードとして落とす。
-        for f in ps1_files:
+    for f in _find_ps1_files():
+        if restrict_to is None or _rel(f) in restrict_to:
             errors.append(
-                f"{_rel(f)}: .ps1 は使用しない方針 (このリポは Python + .bat ランチャで統一する。"
-                ".py へ書き換えるか、.ps1 が要るリポの config へ移す)"
+                f"{_rel(f)}: .ps1 は使用しない方針 (.py と、それを呼ぶ .bat に書き換える)"
             )
-        return
-
-    if mode == "check":
-        # 非 ASCII を含む `.ps1` は cp932 環境での文字化け回避のため UTF-8 BOM 必須。
-        # 併せて、単体起動する `.ps1` には同名 `.bat` ランチャの併設を要求する
-        # (dot-source 専用ライブラリ・Pester テストは `bat_pairing_exceptions` で免除)。
-        exceptions = _CFG["bat_pairing_exceptions"]
-        for f in ps1_files:
-            r = _rel(f)
-            buf = f.read_bytes()
-            has_non_ascii = any(b > 0x7F for b in buf)
-            has_bom = buf[:3] == b"\xef\xbb\xbf"
-            if has_non_ascii and not has_bom:
-                errors.append(
-                    f"{r}: 非 ASCII を含む .ps1 に UTF-8 BOM が無い (cp932 文字化け回避のため必須)"
-                )
-            if r not in exceptions and not r.endswith(".Tests.ps1"):
-                bat = f.with_suffix(".bat")
-                if not bat.exists():
-                    errors.append(
-                        f"{r}: 同名 .bat ランチャが無い (.ps1 には .bat を併設する)"
-                    )
-        return
-
-    raise ValueError(f"unknown ps1_mode: {mode!r}")
 
 
-# ── 3. TS/JS のファイル先頭装飾ボックスヘッダ (§4: 警告のみ) ──
+# ── 3. TS/JS のファイル先頭装飾ボックスヘッダ (警告のみ) ──
 _TSJS_EXT = {".ts", ".tsx", ".js", ".cjs", ".mjs"}
 
 
@@ -243,20 +173,11 @@ def _starts_with_box_header(text: str) -> bool:
     return i < len(lines) and lines[i].strip().startswith("// ===")
 
 
-def _in_box_root(r: str) -> bool:
-    roots = _CFG["box_header_roots"]
-    if roots is None:
-        return True
-    return any(r == root or r.startswith(f"{root}/") for root in roots)
-
-
 def _check_box_headers(warnings: list[str], all_files: list[Path]) -> None:
     for f in all_files:
         if f.suffix not in _TSJS_EXT:
             continue
         r = _rel(f)
-        if not _in_box_root(r):
-            continue
         if r.endswith(".d.ts"):
             continue
         try:
@@ -269,7 +190,7 @@ def _check_box_headers(warnings: list[str], all_files: list[Path]) -> None:
             warnings.append(f"{r}: ファイル先頭の装飾ボックスヘッダ (// ===) が無い")
 
 
-# ── 4. レビュー所見番号の残存 (§5: ハード失敗) ──
+# ── 4. レビュー所見番号の残存 (失敗にする) ──
 # 規約「過去の経緯を書かない」のうち機械判定できる形 = 監査所見の識別子 (「所見」+ 番号、
 # 英字 F/P/R + 番号、root + 英字番号、run + 番号) を、コメント行・テスト名・docs 原稿から
 # 締め出す。番号は監査資料の中でしか意味を持たず、コードを読む人には解決できない参照になる
@@ -328,7 +249,7 @@ def _is_test_file(r: str) -> bool:
 def _syntax_key_for(r: str, ext: str) -> str | None:
     if ext in _EXT_SYNTAX:
         return _EXT_SYNTAX[ext]
-    if ext == "" and any(r.startswith(p) for p in _CFG["shell_shim_prefixes"]):
+    if ext == "" and any(r.startswith(p) for p in _SHELL_SHIM_PREFIXES):
         return "sh"
     return None
 
@@ -395,12 +316,8 @@ def _check_finding_ids(
 
 
 def _check_finding_ids_all(errors: list[str], all_files: list[Path]) -> None:
-    docs_pattern = _CFG["docs_src_pattern"]
-    skip_prefixes = _CFG["finding_id_skip_prefixes"]
     for f in all_files:
         r = _rel(f)
-        if any(r.startswith(p) for p in skip_prefixes):
-            continue
         ext = f.suffix
         key = _syntax_key_for(r, ext)
         if key:
@@ -412,7 +329,7 @@ def _check_finding_ids_all(errors: list[str], all_files: list[Path]) -> None:
                 continue
             _check_finding_ids(errors, r, text, key, FINDING_ID_CODE)
             continue
-        if ext == ".md" and docs_pattern.match(r):
+        if ext == ".md" and _DOCS_SRC_RE.match(r):
             try:
                 text = f.read_text(encoding="utf-8")
             except (UnicodeDecodeError, OSError):
@@ -479,7 +396,7 @@ def main() -> int:
 
     restrict: frozenset[str] | None = None
     if args.staged:
-        restrict = frozenset(p for p in _staged_files() if _is_own_rel(p))
+        restrict = frozenset(p for p in _staged_files() if _is_checked_rel(p))
         all_files = [f for p in restrict if (f := ROOT / p).is_file()]
     else:
         all_files = _repo_files()
