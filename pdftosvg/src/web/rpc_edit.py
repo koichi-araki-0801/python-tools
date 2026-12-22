@@ -493,7 +493,7 @@ def _rpc_updateBorder(s: WebSession, args: dict) -> dict:
 
 
 # 手動の上書きの置換語の上限文字数 (外部由来の入力なので上限を置く)。
-MAX_COVER_TEXT_CHARS = 200
+_MAX_COVER_TEXT_CHARS = 200
 # 枠線の太さの範囲 (pt)。正典は `resources/web/index.html` の `#border-width` の `min` / `max` で、
 # クライアントはその属性を読んで検査する。サーバは HTML を読めないので同じ値をここに持つ。
 # 片方だけ変えると、UI で打てる値がサーバで拒否される (または逆)。
@@ -554,7 +554,7 @@ def _cover_text(args: dict) -> str:
         raise ValueError("追加する文字の指定が正しくありません。")
     # 切り詰めた末尾が改行や空白で終わると空の末尾行が残るので、切った後にも strip する。
     return (
-        normalize_newlines(sanitize_text(text)).strip()[:MAX_COVER_TEXT_CHARS].strip()
+        normalize_newlines(sanitize_text(text)).strip()[:_MAX_COVER_TEXT_CHARS].strip()
     )
 
 

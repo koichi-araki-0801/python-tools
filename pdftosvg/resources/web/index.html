@@ -136,7 +136,7 @@
               <button class="btn primary" id="dict-add" style="width:100%;justify-content:center;margin-top:10px;height:36px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"></path></svg>辞書に追加</button>
             </div>
             <div class="dict-list">
-              <div class="dict-head"><span id="dict-count">登録済みの用語（0）</span><span>有効</span></div>
+              <div class="dict-head"><span class="name" id="dict-name">今の辞書: 名前なし</span><span id="dict-count">（0 件）</span><span class="unsaved" id="dict-unsaved" title="「辞書の保存」を押さずに閉じると消えます" hidden>未保存</span></div>
               <div id="dict-rows"></div>
             </div>
           </div>
@@ -309,8 +309,14 @@
 </div>
 
 <!-- 全ページ操作の前に解析の完了を待つ表示 (`app.js` の `waitParsed`) -->
-<div class="parse-wait" id="parse-wait" hidden>
-  <div class="parse-wait-box"><span id="parse-wait-text"></span><button type="button" class="btn" id="parse-wait-cancel">やめる</button></div>
+<div class="modal" id="parse-wait" hidden>
+  <div class="modal-box"><span id="parse-wait-text"></span><button type="button" class="btn" id="parse-wait-cancel">やめる</button></div>
+</div>
+<div class="modal" id="dict-ask" role="dialog" aria-labelledby="dict-ask-text" hidden>
+  <div class="modal-box ask"><span id="dict-ask-text"></span>
+    <span class="warn" id="dict-ask-warn">今の辞書には保存していない変更があります。入れ替えると消えます。</span>
+    <div class="row"><button type="button" class="btn primary" data-mode="replace">入れ替える</button><button type="button" class="btn outline" data-mode="add">足す</button><button type="button" class="btn ghost" data-mode="">やめる</button></div>
+  </div>
 </div>
 <!-- role/aria-live: 書き出し完了などの通知をスクリーンリーダーにも読み上げさせる。 -->
 <div class="toast" id="toast" role="status" aria-live="polite"><span class="toast-body"></span><button type="button" class="toast-close" aria-label="閉じる">×</button></div>

@@ -23,8 +23,8 @@ def _line(s, y, x=50, w=20, **kw) -> TextElement:
 
 
 @pytest.fixture
-def store(tmp_path):
-    return DictionaryStore(tmp_path / "d.json")
+def store():
+    return DictionaryStore()
 
 
 # ---- 折り返した行をつないで置換する ----

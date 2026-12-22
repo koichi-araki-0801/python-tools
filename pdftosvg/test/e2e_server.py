@@ -4,14 +4,13 @@
 # `src/app.py` の main() から「Edge 起動・watchdog・終了管理」を除いた最小構成。
 # ポートは環境変数 PDFTOSVG_E2E_PORT で指定する (既定 5180。E2E fixture は 0 を渡して OS に選ばせ、
 # bind した実ポートを PDFTOSVG_E2E_PORT_FILE のファイルから読む。固定ポートだと 2 本並走したときに
-# 混線するため)。辞書はテンポラリに置き、実環境の data/dictionary.json を汚さない。終了は
+# 混線するため)。終了は
 # fixture のプロセス kill に任せる。
 from __future__ import annotations
 
 import os
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -84,8 +83,7 @@ def wait_until_serving(
 
 
 def main() -> None:
-    tmp = tempfile.mkdtemp(prefix="pdftosvg-e2e-")
-    store = DictionaryStore(os.path.join(tmp, "dictionary.json"))
+    store = DictionaryStore()
     session = WebSession(store, UndoStack())
     # 属性の手組みはしない。同一オリジン検査の許可リスト設定 (`configure_guard`) を
     # 取りこぼすと全リクエストが 403 になるため、構築経路は `create_server` 1 本に畳む。

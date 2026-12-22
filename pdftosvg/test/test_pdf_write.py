@@ -79,7 +79,7 @@ def _source_pdf(path):
 def written(tmp_path):
     """合成 PDF を辞書で置き換えて 2 回に分けて書き出し、(元の文書, 読み直した PDF) を返す。"""
     doc = load_document(str(_source_pdf(tmp_path / "src.pdf")))
-    store = DictionaryStore(tmp_path / "d.json")
+    store = DictionaryStore()
     store.add(_SOURCE, _TARGET, joined=True)
     assert apply_dict(doc.pages[0], store) == 1
     specs = [page_to_pdf_spec(pg) for pg in doc.pages]

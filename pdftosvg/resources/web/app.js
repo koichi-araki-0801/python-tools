@@ -1298,12 +1298,7 @@ import {
   // watchdog」でサーバを終了する設計。クライアントがこれらを送らないと、Edge の
   // コールド再起動で起動プロセスが早期終了した際にサーバが落ちて初回起動が空白になる。
   function startLifecycle() {
-    // 生存ハートビート: last_seen を定期更新し、開いている間は watchdog に殺させない。
-    setInterval(function () {
-      fetch("/ping", {
-        method: "POST", keepalive: true, headers: window.__authHeaders(),
-      }).catch(function () {});
-    }, 10000);
+    new Worker("ping-worker.js").postMessage(window.__authHeaders()); // 生存の知らせ
     // 窓を閉じる時の終了ビーコン。beforeunload ではなく pagehide + sendBeacon が確実。
     // 最小化でも hidden になる visibilitychange は使わない (最小化でサーバを殺さないため)。
     // ビーコン不達でもハートビート途絶 watchdog がバックストップになる。

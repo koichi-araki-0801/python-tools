@@ -67,7 +67,7 @@ _SCAN_RENDER_SCALE = 2.0  # スキャンページのラスタ化倍率
 # 上限に当たったら**縮小 degrade** する (GUI 操作の途中で無言の 40 秒停止が最悪であり、
 # 可視な劣化のほうがまし)。縮小しても収まらないページは背景を諦めて None を返す。
 MAX_RASTER_PIXELS = 16_000_000  # 1 ページの出力ピクセル数 (A4 @2.0 = 2.2M px の約 7 倍)
-MIN_RENDER_SCALE = 0.25  # これ以下には縮めない (縮めても読めないため諦めへ倒す)
+_MIN_RENDER_SCALE = 0.25  # これ以下には縮めない (縮めても読めないため諦めへ倒す)
 # 開いている全 PDF の解析済みページの合計のラスタ予算 (ページ上限だけでは足りない)
 _MAX_TOTAL_RASTER_PIXELS = 128_000_000
 MAX_PAGES = 2_500  # 受け付けるページ数と、1 つの PDF に書き出すページ数の上限
@@ -582,13 +582,13 @@ def _render_background(
     """スキャンページ全面を PNG にラスタ化して背景要素にする (倍率 `_SCAN_RENDER_SCALE`)。
 
     ページ寸法は攻撃者が書ける値なので、**確保の直前**に目標ピクセル数を見て倍率を
-    下げる。`MIN_RENDER_SCALE` まで下げても上限を超えるページ、および文書全体の予算を
+    下げる。`_MIN_RENDER_SCALE` まで下げても上限を超えるページ、および文書全体の予算を
     使い切った以降のページは背景を作らず ``None`` を返す (通知経路は `_extract_page` の注記)。
     """
     r = page.rect
     scale = _SCAN_RENDER_SCALE
     while (
-        scale > MIN_RENDER_SCALE
+        scale > _MIN_RENDER_SCALE
         and r.width * scale * r.height * scale > MAX_RASTER_PIXELS
     ):
         scale /= 2

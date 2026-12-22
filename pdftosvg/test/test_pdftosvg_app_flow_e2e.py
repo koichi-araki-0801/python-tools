@@ -6,6 +6,7 @@
 # page は module で共有する。全テストが冒頭で goto して画面を作り直し、サーバの状態は
 # reset_session が戻すので、前のテストの影響は残らない。
 import io
+import json
 import os
 import re
 import subprocess
@@ -129,7 +130,7 @@ def test_four_step_flow(e2e_page):
     page.fill("#dict-src", "Revenue")
     page.fill("#dict-tgt", "売上高")
     page.click("#dict-add")
-    expect(page.locator("#dict-count")).to_have_text("登録済みの用語（1）")
+    expect(page.locator("#dict-count")).to_have_text("（1 件）")
     # 辞書に語を足しただけで、その語に当たるページは「辞書に一致」に上がる(再適用の前でも)
     expect(page.locator("#nav-hint")).to_contain_text("辞書に一致 1 ページ")
     page.click("#btn-reapply")
@@ -1595,6 +1596,82 @@ def test_page_jump_file_select_resets_number_and_arrows_cross_files(
     expect(page.locator('#pgnav-2 [data-pj="next"]')).to_be_disabled()
 
 
+def _open_dict(page):
+    """手順 2 の辞書タブを開き、1 語 (Revenue) を足す。"""
+    page.goto(f"/?token={TOKEN}")
+    reset_session(page)
+    with page.expect_file_chooser() as fc_info:
+        page.click("#btn-pick")
+    fc_info.value.set_files(FIXTURE)
+    expect(page.locator("#filelist-count")).to_contain_text("1 ファイル")
+    page.click("#btn-next")
+    page.click('[data-tab="dict"]')
+    page.fill("#dict-src", "Revenue")
+    page.fill("#dict-tgt", "売上")
+    page.click("#dict-add")
+    expect(page.locator("#dict-unsaved")).to_be_visible()
+
+
+def _import_dict(page, name, *sources):
+    words = [{"source": s, "target": "x"} for s in sources]
+    body = json.dumps(words).encode()
+    with page.expect_file_chooser() as fc_info:
+        page.click("#btn-dict-import")
+    fc_info.value.set_files(
+        [{"name": name, "mimeType": "application/json", "buffer": body}]
+    )
+
+
+@pytest.mark.parametrize(
+    "mode,sources,name,unsaved",
+    [
+        ("replace", ["Total"], "ファンドA.json", False),
+        ("add", ["Revenue", "Total"], "名前なし", True),
+        ("", ["Revenue"], "名前なし", True),
+    ],
+    ids=["replace", "add", "cancel"],
+)
+def test_import_asks_what_to_do_with_the_current_words(
+    e2e_page, mode, sources, name, unsaved
+):
+    page = e2e_page
+    _open_dict(page)
+    _import_dict(page, "ファンドA.json", "Total")
+    page.click(f'#dict-ask [data-mode="{mode}"]')
+    expect(page.locator("#dict-ask")).to_be_hidden()
+    expect(page.locator("#dict-rows .src")).to_have_text(sources)
+    expect(page.locator("#dict-name")).to_have_text("今の辞書: " + name)
+    expect(page.locator("#dict-unsaved")).to_be_visible(visible=unsaved)
+    # 件数のタグも、取り込んだ辞書で数え直す
+    count = page.evaluate("async () => (await rpc('state')).matches2[0][1]")
+    assert count == len(sources)
+
+
+def test_closing_with_unsaved_words_asks_first(e2e_page, e2e_server):
+    """確認の間もサーバへの知らせは続く (とだえると 60 秒でサーバが終了する)。保存すれば聞かない。"""
+    # 閉じるので、ほかのテストの画面とは分ける
+    page = e2e_page.context.browser.new_context(base_url=e2e_server).new_page()
+    _open_dict(page)
+    dialogs = []
+    page.on("dialog", lambda d: dialogs.append(d))
+    with page.context.expect_event(
+        "request", lambda r: r.url.endswith("/ping") and dialogs, timeout=25_000
+    ):
+        page.close(run_before_unload=True)
+    assert [d.type for d in dialogs] == ["beforeunload"]
+    dialogs.pop().dismiss()
+    expect(page.locator("#dict-rows .src")).to_have_text(["Revenue"])
+
+    with page.expect_download() as dl_info:
+        page.click("#btn-dict-export")
+    assert dl_info.value.suggested_filename == "dictionary.json"
+    expect(page.locator("#dict-unsaved")).to_be_hidden()
+    with page.expect_event("close"):
+        page.close(run_before_unload=True)
+    assert dialogs == []
+    page.context.close()
+
+
 def test_dict_list_scrolls_to_entries_beyond_the_visible_rows(e2e_page):
     page = e2e_page
     page.goto(f"/?token={TOKEN}")
@@ -1611,7 +1688,7 @@ def test_dict_list_scrolls_to_entries_beyond_the_visible_rows(e2e_page):
         page.fill("#dict-src", f"word{i:02d}")
         page.fill("#dict-tgt", f"語{i:02d}")
         page.click("#dict-add")
-        expect(page.locator("#dict-count")).to_have_text(f"登録済みの用語（{i + 1}）")
+        expect(page.locator("#dict-count")).to_have_text(f"（{i + 1} 件）")
 
     # scrollIntoView は overflow:hidden の枠でもスクロールしてしまうため、ホイールで確かめる
     box = page.locator("#dict-rows").bounding_box()
@@ -1696,7 +1773,7 @@ def test_dict_target_textarea_enter_newline_ctrl_enter_adds(e2e_page):
     page.keyboard.press("Enter")
     page.keyboard.type("総利益")
     page.keyboard.press("Control+Enter")
-    expect(page.locator("#dict-count")).to_have_text("登録済みの用語（1）")
+    expect(page.locator("#dict-count")).to_have_text("（1 件）")
     expect(page.locator("#dict-rows .tgt")).to_have_text("売上↵総利益")
 
 

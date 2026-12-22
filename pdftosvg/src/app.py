@@ -249,7 +249,7 @@ def main() -> int:
     except OSError as exc:
         log.error("run tmp dir unavailable, keeping the default temp: %s", exc)
 
-    store = DictionaryStore(config.dictionary_json_path())
+    store = DictionaryStore()
     session = WebSession(store, UndoStack())
     server = create_server(str(config.resource_path("web")), session)
     port = server.server_address[1]

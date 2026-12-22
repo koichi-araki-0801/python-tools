@@ -12,8 +12,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
-import tempfile
 import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
@@ -321,10 +319,8 @@ def _dict_payload(s: WebSession) -> dict:
             for m in s.store.all()
         ],
         "suggestJoin": s.suggest_join,
-        # 起動時に辞書ファイルから捨てた件数 / 丸ごと読めなかったか。壊れた要素を黙って
-        # 消さず利用者へ通知するための経路 (`app.js` が 1 度だけトーストで出す)。
-        "loadSkipped": s.store.load_skipped,
-        "loadFailed": s.store.load_failed,
+        "name": s.store.name,
+        "unsaved": s.store.unsaved,
     }
 
 
@@ -438,9 +434,9 @@ def _rpc_removeFile(s: WebSession, args: dict) -> dict:
     return {}
 
 
-# ---- 辞書 JSON (文字列ベース。ファイルの保存と読み込みはブラウザが行う) ----
+# ---- 辞書のファイルとの受け渡し (保存と読み込みはブラウザが行う) ----
 def _rpc_dictJson(s: WebSession, _args: dict) -> dict:
-    """現在の辞書を共有用 JSON 文字列 (実体ファイルと同形式) で返す。"""
+    """今の辞書を、ファイルに保存する JSON の文字列で返す。"""
     data = [
         {
             "source": m.source_raw,
@@ -450,30 +446,26 @@ def _rpc_dictJson(s: WebSession, _args: dict) -> dict:
         }
         for m in s.store.all()
     ]
-    return {"json": json.dumps(data, ensure_ascii=False, indent=2), "count": len(data)}
+    s.store.mark_saved()
+    text = json.dumps(data, ensure_ascii=False, indent=2)
+    return {**_dict_payload(s), "json": text, "count": len(data)}
+
+
+_DICT_NAME_MAX = 255
 
 
 def _rpc_dictImportJson(s: WebSession, args: dict) -> dict:
-    """JSON 文字列から辞書を取り込む。取り込み件数・捨てた件数と一覧を返す。
+    """ファイルの中身 `json` を辞書に取り込む。取り込んだ件数・捨てた件数と一覧を返す。
 
-    件数上限を超える取り込みは `import_json` が `ValueError` を投げ、dispatch 経由で
-    `{ok:false, error}` として利用者へ出る (黙って一部だけ取り込まない)。
+    `mode` は、今の辞書を入れ替える ("replace") か、足す ("add") か。
     """
-    text = args.get("json") or ""
-    fd, tmp = tempfile.mkstemp(suffix=".json")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(text)
-        result = s.store.import_json(Path(tmp))
-    finally:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-    payload = _dict_payload(s)
-    payload["imported"] = result.imported
-    payload["skipped"] = result.skipped
-    return payload
+    mode = args.get("mode")
+    if mode not in ("replace", "add"):
+        raise ValueError("辞書の取り込み方の指定が正しくありません。")
+    name = str(args.get("name") or "")[:_DICT_NAME_MAX]
+    result = s.store.import_json(str(args.get("json") or ""), mode, name)
+    counts = {"imported": result.imported, "skipped": result.skipped}
+    return {**_dict_payload(s), **counts}
 
 
 # `parsePages` 1 回で解析する量の上限。画面は応答を受けるたびに次を頼むので、1 回を短く

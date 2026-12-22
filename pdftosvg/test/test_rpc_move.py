@@ -23,8 +23,8 @@ from .builders import by_id, call, open_session, sample_page, text
 
 
 @pytest.fixture
-def s(tmp_path):
-    return open_session(tmp_path, sample_page())
+def s():
+    return open_session(sample_page())
 
 
 @pytest.fixture
@@ -82,7 +82,7 @@ _CELL = {"x": 5, "y": 98, "w": 80, "h": 20}
     ],
     ids="default all placed rules-only empty past-the-edge".split(),
 )
-def test_delete_region(tmp_path, args, deleted):
+def test_delete_region(args, deleted):
     cover = text("上書き", 10, 162, invisible=True, manual_cover=True)
     cover.dict_match = DictMatch(source="", target="上書き")
     bar, border = Rect(30, 95, 1, 30), Rect(8, 148, 50, 16)
@@ -94,7 +94,7 @@ def test_delete_region(tmp_path, args, deleted):
         "cover": cover,
         "border": RectElement(bbox=border, rect=border, manual_border=True),
     }
-    s = open_session(tmp_path, Page(0, 200, 300, elements=list(els.values())))
+    s = open_session(Page(0, 200, 300, elements=list(els.values())))
     assert call(s, "deleteRegion", **args) == {"deleted": len(deleted)}
     assert [name for name, el in els.items() if el.deleted] == deleted
     assert s.undo.canUndo() == bool(deleted)
@@ -239,9 +239,9 @@ SCALE_LIMIT_CASES = [
 
 
 @pytest.mark.parametrize("box,origin,want,got", SCALE_LIMIT_CASES)
-def test_scale_is_limited_to_the_page(tmp_path, box, origin, want, got):
+def test_scale_is_limited_to_the_page(box, origin, want, got):
     el = RectElement(bbox=Rect(*box), rect=Rect(*box))
-    s = open_session(tmp_path, Page(0, 200, 100, elements=[el]))
+    s = open_session(Page(0, 200, 100, elements=[el]))
     r = _scale(s, [el], *origin, *want)
     assert (r["sx"], r["sy"]) == pytest.approx(got)
     assert el.bbox.w == pytest.approx(box[2] * got[0])
@@ -261,9 +261,9 @@ def _rule(x, y, w, h):
         (_rule(20, 10, 40, 0.5), (1, 21), (2, 1)),  # 横罫
     ],
 )
-def test_single_rule_does_not_shift_across_its_thickness(tmp_path, rule, across, along):
+def test_single_rule_does_not_shift_across_its_thickness(rule, across, along):
     """罫線は太さを変えないので、太さの向きに伸ばしても位置がずれず、Undo も積まれない。"""
-    s = open_session(tmp_path, Page(0, 500, 500, elements=[rule]))
+    s = open_session(Page(0, 500, 500, elements=[rule]))
     before = rule.rect
     assert _scale(s, [rule], 20, 10, *across) == {"sx": 1, "sy": 1}
     assert rule.rect == before and not s.undo.canUndo()
@@ -272,13 +272,13 @@ def test_single_rule_does_not_shift_across_its_thickness(tmp_path, rule, across,
     assert (rule.rect.x, rule.rect.y) == (before.x, before.y)
 
 
-def test_thin_elements_other_than_a_single_rule_scale_both_ways(tmp_path):
+def test_thin_elements_other_than_a_single_rule_scale_both_ways():
     """細い枠・細い画像と、離れた罫線の組は、細い向きにも伸びる。"""
     r = Rect(20, 10, 1.5, 40)
     framed = RectElement(bbox=r, rect=r, stroke="#000000", fill=None)
     image = ImageElement(bbox=r, rect=r)
     pair = [_rule(20, 10, 0.5, 40), _rule(60, 10, 0.5, 40)]
-    s = open_session(tmp_path, Page(0, 500, 500, elements=[framed, image, *pair]))
+    s = open_session(Page(0, 500, 500, elements=[framed, image, *pair]))
     for el in (framed, image):
         assert _scale(s, [el], 20, 10, 3, 1)["sx"] == 3
         assert el.bbox.w == pytest.approx(4.5)

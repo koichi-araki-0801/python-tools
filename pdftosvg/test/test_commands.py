@@ -53,7 +53,7 @@ def _image():
 
 
 @pytest.fixture
-def s(tmp_path):
+def s():
     """2 ページの文書。1 ページ目の要素は、番号の順に
     0-1: 折り返した 2 行、2: 1 行の語、3: 線、4: 枠線、5: 図形、6: 画像、7: 追加した文字。"""
     box = Rect(40, 200, 60, 30)
@@ -66,7 +66,7 @@ def s(tmp_path):
         _path(),
         _image(),
     ]
-    s = open_session(tmp_path, Page(0, 300, 300, elements=els), Page(1, 300, 300))
+    s = open_session(Page(0, 300, 300, elements=els), Page(1, 300, 300))
     s.store.add("外国債券投資信託", "Funds", joined=True)
     s.store.add("合計", "Total")
     call(s, "addCover", rect=_BOX, text="追加した文字")

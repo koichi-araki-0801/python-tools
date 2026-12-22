@@ -46,14 +46,14 @@ def _post(
 
 
 @pytest.fixture()
-def running_server(tmp_path):
+def running_server():
     import config
     from dictionary.store import DictionaryStore
     from web.rpc_common import WebSession
     from web.server import create_server
     from web.undo_stack import UndoStack
 
-    session = WebSession(DictionaryStore(tmp_path / "dict.json"), UndoStack())
+    session = WebSession(DictionaryStore(), UndoStack())
     server = create_server(str(config.resource_path("web")), session, token=_TOKEN)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
@@ -135,112 +135,6 @@ def test_undo_stack_drops_the_oldest_beyond_the_depth_limit():
     assert st.canUndo() is False
 
 
-# ── 辞書取り込みの上限とバッチ化 ─────────────────────────────────────
-
-
-def _dict_json(count: int, prefix: str = "w") -> str:
-    return json.dumps(
-        [{"source": f"{prefix}{i}", "target": f"t{i}"} for i in range(count)]
-    )
-
-
-def test_dictionary_import_writes_the_file_once_regardless_of_entry_count(tmp_path):
-    """N 件の取り込みで保存も索引再構築も **1 回**だけ (1 件ごとだと N 回 = O(N^2) 書き込み)。"""
-    from dictionary import store as store_mod
-
-    src = tmp_path / "shared.json"
-    src.write_text(_dict_json(300), encoding="utf-8")
-    s = store_mod.DictionaryStore(tmp_path / "d.json")
-    saves, rebuilds = [], []
-    original_save, original_rebuild = s._save, s._rebuild_index
-    s._save = lambda: (saves.append(1), original_save())[1]
-    s._rebuild_index = lambda: (rebuilds.append(1), original_rebuild())[1]
-
-    result = s.import_json(src)
-
-    assert result.imported == 300
-    assert len(saves) == 1 and len(rebuilds) == 1
-    assert s.lookup("w299") == "t299"
-
-
-def test_dictionary_import_beyond_the_entry_cap_is_refused_without_changing_anything(
-    tmp_path,
-):
-    """上限超過は**何も変更せず**拒否する (途中まで書いた辞書を残さない)。"""
-    from dictionary import store as store_mod
-
-    src = tmp_path / "huge.json"
-    src.write_text(_dict_json(store_mod.MAX_DICT_ENTRIES + 1), encoding="utf-8")
-    path = tmp_path / "d.json"
-    s = store_mod.DictionaryStore(path)
-    s.add("keep", "残す")
-
-    with pytest.raises(ValueError) as ei:
-        s.import_json(src)
-
-    assert "上限" in str(ei.value)
-    assert [m.source_raw for m in s.all()] == ["keep"]
-    assert json.loads(path.read_text(encoding="utf-8"))[0]["source"] == "keep"
-
-
-def test_dictionary_import_of_duplicates_is_not_counted_against_the_cap(tmp_path):
-    """同じ辞書を上限ちょうどで再取り込みしても拒否されない (重複は増えない)。"""
-    from dictionary import store as store_mod
-
-    src = tmp_path / "shared.json"
-    src.write_text(_dict_json(store_mod.MAX_DICT_ENTRIES), encoding="utf-8")
-    s = store_mod.DictionaryStore(tmp_path / "d.json")
-
-    first = s.import_json(src)
-    second = s.import_json(src)  # 2 回目も同じキーなので新規は 0 件
-
-    assert first.imported == second.imported == store_mod.MAX_DICT_ENTRIES
-    assert len(s.all()) == store_mod.MAX_DICT_ENTRIES
-
-
-def test_oversized_dictionary_file_is_not_loaded_into_memory(tmp_path, monkeypatch):
-    """件数上限はパース後にしか効かない。載せる前にバイト数で足切りすること。"""
-    from dictionary import store as store_mod
-
-    monkeypatch.setattr(store_mod, "MAX_DICT_FILE_BYTES", 64)
-    path = tmp_path / "d.json"
-    path.write_text(_dict_json(50), encoding="utf-8")  # 64 バイト超
-
-    s = store_mod.DictionaryStore(path)
-
-    assert s.all() == []
-    assert s.load_failed is True  # 黙って空にせず「読めなかった」を伝える
-    with pytest.raises(ValueError):
-        s.import_json(path)
-
-
-def test_dictionary_add_beyond_the_entry_cap_is_refused(tmp_path, monkeypatch):
-    """1 件ずつの追加にも同じ上限が効く (取り込み口だけ塞いでも意味がない)。"""
-    from dictionary import store as store_mod
-
-    monkeypatch.setattr(store_mod, "MAX_DICT_ENTRIES", 2)
-    s = store_mod.DictionaryStore(tmp_path / "d.json")
-    s.add("a", "あ")
-    s.add("b", "い")
-    with pytest.raises(ValueError):
-        s.add("c", "う")
-    assert len(s.all()) == 2
-
-
-def test_dictionary_load_drops_entries_beyond_the_cap(tmp_path, monkeypatch):
-    """上限超過のファイルでも**起動はする** (拒否ではなく degrade + 件数通知)。"""
-    from dictionary import store as store_mod
-
-    monkeypatch.setattr(store_mod, "MAX_DICT_ENTRIES", 2)
-    path = tmp_path / "d.json"
-    path.write_text(_dict_json(5), encoding="utf-8")
-
-    s = store_mod.DictionaryStore(path)
-
-    assert len(s.all()) == 2
-    assert s.load_skipped == 3
-
-
 # ── 接続の資源上限 ────────────────────────────────────────────────────
 
 
@@ -279,12 +173,12 @@ def _get_ok(port: int) -> int:
 
 
 @pytest.fixture()
-def session(tmp_path):
+def session():
     from dictionary.store import DictionaryStore
     from web.rpc_common import WebSession
     from web.undo_stack import UndoStack
 
-    s = WebSession(DictionaryStore(tmp_path / "dict.json"), UndoStack())
+    s = WebSession(DictionaryStore(), UndoStack())
     yield s
 
 

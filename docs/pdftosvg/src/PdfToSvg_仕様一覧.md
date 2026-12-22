@@ -29,7 +29,8 @@ title: PdfToSvg 仕様一覧（画面項目 / 入出力 / RPC・HTTP）
 | 10 | 2. 用語置換 | 全ファイルに再適用 | `#btn-reapply` | 明示選択で辞書変更を全PDFへ |
 | 11 | 2. 用語置換 | 戻す / 置換 | `.change-row .act-revert` / `.act-apply` | 確認一覧の行ごとに 1 箇所だけ置換前へ戻す / 1 箇所だけ置換する（Undo 可） |
 | 12 | 2. 用語置換 | 番号マーカー | `#doc-master svg [data-editor-marks]` | 一覧の通し番号をページ上の該当箇所へ描く（表示用のみ・書き出しには含めない）。行ホバーで枠強調 |
-| 13 | 2. 用語置換 | 辞書の保存 / 辞書の取込 | `#btn-dict-export / import` | 辞書の JSON 入出力（連結由来 joined を保持） |
+| 13 | 2. 用語置換 | 辞書の保存 / 辞書の取込 | `#btn-dict-export / import` | 保存は、取り込んだファイルと同じ名前（無ければ `dictionary.json`）でダウンロードする。取込は、今の辞書に言葉があれば「入れ替える / 足す / やめる」を聞く（`#dict-ask`） |
+| 13.1 | 2. 用語置換 | 今の辞書 / 未保存 | `#dict-name` / `#dict-count` / `#dict-unsaved` | 一覧の見出し。取り込んだファイルの名前と件数。保存していない変更があると「未保存」と出て、閉じる前に確認が出る |
 | 14 | 3. 削除・枠線 | ツール | `範囲削除 / 枠線 / 文字追加 / 移動・編集` | 編集モード切替（初期は無選択。押下中のタブを再度押すと無選択へ戻る。「移動・編集」以外では、ツールに関係なく要素のクリックで青枠（「削除」の対象）が付く） |
 | 14.0 | 3. 削除・枠線 | 線や図形も消す | `#crop-all`（`#crop-opts`） | 「範囲削除」を選んだときだけ、右パネルの先頭に出るチェック。既定は外れていて、範囲削除は文字（「文字追加」の文字を含む）だけを消す。入れると罫線・図形・枠線も消す。手順・ページを移っても保つ。外れていて何も消えなかったときはフッターに「文字がありません（線や図形も消すときはチェックを入れてください）」 |
 | 14.1 | 3. 削除・枠線 | 追加する文字 | `#cover-text`（`textarea`） / `#cover-box` | 「文字追加」を選んだときだけ、右パネルの先頭に出る。プレースホルダ「文字（空欄なら四角のみ）」と、チェック「背景を四角で隠す」（既定で入。文字が空欄なら外せない）。200 文字まで、空なら四角だけを置く。Enter で改行、Ctrl+Enter で確定。枠の幅を超える語は枠の中で折り返し、行数に合わせて字を小さくする（下限 4pt） |
@@ -73,7 +74,7 @@ title: PdfToSvg 仕様一覧（画面項目 / 入出力 / RPC・HTTP）
 | No | 区分 | 項目 | 型/形式 | 説明 |
 |:--:|:--:|---|---|---|
 | 1 | 入力 | PDFファイル | `バイト列` | `POST /upload` で受け取る |
-| 2 | 入力 | 辞書JSON | `[{source, target, enabled, joined}]` | data/dictionary.json。NFKC正規化。joined=連結由来（旧形式キー無しは false）。`target` は改行 `\n` を含みうる（登録・読み込みの入口で `\r\n` / `\r` を `\n` に揃え、前後と連続の空行を詰める） |
+| 2 | 入力 | 辞書JSON | `[{source, target, enabled, joined}]` | 「辞書の取込」で読むファイル。NFKC正規化。joined=連結由来（旧形式キー無しは false）。`target` は改行 `\n` を含みうる（登録・読み込みの入口で `\r\n` / `\r` を `\n` に揃え、前後と連続の空行を詰める） |
 | 3 | 入力 | フォント | `同梱フォント自動解決` | BIZ UDPゴシック / Noto Serif JP |
 | 4 | 入力 | suggest_join | `bool（既定 false）` | クリック取り込みで折返し 2 行を連結するか |
 | 5 | 入力 | 枠線色/幅 | `hex / 0.5〜20pt` | 枠線追加 |
@@ -86,7 +87,7 @@ title: PdfToSvg 仕様一覧（画面項目 / 入出力 / RPC・HTTP）
 | 8 | 出力 | PNG背景 | `ラスタ（_SCAN_RENDER_SCALE=2.0）` | スキャンページ背景 |
 | 8.1 | 出力 | 背景の四角 | `<g><rect><text>` | 不可視の OCR 文字を置換した箇所・「文字追加」・「背景を四角で隠す」。色は下にある画像か塗りから採る |
 | 8.2 | 出力 | 小さな塗り四角のまとめ | `<path>`（四角 1 個 = サブパス 1 個） | 重なり順が続いている同じ色の小さな四角（16 個以上）を、書き出しでは 1 つの図形にまとめる。QR コードのセルの間に白い線が出るのを防ぐ。条件は詳細設計書の「小さな塗り矩形のまとめ」にある |
-| 9 | 設定 | config.py | `frozen exe / ソース共通` | データ置き場（既定 %LOCALAPPDATA%\PdfToSvg\data）に辞書・ログ・作業領域。`PDFTOSVG_DATA_DIR` で明示指定可 |
+| 9 | 設定 | config.py | `frozen exe / ソース共通` | データ置き場（既定 %LOCALAPPDATA%\PdfToSvg\data）にログ。`PDFTOSVG_DATA_DIR` で明示指定可 |
 | 10 | 出力 | グレー書き出しファイル名 | `<元ファイル名>_p<N>_fig<k>_gray.svg` / `<元ファイル名>_gray_svg.zip` | 図だけをグレースケールで書き出すモードの命名。`k` は同ページ内の採用順（1 始まり）。カラー版の `_pN.svg` と衝突しない |
 
 # RPC・HTTP
@@ -143,13 +144,13 @@ POST にはトークンが要る（「設計正典」の「セキュリティ」
 
 | 名前 | 引数 | 返り値 | Undo | 動き |
 |---|---|---|---|---|
-| `dictList` | なし | 辞書の一覧 `{entries: [{id, source, target, enabled, joined}], suggestJoin, loadSkipped, loadFailed}` | — | `loadSkipped` は起動時に飛ばした件数、`loadFailed` は読めなかったか |
+| `dictList` | なし | 辞書の一覧 `{entries: [{id, source, target, enabled, joined}], suggestJoin, name, unsaved}` | — | `name` は取り込んだファイルの名前、`unsaved` は保存していない変更があるか |
 | `dictAdd` | `source`, `target`, `joined?` | 辞書の一覧 | — | 追加。同じ語があれば書き換える。`source` が空なら何もしない |
 | `dictDelete` | `id` | 辞書の一覧 | — | 削除 |
 | `dictSuggest` | ページ, `elId` | `{source, joined}` | — | クリックした文字から「元の語」の候補を返す。連結の設定が入っていれば折返しの行をつなぐ |
 | `setSuggestJoin` | `value` | `{suggestJoin}` | — | クリック取り込みで折返しを連結するか |
-| `dictJson` | なし | `{json, count}` | — | 辞書を JSON の文字列で返す（保存は画面が行う） |
-| `dictImportJson` | `json` | 辞書の一覧 + `{imported, skipped}` | — | JSON の文字列を取り込む（同じ語は、置換後・`enabled`・`joined` を書き換える）。上限を超えるときは何も変えずに断る |
+| `dictJson` | なし | 辞書の一覧 + `{json, count}` | — | 辞書を JSON の文字列で返し、保存したと記録する（ファイルにするのは画面） |
+| `dictImportJson` | `json`, `mode`（`replace` / `add`）, `name?` | 辞書の一覧 + `{imported, skipped}` | — | ファイルの中身を取り込む。入れ替えるか、足す（同じ語は書き換える）。一覧でない・使える語が無い・上限を超えるときは何も変えずに断る |
 | `reapplyDict` | なし | `{count, warnings}` | 可 | 全ファイルに辞書を当てる。`warnings` は枠を超える恐れのある件数 |
 | `reapplyDictPage` | ページ | 同上 | 可 | そのページに当てる |
 | `applyDictMatch` | ページ, `elId` | 同上 | 可 | 1 か所だけ当てる |

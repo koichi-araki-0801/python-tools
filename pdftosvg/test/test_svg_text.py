@@ -48,9 +48,9 @@ def _line_with(svg: str, needle: str) -> str:
 # ---- 置換した語 ----
 
 
-def _replaced_line(tmp_path, lines, target) -> str:
+def _replaced_line(lines, target) -> str:
     """`lines` を辞書で `target` に置換して書き出した SVG の、`<text>` の行。"""
-    store = DictionaryStore(tmp_path / "d.json")
+    store = DictionaryStore()
     source = "".join(el.text for el in lines)
     store.add(source, target, joined=len(lines) > 1)
     page = _page(*lines)
@@ -110,8 +110,8 @@ _SANS = 'font-family="sans-serif, sans-serif"'
         ),
     ],
 )
-def test_replaced_word_output(tmp_path, lines, target, expected):
-    assert _replaced_line(tmp_path, lines, target) == expected
+def test_replaced_word_output(lines, target, expected):
+    assert _replaced_line(lines, target) == expected
 
 
 def _tspan_ys(line) -> list:
@@ -129,12 +129,12 @@ def _tspan_ys(line) -> list:
         ([text("Qty", 150, 100)], "A\nB", [94, 94 + 14.4]),
     ],
 )
-def test_lines_of_replaced_word(tmp_path, lines, target, ys):
-    assert _tspan_ys(_replaced_line(tmp_path, lines, target)) == ys
+def test_lines_of_replaced_word(lines, target, ys):
+    assert _tspan_ys(_replaced_line(lines, target)) == ys
 
 
-def test_long_word_wraps_in_the_joined_box(tmp_path):
-    line = _replaced_line(tmp_path, _two_lines(), "営業外収益合計")
+def test_long_word_wraps_in_the_joined_box():
+    line = _replaced_line(_two_lines(), "営業外収益合計")
     assert line.count("<tspan") >= 2
 
 
@@ -377,8 +377,8 @@ def ocr_page(ocr_layer_pdf) -> Page:
     return load_document(str(ocr_layer_pdf)).pages[0]
 
 
-def _replace(page, tmp_path, **words) -> None:
-    store = DictionaryStore(tmp_path / "d.json")
+def _replace(page, **words) -> None:
+    store = DictionaryStore()
     sources = {"header": "Header Text", "body": "Body line one"}
     for key, target in words.items():
         store.add(sources[key], target)
@@ -404,8 +404,8 @@ def test_unreplaced_ocr_text_is_transparent_on_screen(ocr_page):
     assert "fill-opacity" not in _line_with(svg, "visible text")
 
 
-def test_replaced_ocr_text_is_covered_with_the_image_color(ocr_page, tmp_path):
-    _replace(ocr_page, tmp_path, header="見出し", body="本文")
+def test_replaced_ocr_text_is_covered_with_the_image_color(ocr_page):
+    _replace(ocr_page, header="見出し", body="本文")
     svg = page_to_svg(ocr_page)
     rect, word = _line_with(svg, "見出し").split("<text")
     assert rect.startswith("<g><rect ") and word.endswith("</text></g>")
@@ -419,9 +419,9 @@ def test_replaced_ocr_text_is_covered_with_the_image_color(ocr_page, tmp_path):
     assert line.count("data-el=") == 1
 
 
-def test_grayscale_cover_matches_the_grayscaled_image(ocr_page, tmp_path):
+def test_grayscale_cover_matches_the_grayscaled_image(ocr_page):
     """矩形の色は、灰色にした画像から採る (元の画像から採ると、矩形だけが暗くなる)。"""
-    _replace(ocr_page, tmp_path, header="見出し")
+    _replace(ocr_page, header="見出し")
     el = next(e for e in ocr_page.elements if getattr(e, "text", "") == "見出し")
     img = next(e for e in ocr_page.elements if e.kind == "image")
     gray, _ext = to_gray_image(img.img_bytes, img.ext)
@@ -433,10 +433,8 @@ def test_grayscale_cover_matches_the_grayscaled_image(ocr_page, tmp_path):
     assert f'fill="{expected.foreground}"' in word
 
 
-def test_unreadable_image_is_covered_in_white_and_counted(
-    ocr_page, tmp_path, monkeypatch
-):
-    _replace(ocr_page, tmp_path, header="見出し")
+def test_unreadable_image_is_covered_in_white_and_counted(ocr_page, monkeypatch):
+    _replace(ocr_page, header="見出し")
     monkeypatch.setattr(cover, "MAX_GRAY_IMAGE_PIXELS", 10)
     report = ExportReport()
     svg = page_to_svg(ocr_page, report=report)
@@ -516,7 +514,7 @@ def test_rotated_scan_is_drawn_upright(tmp_path, rotate):
         assert (im.getpixel((px, py)) == (200, 220, 240)) == (dy < 40)
 
     # 隠す色も、表示上で文字の下にある帯から採る
-    _replace(page, tmp_path, header="置換")
+    _replace(page, header="置換")
     assert "#c8dcf0" in page_to_svg(page)
 
 

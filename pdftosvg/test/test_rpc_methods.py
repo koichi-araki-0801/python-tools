@@ -19,8 +19,8 @@ _CHROMATIC = re.compile(r'="#(?!([0-9a-f]{2})\1\1")[0-9a-f]{6}"')
 
 
 @pytest.fixture
-def s(tmp_path):
-    return open_session(tmp_path, sample_page())
+def s():
+    return open_session(sample_page())
 
 
 # ---- 状態 ----
@@ -124,10 +124,10 @@ def test_figure_candidates(s):
 
 
 @pytest.fixture
-def empty(tmp_path, monkeypatch):
+def empty(monkeypatch):
     """PDF をまだ開いていない状態。遅い端末でも `parsePages` 1 回で終わる時間を与える。"""
     monkeypatch.setattr(rpc_methods, "_PARSE_BUDGET_SEC", 60.0)
-    s = open_session(tmp_path)
+    s = open_session()
     s.docs = []
     return s
 
@@ -276,14 +276,14 @@ def test_page_parse_error_degrades_page_instead_of_blocking(empty, monkeypatch):
 
 
 @pytest.fixture
-def matched(tmp_path):
+def matched():
     """「Alpha」と「Beta」が辞書に一致するページを 2 枚持つ。"""
     pages = []
     for i in range(2):
         words = ("Alpha", "Beta", f"Line {i + 1}")
         els = [text(w, 40, 60 + 30 * n) for n, w in enumerate(words)]
         pages.append(Page(i, 300, 200, elements=els))
-    s = open_session(tmp_path, *pages)
+    s = open_session(*pages)
     s.store.add("Alpha", "アルファ")
     s.store.add("Beta", "ベータ")
     return s

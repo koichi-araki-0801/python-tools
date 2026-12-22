@@ -73,9 +73,12 @@
 }
 .file-chip { white-space: nowrap; }
 .parse-progress { margin-left: 12px; font-size: 12px; font-weight: 600; color: var(--accent-ink); background: var(--accent-soft); border-radius: 999px; padding: 3px 10px; white-space: nowrap; }
-.parse-progress[hidden], .parse-wait[hidden] { display: none; }
-.parse-wait { position: fixed; inset: 0; display: grid; place-items: center; background: oklch(0.3 0.01 262/0.25); z-index: 40; }
-.parse-wait-box { display: flex; align-items: center; gap: 14px; background: var(--surface); border-radius: 12px; padding: 16px 20px; box-shadow: var(--shadow-pop); font-size: 13px; font-weight: 600; }
+.parse-progress[hidden], .modal[hidden] { display: none; }
+.modal { position: fixed; inset: 0; display: grid; place-items: center; background: oklch(0.3 0.01 262/0.25); z-index: 40; }
+.modal-box { display: flex; align-items: center; gap: 14px; background: var(--surface); border-radius: 12px; padding: 16px 20px; box-shadow: var(--shadow-pop); font-size: 13px; font-weight: 600; }
+.modal-box.ask { flex-direction: column; align-items: flex-start; max-width: 440px; line-height: 1.7; }
+.modal-box.ask .row { display: flex; gap: 8px; }
+.modal-box .warn { font-weight: 400; color: var(--warn-ink); }
 
 /* ---- ボタン ---- */
 .btn {
@@ -274,7 +277,9 @@ textarea.multiline {
 /* 折返し連結由来のエントリの印 (連結照合の対象になるエントリをユーザーが判別できるように) */
 .dict-row .join-badge { display: inline-block; white-space: nowrap; padding: 1px 5px; border-radius: 4px; background: var(--sunk); color: var(--muted); font-size: 10px; font-weight: 700; }
 .dict-row .on svg { width: 11px; height: 11px; }
-.dict-head { display:flex; align-items:center; justify-content: space-between; padding: 8px 11px; background: var(--sunk); border-bottom: 1px solid var(--border); font-size: 11px; font-weight: 700; color: var(--muted); }
+.dict-head { display: flex; align-items: center; padding: 8px 11px; background: var(--sunk); border-bottom: 1px solid var(--border); font-size: 11px; font-weight: 700; color: var(--muted); white-space: nowrap; }
+.dict-head .name { overflow: hidden; text-overflow: ellipsis; }
+.dict-head .unsaved { margin-left: auto; padding: 0 6px; border-radius: 4px; background: var(--warn-soft); color: var(--warn-ink); }
 
 .check { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--ink); cursor: pointer; }
 .check .box { width: 18px; height: 18px; border-radius: 5px; border: 1.5px solid var(--border-strong); display:grid; place-items:center; background: var(--paper);}

@@ -115,8 +115,8 @@ def test_control_chars_do_not_break_the_xml(vector_page):
     ET.fromstring(svg)
 
 
-def test_replaced_word_embeds_only_the_used_glyphs(vector_page, tmp_path):
-    store = DictionaryStore(tmp_path / "d.json")
+def test_replaced_word_embeds_only_the_used_glyphs(vector_page):
+    store = DictionaryStore()
     store.add("Header A", "見出し A")
     assert apply_dict(vector_page, store) == 1
     svg = page_to_svg(vector_page)

@@ -38,8 +38,8 @@ _FIG = {"grayscale": True, "figIndex": 2, **_CLIP}
 
 
 @pytest.fixture
-def one_page(tmp_path):
-    return open_session(tmp_path, sample_page())
+def one_page():
+    return open_session(sample_page())
 
 
 def test_export_svg_clips_and_drops_the_editing_marks(one_page):
@@ -138,8 +138,8 @@ def run_tmp(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def s(tmp_path, run_tmp):
-    s = open_session(tmp_path)
+def s(run_tmp):
+    s = open_session()
     s.docs = []
     s.add_document(_doc("a.pdf", 3))
     s.add_document(_doc("b.pdf", 2))

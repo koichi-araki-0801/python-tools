@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-
 import pytest
 from model.document import Document, Page
 from model.elements import DictMatch, Rect
@@ -17,13 +15,13 @@ def _two_lines(pitch=12.0):
 
 
 @pytest.fixture
-def s(tmp_path):
-    return open_session(tmp_path, sample_page())
+def s():
+    return open_session(sample_page())
 
 
 @pytest.fixture
-def wrapped(tmp_path):
-    return open_session(tmp_path, Page(0, 200, 300, elements=_two_lines()))
+def wrapped():
+    return open_session(Page(0, 200, 300, elements=_two_lines()))
 
 
 def _rows(s):
@@ -60,18 +58,23 @@ def test_dict_add_tidies_the_target(s, target, stored):
     assert [e["target"] for e in res["entries"]] == [stored]
 
 
-def test_dict_json_roundtrip(tmp_path):
-    for name in "ab":
-        (tmp_path / name).mkdir()
-    s1, s2 = (open_session(tmp_path / name) for name in "ab")
+def test_dictionary_goes_through_a_file():
+    """保存したファイルを、別の PC (別のセッション) で取り込む。"""
+    s1, s2 = open_session(), open_session()
     call(s1, "dictAdd", source="Item No.", target="品番")
-    call(s1, "dictAdd", source="Q'ty", target="数量")
+    assert call(s1, "dictAdd", source="Q'ty", target="数量")["unsaved"] is True
     out = call(s1, "dictJson")
-    assert out["count"] == 2
-    assert {e["source"] for e in json.loads(out["json"])} == {"Item No.", "Q'ty"}
-    res = call(s2, "dictImportJson", json=out["json"])
-    assert res["imported"] == 2
+    assert out["count"] == 2 and out["unsaved"] is False
+    args = dict(json=out["json"], mode="replace", name="ファンドA.json")
+    res = call(s2, "dictImportJson", **args)
+    assert (res["imported"], res["skipped"]) == (2, 0)
+    assert (res["name"], res["unsaved"]) == ("ファンドA.json", False)
     assert {e["source"] for e in res["entries"]} == {"Item No.", "Q'ty"}
+
+
+def test_import_needs_a_mode(s):
+    with pytest.raises(ValueError, match="取り込み方"):
+        call(s, "dictImportJson", json='[{"source": "A", "target": "B"}]')
 
 
 def test_dict_suggest_joins_only_when_enabled(wrapped):
@@ -104,10 +107,8 @@ def test_plan_page(s):
     ],
     ids=["too wide", "one line to two", "two lines to three", "same line count"],
 )
-def test_overflow_warning_before_and_after_replacing(
-    tmp_path, els, source, target, warning
-):
-    s = open_session(tmp_path, Page(0, 200, 300, elements=els))
+def test_overflow_warning_before_and_after_replacing(els, source, target, warning):
+    s = open_session(Page(0, 200, 300, elements=els))
     call(s, "dictAdd", source=source, target=target, joined=len(els) > 1)
     for state in ("pending", "applied"):
         rows = call(s, "planPage")["changes"]

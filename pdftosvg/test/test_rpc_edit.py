@@ -24,8 +24,8 @@ from .builders import by_id, call, open_session, sample_page, text
 
 
 @pytest.fixture
-def s(tmp_path):
-    return open_session(tmp_path, sample_page())
+def s():
+    return open_session(sample_page())
 
 
 # ---- 枠線 ----
@@ -241,24 +241,24 @@ def _replaced(src, dst, x, oy, **kw):
     return el
 
 
-def _page(tmp_path, *els):
-    return open_session(tmp_path, Page(0, 300, 300, elements=list(els)))
+def _page(*els):
+    return open_session(Page(0, 300, 300, elements=list(els)))
 
 
 def _edit(s, el, scope="one", **changes):
     return call(s, "editText", elId=el.id, scope=scope, changes=changes)
 
 
-def test_font_choices(tmp_path):
-    fonts = call(_page(tmp_path), "textFontChoices")["fonts"]
+def test_font_choices():
+    fonts = call(_page(), "textFontChoices")["fonts"]
     assert [f["family"] for f in fonts] == [None] + [f.family for f in EDIT_FONTS]
     assert fonts[0] == {"family": None, "label": "元のフォント（既定）", "bold": True}
     assert [f["bold"] for f in fonts[1:]] == [f.has_bold for f in EDIT_FONTS]
 
 
-def test_hidden_and_deleted_text_is_not_editable(tmp_path):
+def test_hidden_and_deleted_text_is_not_editable():
     for el in (text("A", 10, 20, invisible=True), text("A", 10, 20, deleted=True)):
-        s = _page(tmp_path, el)
+        s = _page(el)
         with pytest.raises(ValueError, match="この文字は直せません"):
             call(s, "editableText", elId=el.id)
         with pytest.raises(ValueError, match="この文字は直せません"):
@@ -266,11 +266,11 @@ def test_hidden_and_deleted_text_is_not_editable(tmp_path):
         assert call(s, "pageSvg")["textIds"] == []
 
 
-def test_editable_reports_values_and_same_count(tmp_path):
+def test_editable_reports_values_and_same_count():
     a = _replaced("Alpha", "アルファ", 10, 20, weight=700)
     b = _replaced("Alpha", "アルファ", 10, 60)
     c = _replaced("Beta", "ベータ", 10, 100)
-    assert call(_page(tmp_path, a, b, c), "editableText", elId=a.id) == {
+    assert call(_page(a, b, c), "editableText", elId=a.id) == {
         "elId": a.id,
         "text": "アルファ",
         "family": None,
@@ -285,19 +285,19 @@ def test_editable_reports_values_and_same_count(tmp_path):
     }
 
 
-def test_editable_orig_bold_allowed_ignores_manual_family(tmp_path):
+def test_editable_orig_bold_allowed_ignores_manual_family():
     """「元のフォント」で太字を選べるかは手の書体ではなく元の書体で決める。"""
     plain = _replaced("Alpha", "アルファ", 10, 20, font_family="MS Gothic")
     styled = _replaced("Beta", "ベータ", 10, 60, font_family="Arial")
     styled.manual_style = ManualStyle("MS Gothic", None, None)
-    s = _page(tmp_path, plain, styled)
+    s = _page(plain, styled)
     assert call(s, "editableText", elId=plain.id)["origBoldAllowed"] is False
     assert call(s, "editableText", elId=styled.id)["origBoldAllowed"] is True
 
 
-def test_edit_one(tmp_path):
+def test_edit_one():
     el = _replaced("Alpha", "アルファ", 10, 20, weight=400)
-    s = _page(tmp_path, el)
+    s = _page(el)
     assert _edit(s, el, family="MS Gothic", size=9) == {"count": 1}
     assert el.manual_style == ManualStyle("MS Gothic", 9.0, None)
     assert (el.font_size, el.weight) == (12.0, 400)  # 元の値は書き換えない
@@ -305,10 +305,10 @@ def test_edit_one(tmp_path):
     assert (r["family"], r["size"], r["bold"]) == ("MS Gothic", 9.0, None)
 
 
-def test_bold_element_to_no_bold_font_draws_400(tmp_path):
+def test_bold_element_to_no_bold_font_draws_400():
     """太字の無い書体へ替えても太さは記録せず、描くときだけ 400 に抑える。"""
     el = _replaced("Alpha", "アルファ", 10, 20, weight=700)
-    s = _page(tmp_path, el)
+    s = _page(el)
     _edit(s, el, family="MS Gothic")
     assert el.manual_style == ManualStyle("MS Gothic", None, None)
     assert draw_weight(el) == 400
@@ -317,10 +317,10 @@ def test_bold_element_to_no_bold_font_draws_400(tmp_path):
     assert draw_weight(el) == 700
 
 
-def test_no_bold_original_back_to_original_keeps_bold(tmp_path):
+def test_no_bold_original_back_to_original_keeps_bold():
     """太字の無い書体の太字 (元の PDF) を別の書体へ替えて「元のフォント」へ戻すと、元の太字に戻る。"""
     el = _replaced("Alpha", "アルファ", 10, 20, font_family="MS Gothic", weight=700)
-    s = _page(tmp_path, el)
+    s = _page(el)
     _edit(s, el, family="MS Mincho")
     assert draw_weight(el) == 400
     _edit(s, el, family=None)
@@ -328,10 +328,10 @@ def test_no_bold_original_back_to_original_keeps_bold(tmp_path):
     assert draw_weight(el) == 700
 
 
-def test_bold_rejected_if_any_target_has_no_bold(tmp_path):
+def test_bold_rejected_if_any_target_has_no_bold():
     a = _replaced("Alpha", "アルファ", 10, 20, font_family="Arial")
     b = _replaced("Alpha", "アルファ", 10, 60, font_family="MS Gothic")
-    s = _page(tmp_path, a, b)
+    s = _page(a, b)
     with pytest.raises(ValueError, match="太字の無い書体の箇所が含まれています。"):
         _edit(s, a, scope="page", bold=True)
     with pytest.raises(ValueError, match="太字の無い書体の箇所が含まれています。"):
@@ -340,9 +340,9 @@ def test_bold_rejected_if_any_target_has_no_bold(tmp_path):
     assert not s.undo.canUndo()
 
 
-def test_bold_on_and_off(tmp_path):
+def test_bold_on_and_off():
     el = _replaced("Alpha", "アルファ", 10, 20)
-    s = _page(tmp_path, el)
+    s = _page(el)
     for bold, weight in ((True, 700), (False, 400), (None, None)):
         _edit(s, el, bold=bold)
         assert el.manual_style == ManualStyle(None, None, weight)
@@ -364,17 +364,17 @@ def test_bold_on_and_off(tmp_path):
         {"size": 9, "scope": "all"},  # 知らない適用の範囲
     ],
 )
-def test_bad_changes_rejected(tmp_path, changes):
+def test_bad_changes_rejected(changes):
     el = _replaced("Alpha", "アルファ", 10, 20)
-    s = _page(tmp_path, el)
+    s = _page(el)
     with pytest.raises(ValueError):
         _edit(s, el, **changes)
     assert el.manual_style is None
 
 
-def test_only_a_placed_text_can_be_emptied(tmp_path):
+def test_only_a_placed_text_can_be_emptied():
     rep, raw = _replaced("Alpha", "アルファ", 10, 20), text("Total", 10, 40)
-    s = _page(tmp_path, rep, raw)
+    s = _page(rep, raw)
     for el, blank in ((rep, "  "), (raw, "")):
         with pytest.raises(ValueError, match="文字は空にできません"):
             _edit(s, el, text=blank)
@@ -385,9 +385,9 @@ def test_only_a_placed_text_can_be_emptied(tmp_path):
     assert call(s, "editableText", elId=cover.id)["sameCount"] == 1
 
 
-def test_edit_text_of_replaced_keeps_source(tmp_path):
+def test_edit_text_of_replaced_keeps_source():
     el = _replaced("Alpha", "アルファ", 10, 20)
-    s = _page(tmp_path, el)
+    s = _page(el)
     _edit(s, el, text="あ\r\nい")
     assert el.text == "あ\nい"
     assert el.dict_match == DictMatch(source="Alpha", target="あ\nい")
@@ -396,8 +396,8 @@ def test_edit_text_of_replaced_keeps_source(tmp_path):
     assert el.manual_style == ManualStyle()
 
 
-def test_edit_cover_text_recomputes_font_size(tmp_path):
-    s = _page(tmp_path)
+def test_edit_cover_text_recomputes_font_size():
+    s = _page()
     cover = _cover(s, "あいうえおかき")
     _edit(s, cover, text="新しい語")
     assert cover.text == cover.original_text == "新しい語"
@@ -405,11 +405,11 @@ def test_edit_cover_text_recomputes_font_size(tmp_path):
     assert cover.dict_match.target == "新しい語"
 
 
-def test_edit_page_applies_only_the_given_items_to_the_same_word(tmp_path):
+def test_edit_page_applies_only_the_given_items_to_the_same_word():
     a = _replaced("Alpha", "アルファ", 10, 20)
     b = _replaced("Alpha", "アルファ", 10, 60)
     other = _replaced("Beta", "ベータ", 10, 100)
-    s = _page(tmp_path, a, b, other)
+    s = _page(a, b, other)
     _edit(s, b, size=9)
     assert _edit(s, a, scope="page", family="Meiryo") == {"count": 2}
     assert a.manual_style == ManualStyle("Meiryo", None, None)
@@ -422,14 +422,14 @@ def test_edit_page_applies_only_the_given_items_to_the_same_word(tmp_path):
     assert (a.text, b.text, other.text) == ("新", "新", "ベータ")
 
 
-def test_reapply_does_not_change_neighbors(tmp_path):
+def test_reapply_does_not_change_neighbors():
     # 縦に並ぶ 2 組。上の組は連結の語に一致し、下の組は一致しない (各行の単独照合へ戻る)。
     top1 = _replaced("Item", "品名", 10, 20)
     low1 = text("Code", 10, 32)
     top2 = _replaced("Unit", "単位", 120, 20)
     low2 = text("Beta", 120, 32)
     far = text("Beta", 10, 200)
-    s = _page(tmp_path, top1, low1, top2, low2, far)
+    s = _page(top1, low1, top2, low2, far)
     s.store.add("品名Code", "品名コード", joined=True)
     s.store.add("Code", "コード")
     s.store.add("Beta", "ベータ")
@@ -455,9 +455,9 @@ def test_reapply_does_not_change_neighbors(tmp_path):
     assert not edited & after.keys()  # 手編集の要素は置換し直さない
 
 
-def test_reapply_keeps_hand_edit(tmp_path):
+def test_reapply_keeps_hand_edit():
     el = _replaced("Alpha", "アルファ", 10, 20)
-    s = _page(tmp_path, el)
+    s = _page(el)
     s.store.add("Alpha", "アルファ")
     pg = s.docs[0].pages[0]
     counts = rpc_common._page_match_counts(pg, s.store)
@@ -470,9 +470,9 @@ def test_reapply_keeps_hand_edit(tmp_path):
     assert rpc_common._page_match_counts(pg, s.store) == counts
 
 
-def test_revert_clears_manual_style_and_undo_restores(tmp_path):
+def test_revert_clears_manual_style_and_undo_restores():
     el = _replaced("Alpha", "アルファ", 10, 20)
-    s = _page(tmp_path, el)
+    s = _page(el)
     _edit(s, el, text="編集後", family="Meiryo", size=10)
     assert call(s, "revertDictMatch", elId=el.id) == {"reverted": True}
     assert el.manual_style is None and el.text == "Alpha" and el.dict_match is None
@@ -482,8 +482,8 @@ def test_revert_clears_manual_style_and_undo_restores(tmp_path):
     assert el.dict_match == DictMatch(source="Alpha", target="編集後")
 
 
-def test_cover_resize_keeps_fixed_size(tmp_path):
-    s = _page(tmp_path)
+def test_cover_resize_keeps_fixed_size():
+    s = _page()
     el = _cover(s, "上書き")
     _edit(s, el, size=12)
     call(s, "updateCover", elId=el.id, rect={"x": 10, "y": 10, "w": 40, "h": 8})
@@ -491,9 +491,9 @@ def test_cover_resize_keeps_fixed_size(tmp_path):
     assert draw_size(el) == 12.0
 
 
-def test_pasted_copy_is_editable(tmp_path):
+def test_pasted_copy_is_editable():
     el = _replaced("Alpha", "アルファ", 10, 20)
-    s = _page(tmp_path, el)
+    s = _page(el)
     _edit(s, el, family="Meiryo")
     call(s, "copyElements", elIds=[el.id])
     [clone_id] = call(s, "pasteElements")["elIds"]
@@ -510,9 +510,9 @@ def _svg(s):
     return page_to_svg(s.docs[0].pages[0])
 
 
-def test_raw_text_is_editable_and_not_counted_as_replaced(tmp_path):
+def test_raw_text_is_editable_and_not_counted_as_replaced():
     el = text("Total", 10, 40)
-    s = _page(tmp_path, el)
+    s = _page(el)
     r = call(s, "editableText", elId=el.id)
     assert (r["text"], r["canRevert"], r["coverBox"]) == ("Total", False, False)
     _edit(s, el, text="合計", family="Meiryo", bold=True)
@@ -528,9 +528,9 @@ def test_raw_text_is_editable_and_not_counted_as_replaced(tmp_path):
     assert "合計" in _svg(s) and "Total" not in _svg(s)
 
 
-def test_revert_raw_text(tmp_path):
+def test_revert_raw_text():
     el = text("Total", 10, 40)
-    s = _page(tmp_path, el)
+    s = _page(el)
     before = _svg(s)
     _edit(s, el, text="合計", size=20.0, coverBox=True)
     assert _svg(s) != before
@@ -540,17 +540,17 @@ def test_revert_raw_text(tmp_path):
     assert call(s, "editedList")["edited"] == []
 
 
-def test_revert_text_rejects_others(tmp_path):
+def test_revert_text_rejects_others():
     raw, rep = text("Total", 10, 40), _replaced("A", "あ", 10, 80)
-    s = _page(tmp_path, raw, rep)
+    s = _page(raw, rep)
     for el in (raw, rep):
         with pytest.raises(ValueError):
             call(s, "revertText", elId=el.id)
 
 
-def test_same_word_covers_raw_and_replaced(tmp_path):
+def test_same_word_covers_raw_and_replaced():
     a, b = text("銘柄", 10, 40), _replaced("Security", "銘柄", 10, 80)
-    s = _page(tmp_path, a, b, text("Other", 10, 120))
+    s = _page(a, b, text("Other", 10, 120))
     assert _edit(s, a, scope="page", bold=True)["count"] == 2
 
 
@@ -582,9 +582,9 @@ def test_reworded_or_resized_text_is_centered():
 # ---- 元の文字の書き直しと辞書 ----
 
 
-def test_style_only_edit_stays_a_dictionary_candidate(tmp_path):
+def test_style_only_edit_stays_a_dictionary_candidate():
     el = text("Total", 10, 40)
-    s = _page(tmp_path, el)
+    s = _page(el)
     s.store.add("Total", "合計")
     _edit(s, el, bold=True)
     assert call(s, "state")["matches2"] == [[0, 1]]
@@ -592,9 +592,9 @@ def test_style_only_edit_stays_a_dictionary_candidate(tmp_path):
     assert el.text == "合計" and el.manual_style.weight == 700
 
 
-def test_reworded_text_is_left_alone_by_the_dictionary(tmp_path):
+def test_reworded_text_is_left_alone_by_the_dictionary():
     el = text("Total", 10, 40)
-    s = _page(tmp_path, el)
+    s = _page(el)
     s.store.add("Sum", "総和")
     _edit(s, el, text="Sum")
     assert call(s, "state")["matches2"] == [[0, 0]]
@@ -602,18 +602,18 @@ def test_reworded_text_is_left_alone_by_the_dictionary(tmp_path):
     assert el.text == "Sum"
 
 
-def test_bold_on_one_line_keeps_the_wrapped_candidate(tmp_path):
+def test_bold_on_one_line_keeps_the_wrapped_candidate():
     a, b = text("Security", 10, 40), text("Name", 10, 53)
-    s = _page(tmp_path, a, b)
+    s = _page(a, b)
     s.store.add("Security Name", "銘柄", joined=True)
     assert call(s, "state")["matches2"] == [[0, 1]]
     _edit(s, b, bold=True)
     assert call(s, "state")["matches2"] == [[0, 1]]
 
 
-def test_dictionary_revert_keeps_the_style_set_before(tmp_path):
+def test_dictionary_revert_keeps_the_style_set_before():
     el = text("Total", 10, 40)
-    s = _page(tmp_path, el)
+    s = _page(el)
     s.store.add("Total", "合計")
     _edit(s, el, bold=True, coverBox=True)
     call(s, "reapplyDict")
@@ -623,9 +623,9 @@ def test_dictionary_revert_keeps_the_style_set_before(tmp_path):
     assert (el.manual_style, el.cover_box) == (ManualStyle(weight=700), True)
 
 
-def test_undoing_every_change_by_hand_leaves_no_edit(tmp_path):
+def test_undoing_every_change_by_hand_leaves_no_edit():
     el = text("Total", 10, 40)
-    s = _page(tmp_path, el)
+    s = _page(el)
     _edit(s, el, coverBox=True)
     _edit(s, el, coverBox=False)
     _edit(s, el, text="X")
@@ -633,9 +633,9 @@ def test_undoing_every_change_by_hand_leaves_no_edit(tmp_path):
     assert call(s, "editedList")["edited"] == [] and el.manual_style is None
 
 
-def test_copy_keeps_the_edit_and_can_be_reverted(tmp_path):
+def test_copy_keeps_the_edit_and_can_be_reverted():
     a = text("A", 10, 40)
-    s = _page(tmp_path, a)
+    s = _page(a)
     _edit(s, a, text="あ", coverBox=True)
     call(s, "copyElements", elIds=[a.id])
     c = by_id(s, call(s, "pasteElements")["elIds"][0])
@@ -645,10 +645,10 @@ def test_copy_keeps_the_edit_and_can_be_reverted(tmp_path):
     assert c.bbox != a.bbox
 
 
-def test_scanned_page_edits_only_replaced_and_placed_text(tmp_path):
+def test_scanned_page_edits_only_replaced_and_placed_text():
     """見えている字が画像のページでは、元の文字を選ばせず、書き換えない。"""
     raw, rep = text("合計", 10, 40), _replaced("A", "あ", 10, 80)
-    s = _page(tmp_path, raw, rep)
+    s = _page(raw, rep)
     placed = _cover(s, "合計")
     assert call(s, "pageSvg")["textIds"] == [raw.id, rep.id, placed.id]
     s.docs[0].pages[0].is_scanned = True
@@ -674,10 +674,10 @@ def _rects(s):
     return n, sum(isinstance(o, TextOp) for o in ops)
 
 
-def test_cover_box_can_be_added_to_any_text(tmp_path):
+def test_cover_box_can_be_added_to_any_text():
     raw = text("Total", 10, 40, color="#ff0000")
     rep = _replaced("A", "あ", 10, 80)
-    s = _page(tmp_path, raw, rep)
+    s = _page(raw, rep)
     assert _rects(s) == (0, 2)
     _edit(s, raw, coverBox=True)
     _edit(s, rep, coverBox=True)
@@ -688,8 +688,8 @@ def test_cover_box_can_be_added_to_any_text(tmp_path):
     assert _rects(s) == (1, 2)
 
 
-def test_placed_text_can_drop_its_box(tmp_path):
-    s = _page(tmp_path)
+def test_placed_text_can_drop_its_box():
+    s = _page()
     el = _cover(s, "注記")
     assert _rects(s) == (1, 1)
     _edit(s, el, coverBox=False)
@@ -698,9 +698,9 @@ def test_placed_text_can_drop_its_box(tmp_path):
     assert _rects(s) == (0, 2)
 
 
-def test_nothing_visible_is_rejected(tmp_path):
+def test_nothing_visible_is_rejected():
     """文字も四角も無いものは、見えず選べもしないので作らせない。"""
-    s = _page(tmp_path)
+    s = _page()
     with pytest.raises(ValueError, match="四角"):
         _cover(s, "", coverBox=False)
     el = _cover(s, "")
@@ -713,10 +713,10 @@ def test_nothing_visible_is_rejected(tmp_path):
         call(s, "updateCover", elId=el.id, text="")
 
 
-def test_replaced_ocr_text_keeps_its_box(tmp_path):
+def test_replaced_ocr_text_keeps_its_box():
     """画像の字の上に描く置換は、四角を外すと画像の字と二重に見えるので外せない。"""
     ocr = _replaced("Security", "銘柄", 10, 80, invisible=True)
-    s = _page(tmp_path, ocr)
+    s = _page(ocr)
     r = call(s, "editableText", elId=ocr.id)
     assert r["coverBox"] and r["coverBoxLocked"]
     with pytest.raises(ValueError):
@@ -746,10 +746,10 @@ _BAND = _fill(Rect(0, 0, 200, 60), "#003366")
     ],
     ids=["band", "white paper", "unreadable"],
 )
-def test_box_takes_the_color_under_the_text(tmp_path, under, color, want):
+def test_box_takes_the_color_under_the_text(under, color, want):
     """(四角の色, 文字の色)。SVG と PDF で同じ色になり、失敗としては数えない。"""
     el = text("Head", 20, 40, color=color, z=5)
-    s = _page(tmp_path, *under, el)
+    s = _page(*under, el)
     _edit(s, el, coverBox=True)
     page, report = s.docs[0].pages[0], svg_exporter.ExportReport()
     svg = page_to_svg(page, report=report)
@@ -762,7 +762,7 @@ def test_box_takes_the_color_under_the_text(tmp_path, under, color, want):
         assert got[:3] == pytest.approx(rgb, abs=0.01)
 
 
-def test_box_ignores_fills_that_are_not_below(tmp_path):
+def test_box_ignores_fills_that_are_not_below():
     above = _fill(Rect(0, 0, 200, 60), "#003366", z=9)
     aside = _fill(Rect(150, 100, 20, 20), "#ff0000")
     # 三角形の塗りは、箱の中でも形の外なら下に無い
@@ -774,14 +774,14 @@ def test_box_ignores_fills_that_are_not_below(tmp_path):
         z=1,
     )
     el = text("Head", 20, 40, z=5)
-    s = _page(tmp_path, above, aside, tri, el)
+    s = _page(above, aside, tri, el)
     _edit(s, el, coverBox=True)
     assert 'fill="#ffffff"/><text' in _svg(s)
 
 
-def test_box_color_follows_grayscale(tmp_path):
+def test_box_color_follows_grayscale():
     el = text("Head", 20, 40, color="#ffffff", z=5)
-    s = _page(tmp_path, _BAND, el)
+    s = _page(_BAND, el)
     _edit(s, el, coverBox=True)
     svg = page_to_svg(s.docs[0].pages[0], grayscale=True)
     fills = re.findall(r'<rect [^>]*fill="([^"]+)"', svg)

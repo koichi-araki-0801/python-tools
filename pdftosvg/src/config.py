@@ -3,7 +3,7 @@
 PyInstaller でバンドルした場合 (`sys._MEIPASS` / `sys.executable`) と、ソース実行時の
 双方でリソース/データのパスを正しく解決する。
 
-データ (辞書・設定・ログ・一時領域) の置き場は `data_dir()` を見よ。**配布 exe では
+書き換わるデータ (ログ・一時領域) の置き場は `data_dir()` を見よ。**配布 exe では
 ユーザー専用領域を既定**とし、可変状態をプログラムフォルダから出す (判断理由も同関数)。
 """
 
@@ -96,13 +96,10 @@ def _is_writable_dir(path: Path) -> bool:
 
 
 def _portable_dictionary_present(portable: Path) -> bool:
-    """exe 隣に可搬インストールの辞書実体があるか (OSError を「無い」と混同しない)。
+    """exe の隣に、前の版が辞書を置いていた ``data/`` があるか。
 
-    `Path.exists()` は Windows でドライブ未接続・共有瞬断系の OSError を握りつぶして
-    False を返す。ネットワークドライブ上の可搬インストールでそれが起きると、置き場が
-    黙ってユーザー専用領域へ切り替わり「辞書が消えた」ように見える (そのまま使い続けると
-    別の場所に第 2 の辞書が育つ)。判定不能 (ENOENT 系以外の OSError) は「在る」側へ倒し、
-    続く読み書きの失敗を見える形 (起動エラー・`load_failed` 通知) にする。
+    あれば、ログの置き場としてそのまま使い続ける (辞書は読まない)。ネットワークドライブが一時的に
+    切れて確かめられないときは「ある」とみなし、置き場が黙って変わるのを防ぐ。
     """
     try:
         (portable / "dictionary.json").stat()
@@ -118,7 +115,7 @@ def _resolve_data_dir() -> Path:
     explicit = os.environ.get(_ENV_DATA_DIR)
     if explicit:
         # 明示指定は最優先。作れなければ黙って別の場所へ逃げない (指定を無視した
-        # 場所へ辞書が書かれるほうが事故になる)。
+        # 場所へ書かれるほうが事故になる)。
         d = Path(explicit).expanduser()
         d.mkdir(parents=True, exist_ok=True)
         return d
@@ -130,8 +127,7 @@ def _resolve_data_dir() -> Path:
         return portable
 
     if _portable_dictionary_present(portable):
-        # 既存の可搬インストール。ここで置き場を変えると利用者の辞書が「消えた」ように
-        # 見えるため、実体がある限りそのまま使い続ける (移行を壊さない)。
+        # 前の版からの引き継ぎ。ログの置き場が黙って変わらないよう、そのまま使い続ける
         return portable
 
     base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
@@ -148,7 +144,7 @@ def _resolve_data_dir() -> Path:
 
 
 def data_dir() -> Path:
-    """辞書・設定・ログ・一時領域を置くフォルダ。
+    """ログと、ほかに書ける所が無いときの一時領域を置くフォルダ。
 
     **判断: 配布 exe では exe の隣ではなくユーザー専用領域
     (``%LOCALAPPDATA%/PdfToSvg/data``) を既定にする。** onedir 配布は exe の隣に
@@ -214,7 +210,3 @@ def run_tmp_dir() -> Path:
             _resolved_run_tmp_dir = data_dir() / "tmp" / name
     _resolved_run_tmp_dir.mkdir(parents=True, exist_ok=True)
     return _resolved_run_tmp_dir
-
-
-def dictionary_json_path() -> Path:
-    return data_dir() / "dictionary.json"

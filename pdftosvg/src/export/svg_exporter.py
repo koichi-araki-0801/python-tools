@@ -450,7 +450,7 @@ def _fill_covers(el, x: float, y: float) -> bool:
 # (見た目は変わらず、個別に動かせなくなるだけ)。逆に、横に続くセルを 1 本の矩形にまとめて描いた
 # QR や、セルが 5pt を超える大きな QR は対象外で、継ぎ目が残る。
 MERGE_MIN_RUN = 16
-MERGE_MAX_CELL = 5.0
+_MERGE_MAX_CELL = 5.0
 
 # 半透明の塗り (#rgba / #rrggbbaa) はまとめない。重なった矩形を 1 本のパスにすると重なり部分の
 # 塗りが 1 回分になり、見た目の濃さが変わる。`pdf_engine` は PDF の塗りの不透明度を読まず常に
@@ -464,13 +464,13 @@ def mergeable_fill(el) -> Optional[str]:
     1 セルずつ別の塗りで描かれた QR コードは、セルごとの ``<rect>`` だとブラウザ・Office が
     図形ごとにアンチエイリアスを掛け、隣り合うセルの境目が白く透ける。1 本のパスの内部では
     境目が輪郭にならないので透けない。対象は線なし・不透明な塗りで、幅・高さが 0 以上
-    ``MERGE_MAX_CELL`` 以下の ``RectElement`` だけ。
+    ``_MERGE_MAX_CELL`` 以下の ``RectElement`` だけ。
     """
     if not isinstance(el, RectElement) or el.stroke not in (None, "none"):
         return None
     # 負の幅・高さは <rect> なら描かれないが、<path> にすると逆向きのサブパスとして描かれ、
     # nonzero で重なる矩形に穴を開ける。
-    if not (0 <= el.rect.w <= MERGE_MAX_CELL and 0 <= el.rect.h <= MERGE_MAX_CELL):
+    if not (0 <= el.rect.w <= _MERGE_MAX_CELL and 0 <= el.rect.h <= _MERGE_MAX_CELL):
         return None
     fill = el.fill
     if fill is None:

@@ -2,28 +2,19 @@
 // dict.js — 手順 2 の辞書 (用語の一覧・追加・削除・再適用・読み込みと書き出し)
 // =============================================================================
 // 画面全体の描き直しと状態の取り直しは app.js が持つので、`initDict` で受け取って呼ぶ。
-import { svg, esc, xIcon, errText, toast, setHint, downloadBlob, pickOneFile } from "./dom.js";
+import { svg, esc, xIcon, errText, toast, downloadBlob, pickOneFile } from "./dom.js";
 import { S, pageArgs, allParsed } from "./state.js";
 
 let ui = null; // { app, render, reloadState, invalidate, waitParsed, flashElement } を app.js が渡す
-function initDict(deps) { ui = deps; wireDictPane(); }
+function initDict(deps) { ui = deps; wireDictPane(); loadDict(); }
 
-var dictState = { entries: [], suggestJoin: false };
+var dictState = { entries: [], suggestJoin: false, name: "", unsaved: false }; // `dictList` の応答
 // クリック取り込みが折返し連結した候補かの記憶。登録時にエントリの連結由来
 // (joined) として送り、一括適用の連結照合の対象を決める。#dict-src を手編集
 // したら連結由来は外す (連結文字列でなくなるため)。
 var pendingJoined = false;
-// 辞書ファイルの読み込み異常を通知したかの記憶。起動後 1 度だけ出す
-// (`loadDict` は辞書ペインを開くたびに走るので、毎回出すと邪魔になる)。
-var dictLoadNoticeShown = false;
 async function loadDict() {
   dictState = await rpc("dictList");
-  // 壊れた要素は黙って消さない: 起動時に捨てた件数・読めなかった事実を利用者へ返す。
-  if (!dictLoadNoticeShown) {
-    dictLoadNoticeShown = true;
-    if (dictState.loadFailed) { toast("辞書ファイルを読み込めませんでした。空の辞書で開始します", "error"); }
-    else if (dictState.loadSkipped) { toast("辞書ファイルの " + dictState.loadSkipped + " 件を読み飛ばしました（形式が不正）"); }
-  }
   renderDict();
 }
 /** 置換語を HTML へ。先にエスケープしてから、改行だけを `↵` の印に替える。 */
@@ -31,7 +22,11 @@ function escMultiline(text) {
   return esc(text).replace(/\n/g,'<span class="nl-mark">↵</span>');
 }
 function renderDict() {
-  document.getElementById("dict-count").textContent = "登録済みの用語（" + dictState.entries.length + "）";
+  var name = document.getElementById("dict-name");
+  name.textContent = "今の辞書: " + (dictState.name || "名前なし");
+  name.title = dictState.name; // 長い名前は途中で切れる
+  document.getElementById("dict-unsaved").hidden = !dictState.unsaved;
+  document.getElementById("dict-count").textContent = "（" + dictState.entries.length + " 件）";
   document.getElementById("dict-rows").innerHTML = dictState.entries.map(function (m) {
     var joinBadge = m.joined ? ' <span class="join-badge" title="折返し連結の取り込み由来。再適用時に 2 行を連結して照合します">連結</span>' : "";
     return '<div class="dict-row" data-id="' + m.id + '"><span class="src">' + esc(m.source) + joinBadge + '</span><span class="arr">' +
@@ -146,28 +141,50 @@ function wireDictPane() {
     toast(reapplyMessage("このページに再適用しました", r));
   });
   document.getElementById("btn-dict-export").addEventListener("click", async function () {
-    var r = await rpc("dictJson");
-    downloadBlob("dictionary.json", r.json, "application/json");
-    setHint("辞書を書き出しました（" + (r.count || 0) + " 件）");
+    dictState = await rpc("dictJson"); renderDict();
+    var name = dictState.name || "dictionary.json";
+    downloadBlob(name, dictState.json, "application/json");
+    toast("「" + name + "」をダウンロードフォルダに書き出しました（" + dictState.count + " 件）");
   });
   document.getElementById("btn-dict-import").addEventListener("click", async function () {
     var f = await pickOneFile("application/json", ".json");
-    if (!f) { return; }
-    var text = await f.text();
-    var r;
-    try {
-      r = await rpc("dictImportJson", { json: text });
-    } catch (e) {
-      // 件数上限超過・読み込み失敗はサーバが理由付きで拒否する。握り潰すと
-      // 「押しても何も起きない」になるので、必ず理由を出す。
-      toast(errText(e, "辞書を読み込めませんでした"), "error");
-      return;
-    }
-    dictState = r; renderDict();
-    // 捨てた件数も必ず出す (取り込み件数だけ見せると、壊れた要素が黙って消える)。
-    var msg = "辞書を読み込みました（" + (r.imported || 0) + " 件";
-    if (r.skipped) { msg += "、" + r.skipped + " 件は形式が不正のため読み飛ばし"; }
-    setHint(msg + "）");
+    if (f) { await importDict(f); }
+  });
+  // 保存していない変更があるまま閉じようとしたら、Edge の標準の確認を出す (文は変えられない)
+  window.addEventListener("beforeunload", function (e) {
+    if (dictState.unsaved) { e.preventDefault(); }
+  });
+}
+
+async function importDict(file) {
+  var text = await file.text();
+  var mode = dictState.entries.length ? await askImportMode(file.name) : "replace";
+  if (!mode) { return; }
+  var r;
+  try {
+    r = await rpc("dictImportJson", { json: text, mode: mode, name: file.name });
+  } catch (e) {
+    toast(errText(e, "辞書を読み込めませんでした"), "error");
+    return;
+  }
+  dictState = r; renderDict();
+  // 捨てた件数も必ず出す (取り込み件数だけ見せると、壊れた要素が黙って消える)
+  toast("「" + file.name + "」を読み込みました（" + r.imported + " 件" +
+    (r.skipped ? "、" + r.skipped + " 件は形式が不正のため読み飛ばし" : "") + "）");
+  await ui.reloadState(); ui.render(); // 辞書に一致する件数が変わる
+}
+
+/** 今の辞書をどうするかを聞く。"replace" (入れ替える) / "add" (足す) / "" (やめる)。 */
+function askImportMode(fileName) {
+  var box = document.getElementById("dict-ask");
+  document.getElementById("dict-ask-text").textContent =
+    "「" + fileName + "」を読み込みます。今の辞書（" + dictState.entries.length + " 件）をどうしますか？";
+  document.getElementById("dict-ask-warn").hidden = !dictState.unsaved;
+  box.hidden = false;
+  return new Promise(function (resolve) {
+    box.querySelectorAll("button").forEach(function (b) {
+      b.onclick = function () { box.hidden = true; resolve(b.dataset.mode); };
+    });
   });
 }
 

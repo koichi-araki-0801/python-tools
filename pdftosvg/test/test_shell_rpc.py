@@ -16,8 +16,8 @@ from web.server import create_server
 from web.undo_stack import UndoStack
 
 
-def _session(tmp_path) -> WebSession:
-    return WebSession(DictionaryStore(tmp_path / "dict.json"), UndoStack())
+def _session() -> WebSession:
+    return WebSession(DictionaryStore(), UndoStack())
 
 
 # 使い捨てサーバの固定セッショントークン。本番は起動ごとの CSPRNG 値 (`create_server` の
@@ -40,8 +40,8 @@ def _post(url: str, data: bytes, ctype: str, origin: str | None = None):
         return r.status, r.read()
 
 
-def test_http_shell_smoke(tmp_path, vector_pdf):
-    s = _session(tmp_path)
+def test_http_shell_smoke(vector_pdf):
+    s = _session()
     server = create_server(str(config.resource_path("web")), s, token=_TOKEN)
     port = server.server_address[1]
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -86,9 +86,9 @@ def test_http_shell_smoke(tmp_path, vector_pdf):
         server.server_close()
 
 
-def test_upload_does_not_auto_apply(tmp_path, vector_pdf):
+def test_upload_does_not_auto_apply(vector_pdf):
     """アップロードでは辞書を適用しない。適用は再適用 RPC (Undo 可能経路) のみ。"""
-    s = _session(tmp_path)
+    s = _session()
     server = create_server(str(config.resource_path("web")), s, token=_TOKEN)
     port = server.server_address[1]
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -123,7 +123,7 @@ def test_upload_does_not_auto_apply(tmp_path, vector_pdf):
         server.server_close()
 
 
-def test_upload_opens_pdf_under_session_lock(tmp_path, vector_pdf, monkeypatch):
+def test_upload_opens_pdf_under_session_lock(vector_pdf, monkeypatch):
     """`/upload` は PDF を `server.lock` の中で開く。
 
     裏の解析 (`parsePages`) が `server.lock` の中で PyMuPDF を呼び続けるので、ロックの外で
@@ -131,7 +131,7 @@ def test_upload_opens_pdf_under_session_lock(tmp_path, vector_pdf, monkeypatch):
     """
     from web import loader as web_loader
 
-    s = _session(tmp_path)
+    s = _session()
     server = create_server(str(config.resource_path("web")), s, token=_TOKEN)
     held = []
     real = web_loader.open_document_bytes

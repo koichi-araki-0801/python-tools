@@ -15,9 +15,9 @@ def call(s: WebSession, method: str, page: int = 0, **args) -> dict:
     return rpc_methods.dispatch(s, method, {"fileIndex": 0, "pageInFile": page, **args})
 
 
-def open_session(tmp_path, *pages: Page) -> WebSession:
+def open_session(*pages: Page) -> WebSession:
     """`pages` を並べた文書「部品表.pdf」を開いた状態を作る。"""
-    s = WebSession(DictionaryStore(tmp_path / "d.json"), UndoStack())
+    s = WebSession(DictionaryStore(), UndoStack())
     s.docs = [Document(source_path="部品表.pdf", pages=list(pages))]
     return s
 

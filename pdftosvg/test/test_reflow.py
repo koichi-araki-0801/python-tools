@@ -62,10 +62,10 @@ def _joined_word():
     )
 
 
-def _session(tmp_path, *els, joined_word=None):
+def _session(*els, joined_word=None):
     """`els` を置いた 1 ページを開く。`joined_word` は行をつないで照合する語 (元, 訳)。"""
     page = Page(0, 500, 500, elements=list(els))
-    s = open_session(tmp_path, page)
+    s = open_session(page)
     if joined_word is not None:
         s.store.add(*joined_word, joined=True)
     return s, page
@@ -84,9 +84,9 @@ def _svg_ys(page):
 # ── 辞書で置き換えた文字 ──
 
 
-def test_widening_makes_one_centered_line(tmp_path):
+def test_widening_makes_one_centered_line():
     el = _joined_word()
-    s, page = _session(tmp_path, el)
+    s, page = _session(el)
     assert text_wrap.element_lines(el) == ["外国債券投資", "信託運用報告"]
     res = _reflow(s, [el], 40, 170)
     assert text_wrap.element_layout(el) == ([el.text], 10.0)
@@ -95,9 +95,9 @@ def test_widening_makes_one_centered_line(tmp_path):
     assert res["reflow"] is True and res["bbox"]["w"] == 130
 
 
-def test_narrowing_adds_lines_and_keeps_the_size(tmp_path):
+def test_narrowing_adds_lines_and_keeps_the_size():
     el = _joined_word()
-    s, page = _session(tmp_path, el)
+    s, page = _session(el)
     _reflow(s, [el], 40, 80)
     lines, size = text_wrap.element_layout(el)
     assert (len(lines), size) == (3, 10.0)
@@ -105,34 +105,34 @@ def test_narrowing_adds_lines_and_keeps_the_size(tmp_path):
     assert text_wrap.element_overflow(el) == "height_overflow"
 
 
-def test_same_line_count_keeps_the_place(tmp_path):
+def test_same_line_count_keeps_the_place():
     el = _joined_word()
-    s, page = _session(tmp_path, el)
+    s, page = _session(el)
     before = _svg_ys(page)
     _reflow(s, [el], 40, 104)
     assert _svg_ys(page) == before == [100, 112]
 
 
-def test_one_line_can_be_narrowed_back(tmp_path):
+def test_one_line_can_be_narrowed_back():
     el = _joined_word()
-    s, page = _session(tmp_path, el)
+    s, page = _session(el)
     _reflow(s, [el], 40, 170)
     _reflow(s, [el], 40, 100)
     assert _svg_ys(page) == [100, 112]
 
 
 @pytest.mark.parametrize("x1", [80, 104, 170])
-def test_pdf_and_svg_agree(tmp_path, x1):
+def test_pdf_and_svg_agree(x1):
     el = _joined_word()
-    s, page = _session(tmp_path, el)
+    s, page = _session(el)
     _reflow(s, [el], 40, x1)
     ops = pdf_layout._text_ops(el, svg_exporter.sanitize_color)
     assert [op.y for op in ops] == pytest.approx(_svg_ys(page))
 
 
-def test_dict_revert_returns_to_the_original_place(tmp_path):
+def test_dict_revert_returns_to_the_original_place():
     els = _pair()
-    s, _page = _session(tmp_path, *els, joined_word=("".join(_LINES), "合計" * 6))
+    s, _page = _session(*els, joined_word=("".join(_LINES), "合計" * 6))
     call(s, "reapplyDictPage")
     old = els[0].dict_revert.bbox
     _reflow(s, [els[0]], 40, 200)
@@ -146,9 +146,9 @@ def test_dict_revert_returns_to_the_original_place(tmp_path):
 # ── 元からある文字 ──
 
 
-def test_raw_lines_join_into_one_line(tmp_path):
+def test_raw_lines_join_into_one_line():
     els = _pair()
-    s, page = _session(tmp_path, *els)
+    s, page = _session(*els)
     ids = [e.id for e in els]
     assert call(s, "selectRegion", drawnIds=ids)["reflow"] is True
     res = _reflow(s, els, 40, 130)
@@ -160,17 +160,17 @@ def test_raw_lines_join_into_one_line(tmp_path):
     assert page.live_elements() == [head]
 
 
-def test_joining_at_the_same_width_keeps_the_lines(tmp_path):
+def test_joining_at_the_same_width_keeps_the_lines():
     els = _pair()
-    s, page = _session(tmp_path, *els)
+    s, page = _session(*els)
     _reflow(s, els, 40, 80.5)
     assert text_wrap.element_lines(els[0]) == list(_LINES)
     assert _svg_ys(page) == [100, 112]
 
 
-def test_joined_text_counts_as_an_edit_not_a_removal(tmp_path):
+def test_joined_text_counts_as_an_edit_not_a_removal():
     els = _pair()
-    s, _page = _session(tmp_path, *els)
+    s, _page = _session(*els)
     _reflow(s, els, 40, 130)
     assert call(s, "removedList")["removed"] == []
     row = call(s, "editedList")["edited"][0]
@@ -178,9 +178,9 @@ def test_joined_text_counts_as_an_edit_not_a_removal(tmp_path):
     assert call(s, "editableText", elId=els[0].id)["canRevert"] is True
 
 
-def test_revert_text_brings_the_lines_back_in_one_step(tmp_path):
+def test_revert_text_brings_the_lines_back_in_one_step():
     els = _pair()
-    s, page = _session(tmp_path, *els)
+    s, page = _session(*els)
     call(s, "editText", elId=els[0].id, scope="one", changes={"text": "国内債券"})
     _reflow(s, els, 40, 130)
     assert els[0].text == "国内債券投資信託"
@@ -193,9 +193,9 @@ def test_revert_text_brings_the_lines_back_in_one_step(tmp_path):
     assert els[0].text == "国内債券投資信託" and els[1].deleted
 
 
-def test_joined_text_is_still_replaced_and_reverted(tmp_path):
+def test_joined_text_is_still_replaced_and_reverted():
     els = _pair()
-    s, page = _session(tmp_path, *els, joined_word=("".join(_LINES), "Funds"))
+    s, page = _session(*els, joined_word=("".join(_LINES), "Funds"))
     _reflow(s, els, 40, 130)
     assert call(s, "reapplyDictPage")["count"] == 1
     assert els[0].text == "Funds"
@@ -204,10 +204,10 @@ def test_joined_text_is_still_replaced_and_reverted(tmp_path):
     assert els[0].original_text == _LINES[0]
 
 
-def test_dictionary_does_not_fold_more_lines_into_a_joined_text(tmp_path):
+def test_dictionary_does_not_fold_more_lines_into_a_joined_text():
     els = [*_pair(), _raw("運用報告", 124.0)]
     word = "".join(_LINES) + "運用報告"
-    s, _page = _session(tmp_path, *els, joined_word=(word, "Report"))
+    s, _page = _session(*els, joined_word=(word, "Report"))
     _reflow(s, els[:2], 40, 130)
     assert dict_apply.plan_replacements(s.page(0, 0), s.store) == []
 
@@ -221,9 +221,9 @@ def test_dictionary_does_not_fold_more_lines_into_a_joined_text(tmp_path):
         (("10,", "000口"), "10,000口"),
     ],
 )
-def test_join_puts_a_space_only_between_latin_words(tmp_path, tops, want):
+def test_join_puts_a_space_only_between_latin_words(tops, want):
     els = [_raw(t, 100.0 + 12 * i, w=60.0) for i, t in enumerate(tops)]
-    s, _page = _session(tmp_path, *els)
+    s, _page = _session(*els)
     _reflow(s, els, 40, 300)
     assert els[0].text == want
 
@@ -251,8 +251,8 @@ def _with_rule(els):
     ],
     ids="rule bold color inline gap column rotated single replaced".split(),
 )
-def test_other_selections_are_refused(tmp_path, els):
-    s, _page = _session(tmp_path, *els)
+def test_other_selections_are_refused(els):
+    s, _page = _session(*els)
     ids = [e.id for e in els]
     assert call(s, "selectRegion", drawnIds=ids)["reflow"] is False
     with pytest.raises(ValueError):
@@ -277,7 +277,7 @@ def test_other_selections_are_refused(tmp_path, els):
     ],
     ids="line bar frame path fill underline outside short column pieces dots".split(),
 )
-def test_rule_between_the_lines_blocks_joining(tmp_path, rule, joins):
+def test_rule_between_the_lines_blocks_joining(rule, joins):
     """表の別々の行を、罫線をまたいでつながない (選んだのは文字だけ)。"""
     y, x, w = rule["y"], rule.get("x", 40), rule.get("w", 40)
     if rule["kind"] == "line":
@@ -297,7 +297,7 @@ def test_rule_between_the_lines_blocks_joining(tmp_path, rule, joins):
         clone_for_paste([el], i * step, 0, 0)[0] for i in range(rule.get("repeat", 1))
     ]
     els = _pair()
-    s, _page = _session(tmp_path, *els, *rules)
+    s, _page = _session(*els, *rules)
     ids = [e.id for e in els]
     assert call(s, "selectRegion", drawnIds=ids)["reflow"] is joins
     if joins:
@@ -307,26 +307,26 @@ def test_rule_between_the_lines_blocks_joining(tmp_path, rule, joins):
             _reflow(s, els, 40, 130)
 
 
-def test_font_name_difference_does_not_block_joining(tmp_path):
+def test_font_name_difference_does_not_block_joining():
     """表に無い書体は、英数字だけの行が別の書体名になる。"""
     els = [_raw("騰落率", 100.0), _raw("(%)", 112.0, w=15.0)]
     els[1].font_family = "Arial"
-    s, _page = _session(tmp_path, *els)
+    s, _page = _session(*els)
     _reflow(s, els, 40, 100)
     assert els[0].text == "騰落率(%)"
 
 
-def test_joined_text_is_not_joined_again(tmp_path):
+def test_joined_text_is_not_joined_again():
     els = [*_pair(), _raw("運用報告", 124.0)]
-    s, _page = _session(tmp_path, *els)
+    s, _page = _session(*els)
     _reflow(s, els[:2], 40, 80)
     ids = [els[0].id, els[2].id]
     assert call(s, "selectRegion", drawnIds=ids)["reflow"] is False
 
 
-def test_move_scale_copy_and_transfer(tmp_path):
+def test_move_scale_copy_and_transfer():
     els = _pair()
-    s, page = _session(tmp_path, *els)
+    s, page = _session(*els)
     dst = Page(1, 500, 500)
     s.docs[0].pages.append(dst)
     _reflow(s, els, 40, 130)
@@ -347,9 +347,9 @@ def test_move_scale_copy_and_transfer(tmp_path):
     assert [e.text for e in dst.live_elements()] == list(_LINES)
 
 
-def test_joining_drops_a_cut_that_holds_a_hidden_line(tmp_path):
+def test_joining_drops_a_cut_that_holds_a_hidden_line():
     els = _pair()
-    s, _page = _session(tmp_path, *els)
+    s, _page = _session(*els)
     call(s, "cutElements", elIds=[els[1].id])
     _reflow(s, els, 40, 130)
     assert s.clipboard is None
@@ -358,9 +358,9 @@ def test_joining_drops_a_cut_that_holds_a_hidden_line(tmp_path):
 # ── 引数の検査 ──
 
 
-def test_width_stays_in_the_page_and_wide_enough_for_one_character(tmp_path):
+def test_width_stays_in_the_page_and_wide_enough_for_one_character():
     el = _joined_word()
-    s, _page = _session(tmp_path, el)
+    s, _page = _session(el)
     assert _reflow(s, [el], 40, 900)["bbox"]["w"] == 460
     assert _reflow(s, [el], 40, 41)["bbox"] == {"x": 40, "y": 91, "w": 10, "h": 24}
     box = _reflow(s, [el], 49, 50)["bbox"]  # 左の辺を引いたら右の辺を動かさない
@@ -368,16 +368,16 @@ def test_width_stays_in_the_page_and_wide_enough_for_one_character(tmp_path):
 
 
 @pytest.mark.parametrize("bad", [None, "1", True, float("nan")])
-def test_bad_numbers_are_refused(tmp_path, bad):
+def test_bad_numbers_are_refused(bad):
     el = _joined_word()
-    s, _page = _session(tmp_path, el)
+    s, _page = _session(el)
     with pytest.raises(ValueError):
         _reflow(s, [el], 40, bad)
 
 
-def test_locked_page_and_missing_element_are_refused(tmp_path):
+def test_locked_page_and_missing_element_are_refused():
     el = _joined_word()
-    s, page = _session(tmp_path, el)
+    s, page = _session(el)
     with pytest.raises(ValueError):
         call(s, "reflowText", elIds=[-1], x0=40, x1=100)
     page.elements.append(_raw("透明な文字", 300.0, invisible=True))
@@ -387,10 +387,10 @@ def test_locked_page_and_missing_element_are_refused(tmp_path):
     assert call(s, "selectRegion", drawnIds=[el.id])["reflow"] is False
 
 
-def test_fixed_size_is_kept(tmp_path):
+def test_fixed_size_is_kept():
     el = _joined_word()
     el.manual_style = ManualStyle(size=12.0)
-    s, _page = _session(tmp_path, el)
+    s, _page = _session(el)
     _reflow(s, [el], 40, 200)
     assert text_wrap.element_layout(el) == ([el.text], 12.0)
 
@@ -407,7 +407,7 @@ def test_narrow_font_keeps_its_line_count_and_fits_at_its_real_width(tmp_path):
     path = tmp_path / "narrow.pdf"
     doc.save(path)
     doc.close()
-    s, _page = _session(tmp_path)
+    s, _page = _session()
     s.docs[0] = pdf_engine.load_document(str(path))
     els = [e for e in s.page(0, 0).elements if isinstance(e, TextElement)]
     assert len(els) == 2

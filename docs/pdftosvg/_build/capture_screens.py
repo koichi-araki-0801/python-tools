@@ -10,7 +10,7 @@
   （pytest を先に走らせる前提を作らないため）。
 - 入力 PDF (グレーモード): `test/test_pdftosvg_app_flow_e2e.py::stewardship_pdf` と同じ
   PyMuPDF のコードで一時ディレクトリへその場で生成する（コミットしない）。
-- 辞書は一時ファイルに作り「Header A → 見出し A」を投入（本番 data/dictionary.json は汚さない）
+- 辞書には「Header A → 見出し A」を入れておく
 - ファイル選択は File System Access API を無効化し、隠し <input type=file> 経由で set_files
 - 出力 PNG: 色モード = step1_select / step2_replace / step2b_dict / step2c_dict_share /
   step3_edit / step3d_move / step3e_textedit / step3c_region / step3b_border / step4_export。
@@ -20,6 +20,7 @@
 
 from __future__ import annotations
 
+import json
 import pathlib
 import sys
 import tempfile
@@ -151,9 +152,10 @@ def _start_server():
     `url` には起動時発行のセッショントークンを `?token=` で載せる（`rpc.js` が
     `window.location.search` から読むのはここだけなので、無いと非安全メソッドが
     origin_guard に全拒否される）。"""
-    tmpdir = tempfile.mkdtemp(prefix="pdftosvg-shots-")
-    store = DictionaryStore(pathlib.Path(tmpdir) / "dictionary.json")
-    store.add("Header A", "見出し A")  # ステップ2で実際の置換を見せるための種
+    store = DictionaryStore()
+    # ステップ2で実際の置換を見せるための種 (取り込んだ形にして「未保存」の印を出さない)
+    word = {"source": "Header A", "target": "見出し A"}
+    store.import_json(json.dumps([word]), "replace", "ファンドA.json")
     session = WebSession(store, UndoStack())
     server = create_server(str(_ROOT / "resources" / "web"), session)
     port = server.server_address[1]

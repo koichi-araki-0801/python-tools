@@ -38,9 +38,9 @@ _DEFAULT = object()
 
 
 @pytest.fixture
-def server(tmp_path):
+def server():
     """`create_server` で組んだ実サーバ (ガード設定済み) を空きポートで走らせる。"""
-    session = WebSession(DictionaryStore(tmp_path / "dict.json"), UndoStack())
+    session = WebSession(DictionaryStore(), UndoStack())
     srv = create_server(str(config.resource_path("web")), session)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
@@ -552,10 +552,10 @@ def test_upload_without_origin_is_rejected_before_parsing(server):
 # ── fail closed / CORS ヘッダを出さない ──
 
 
-def test_unconfigured_server_rejects_everything(tmp_path):
+def test_unconfigured_server_rejects_everything():
     """`ThreadingHTTPServer` を素で組んで `configure_guard` を忘れた場合は全拒否 (fail open しない)。
     テスト用の使い捨てサーバで生まれやすい形なので、回帰として固定する。"""
-    session = WebSession(DictionaryStore(tmp_path / "dict.json"), UndoStack())
+    session = WebSession(DictionaryStore(), UndoStack())
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
     srv.web_root = str(config.resource_path("web"))
     srv.session = session
