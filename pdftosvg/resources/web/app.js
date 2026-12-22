@@ -924,7 +924,7 @@ import {
     var fmt = exportFormat() === "pdf" ? "PDF" : "SVG";
     setText("step4-label", S.gray ? "図をグレーで書き出す" : fmt + "に書き出す");
     setText("export-title", S.gray ? "図をグレーで書き出す" : fmt + " に書き出す");
-    setText("export-lead", "内容を確かめて、右下の「" + fmt + " に書き出す」を押します。");
+    setText("export-lead", "内容を確かめて、右下の「" + fmt + "に書き出す」を押します。");
     setText("btn-export-label", fmt + "に書き出す");
     setText("exp-unit", fmt === "PDF" ? "ページ" : "個のSVG");
     setText("exp-name-hint", exportNameHint());

@@ -397,18 +397,18 @@ class DictionaryStore:
 
         # ① 検証だけを先に回す (壊れた要素はここで捨て、件数を数える)。
         skipped = 0
-        pending: List[tuple[str, str, bool]] = []
+        pending: List[tuple[str, str, bool, bool]] = []
         for item in data if isinstance(data, list) else []:
             entry = self._entry_from_json(item)
             if entry is None:
                 skipped += 1
                 continue
-            src, target, _enabled, joined = entry
-            pending.append((src.strip(), target.strip(), joined))
+            src, target, enabled, joined = entry
+            pending.append((src.strip(), target.strip(), enabled, joined))
 
         # ② 適用後の件数を先に見積もって上限を判定する (新規キーだけが増える)。
         added_keys = set()
-        for src, _t, _j in pending:
+        for src, *_rest in pending:
             key = normalize(src)
             if key not in self._norm_index:
                 added_keys.add(key)
@@ -419,18 +419,20 @@ class DictionaryStore:
             )
 
         # ③ メモリ上だけで適用する (保存・索引再構築は最後に 1 回)。
-        for src, target, joined in pending:
+        for src, target, enabled, joined in pending:
             key = normalize(src)
             existing = self._norm_index.get(key)
             if existing is not None:
                 existing.target = target
                 existing.source_raw = src
+                existing.enabled = enabled
                 existing.joined = joined
                 continue
             m = _Mapping(
                 id=self._next_id,
                 source_raw=src,
                 target=target,
+                enabled=enabled,
                 joined=joined,
             )
             self._next_id += 1

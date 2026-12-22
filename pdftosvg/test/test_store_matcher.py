@@ -246,3 +246,21 @@ def test_store_version_changes_on_add_delete_import(tmp_path):
     )
     store.import_json(src)
     assert store.version > v2
+
+
+def test_import_keeps_disabled_words_disabled(tmp_path):
+    """手で無効にした語は、別の PC の辞書へ取り込んでも無効のまま。"""
+    path = tmp_path / "in.json"
+    path.write_text(
+        '[{"source": "Total", "target": "合計", "enabled": false},'
+        ' {"source": "Qty", "target": "数量", "enabled": false}]',
+        encoding="utf-8",
+    )
+    s = DictionaryStore(tmp_path / "d.json")
+    s.add("Total", "合算")
+    s.import_json(path)
+    assert [(m.source_raw, m.enabled) for m in s.all()] == [
+        ("Qty", False),
+        ("Total", False),
+    ]
+    assert s.lookup("Total") is None and s.lookup("Qty") is None
