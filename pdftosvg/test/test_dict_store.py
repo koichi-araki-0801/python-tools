@@ -73,9 +73,10 @@ def test_import_reads_every_field(s):
 def test_import_skips_broken_items(s):
     items = ["x", {"source": "A", "target": "あ"}, 42, None, {"source": 5}]
     items += [{"source": "B", "target": 9}, {"target": "空"}]
+    items += [{"source": "Ａ", "target": "い"}]  # 同じ語。後のほうを残す
     result = s.import_json(json.dumps(items), "replace")
     assert (result.imported, result.skipped) == (1, 6)
-    assert _words(s) == {"A": "あ"}
+    assert _words(s) == {"Ａ": "い"}
 
 
 @pytest.mark.parametrize("mode", ["replace", "add"])

@@ -48,7 +48,10 @@ function wireToolbar(ed) {
     // 表示中ファイルの調整を全破棄する破壊的操作のため確認を挟む (Undo でも戻れない
     // `load` による再構築)。フレームワーク無しのため `window.confirm` で足りる。
     const ok = window.confirm(`「${it.name}」の調整をすべて破棄して、開いた時の状態に戻します。よろしいですか？`);
-    if (ok) { ed.load(it); }
+    if (ok) {
+      it.saved = null;
+      ed.load(it);
+    }
   });
   ed.dom.btnZoomIn.addEventListener("click", () => ed.setZoom(ed.zoom * CONFIG.zoomStep));
   ed.dom.btnZoomOut.addEventListener("click", () => ed.setZoom(ed.zoom / CONFIG.zoomStep));

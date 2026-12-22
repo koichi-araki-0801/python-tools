@@ -49,7 +49,7 @@ async function switchTo(ed, item) {
     );
     if (!ok) { return false; }
   }
-  return await load(ed, item);
+  return await load(ed, { ...item, content: item.saved || item.content });
 }
 
 /** `item` を読み込む。戻り値は開けたか (読めずに中止したか、途中で別のファイルに替わったら false)。 */
@@ -210,7 +210,7 @@ async function save(ed) {
   const it = ed.items.find((i) => i.id === ed.currentId);
   if (it) {
     it.edited = true;
-    it.content = out; // 別のファイルへ移って戻ってきたとき、保存した調整が残るように
+    it.saved = out; // 別のファイルへ移って戻ってきたときは、保存した内容を開く
   }
   ed.labels.forEach((s) => s.markSaved());
   ed.renderList();

@@ -157,7 +157,13 @@ function wireDictPane() {
 }
 
 async function importDict(file) {
-  var text = await file.text();
+  var text;
+  try {
+    text = await file.text();
+  } catch (_e) { // 共有フォルダとの接続が切れたときなど
+    toast("「" + file.name + "」を読めませんでした。ファイルの場所を確かめてください。", "error");
+    return;
+  }
   var mode = dictState.entries.length ? await askImportMode(file.name) : "replace";
   if (!mode) { return; }
   var r;
@@ -180,11 +186,10 @@ function askImportMode(fileName) {
   document.getElementById("dict-ask-text").textContent =
     "「" + fileName + "」を読み込みます。今の辞書（" + dictState.entries.length + " 件）をどうしますか？";
   document.getElementById("dict-ask-warn").hidden = !dictState.unsaved;
-  box.hidden = false;
+  box.returnValue = ""; // Esc で閉じたときは「やめる」と同じ
+  box.showModal();
   return new Promise(function (resolve) {
-    box.querySelectorAll("button").forEach(function (b) {
-      b.onclick = function () { box.hidden = true; resolve(b.dataset.mode); };
-    });
+    box.onclose = function () { resolve(box.returnValue); };
   });
 }
 

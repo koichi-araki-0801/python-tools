@@ -76,6 +76,8 @@
 .parse-progress[hidden], .modal[hidden] { display: none; }
 .modal { position: fixed; inset: 0; display: grid; place-items: center; background: oklch(0.3 0.01 262/0.25); z-index: 40; }
 .modal-box { display: flex; align-items: center; gap: 14px; background: var(--surface); border-radius: 12px; padding: 16px 20px; box-shadow: var(--shadow-pop); font-size: 13px; font-weight: 600; }
+#dict-ask { padding: 0; border: none; border-radius: 12px; background: none; }
+#dict-ask::backdrop { background: oklch(0.3 0.01 262/0.25); }
 .modal-box.ask { flex-direction: column; align-items: flex-start; max-width: 440px; line-height: 1.7; }
 .modal-box.ask .row { display: flex; gap: 8px; }
 .modal-box .warn { font-weight: 400; color: var(--warn-ink); }

@@ -312,12 +312,12 @@
 <div class="modal" id="parse-wait" hidden>
   <div class="modal-box"><span id="parse-wait-text"></span><button type="button" class="btn" id="parse-wait-cancel">やめる</button></div>
 </div>
-<div class="modal" id="dict-ask" role="dialog" aria-labelledby="dict-ask-text" hidden>
-  <div class="modal-box ask"><span id="dict-ask-text"></span>
+<dialog id="dict-ask" aria-labelledby="dict-ask-text">
+  <form method="dialog" class="modal-box ask"><span id="dict-ask-text"></span>
     <span class="warn" id="dict-ask-warn">今の辞書には保存していない変更があります。入れ替えると消えます。</span>
-    <div class="row"><button type="button" class="btn primary" data-mode="replace">入れ替える</button><button type="button" class="btn outline" data-mode="add">足す</button><button type="button" class="btn ghost" data-mode="">やめる</button></div>
-  </div>
-</div>
+    <div class="row"><button class="btn primary" value="replace">入れ替える</button><button class="btn outline" value="add">足す</button><button class="btn ghost" value="" autofocus>やめる</button></div>
+  </form>
+</dialog>
 <!-- role/aria-live: 書き出し完了などの通知をスクリーンリーダーにも読み上げさせる。 -->
 <div class="toast" id="toast" role="status" aria-live="polite"><span class="toast-body"></span><button type="button" class="toast-close" aria-label="閉じる">×</button></div>
 

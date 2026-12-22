@@ -203,7 +203,7 @@ def test_connection_resource_limits_match():
     - `_MAX_CONNECTIONS`: `ThreadingHTTPServer` は接続ごとに無制限にスレッドを起こす。
     - `_LINGER_TIMEOUT`: 拒否後の読み捨ての期限。**接続単位**で持つこと自体が仕様の一部で、
       per-recv に戻すと少しずつ送り続ける相手にスレッドを握られる (値の一致だけでは
-      その退行を捕まえられないので、挙動は `test_resource_limits.py` 側が持つ)。
+      その退行を捕まえられないので、挙動は `test_server.py` が持つ)。
     """
     other = _graph_editor_app()
     assert server._REQUEST_TIMEOUT == other._REQUEST_TIMEOUT

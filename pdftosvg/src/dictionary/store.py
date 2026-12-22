@@ -215,7 +215,9 @@ class DictionaryStore:
         if clean:
             self.name = name
             self.mark_saved()  # 中身は取り込んだファイルと同じ
-        return _ImportResult(imported=len(entries), skipped=len(data) - len(entries))
+        # 同じ語が重なっていれば後の 1 件だけを残すので、残った件数を返す
+        words = {normalize(source) for source, *_rest in entries}
+        return _ImportResult(imported=len(words), skipped=len(data) - len(entries))
 
     def _new_id(self) -> int:
         self._next_id += 1

@@ -278,6 +278,21 @@ def test_saved_edits_are_kept_when_coming_back(e2e_page):
     assert alpha.get_attribute("x") == "554"
 
 
+def test_file_reset_goes_back_to_the_opened_state_even_after_saving(e2e_page):
+    page = e2e_page
+    _open_two(page)
+    _move_alpha(page)
+    with page.expect_download():
+        page.evaluate("() => window.__editor.save()")
+    _answer_dialogs(page, True)
+    page.click("#btnResetAll")
+    page.wait_for_function(
+        "() => window.__editor.labels.length >= 2 && !window.__editor.labels.some((l) => l.textTx.x)"
+    )
+    alpha = page.locator('#labels g[data-name="Alpha"] text')
+    assert alpha.get_attribute("x") == "529"
+
+
 def test_opening_the_current_file_again_keeps_the_edits(e2e_page):
     page = e2e_page
     _open_two(page)

@@ -1189,7 +1189,10 @@ def test_import_asks_what_to_do_with_the_current_words(
     page = e2e_page
     _open_dict(page)
     _import_dict(page, "ファンドA.json", "Total")
-    page.click(f'#dict-ask [data-mode="{mode}"]')
+    if mode:
+        page.click(f'#dict-ask [value="{mode}"]')
+    else:
+        page.keyboard.press("Escape")
     expect(page.locator("#dict-ask")).to_be_hidden()
     expect(page.locator("#dict-rows .src")).to_have_text(sources)
     expect(page.locator("#dict-name")).to_have_text("今の辞書: " + name)

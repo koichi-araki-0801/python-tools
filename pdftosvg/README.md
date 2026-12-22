@@ -21,7 +21,7 @@ PDF の図表を、文字を文字のまま直せる **SVG** と PDF に書き�
 |---|---|
 | `src/engine/` | PDF を読み、書く（PyMuPDF を使うのは `pdf_engine.py` だけ） |
 | `src/model/` | 読み取ったページと要素（文字・線・図形・画像） |
-| `src/dictionary/` | 辞書の保存と、ページの文字との照合 |
+| `src/dictionary/` | 辞書の取り込みと、ページの文字との照合 |
 | `src/export/` | SVG と PDF への書き出し |
 | `src/web/` | 画面から呼ばれる関数と、画面を配るサーバ |
 | `resources/web/` | 画面（HTML・CSS・JS） |
