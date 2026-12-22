@@ -165,6 +165,9 @@ def _start_server():
 
 def _shot(page, name):
     path = _OUT / name
+    # 通知が下のボタンに重なるので消す
+    page.evaluate("() => document.getElementById('toast').classList.remove('on')")
+    page.wait_for_timeout(300)
     page.screenshot(path=str(path))
     print("  saved", path.name)
 

@@ -59,7 +59,7 @@
   <rect class="box" x="970" y="244" width="200" height="176" rx="8"/>
   <text class="name" x="1070" y="300" text-anchor="middle">Edge アプリ窓</text>
   <text class="item mono" x="1070" y="336" text-anchor="middle">resources/web</text>
-  <text class="small" x="1070" y="366" text-anchor="middle">index.html + JS 7 本</text>
+  <text class="small" x="1070" y="366" text-anchor="middle">HTML・CSS・JS</text>
 
   <line class="edge2" x1="518" y1="304" x2="592" y2="304"/>
   <line class="edge2" x1="908" y1="332" x2="962" y2="332"/>
