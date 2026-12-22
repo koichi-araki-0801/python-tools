@@ -528,12 +528,15 @@ def test_gray_figure_flow(e2e_page, stewardship_pdf):
     rect_before = _adopted_rect(page)
     handle = page.locator("#fig-stage .fig-cand.sel .h.se")
     box = handle.bounding_box()
-    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    cx, cy = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    # 表示の大きさに依らず、ページの高さの 4% だけ広げる (px で決めると図の外の文字まで入る)
+    grow = page.locator("#fig-stage svg").bounding_box()["height"] * 0.04
+    page.mouse.move(cx, cy)
     page.mouse.down()
-    page.mouse.move(box["x"] + 30, box["y"] + 30, steps=5)
+    page.mouse.move(cx + grow, cy + grow, steps=5)
     page.mouse.up()
     rect_after = _adopted_rect(page)
-    # 南東を 30px ずつ移動したら、幅と高さが増えているはず
+    # 南東へ広げたので、幅と高さが増えているはず
     assert rect_before is not None and rect_after is not None
     assert rect_after["w"] > rect_before["w"], (
         f"幅が増えていない: {rect_before['w']} → {rect_after['w']}"
