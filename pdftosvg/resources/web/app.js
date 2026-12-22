@@ -7,7 +7,7 @@
 import { esc, svg } from "./dom.js";
 import { clientToPage, parseSpec, rectFromDrag, pageSizeOf } from "./geometry.js";
 import {
-  S, curElSel,
+  S, curElSel, pkey,
   applyState, applyParsed, syncParsed, parseProgress, resetPhaseUi, advancePhase,
   exportPageList, expCount, zipName, chunkBySize, pdfJobs, exportFormat,
   figKey, svgKey, svgKeys, figSelOf, figSelPeek, figCount, seedFigSel, exportFigureList, adoptedFigures,
@@ -18,11 +18,12 @@ import { fileIcon, xIcon, ckMark } from "./icons.js";
 import { initRail, buildRail } from "./rail.js";
 import { initPageJump, buildPageJump } from "./page-jump.js";
 import { initFigure, buildFigRail, buildFigSelist, drawFigOverlay, installFigDrag } from "./figure.js";
-import { initCover, drawCoverOverlay, installCoverDrag, commitCoverText, clearCoverSel } from "./cover.js";
-import { initTextEdit, wireTextEditPick, clearTextEditSel, drawTextEditBox } from "./text-edit.js";
+import { initCover, drawCoverOverlay, installCoverDrag, commitCoverText, commitCoverBox, clearCoverSel } from "./cover.js";
+import { initTextEdit, syncTextForm, hasPendingText } from "./text-edit.js";
 import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, clearBorderSel } from "./border.js";
 import {
-  initMove, drawMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, clearMoveSel, handleMoveKey,
+  initMove, drawMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, clickSelect, reselect, selectedIds,
+  editableTextIds, isMoveActive, resetPercent, clearMoveSel, handleMoveKey,
   cutSel, copySel, pasteHere, dropClipboard, paintCutMarks, handleClipKey,
 } from "./move.js";
 
@@ -159,7 +160,7 @@ import {
       msgs.push(st.noBackground + " ページは大きすぎて背景画像を生成できませんでした");
     }
     if (st.ocrPages && st.ocrPages !== degradedNoticed.ocrPages) {
-      msgs.push("画像 + OCR 文字のページを " + st.ocrPages + " ページ検出しました。置換箇所は画像の上に矩形で上書きします");
+      msgs.push("画像 + OCR 文字のページを " + st.ocrPages + " ページ検出しました。置換箇所は画像の上に四角と文字を重ねます");
     }
     if (st.unreadableText && st.unreadableText !== degradedNoticed.unreadableText) {
       msgs.push(st.unreadableText + " ページに、文字を読み取れないフォントがあります（PDF に文字の対応表がありません）。元の PDF と見比べてください");
@@ -362,10 +363,10 @@ import {
       ? ["<b>選んだ PDF はすべてスキャン画像です（" + n + " ページ）。</b>",
          "文字を持たないため、用語の置換はできません。",
          "手順 2「用語を置換」は省略し、「次へ」で手順 3「削除・枠線の編集」に進みます。",
-         "文字を置き換えたいときは、手順 3 の「上書き」で矩形と語を置きます。"]
+         "文字を置き換えたいときは、手順 3 の「文字追加」で四角と文字を追加します。"]
       : ["<b>スキャン画像のページが " + n + " ページあります。</b>",
          "文字を持たないため、用語の置換はできません（手順 2 の一覧には出ません）。",
-         "文字を置き換えたいときは、手順 3 の「上書き」で矩形と語を置きます。"];
+         "文字を置き換えたいときは、手順 3 の「文字追加」で四角と文字を追加します。"];
     text.innerHTML = lines.map(function (s) { return "<span>" + s + "</span>"; }).join("");
     el.hidden = false;
   }
@@ -374,7 +375,7 @@ import {
     var k = svgKey(fi, pi);
     if (!S.svgCache[k]) {
       S.svgCache[k] = await rpc("pageSvg", { fileIndex: fi, pageInFile: pi, grayscale: S.gray });
-      if (S.svgCache[k].coverFallback) { toast("背景色を採れなかった " + S.svgCache[k].coverFallback + " 箇所は白で上書きしました"); }
+      if (S.svgCache[k].coverFallback) { toast("背景色を取得できなかった " + S.svgCache[k].coverFallback + " か所は、白い四角にしました"); }
     }
     return S.svgCache[k];
   }
@@ -440,7 +441,7 @@ import {
       scalePage(svgEl, data.width, data.height, app.querySelector('[data-screen="' + S.phase + '"] .editor'));
       // 枠はどれも host 相対の px なので、大きさが変わったら置き直す
       if (S.phase === 3) {
-        drawSelBoxes(host); drawTextEditBox();
+        drawSelBoxes(host);
         drawCoverOverlay(host); drawBorderOverlay(host); drawMoveOverlay();
       }
       if (S.phase === 4) { drawFigOverlay(host); }
@@ -519,9 +520,9 @@ import {
       var isApplied = ch.state === "applied";
       var warn = "";
       if (ch.warning === "height_overflow") {
-        warn = '<span class="warn" title="置換語の行数が元の高さに収まりません">枠の高さを超えています</span>';
+        warn = '<span class="warn" title="置換後の文字の行数が、元の高さに収まりません">枠の高さを超えています</span>';
       } else if (ch.warning) {
-        warn = '<span class="warn" title="置換語が元の幅より長く、圧縮表示される可能性があります">枠の幅を超えています</span>';
+        warn = '<span class="warn" title="置換後の文字が元の幅より長く、縮めて表示される可能性があります">枠の幅を超えています</span>';
       }
       var badge = isApplied ? "" : '<span class="state">未置換</span>';
       // 置換済み行は「戻す」、未置換行 (戻した箇所・まだ当てていない箇所) は「置換」。
@@ -663,8 +664,8 @@ import {
 
   // ── 10. 編集ペイン (手順3): このページの編集 (削除・枠線・上書き) と使い方 ──
   var HOWTO = {
-    normal: ["要素をクリックして「削除」。", "「範囲削除」はドラッグ範囲をまとめて削除。", "「枠線」「上書き」はドラッグで置きます。", "置いた後も動かせます。", "「移動」は範囲で囲んだ要素をドラッグか矢印キーで動かします。", "選択枠の四隅のつまみで拡大縮小します。Shift を押すと縦横を別々に伸ばせます。"],
-    scanned: ["画像の文字は辞書で置き換えられません。", "「上書き」を選び、置く所をドラッグします。", "右の欄に置換語を入れます。", "画像の上に矩形と語が乗ります。", "置いた上書きは後から動かせます。"],
+    normal: ["「範囲削除」はドラッグした範囲の文字を削除します。", "「枠線」「文字追加」はドラッグした範囲に追加します。", "「移動・編集」はクリックまたはドラッグで選択し、移動・拡大縮小・文字の修正・削除ができます。", "Shift を押しながらつまみを動かすと、縦横を別々に伸ばせます。"],
+    scanned: ["画像の文字は辞書で置き換えられません。", "「文字追加」を選び、追加する範囲をドラッグします。", "右の欄に文字を入力します。", "画像の上に四角と文字を重ねて表示します。", "追加した文字は、後から動かせます。"],
   };
   function howtoHTML() {
     var scanned = !!S.scanned[S.page];
@@ -680,20 +681,22 @@ import {
     var args = { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile };
     var lists;
     try {
-      lists = await Promise.all([rpc("removedList", args), rpc("borderList", args), rpc("coverList", args)]);
+      lists = await Promise.all([rpc("removedList", args), rpc("borderList", args), rpc("coverList", args), rpc("editedList", args)]);
     } catch (e) {
       if (token !== S.PAGES[S.page].fileIndex + ":" + S.PAGES[S.page].pageInFile) { return; } // ページが変わった
       renderPaneError(el, "このページの編集の一覧を取得できませんでした: " + String((e && e.message) || e));
       return;
     }
     if (token !== S.PAGES[S.page].fileIndex + ":" + S.PAGES[S.page].pageInFile) { return; } // ページが変わった
-    var removed = lists[0].removed, borders = lists[1].borders, covers = lists[2].covers;
+    var removed = lists[0].removed, borders = lists[1].borders, covers = lists[2].covers, edited = lists[3].edited;
     var rows = removed.map(function (r) {
       return '<div class="edit-row" data-kind="removed"><span class="k">削除</span><span class="rlabel">' + esc(r.label) + '</span><button class="row-btn" data-restore="' + r.elId + '">戻す</button></div>';
     }).concat(borders.map(function (b) {
       return '<div class="edit-row" data-kind="border"><span class="k">枠線</span><span class="rlabel">' + esc(b.color) + " ・ " + esc(String(b.width)) + ' pt</span><button class="row-btn" data-del="' + b.elId + '">削除</button></div>';
     })).concat(covers.map(function (c) {
-      return '<div class="edit-row" data-kind="cover"><span class="k">上書き</span><span class="rlabel">' + (c.text ? "「" + esc(c.text) + "」" : "（矩形だけ）") + '</span><button class="row-btn" data-del="' + c.elId + '">削除</button></div>';
+      return '<div class="edit-row" data-kind="cover"><span class="k">文字追加</span><span class="rlabel">' + (c.text ? "「" + esc(c.text) + "」" : "（四角のみ）") + '</span><button class="row-btn" data-del="' + c.elId + '">削除</button></div>';
+    })).concat(edited.map(function (t) {
+      return '<div class="edit-row" data-kind="edited"><span class="k">文字修正</span><span class="rlabel">' + esc(t.original) + " → " + esc(t.text) + '</span><button class="row-btn" data-revert="' + t.elId + '">戻す</button></div>';
     })).join("");
     el.innerHTML = '<div class="field-label">このページの編集</div>' +
       (rows ? '<div class="change-list">' + rows + "</div>" : '<div class="edit-empty">このページに編集はありません</div>') +
@@ -703,6 +706,12 @@ import {
         // 行の要素だけを戻す。全体の undo は直近 1 件しか戻せず、複数回に分けて削除した
         // 後や別ページで削除した後に押すと無関係な操作を取り消してしまう。
         await rpc("restoreElements", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elIds: [+b.dataset.restore] });
+        await afterEdit();
+      });
+    });
+    el.querySelectorAll("[data-revert]").forEach(function (b) {
+      b.addEventListener("click", async function () {
+        await rpc("revertText", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elId: +b.dataset.revert });
         await afterEdit();
       });
     });
@@ -723,24 +732,10 @@ import {
   /** 「削除」ボタンの押下可否を今の選択から決める。要素 (青枠)・上書き (緑枠)・枠線のどれかを
    *  選んでいれば押せる。何も選んでいない間は押しても何も起きないので無効にする (押下可否で
    *  「いま何を選んでいるか」が分かる)。位置は動かさない — 出し入れすると隣のボタンの位置が
-   *  ずれて目が迷う。選択が変わる 3 経路 (`render()`・クリック選択・オーバーレイの選択) から呼ぶ。 */
+   *  ずれて目が迷う。選択が変わる経路 (`render()`・クリック選択・オーバーレイの選択・移動の選択) から呼ぶ。 */
   function syncDeleteButton() {
     var del = document.getElementById("btn-deletesel");
-    if (del) { del.disabled = !Object.keys(curElSel()).length && S.coverSel === null && S.borderSel === null; }
-  }
-
-  var MOVE_BLOCKED_TITLE = "スキャンした画像のページでは、文字や線を動かせません";
-  /** 「移動」ボタンの押下可否を表示中のページから決める。スキャン・OCR 文字層のページ
-   *  (`S.moveBlocked`) は文字の層だけがずれて見た目が動かないので押せなくし、理由をツールチップで
-   *  出す。移動ツールのままそのページへ移ったら、ツールを無選択へ戻す (押せないボタンが押下表示の
-   *  まま残らないように)。ツールの押下表示を付け直す前に呼ぶ。 */
-  function syncMoveButton() {
-    var blocked = !!S.moveBlocked[S.page];
-    if (blocked && S.tool === "move") { S.tool = null; clearMoveSel(); }
-    var btn = app.querySelector('.float-tools [data-tool="move"]');
-    if (!btn) { return; }
-    btn.disabled = blocked;
-    if (blocked) { btn.title = MOVE_BLOCKED_TITLE; } else { btn.removeAttribute("title"); }
+    if (del) { del.disabled = !Object.keys(curElSel()).length && S.coverSel === null && S.borderSel === null && !selectedIds().length; }
   }
 
   function drawSelBoxes(host) {
@@ -758,7 +753,8 @@ import {
   }
 
   // 要素のクリック選択の結線。SVG は mountPage で毎回差し替わるため漏れない。
-  // ツールを選んでいてもクリックは要素の選択に使う (ドラッグだけがツール固有の操作)。
+  // ツールを選んでいてもクリックは要素の選択 (青枠。「削除」の対象) に使う。「移動・編集」だけは
+  // 青枠を使わず、動かせる選択にする (`move.js` の `clickSelect`)。
   // crop/border/cover ドラッグのリスナーは wireStatic で一度だけ張る (多重登録防止)。
   function wireTrimStage() {
     var host = document.getElementById("trim-stage");
@@ -767,8 +763,7 @@ import {
       // ドラッグで矩形を引いた直後にも click は飛ぶ。そのまま拾うと、引き終わった位置の
       // 要素が意図せず選択される (範囲削除の直後に無関係な要素が青枠になる)。
       if (S.dragMoved) { S.dragMoved = false; return; }
-      // 文字の編集で選ぶクリックは `text-edit.js` が扱う。ここで青枠にすると「削除」の対象に入る
-      if (S.tool === "textedit") { return; }
+      if (S.tool === "move") { clickSelect(e); return; }
       var t = e.target.closest("[data-el]"); if (!t) { return; }
       var id = t.getAttribute("data-el"); var sel = curElSel();
       if (sel[id]) { delete sel[id];  }else { sel[id] = true; }
@@ -780,6 +775,7 @@ import {
   // crop/border/cover/move ツール: ドラッグした矩形で範囲削除 (crop)・枠線追加 (border)・
   // 上書き追加 (cover)・移動する要素の選択 (move)。
   // リスナーは起動時に一度だけ設置し、イベント時に S.phase/S.tool を判定する。
+  var CLICK_SLOP_PX = 4; // 押した点から離した点までがこれ以内なら、ドラッグでなくクリック
   function installCropDrag() {
     var host = document.getElementById("trim-stage");
     host.addEventListener("mousedown", function (e) {
@@ -788,12 +784,17 @@ import {
       if (!host.querySelector("svg")) { return; }
       if (S.tool === "cover") { clearCoverSel(); } // 上書きの空白クリックは選択解除 (新規追加のラバーバンドへ進む)
       if (S.tool === "border") { clearBorderSel(); } // 枠線も同様
-      if (S.tool === "move") { clearMoveSel(); } // 移動も選択枠の外の空白クリックで選択を解く
+      var additive = S.tool === "move" && (e.ctrlKey || e.shiftKey); // 選択に足す・外す
+      if (S.tool === "move") {
+        resetPercent(); // 確定していない % を、選び直す前の要素に当てない
+        // 選択枠の外を押したら選択を解く。適用していない入力があるときは残す
+        if (!additive && !hasPendingText()) { clearMoveSel(); }
+      }
       blurTextEntry(); // 選択を解いたあとで外す (順序を入れ替えると確定 RPC が飛ぶ)
       var rubber = document.createElement("div");
       rubber.className = S.tool === "border" ? "border-rubber" : S.tool === "cover" ? "cover-rubber" : S.tool === "move" ? "move-rubber" : "crop-rubber";
       host.appendChild(rubber);
-      S.cropDrag = { origin: { x: e.clientX, y: e.clientY }, rubber: rubber, mode: S.tool };
+      S.cropDrag = { origin: { x: e.clientX, y: e.clientY }, rubber: rubber, mode: S.tool, additive: additive };
       e.preventDefault();
     });
     window.addEventListener("mousemove", function (e) {
@@ -809,12 +810,17 @@ import {
       if (!S.cropDrag) { return; }
       var d = S.cropDrag; S.cropDrag = null; d.rubber.remove();
       var svgEl = host.querySelector("svg"); if (!svgEl) { return; }
+      // 手ブレ程度の動きはクリックとみなし、続く `click` を生かす
+      if (d.mode === "move" && Math.hypot(e.clientX - d.origin.x, e.clientY - d.origin.y) <= CLICK_SLOP_PX) {
+        S.dragMoved = false;
+        return;
+      }
       var a = clientToPage(svgEl, d.origin.x, d.origin.y);
       var b = clientToPage(svgEl, e.clientX, e.clientY);
       var rect = rectFromDrag(a, b, pageSizeOf(svgEl));
       if (!rect) { return; }
       // 移動は範囲で要素を選ぶだけ (編集ではないので afterEdit も通さない)
-      if (d.mode === "move") { await selectInRegion(rect); return; }
+      if (d.mode === "move") { await selectInRegion(rect, d.additive); return; }
       var pg = S.PAGES[S.page];
       // `rectFromDrag` は 3 ツールとも同じ「ページ内へクランプした矩形」を渡す。crop
       // (範囲削除) はページ外の矩形でも要素との交差判定にしか使わないので無害、border は
@@ -825,7 +831,7 @@ import {
         if (d.mode === "border") {
           await rpc("addBorder", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, rect: rect, color: S.borderColor, width: S.borderWidth });
         } else if (d.mode === "cover") {
-          await rpc("addCover", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, rect: rect, text: S.coverText });
+          await rpc("addCover", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, rect: rect, text: S.coverText, coverBox: S.coverBox });
         } else {
           var del = await rpc("deleteRegion", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, rect: rect, textOnly: !S.cropAll });
           noText = !S.cropAll && del && del.deleted === 0;
@@ -977,7 +983,8 @@ import {
       edits.push("編集したページ <b>" + et.pages + "</b>");
       if (et.removed) { edits.push("削除 <b>" + et.removed + "</b>"); }
       if (et.borders) { edits.push("枠線 <b>" + et.borders + "</b>"); }
-      if (et.covers) { edits.push("上書き <b>" + et.covers + "</b>"); }
+      if (et.covers) { edits.push("文字追加 <b>" + et.covers + "</b>"); }
+      if (et.texts) { edits.push("文字修正 <b>" + et.texts + "</b>"); }
     } else { edits.push("編集したページはありません"); }
     function row(th, items) { return "<tr><th>" + th + "</th><td>" + items.map(function (x) { return "<span>" + x + "</span>"; }).join("") + "</td></tr>"; }
     return row("PDF", ["<b>" + S.FILES.length + "</b> ファイル・全 <b>" + S.TOTAL + "</b> ページ"]) +
@@ -1156,9 +1163,7 @@ import {
       ed3.classList.toggle("tool-crop", S.tool === "crop");
       ed3.classList.toggle("tool-border", S.tool === "border");
       ed3.classList.toggle("tool-cover", S.tool === "cover");
-      syncMoveButton();
       ed3.classList.toggle("tool-move", S.tool === "move");
-      ed3.classList.toggle("tool-textedit", S.tool === "textedit");
       // 押下表示は `S.tool` から毎回付け直す (手順の移動で `resetPhaseUi` がツールを戻す経路もあるため)
       app.querySelectorAll(".float-tools [data-tool]").forEach(function (x) { x.setAttribute("aria-pressed", x.dataset.tool === S.tool ? "true" : "false"); });
       var bo = document.getElementById("border-opts");
@@ -1171,16 +1176,14 @@ import {
       if (mo) { mo.hidden = S.tool !== "move"; }
       var so = document.getElementById("scale-opts");
       if (so) { so.hidden = S.tool !== "move"; }
-      var teo = document.getElementById("textedit-opts");
-      if (teo) { teo.hidden = S.tool !== "textedit"; }
       syncDeleteButton();
       mountPage(document.getElementById("trim-stage"), ed3, true, function () {
         wireTrimStage();
-        wireTextEditPick(document.getElementById("trim-stage")); // ページが変わっていれば選択を解く
         paintCutMarks(document.getElementById("trim-stage").querySelector("svg"));
         drawCoverOverlay(document.getElementById("trim-stage"));
         drawBorderOverlay(document.getElementById("trim-stage"));
         drawMoveOverlay();
+        syncTextForm(true);
       });
       renderTrim();
       updateZoomLabel();
@@ -1334,12 +1337,14 @@ import {
   /** Undo / Redo (`kind`: "undo" | "redo")。戻した操作が表示中のページ以外にも及んだとき
    *  (別のページへの貼り付けなど) は、ページは移らずにどのページの操作かをトーストで知らせる。
    *  番号は「ページへ移動」の欄と同じファイル内の番号。移動の選択は解く (要素が元の位置へ
-   *  戻っても選択枠は動いた先に残ってしまうため)。 */
+   *  戻っても選択枠は動いた先に残ってしまうため)、描き直したあとに同じ要素を選び直す。 */
   async function undoRedo(kind) {
     var cur = S.PAGES[S.page];
+    var ids = selectedIds();
     clearMoveSel();
     var res = await rpc(kind);
     await afterEdit();
+    if (cur === S.PAGES[S.page] || (cur && pkey() === cur.fileIndex + ":" + cur.pageInFile)) { reselect(ids); }
     var other = (res.pages || []).filter(function (p) {
       return !cur || p.fileIndex !== cur.fileIndex || p.pageInFile !== cur.pageInFile;
     })[0];
@@ -1362,7 +1367,6 @@ import {
         clearCoverSel();
         clearBorderSel();
         clearMoveSel();
-        clearTextEditSel();
         render();
       });
     });
@@ -1396,7 +1400,7 @@ import {
       this.value = String(S.borderWidth);
     });
     widthInput.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); this.blur(); } });
-    // 上書きツールの置換語。上書きを選んでいる間、入力欄は選択中の要素の語の編集に使う。
+    // 文字追加ツールの文字。上書きを選んでいる間、入力欄は選択中の要素の語の編集に使う。
     // `input` は未選択のときだけ次に置く語 (`S.coverText`) を直接更新する (選択中は
     // `S.coverText` に触れない — 触れると、選択を解いたあとに置く上書きへ編集中の語が
     // 紛れ込む)。確定 (`change`/Enter) は `cover.js` の `commitCoverText` へ渡し、
@@ -1406,6 +1410,7 @@ import {
     coverInput.addEventListener("change", function () { commitCoverText(this.value); });
     // Enter は改行 (複数行の置換語)。確定は Ctrl+Enter (blur → change)。
     coverInput.addEventListener("keydown", function (e) { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); this.blur(); } });
+    document.getElementById("cover-box").addEventListener("change", function () { commitCoverBox(this.checked); });
     document.getElementById("btn-cut").addEventListener("click", cutSel);
     document.getElementById("btn-copy").addEventListener("click", copySel);
     document.getElementById("btn-paste").addEventListener("click", pasteHere);
@@ -1416,6 +1421,7 @@ import {
       // 実際に入るのはどちらか片方だけ
       if (S.coverSel !== null && ids.indexOf(String(S.coverSel)) < 0) { ids.push(String(S.coverSel)); }
       if (S.borderSel !== null && ids.indexOf(String(S.borderSel)) < 0) { ids.push(String(S.borderSel)); }
+      ids = ids.concat(selectedIds());
       if (!ids.length) { return; }
       // 削除する要素の選択を即座に解く (elIds はここまでに ids へ確定済みなので、この後 RPC 往復を
       // 待たずに消しても削除自体には影響しない)。`await rpc` の後まで残すと、`afterEdit` →
@@ -1658,7 +1664,7 @@ import {
 
   // 書き出し完了トーストへ連結する「背景色を採れなかった箇所」の追記。件数が 0 なら
   // 空文字列 (既存の完了トーストの文言は変えないため、足さない)。
-  function coverSuffix(n) { return n ? " / 背景色を採れなかった " + n + " 箇所は白で上書きしました" : ""; }
+  function coverSuffix(n) { return n ? " / 背景色を取得できなかった " + n + " か所は、白い四角にしました" : ""; }
 
   // ZIP 集約 1 リクエストの送信バイト予算。サーバの RPC 本文上限 (8 MiB) の 9 割を使い、
   // 残りは JSON の外枠 (メソッド名・引数キー) の余白に充てる。
@@ -1844,10 +1850,16 @@ import {
     initRail({ render: render });
     initPageJump({ render: render });
     initFigure({ render: render });
-    initCover({ rpc: rpc, afterEdit: afterEdit, pageOf: function () { return S.PAGES[S.page]; }, syncDeleteButton: syncDeleteButton });
+    initCover({ rpc: rpc, afterEdit: afterEdit, pageOf: function () { return S.PAGES[S.page]; }, syncDeleteButton: syncDeleteButton, toast: toast });
     initBorder({ rpc: rpc, afterEdit: afterEdit, pageOf: function () { return S.PAGES[S.page]; }, syncDeleteButton: syncDeleteButton });
-    initMove({ rpc: rpc, afterEdit: afterEdit, toast: toast, host: document.getElementById("trim-stage") });
-    initTextEdit({ rpc: rpc, afterEdit: afterEdit, pageOf: function () { return S.PAGES[S.page]; }, toast: toast });
+    initMove({
+      rpc: rpc, afterEdit: afterEdit, toast: toast, host: document.getElementById("trim-stage"), hasPendingText: hasPendingText,
+      onSelection: function () { syncDeleteButton(); syncTextForm(); },
+    });
+    initTextEdit({
+      rpc: rpc, afterEdit: afterEdit, pageOf: function () { return S.PAGES[S.page]; }, toast: toast,
+      selectedIds: selectedIds, textIds: editableTextIds, isActive: isMoveActive,
+    });
     wireStatic();
     render();
     startLifecycle();

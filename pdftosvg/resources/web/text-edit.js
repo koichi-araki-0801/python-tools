@@ -1,20 +1,21 @@
 // =============================================================================
-// text-edit.js — 手順 3「文字の編集」ツール (置換した文字・上書きの文言と書体・大きさ・太さ)
+// text-edit.js — 手順 3「移動・編集」の文字の欄 (文言・書体・大きさ・太さ・背景の四角)
 // =============================================================================
-// ページ上の置換した文字 (`<text data-el>`)・上書きと不可視の置換 (`<g data-el>`) をクリックで
-// 選び、`#textedit-opts` の編集欄へ今の値 (`editableText`) を映す。欄で変えた項目だけを
-// 「触れた項目」に集め、適用ボタンでその項目だけを `editText` の `changes` に載せる
-// (「このページの同じ語すべてに適用」で、別の箇所で先に決めた値を巻き込まないため)。
-// 選択は `S.textEditSel` ({key: "fi:pi", elId}) に持つ。ページの SVG は描くたびに差し替わるので、
-// 描いた後の `wireTextEditPick` で選択枠を描き直し、触れた項目が無ければ欄も取り直す
-// (Undo・再適用で値が変わっても欄が古いまま残らないように)。
-import { S } from "./state.js";
-
-var ui = null;        // { rpc, afterEdit, pageOf, toast } を app.js が注入する
+// 選択は持たない。`move.js` の選択が文字 1 つのときだけ `#textedit-opts` を出し、今の値
+// (`editableText`) を映す。欄で変えた項目だけを「触れた項目」に集め、適用ボタンでその項目だけを
+// `editText` の `changes` に載せる (「同じ文字に適用」で、別の箇所で先に決めた値を巻き込まないため)。
+//
+// 欄は「値を取った要素の id」(`formId`) を自分で覚え、適用はその id へ送る。選択が変わったら、応答を
+// 待たずに打ちかけの値を捨てて欄を押せなくする。選択の id を送る形だと、欄が A の値のまま B を
+// 選んだ瞬間に適用を押したとき、A に打った値が B に書かれる。
+var ui = null;        // { rpc, afterEdit, pageOf, toast, selectedIds, textIds, isActive } を app.js が注入する
+var formId = null;    // 欄に値を映している要素の id
+var formKey = "";     // `formId` のページ ("fi:pi")
 var fonts = [];       // `textFontChoices` の [{family|null, label, bold}]。先頭は「元のフォント」。取れなければ空で、欄は無効のまま
-var touched = {};     // 欄で変えた項目 ("text" / "family" / "size" / "bold") -> true
+var touched = {};     // 欄で変えた項目 ("text" / "family" / "size" / "bold" / "coverBox") -> true
 var fetchSeq = 0;     // `editableText` の呼び出し通番 (古い応答で欄を上書きしない)
 var origBoldAllowed = true; // 選んだ要素の元の書体で太字を選べるか (「元のフォント」の太字の可否)
+var boxLocked = false; // 背景の四角を外せない文字か (画像の字の上に描く置換)
 var wantBold = false; // 太字を選べる書体で描く太さ (手の値、無ければ元の太さ。欄で変えたらその値)
 
 // 大きさの入力の範囲と刻み (pt)。正典は index.html の `#te-size` の min / max / step。
@@ -31,8 +32,6 @@ function roundToStep(v) {
 }
 
 function curKey() { var pg = ui.pageOf(); return pg ? pg.fileIndex + ":" + pg.pageInFile : ""; }
-
-function isActive() { return S.phase === 3 && S.tool === "textedit"; }
 
 function optsEl() { return document.getElementById("textedit-opts"); }
 
@@ -56,6 +55,10 @@ function syncDependents() {
   bold.checked = noBoldFont ? false : wantBold;
   var mode = document.getElementById("te-size-mode").value;
   document.getElementById("te-size").disabled = mode !== "fixed";
+  // 文字が空欄なら四角だけが見えるものなので、外せない (何も見えないものが残る)
+  var box = document.getElementById("te-box"), empty = !document.getElementById("te-text").value;
+  if (empty) { box.checked = true; }
+  box.disabled = boxLocked || empty;
 }
 
 /** `editableText` の応答を欄へ映す。太字は手の値が無ければ元の太さ (`origBold`) を出す */
@@ -67,9 +70,14 @@ function fillForm(v, target) {
   document.getElementById("te-size").value = String(v.size === null ? drawnSize(target) : v.size);
   wantBold = v.bold === null ? !!v.origBold : v.bold;
   origBoldAllowed = v.origBoldAllowed !== false;
+  boxLocked = v.coverBoxLocked;
+  document.getElementById("te-box").checked = v.coverBox;
   setFormEnabled(true);
   syncDependents();
-  document.getElementById("te-apply-page").disabled = v.sameCount < 2;
+  var page = document.getElementById("te-apply-page");
+  page.disabled = v.sameCount < 2;
+  page.textContent = v.sameCount < 2 ? "このページの同じ文字に適用" : "このページの同じ文字 " + v.sameCount + " か所に適用";
+  document.getElementById("te-revert").hidden = !v.canRevert;
 }
 
 /** 自動のときに「指定」へ切り替えたときの初期値。表示 SVG の描いた大きさを刻みへ丸める */
@@ -86,6 +94,8 @@ function clearForm() {
   document.getElementById("te-size-mode").value = "auto";
   document.getElementById("te-size").value = "";
   document.getElementById("te-bold").checked = false;
+  document.getElementById("te-box").checked = false;
+  document.getElementById("te-revert").hidden = true;
   wantBold = false;
   setFormEnabled(false);
 }
@@ -97,67 +107,53 @@ function targetOf(elId) {
   return svgEl ? svgEl.querySelector('[data-el="' + elId + '"]') : null;
 }
 
-/** 選んだ要素を枠で示す (HTML の箱。ズームのたびに描き直す) */
-function drawTextEditBox() {
-  var host = hostEl(); if (!host) { return; }
-  host.querySelectorAll(".te-box").forEach(function (b) { b.remove(); });
-  if (S.textEditSel === null || !isActive()) { return; }
-  var target = targetOf(S.textEditSel.elId); if (!target) { return; }
-  var hb = host.getBoundingClientRect(); var tb = target.getBoundingClientRect();
-  var box = document.createElement("div");
-  box.className = "te-box";
-  box.style.left = (tb.left - hb.left - 3) + "px"; box.style.top = (tb.top - hb.top - 3) + "px";
-  box.style.width = (tb.width + 6) + "px"; box.style.height = (tb.height + 6) + "px";
-  host.appendChild(box);
-}
-
-function clearTextEditSel() {
-  S.textEditSel = null;
+function resetForm() {
+  formId = null;
+  formKey = "";
   touched = {};
   fetchSeq++;
   clearForm();
-  drawTextEditBox();
 }
 
-/** 要素 `elId` を選び、欄へ今の値を映す。対象外なら選択を解き、クリックで選んだとき (`quiet` が偽)
- *  だけ通知を出す (描き直しでの取り直しは、選んでいた要素を消した直後などに黙って解く) */
-async function selectElement(elId, quiet) {
+/** 適用していない入力があるか */
+function hasPendingText() { return formId !== null && Object.keys(touched).length > 0; }
+
+/** 今の選択に欄を合わせる。選択が変わるたびと、ページを描いた後 (`remounted`) に呼ぶ */
+function syncTextForm(remounted) {
+  var opts = optsEl(); if (!ui || !opts) { return; }
+  var ids = ui.isActive() && fonts.length ? ui.selectedIds() : [];
+  var texts = ui.textIds();
+  // 選択はそのままでページを取り直している間は、打ちかけの値ごと今のまま待つ
+  if (ids.length === 1 && !texts) { return; }
+  var id = ids.length === 1 && texts.indexOf(ids[0]) >= 0 ? ids[0] : null;
+  opts.hidden = id === null;
+  if (id === null) { resetForm(); return; }
+  if (id !== formId || formKey !== curKey()) {
+    resetForm();
+    formId = id;
+    formKey = curKey();
+    loadValues(id);
+  } else if (remounted && !hasPendingText()) {
+    loadValues(id); // Undo や再適用で値が変わっても、欄が古いまま残らないように取り直す
+  }
+}
+
+/** 要素 `id` の今の値を欄へ映す */
+async function loadValues(id) {
   var pg = ui.pageOf(); if (!pg) { return; }
-  if (!fonts.length) { return; } // 書体の選択肢を取れていなければ欄を使わせない
   var seq = ++fetchSeq;
   var v;
   try {
-    v = await ui.rpc("editableText", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elId: elId });
+    v = await ui.rpc("editableText", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elId: id });
   } catch (e) {
     if (seq !== fetchSeq) { return; }
-    clearTextEditSel();
-    if (!quiet) { ui.toast(String((e && e.message) || e), "error"); }
+    clearForm();
+    ui.toast(String((e && e.message) || e), "error");
     return;
   }
-  if (seq !== fetchSeq) { return; }
-  // 描き直しでの取り直しの応答が届く前に欄を変え始めていたら、打った値を上書きしない
-  if (quiet && Object.keys(touched).length) { return; }
-  S.textEditSel = { key: pg.fileIndex + ":" + pg.pageInFile, elId: v.elId };
-  touched = {};
-  fillForm(v, targetOf(v.elId));
-  drawTextEditBox();
-}
-
-/** ページを描いた後に呼ぶ。クリックでの選択を結線し、選択枠と欄を今のページに合わせる */
-function wireTextEditPick(host) {
-  var svgEl = host.querySelector("svg");
-  if (svgEl) {
-    svgEl.addEventListener("click", function (e) {
-      if (!isActive()) { return; }
-      var t = e.target.closest("[data-el]"); if (!t) { return; }
-      selectElement(+t.getAttribute("data-el"), false);
-    });
-  }
-  if (S.textEditSel === null) { clearForm(); return; }
-  // ページを移った・手順や道具を離れたなら選択を解く
-  if (!isActive() || S.textEditSel.key !== curKey()) { clearTextEditSel(); return; }
-  drawTextEditBox();
-  if (!Object.keys(touched).length) { selectElement(S.textEditSel.elId, true); }
+  // 応答が届く前に選び直したか、欄を変え始めていたら上書きしない
+  if (seq !== fetchSeq || hasPendingText()) { return; }
+  fillForm(v, targetOf(id));
 }
 
 /** 触れた項目だけを `changes` に組む */
@@ -174,25 +170,35 @@ function buildChanges() {
   // 太字を選べない書体のときの欄は描き方を映すだけなので送らない (細く描くのはサーバが決める)
   var bold = document.getElementById("te-bold");
   if (touched.bold && !bold.disabled) { ch.bold = bold.checked; }
+  var box = document.getElementById("te-box");
+  if (touched.coverBox && !box.disabled) { ch.coverBox = box.checked; }
   return ch;
 }
 
-async function applyEdit(scope) {
-  if (S.textEditSel === null) { return; }
-  var ch = buildChanges();
-  if (!Object.keys(ch).length) { return; }
+/** 欄の要素が、今もただ 1 つの選択か (違えば送らない) */
+function isFormCurrent() {
+  var ids = ui.selectedIds();
+  return formId !== null && formKey === curKey() && ids.length === 1 && ids[0] === formId;
+}
+
+/** 欄の要素へ RPC を送り、描き直す */
+async function send(method, extra) {
   var pg = ui.pageOf();
   try {
-    await ui.rpc("editText", {
-      fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elId: S.textEditSel.elId, scope: scope, changes: ch,
-    });
+    await ui.rpc(method, Object.assign({ fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elId: formId }, extra));
   } catch (e) {
     ui.toast(String((e && e.message) || e), "error");
     return;
   }
-  // 触れた項目を空にしてから描き直す。描いた後の `wireTextEditPick` が同じ要素の値を取り直す
+  // 触れた項目を空にしてから描き直す。描いた後の `syncTextForm` が同じ要素の値を取り直す
   touched = {};
   await ui.afterEdit();
+}
+
+async function applyEdit(scope) {
+  if (!isFormCurrent()) { return; }
+  var ch = buildChanges();
+  if (Object.keys(ch).length) { await send("editText", { scope: scope, changes: ch }); }
 }
 
 function touch(key) { touched[key] = true; }
@@ -201,7 +207,7 @@ async function initTextEdit(deps) {
   ui = deps;
   clearForm();
   var text = document.getElementById("te-text");
-  text.addEventListener("input", function () { touch("text"); });
+  text.addEventListener("input", function () { touch("text"); syncDependents(); });
   // Enter は改行 (複数行の文言)。Ctrl+Enter で「この箇所に適用」
   text.addEventListener("keydown", function (e) {
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); applyEdit("one"); }
@@ -218,13 +224,8 @@ async function initTextEdit(deps) {
   document.getElementById("te-bold").addEventListener("change", function () { wantBold = this.checked; touch("bold"); });
   document.getElementById("te-apply-one").addEventListener("click", function () { applyEdit("one"); });
   document.getElementById("te-apply-page").addEventListener("click", function () { applyEdit("page"); });
-  // Esc で選択を解く (入力欄の中では譲る)
-  window.addEventListener("keydown", function (e) {
-    if (e.key !== "Escape" || !isActive() || S.textEditSel === null) { return; }
-    var tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : "";
-    if (tag === "input" || tag === "textarea" || tag === "select") { return; }
-    clearTextEditSel();
-  });
+  document.getElementById("te-box").addEventListener("change", function () { touch("coverBox"); });
+  document.getElementById("te-revert").addEventListener("click", function () { if (isFormCurrent()) { send("revertText", {}); } });
   var res;
   try {
     res = await ui.rpc("textFontChoices", {});
@@ -240,6 +241,7 @@ async function initTextEdit(deps) {
     o.textContent = f.label;
     fam.appendChild(o);
   });
+  syncTextForm(); // 書体の一覧が届く前に選ばれていた文字の欄を出す
 }
 
-export { initTextEdit, wireTextEditPick, clearTextEditSel, drawTextEditBox };
+export { initTextEdit, syncTextForm, hasPendingText };

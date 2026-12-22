@@ -1,5 +1,5 @@
 // =============================================================================
-// cover.js — 手順 3「上書き」ツールのオーバーレイ (置換語の同期だけを持つ)
+// cover.js — 手順 3「文字追加」ツールのオーバーレイ (文字と背景の四角の同期だけを持つ)
 // =============================================================================
 // 箱の描画・選択・移動・角ハンドル伸縮は `rect-overlay.js` と共有する。ここが持つのは
 // 「上書き固有の部分」= どの一覧 RPC を引くか (`coverList`) と、選んだとき入力欄 (`#cover-text`) に
@@ -27,10 +27,11 @@ function initCover(deps) {
   });
 }
 
-/** 選んでいる上書きの語を入力欄へ。未選択 (`item === null`) なら「次に置く語」へ戻す */
+/** 選んでいる文字の値を欄へ。未選択 (`item === null`) なら「次に置く」値へ戻す */
 function syncTextInput(item) {
   var input = document.getElementById("cover-text"); if (!input) { return; }
   input.value = item ? item.text : S.coverText;
+  document.getElementById("cover-box").checked = item ? item.coverBox : S.coverBox;
 }
 
 function drawCoverOverlay(host) { return overlay.draw(host); }
@@ -51,4 +52,18 @@ async function commitCoverText(text) {
   await ui.afterEdit();
 }
 
-export { initCover, drawCoverOverlay, installCoverDrag, commitCoverText, clearCoverSel };
+/** 「背景を四角で隠す」の確定。文字と同じく、選んでいればその要素だけを、未選択なら次に置く値を変える */
+async function commitCoverBox(on) {
+  if (S.coverSel === null) { S.coverBox = on; return; }
+  var pg = ui.pageOf();
+  try {
+    await ui.rpc("editText", {
+      fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elId: S.coverSel, scope: "one", changes: { coverBox: on },
+    });
+  } catch (e) {
+    ui.toast(String((e && e.message) || e), "error"); // 文字が空欄なら四角は外せない
+  }
+  await ui.afterEdit();
+}
+
+export { initCover, drawCoverOverlay, installCoverDrag, commitCoverText, commitCoverBox, clearCoverSel };

@@ -28,12 +28,13 @@ function rowTag(g) {
     if (m.applied) { parts.push("置換 " + m.applied); }
     if (m.pending) { parts.push("未置換 " + m.pending); }
   } else {
-    var e = S.edits3[g] || { removed: 0, borders: 0, covers: 0 };
+    var e = S.edits3[g] || { removed: 0, borders: 0, covers: 0, texts: 0 };
     if (e.removed) { parts.push("削除 " + e.removed); }
     if (e.borders) { parts.push("枠線 " + e.borders); }
-    if (e.covers) { parts.push("上書き " + e.covers); }
+    if (e.covers) { parts.push("文字追加 " + e.covers); }
+    if (e.texts) { parts.push("文字修正 " + e.texts); }
   }
-  return parts.length ? '<span class="tg t-count">' + parts.join(" ・ ") + "</span>" : "";
+  return parts.length ? '<span class="tg t-count">' + parts.map(function (p) { return "<span>" + p + "</span>"; }).join(" ・ ") + "</span>" : "";
 }
 
 function railTitle() {

@@ -1399,6 +1399,7 @@ def _rpc_coverList(s: WebSession, args: dict) -> dict:
             "elId": e.id,
             "rect": {"x": e.bbox.x, "y": e.bbox.y, "w": e.bbox.w, "h": e.bbox.h},
             "text": e.text,
+            "coverBox": text_style.has_cover_box(e),
         }
         for e in pg.elements
         if isinstance(e, TextElement) and e.manual_cover and not e.deleted

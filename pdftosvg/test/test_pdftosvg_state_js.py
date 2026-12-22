@@ -437,6 +437,7 @@ def test_applystate_keeps_counts_and_scanned_per_page(st):
         "removed": 0,
         "borders": 2,
         "covers": 1,
+        "texts": 0,
     }
     assert js(st, "window.__st.S.scanned") == [False] * 5
     assert js(st, "window.__st.S.svgCache") == {}
@@ -459,7 +460,7 @@ def test_applystate_tolerates_missing_or_short_columns(st):
     ]
     assert (
         js(st, "window.__st.S.edits3")
-        == [{"removed": 0, "borders": 0, "covers": 0}] * 2
+        == [{"removed": 0, "borders": 0, "covers": 0, "texts": 0}] * 2
     )
     assert js(st, "window.__st.S.scanned") == [True, False]
 
@@ -490,6 +491,7 @@ def test_matchcount_editcount_and_totals(st):
         "removed": 1,
         "borders": 2,
         "covers": 1,
+        "texts": 0,
     }
 
 
@@ -730,6 +732,7 @@ def test_sync_parsed_copies_pages_parsed_elsewhere(st):
         "removed": 1,
         "borders": 0,
         "covers": 0,
+        "texts": 0,
     }
     assert js(st, "window.__st.S.moveBlocked[2]") is True
     assert js(st, "window.__st.S.svgCache['0:0'].svg") == "x"

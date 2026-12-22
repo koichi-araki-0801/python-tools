@@ -1071,7 +1071,12 @@ def test_cover_list_returns_live_manual_covers_only(session):
     rpc_methods.dispatch(session, "applyDelete", _cover_args(elIds=[b]))
     covers = rpc_methods.dispatch(session, "coverList", _cover_args())["covers"]
     assert covers == [
-        {"elId": a, "rect": {"x": 10.0, "y": 100.0, "w": 80.0, "h": 20.0}, "text": "A"}
+        {
+            "elId": a,
+            "rect": {"x": 10.0, "y": 100.0, "w": 80.0, "h": 20.0},
+            "text": "A",
+            "coverBox": True,
+        }
     ]
 
 

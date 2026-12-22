@@ -17,7 +17,7 @@ var S = {
   scanned: [],           // ページごとの純スキャン判定 (`state` の `scanned[]`)。手順 2 の対象外の判定源
   parsed: [],            // ページごとの解析済みの印 (`state` の `parsed[]`)。未解析のページは件数 0・スキャンでない扱い
   matches2: [],          // ページごとの {applied, pending} (辞書に一致した箇所の 置換済み / 未置換 の件数)
-  edits3: [],            // ページごとの {removed, borders, covers} (削除 / 枠線 / 上書き の件数)
+  edits3: [],            // ページごとの {removed, borders, covers, texts} (削除 / 枠線 / 文字追加 / 文字修正 の件数)
   phase: 1,             // ウィザード手順 (1=取込 / 2=置換 / 3=削除 / 4=書き出し)
   page: 0,              // 現在ページ (通し index)
   filterFor: { 2: "matched", 3: "all" },   // レールの絞り込み (手順 2: matched|all / 手順 3: all|edited)
@@ -25,10 +25,10 @@ var S = {
   tool: null,           // 手順3 ツール (null=無選択 / crop / border / cover / move / textedit)。無選択でもクリックでの要素選択は効く
   cropDrag: null,       // 範囲ドラッグ中の状態 {origin,rubber,mode}
   dragMoved: false,     // 直前の mouseup がドラッグ由来か (続けて飛ぶ click を握り潰す)
-  coverText: "",        // 上書きツールの置換語 (空なら矩形だけ)
+  coverText: "",        // 文字追加ツールの文字 (空なら四角だけ)
+  coverBox: true,       // 文字追加ツールで背景を四角で隠すか
   coverSel: null,       // 上書きツールで選んでいる要素 id (null = 未選択。入力欄は次に置く語)
   coverDrag: null,      // 上書きの移動・伸縮中の状態 (`cover.js` が使う)
-  textEditSel: null,    // 文字の編集で選んでいる要素 {key: "fi:pi", elId} (null = 未選択。`text-edit.js` が使う)
   elSel: {},            // "fi:pi" -> {elId:true} (要素選択)
   svgCache: {},         // "fi:pi" -> {svg,width,height}
   zoomFor: { 2: 1, 3: 1, 4: 1 },        // 手順2/3/4 のキャンバス内ズーム倍率
@@ -123,7 +123,7 @@ function applyState(st) {
   });
   S.edits3 = S.PAGES.map(function (_pg, g) {
     var e = st.edits3 && st.edits3[g];
-    return { removed: e ? (e[0] | 0) : 0, borders: e ? (e[1] | 0) : 0, covers: e ? (e[2] | 0) : 0 };
+    return { removed: e ? (e[0] | 0) : 0, borders: e ? (e[1] | 0) : 0, covers: e ? (e[2] | 0) : 0, texts: e ? (e[3] | 0) : 0 };
   });
   if (!samePages) { S.collapsed = {}; S.figCand = {}; S.figSel = {}; }
   S.FILE_START = []; var s = 0;
@@ -135,7 +135,7 @@ function applyState(st) {
 /** 通しページ g の辞書一致の件数 (置換済み + 未置換)。0 なら「辞書に一致しないページ」 */
 function matchCount(g) { var m = S.matches2[g]; return m ? m.applied + m.pending : 0; }
 /** 通しページ g の編集の件数 (削除 + 枠線 + 上書き)。0 なら「編集していないページ」 */
-function editCount(g) { var e = S.edits3[g]; return e ? e.removed + e.borders + e.covers : 0; }
+function editCount(g) { var e = S.edits3[g]; return e ? e.removed + e.borders + e.covers + e.texts : 0; }
 
 /** レールに出す通しページ index の配列。絞り込み (`S.filterFor`) を通した結果で、
  *  手順 2 はスキャンページを絞り込みに関わらず出さない (辞書が構造的に当たらないため)。
@@ -179,9 +179,9 @@ function matchTotals() {
 }
 /** 手順 3 のまとめ: 編集したページ数と、削除・枠線・上書きの件数 */
 function editTotals() {
-  var t = { pages: 0, removed: 0, borders: 0, covers: 0 };
+  var t = { pages: 0, removed: 0, borders: 0, covers: 0, texts: 0 };
   S.edits3.forEach(function (e, g) {
-    t.removed += e.removed; t.borders += e.borders; t.covers += e.covers;
+    t.removed += e.removed; t.borders += e.borders; t.covers += e.covers; t.texts += e.texts;
     if (editCount(g)) { t.pages++; }
   });
   return t;
@@ -229,7 +229,7 @@ function syncParsed(st) {
     var m = st.matches2[g], e = st.edits3[g];
     S.parsed[g] = true;
     S.matches2[g] = { applied: m[0] | 0, pending: m[1] | 0 };
-    S.edits3[g] = { removed: e[0] | 0, borders: e[1] | 0, covers: e[2] | 0 };
+    S.edits3[g] = { removed: e[0] | 0, borders: e[1] | 0, covers: e[2] | 0, texts: e[3] | 0 };
     S.scanned[g] = !!st.scanned[g];
     S.moveBlocked[g] = !!st.moveBlocked[g];
   });
@@ -247,7 +247,7 @@ function applyParsed(res) {
     var g = base + p.pageInFile;
     S.parsed[g] = true;
     S.matches2[g] = { applied: p.matches2[0] | 0, pending: p.matches2[1] | 0 };
-    S.edits3[g] = { removed: p.edits3[0] | 0, borders: p.edits3[1] | 0, covers: p.edits3[2] | 0 };
+    S.edits3[g] = { removed: p.edits3[0] | 0, borders: p.edits3[1] | 0, covers: p.edits3[2] | 0, texts: p.edits3[3] | 0 };
     S.scanned[g] = !!p.scanned;
     S.moveBlocked[g] = !!p.moveBlocked;
   });
@@ -265,7 +265,7 @@ function stepAllowed(n) {
 
 /** 手順を移るときに、手順 3 の編集で使う一時状態を既定へ戻す。再描画は呼び出し側。
  *
- * 対象は要素の選択 (青枠)・上書きの選択 (緑枠)・枠線の選択・移動の選択・文字の編集の選択・ツール・`dragMoved` の 7 つ。手順を
+ * 対象は要素の選択 (青枠)・上書きの選択 (緑枠)・枠線の選択・移動の選択・ツール・`dragMoved` の 6 つ。手順を
  * またいで選択・ツールを残すと、戻った直後のクリックが残っていた選択を外して「削除」が効かなく
  * なり、ツールも「上書き」や「範囲削除」のまま始まってしまう。`dragMoved` も一時状態の一つで、
  * ページ外の余白で mouseup したドラッグの直後は `wireEditTools` を経由せずここでツールが
@@ -277,7 +277,6 @@ function stepAllowed(n) {
 function resetPhaseUi() {
   S.elSel = {};
   S.coverSel = null;
-  S.textEditSel = null;
   S.borderSel = null;
   S.moveSel = null;
   S.tool = null;

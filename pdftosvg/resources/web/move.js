@@ -1,8 +1,9 @@
 // =============================================================================
-// move.js — 手順 3「移動」ツール (範囲で選んだ要素を動かす・拡大縮小する)
+// move.js — 手順 3「移動・編集」ツール (選んだ要素を動かす・拡大縮小する・切り貼りする)
 // =============================================================================
 // 何もない所からのドラッグ (ラバーバンドは `app.js` の範囲削除と共有) で `selectRegion` を引き、
-// 範囲に完全に入った要素の外接矩形に選択枠を出す。選択枠の中をドラッグする間は、選んだ要素の
+// 範囲に完全に入った要素の外接矩形に選択枠を出す。要素のクリックでは、その 1 つを選ぶ
+// (Ctrl / Shift で足す・外す)。選んだのが文字 1 つなら、文言や書体の欄 (`text-edit.js`) も出る。選択枠の中をドラッグする間は、選んだ要素の
 // SVG ノード (`data-el`) に `transform` を付けて見た目だけ動かし、サーバは呼ばない。指を離した
 // 1 回だけ `moveElements` を送り、`afterEdit` の再描画でサーバの結果に置き換える。モデルを正と
 // する流儀は `rect-overlay.js` と同じだが、選ぶ対象が「置いた矩形 1 つ」ではなく「要素の集まり」で
@@ -26,11 +27,16 @@ import {
   clientToPage, pageSizeOf, placeRect, scaleFromCorner, CORNER_HANDLES_HTML, JITTER_EPS_PT,
 } from "./geometry.js";
 import { previewScale, restoreNodes, snapshotNodes } from "./scale-preview.js";
-import { S, pkey } from "./state.js";
+import { S, pkey, svgKey } from "./state.js";
 
 var MOVE_STEP_PT = 1;        // 矢印キー 1 回の移動量 (pt)
 var MOVE_STEP_SHIFT_PT = 10; // Shift+矢印キー 1 回の移動量 (pt)
 var NO_ELEMENTS_MSG = "範囲に完全に入る要素がありません";
+var BLOCKED_REGION_MSG = "スキャンした画像のページでは、範囲で選択できません。文字をクリックしてください。";
+var BLOCKED_CLICK_MSG = "画像の中の文字は選択できません。「文字追加」で直してください。";
+// 描かれた広さがページのこの割合以上の要素は、クリックでは選ばず空白とみなす。ページ全体を覆う
+// 背景を選んでしまうと、枠がページ全面に出て、空白のクリックで選択を解けなくなるため
+var CLICK_MAX_AREA_RATIO = 0.5;
 var SCALING_CLASS = "scaling"; // つまみを掴んでから描き直しが済むまで `ui.host` に付ける印 (見た目は変えない。E2E が確定を待つのに使う)
 var CUT_MARK_CLASS = "cut-pending"; // 切り取り待ちの要素の SVG ノードに付けるクラス
 
@@ -51,6 +57,9 @@ var ARROW_DIRS = Object.freeze({
 let ui = null;     // { rpc, afterEdit, toast, host } を app.js が注入する
 let selKey = null; // `S.moveSel` を選んだページのキー (`pkey()`)
 let drag = null;   // 選択枠のドラッグ中の状態 { origin, nodes, box, delta }
+// 送ったが応答待ちの選択の id。続けて Ctrl+クリックしたとき、先のクリックの分を落とさないために使う
+let wantedIds = null;
+let selSeq = 0;    // 選択を引く RPC の通し番号 (古い応答を捨てる)
 let scaling = null; // つまみのドラッグ中の状態 { corner, off, nodes, box, svgEl, m }
 // 矢印キーの移動を 1 本ずつ順に送るための待ち行列。押しっぱなしで RPC が重なると、前の移動の
 // 結果 (ずらした選択枠) を待たずに次を送り、選択枠と実際の位置が食い違う。
@@ -76,6 +85,21 @@ function arrowDelta(key, shift) {
 
 function initMove(deps) { ui = deps; }
 
+/** 表示中のページのデータ (`pageSvg` の応答)。取り直している間は `undefined` */
+function pageData() {
+  var pg = S.PAGES[S.page];
+  return pg && S.svgCache[svgKey(pg.fileIndex, pg.pageInFile)];
+}
+
+/** 文言や書体を直せる文字の id。取り直している間は `null` */
+function editableTextIds() { var d = pageData(); return d ? d.textIds : null; }
+
+/** 動かせないページ (スキャン・OCR 文字層) か。文字を選んで直すことと削除だけができる */
+function isBlockedPage() { return !!S.moveBlocked[S.page]; }
+
+/** 今のページで選んでいる要素の id。前のページの選択は含めない */
+function selectedIds() { var s = currentSel(); return s ? s.elIds.slice() : []; }
+
 /** 今のページの選択。別のページで選んだものなら捨てて `null` を返す */
 function currentSel() {
   if (S.moveSel && selKey !== pkey()) { S.moveSel = null; }
@@ -90,6 +114,8 @@ function clearMoveSel() {
   if (scaling) { endScalePreview(scaling); }
   S.moveSel = null;
   selKey = null;
+  wantedIds = null;
+  selSeq++; // 応答待ちの選択も捨てる
   drag = null;
   scaling = null;
   if (ui) { ui.host.querySelectorAll(".move-box").forEach(function (b) { b.remove(); }); }
@@ -98,13 +124,18 @@ function clearMoveSel() {
 
 /** 「切り取り」「コピー」と % の欄は移動の選択があるときだけ、「貼り付け」は置き場があるときだけ使える */
 function syncClipButtons() {
-  var noSel = !currentSel();
-  [["btn-cut", noSel], ["btn-copy", noSel], ["btn-paste", !S.clipboard]].forEach(function (pair) {
+  var blocked = S.phase === 3 && isBlockedPage();
+  var noSel = !currentSel() || blocked;
+  [["btn-cut", noSel], ["btn-copy", noSel], ["btn-paste", !S.clipboard || blocked]].forEach(function (pair) {
     var b = document.getElementById(pair[0]);
     if (b) { b.disabled = pair[1]; }
   });
   document.querySelectorAll("#scale-opts input").forEach(function (i) { i.disabled = noSel; });
   if (noSel) { resetPercent(); }
+  var hint = document.getElementById("pick-hint");
+  if (hint) { hint.hidden = !!currentSel(); }
+  // 選択が変わる経路はすべてここを通る。「削除」の可否と文字の欄を合わせる
+  if (ui) { ui.onSelection(); }
 }
 
 /** % の欄を 100 へ戻す (欄は今の大きさに対する比なので、当て終えたら 100 が今の大きさになる) */
@@ -131,7 +162,8 @@ function drawMoveOverlay() {
   if (!sel.bbox) { clearMoveSel(); return; }
   var box = document.createElement("div");
   box.className = "move-box";
-  box.innerHTML = CORNER_HANDLES_HTML;
+  box.classList.toggle("fixed", isBlockedPage());
+  if (!isBlockedPage()) { box.innerHTML = CORNER_HANDLES_HTML; }
   placeRect(box, sel.bbox, svgEl, host);
   box.addEventListener("mousedown", function (e) {
     e.stopPropagation(); e.preventDefault();
@@ -176,23 +208,83 @@ function drawnIdsInRect(svgEl, rect) {
   return ids;
 }
 
-/** ラバーバンドで引いた範囲 (ページ座標) に、見た目かモデルの箱が完全に入る要素を選ぶ */
-async function selectInRegion(rect) {
+/** `selectRegion` を引いて選択にする。0 件なら選択を解いて false */
+async function requestSel(args) {
   var pg = S.PAGES[S.page];
-  var key = pkey();
+  var key = pkey(), seq = ++selSeq;
   var res;
   try {
-    var drawn = drawnIdsInRect(ui.host.querySelector("svg"), rect);
-    res = await ui.rpc("selectRegion", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, rect: rect, drawnIds: drawn });
+    res = await ui.rpc("selectRegion", Object.assign({ fileIndex: pg.fileIndex, pageInFile: pg.pageInFile }, args));
   } catch (err) {
-    ui.toast(String((err && err.message) || "範囲を選べませんでした"), "error");
-    return;
+    ui.toast(String((err && err.message) || "選択できませんでした"), "error");
+    return true;
   }
-  if (key !== pkey() || !isMoveActive()) { return; } // 取得中にページかツールが変わった
-  if (!res.elIds.length) { ui.toast(NO_ELEMENTS_MSG); return; }
+  // 取得中にページかツールが変わったか、別の選択を始めていたら捨てる
+  if (seq !== selSeq || key !== pkey() || !isMoveActive()) { return true; }
+  if (!res.elIds.length) { clearMoveSel(); return false; }
+  wantedIds = null;
   S.moveSel = { elIds: res.elIds, bbox: null, limit: res.bbox };
   selKey = key;
   drawMoveOverlay();
+  return true;
+}
+
+/** ラバーバンドで引いた範囲 (ページ座標) に、見た目かモデルの箱が完全に入る要素を選ぶ。
+ *  `additive` なら今の選択に足す */
+async function selectInRegion(rect, additive) {
+  if (isBlockedPage()) { ui.toast(BLOCKED_REGION_MSG); return; }
+  var ids = drawnIdsInRect(ui.host.querySelector("svg"), rect);
+  if (additive) { ids = ids.concat(wantedIds || selectedIds()); }
+  if (!(await requestSel({ rect: rect, drawnIds: ids }))) { ui.toast(NO_ELEMENTS_MSG); }
+}
+
+/** 画面の点の下にある、クリックで選ぶ要素の id (上から順に見る)。無ければ `null`。
+ *  置換した文字などは `<g data-el>` で包まれていて、点に当たるのは中の要素なので祖先をたどる */
+function hitElement(x, y) {
+  var svgEl = ui.host.querySelector("svg"); if (!svgEl) { return null; }
+  var page = svgEl.getBoundingClientRect();
+  var texts = editableTextIds() || [];
+  var hits = document.elementsFromPoint(x, y);
+  for (var i = 0; i < hits.length; i++) {
+    var n = svgEl.contains(hits[i]) ? hits[i].closest("[data-el]") : null;
+    if (!n) { continue; }
+    var r = n.getBoundingClientRect(), id = +n.getAttribute("data-el");
+    if (r.width * r.height >= page.width * page.height * CLICK_MAX_AREA_RATIO) { continue; }
+    if (isBlockedPage() && texts.indexOf(id) < 0) { continue; }
+    return id;
+  }
+  return null;
+}
+
+/** 要素 1 つを選び直す。`additive` なら今の選択に足し、入っていれば外す */
+function pickElement(id, additive) {
+  var ids = [id];
+  if (additive) {
+    var base = wantedIds || selectedIds();
+    ids = base.indexOf(id) < 0 ? base.concat(id) : base.filter(function (x) { return x !== id; });
+  }
+  if (!ids.length) { clearMoveSel(); return; }
+  wantedIds = ids;
+  reselect(ids);
+}
+
+/** id の並びを選択にする。矢印キーの残りが新しい選択に当たらないよう、同じ待ち行列に載せる */
+function reselect(ids) {
+  if (!ids.length || !isMoveActive()) { return; }
+  var key = pkey();
+  keyQueue = keyQueue.catch(function () {}).then(function () {
+    if (key === pkey() && isMoveActive()) { return requestSel({ drawnIds: ids }); }
+  });
+}
+
+/** ページのクリック。空白なら選択を解く (適用していない入力があるときは残す) */
+function clickSelect(e) {
+  var additive = e.ctrlKey || e.shiftKey;
+  var id = hitElement(e.clientX, e.clientY);
+  if (id !== null) { pickElement(id, additive); return; }
+  if (additive || ui.hasPendingText()) { return; }
+  clearMoveSel();
+  if (isBlockedPage()) { ui.toast(BLOCKED_CLICK_MSG); }
 }
 
 // 選択枠の mousedown。選んだ要素の SVG ノードと、それが元から持つ `transform` を覚えておく
@@ -352,7 +444,7 @@ function wireScaleOpts() {
 /** 選択枠のドラッグ。起動時に一度だけ張る (多重登録防止) */
 function installMoveDrag() {
   window.addEventListener("mousemove", function (e) {
-    if (!drag || !S.moveSel) { return; }
+    if (!drag || !S.moveSel || isBlockedPage()) { return; }
     var a = clientToPage(drag.svgEl, drag.origin.x, drag.origin.y);
     var b = clientToPage(drag.svgEl, e.clientX, e.clientY);
     var sz = pageSizeOf(drag.svgEl);
@@ -362,7 +454,7 @@ function installMoveDrag() {
     previewDelta(drag, drag.delta);
     placeRect(drag.box, { x: bb.x + drag.delta.dx, y: bb.y + drag.delta.dy, w: bb.w, h: bb.h }, drag.svgEl, ui.host);
   });
-  window.addEventListener("mouseup", async function () {
+  window.addEventListener("mouseup", async function (e) {
     var d = drag; if (!d) { return; }
     drag = null;
     // 手ブレ程度の動きはクリック扱い。送ると変化の小さい 1 段が Undo に積まれ、次の Ctrl+Z が
@@ -370,6 +462,10 @@ function installMoveDrag() {
     if (Math.abs(d.delta.dx) < JITTER_EPS_PT && Math.abs(d.delta.dy) < JITTER_EPS_PT) {
       resetPreview(d);
       drawMoveOverlay();
+      // 枠の中のクリックは、その下の要素を選び直す (囲んだ中の 1 つだけを選べるように)。
+      // すき間なら選択を保つ。枠を描き直したので、このあとに `click` は飛ばない
+      var id = hitElement(e.clientX, e.clientY), additive = e.ctrlKey || e.shiftKey, ids = selectedIds();
+      if (id !== null && (additive || ids.length !== 1 || ids[0] !== id)) { pickElement(id, additive); }
       return;
     }
     if (!(await commitMove(d.delta.dx, d.delta.dy))) {
@@ -451,7 +547,7 @@ function paintCutMarks(svgEl) {
 /** 移動ツールの Ctrl+X / Ctrl+C / Ctrl+V (`key` は小文字の "x" | "c" | "v")。扱ったら true。
  *  選択や置き場が無いときは扱わず、ブラウザ標準のコピー・貼り付けに任せる。 */
 function handleClipKey(key) {
-  if (!isMoveActive()) { return false; }
+  if (!isMoveActive() || isBlockedPage()) { return false; }
   if ((key === "x" || key === "c") && currentSel()) {
     putOnClipboard(key === "x" ? "cut" : "copy");
     return true;
@@ -478,7 +574,7 @@ function handleMoveKey(e) {
   if (e.key === "Escape") { return escapeMove(); }
   var sel = currentSel();
   // 貼り付け直後は外接矩形がまだ無い (描き直しで測る)。その間の矢印キーは何もしない
-  if (!sel || !sel.bbox) { return false; }
+  if (!sel || !sel.bbox || isBlockedPage()) { return false; }
   var d = arrowDelta(e.key, e.shiftKey);
   if (!d) { return false; }
   // ドラッグ中の矢印キーは握り潰す。送ると再描画が入り、続く mouseup が古いノードと古い
@@ -491,6 +587,7 @@ function handleMoveKey(e) {
 
 export {
   MOVE_STEP_PT, MOVE_STEP_SHIFT_PT, clampDelta, arrowDelta,
-  initMove, drawMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, clearMoveSel, handleMoveKey,
+  initMove, drawMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, clickSelect, reselect, selectedIds,
+  editableTextIds, isMoveActive, resetPercent, clearMoveSel, handleMoveKey,
   cutSel, copySel, pasteHere, dropClipboard, paintCutMarks, handleClipKey,
 };
