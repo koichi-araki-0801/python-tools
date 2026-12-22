@@ -1482,6 +1482,47 @@ def test_move_tool_arrow_keys_move_by_1_and_10(e2e_page, vector_pdf):
         assert _header_xy(page) == pytest.approx([x, y]), key
 
 
+def test_select_all_delete_and_straight_move_keys(e2e_page, vector_pdf):
+    page = e2e_page
+    goto_step3(page, vector_pdf)
+    drawn = page.locator("#trim-stage svg [data-el]")
+    total = drawn.count()
+    page.click('[data-tool="move"]')
+    page.keyboard.press("Control+a")
+    _wait_sel(page, total)
+    assert page.evaluate("() => String(getSelection())") == ""  # 画面の文字は選ばない
+
+    # Shift を押しながら引くと、動いた量の大きい向きだけに動く
+    page.keyboard.press("Escape")
+    _by_text(page, "Header A").click()
+    _wait_sel(page, 1)
+    x, y = _header_xy(page)
+    box = page.locator("#trim-stage .move-box").bounding_box()
+    cx, cy = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    page.mouse.move(cx, cy)
+    page.mouse.down()
+    page.keyboard.down("Shift")
+    page.mouse.move(cx + 60, cy + 20, steps=5)
+    page.keyboard.press("Delete")  # 引いている間は消さない
+    page.mouse.up()
+    page.keyboard.up("Shift")
+    page.wait_for_function("(x) => window.__state.moveSel.limit.x > x + 5", arg=x)
+    assert _header_xy(page)[1] == pytest.approx(y)
+
+    # 文字を打つ欄では文字だけを消す。欄の外では選んだ要素を消す
+    page.click("#te-text")
+    page.keyboard.press("Control+a")
+    page.keyboard.press("Delete")
+    expect(page.locator("#te-text")).to_have_value("")
+    assert drawn.count() == total
+    page.locator("#te-text").fill("Header A")
+    page.click("#te-box")  # チェックボックスに焦点があっても効く
+    page.keyboard.press("Delete")
+    expect(drawn).to_have_count(total - 1)
+    page.keyboard.press("Control+z")
+    expect(drawn).to_have_count(total)
+
+
 def test_ocr_page_selects_only_editable_text(e2e_page, ocr_layer_pdf):
     """見えている字が画像のページでは、置いた文字だけを選んで直せる。動かすことはできない。"""
     page = e2e_page

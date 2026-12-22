@@ -19,7 +19,7 @@ from model.elements import DictMatch, ManualStyle, PathElement, Rect, RectElemen
 from model.fonts import EDIT_FONTS
 from model.pdf_ops import RectOp, TextOp
 from model.text_style import draw_size, draw_weight
-from web import rpc_common, rpc_edit, server
+from web import commands, rpc_common, rpc_edit, server
 from web.commands import ReplaceTextCommand
 
 from .builders import by_id, call, open_session, sample_page, text
@@ -827,3 +827,12 @@ def test_zip_request_budget_matches_the_server():
         _web("export.js"),
     )
     assert int(budget[1]) * 1024 * 1024 == server.MAX_RPC_BYTES
+
+
+def test_rule_conditions_match_the_server():
+    """拡大縮小で罫線とみなす条件。違うと、引いている間の見た目と離した後の結果が食い違う。"""
+    source = _web("scale-preview.js")
+    names = ("MAX_THICKNESS", "MIN_ASPECT", "PACK_RANGE", "PACK_COUNT", "SCAN_MAX")
+    for name in names:
+        value = re.search(rf"\bRULE_{name} = ([\d.]+);", source)[1]
+        assert float(value) == getattr(commands, f"_RULE_{name}"), name

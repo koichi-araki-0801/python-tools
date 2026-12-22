@@ -26,7 +26,7 @@ from model.elements import (
     revert_info_of,
 )
 from model.fonts import estimate_text_width
-from model.geometry_ops import Point, path_outlines
+from model.geometry_ops import Point, Step, path_outlines
 from model.text_style import draw_size, is_raw_text
 from model.text_wrap import element_lines
 
@@ -133,7 +133,8 @@ def _has_rule_between(page: Page, above: TextElement, below: TextElement) -> boo
 def _horizontal_lines(el: Element) -> List[Rect]:
     """要素が描く横線。斜めの線・縦線・枠の無い背景の塗りには無い。
 
-    表の罫線は、線・細く塗った四角・枠線・それらを 1 つにまとめたパスのどれでも描かれる。
+    表の罫線は、線・細く塗った四角・枠線・それらを 1 つにまとめたパスのどれでも描かれる。曲線は
+    制御点も含めた箱で見て、両端だけが同じ高さの弧を除く。
     """
     if isinstance(el, LineElement):
         lines = [el.bbox]
@@ -141,9 +142,9 @@ def _horizontal_lines(el: Element) -> List[Rect]:
         is_path = isinstance(el, PathElement)
         outlines = path_outlines(el.d) if is_path else [_corners(el)]
         if el.stroke and el.stroke != "none":
-            sides = [pair for line in outlines for pair in zip(line, line[1:])]
-        else:
-            sides = outlines  # 塗りだけなら、図形ごと細いものが罫線
+            sides = [[a[-1], *b] for line in outlines for a, b in zip(line, line[1:])]
+        else:  # 塗りだけなら、図形ごと細いものが罫線
+            sides = [[p for step in line for p in step] for line in outlines]
         lines = [_box_of(points) for points in sides]
     else:
         return []
@@ -155,9 +156,10 @@ def _box_of(points: Sequence[Point]) -> Rect:
     return Rect.from_xyxy(min(xs), min(ys), max(xs), max(ys))
 
 
-def _corners(el: RectElement) -> List[Point]:
+def _corners(el: RectElement) -> List[Step]:
     r = el.rect
-    return [(r.x, r.y), (r.x1, r.y), (r.x1, r.y1), (r.x, r.y1), (r.x, r.y)]
+    points = [(r.x, r.y), (r.x1, r.y), (r.x1, r.y1), (r.x, r.y1), (r.x, r.y)]
+    return [[p] for p in points]
 
 
 # ── 新しい幅 ──

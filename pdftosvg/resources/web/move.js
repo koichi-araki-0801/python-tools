@@ -39,7 +39,7 @@ var MOVE_STEP_SHIFT_PT = 10; // Shift+矢印キー 1 回の移動量 (pt)
 var NO_ELEMENTS_MSG = "範囲に完全に入る要素がありません";
 var BLOCKED_REGION_MSG = "スキャンした画像のページでは、範囲で選択できません。文字をクリックしてください。";
 var BLOCKED_CLICK_MSG = "画像の中の文字は選択できません。「文字追加」で直してください。";
-// 描かれた広さがページのこの割合以上の要素は、クリックでは選ばず空白とみなす。ページ全体を覆う
+// 描かれた広さがページのこの割合以上の要素は、クリックと全選択では選ばない。ページ全体を覆う
 // 背景を選んでしまうと、枠がページ全面に出て、空白のクリックで選択を解けなくなるため
 var CLICK_MAX_AREA_RATIO = 0.5;
 var HANDLE_PX = 12; // つまみの外寸 (`styles.css` の `.move-box .h`)
@@ -79,6 +79,12 @@ function clampDelta(bbox, dx, dy, pageW, pageH) {
     dx: Math.max(Math.min(-bbox.x, 0), Math.min(Math.max(pageW - bbox.x - bbox.w, 0), dx)),
     dy: Math.max(Math.min(-bbox.y, 0), Math.min(Math.max(pageH - bbox.y - bbox.h, 0), dy)),
   };
+}
+
+/** `straight` なら、動いた量の大きい向きだけに動かす (Shift を押しながら引いたとき) */
+function straightDelta(dx, dy, straight) {
+  if (!straight) { return { dx: dx, dy: dy }; }
+  return Math.abs(dx) >= Math.abs(dy) ? { dx: dx, dy: 0 } : { dx: 0, dy: dy };
 }
 
 /** 矢印キー 1 回の移動量。矢印以外のキーは `null` */
@@ -265,6 +271,24 @@ async function selectInRegion(rect, additive) {
   if (!(await requestSel({ rect: rect, drawnIds: ids }))) { toast(NO_ELEMENTS_MSG); }
 }
 
+/** 描かれた箱 `r` が、ページ `page` の大半を覆う背景か */
+function isBackdrop(r, page) {
+  return r.width * r.height >= page.width * page.height * CLICK_MAX_AREA_RATIO;
+}
+
+/** Ctrl+A: 表示中のページの要素を全部選ぶ。適用していない入力があるときは、消さないよう何もしない */
+function selectAll() {
+  var svgEl = ui.host.querySelector("svg");
+  if (!isMoveActive() || !svgEl || ui.hasPendingText()) { return; }
+  var page = svgEl.getBoundingClientRect(), ids = [];
+  svgEl.querySelectorAll("[data-el]").forEach(function (n) {
+    var r = n.getBoundingClientRect();
+    if ((r.width || r.height) && !isBackdrop(r, page)) { ids.push(+n.getAttribute("data-el")); }
+  });
+  wantedIds = null;
+  reselect(ids);
+}
+
 /** 画面の点の下にある、クリックで選ぶ要素の id (上から順に見る)。無ければ `null`。
  *  置換した文字などは `<g data-el>` で包まれていて、点に当たるのは中の要素なので祖先をたどる */
 function hitElement(x, y) {
@@ -276,7 +300,7 @@ function hitElement(x, y) {
     var n = svgEl.contains(hits[i]) ? hits[i].closest("[data-el]") : null;
     if (!n) { continue; }
     var r = n.getBoundingClientRect(), id = +n.getAttribute("data-el");
-    if (r.width * r.height >= page.width * page.height * CLICK_MAX_AREA_RATIO) { continue; }
+    if (isBackdrop(r, page)) { continue; }
     if (isBlockedPage() && texts.indexOf(id) < 0) { continue; }
     return id;
   }
@@ -499,7 +523,8 @@ function installMoveDrag() {
     var b = clientToPage(drag.svgEl, e.clientX, e.clientY);
     var sz = pageSizeOf(drag.svgEl);
     var bb = S.moveSel.bbox;
-    drag.delta = clampDelta(S.moveSel.limit, b.x - a.x, b.y - a.y, sz.w, sz.h);
+    var delta = straightDelta(b.x - a.x, b.y - a.y, e.shiftKey);
+    drag.delta = clampDelta(S.moveSel.limit, delta.dx, delta.dy, sz.w, sz.h);
     S.dragMoved = true;
     previewDelta(drag, drag.delta);
     placeRect(drag.box, { x: bb.x + drag.delta.dx, y: bb.y + drag.delta.dy, w: bb.w, h: bb.h }, drag.svgEl, ui.host);
@@ -636,8 +661,8 @@ function handleMoveKey(e) {
 }
 
 export {
-  MOVE_STEP_PT, MOVE_STEP_SHIFT_PT, clampDelta, arrowDelta,
-  initMove, drawMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, clickSelect, reselect, selectedIds,
+  MOVE_STEP_PT, MOVE_STEP_SHIFT_PT, clampDelta, arrowDelta, straightDelta,
+  initMove, drawMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, selectAll, clickSelect, reselect, selectedIds,
   editableTextIds, isMoveActive, resetPercent, clearMoveSel, handleMoveKey,
   cutSel, copySel, pasteHere, dropClipboard, paintCutMarks, handleClipKey,
 };

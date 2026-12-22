@@ -6,7 +6,7 @@
 // 罫線とみなす細い塗り矩形は太さを変えずに中心だけ動かす。パスは行列を掛け、線の太さが
 // 一緒に伸びないよう `non-scaling-stroke` にする。
 
-// 罫線とみなす塗り矩形の条件。サーバの `commands.py` の `_RULE_*` と同じ値
+// 罫線とみなす塗り矩形の条件。サーバの `commands.py` の `_RULE_*` と同じ値 (違うとテストが落ちる)
 var RULE_MAX_THICKNESS = 2;
 var RULE_MIN_ASPECT = 4;
 var RULE_PACK_RANGE = 10;

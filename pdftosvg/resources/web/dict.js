@@ -144,7 +144,7 @@ function wireDictPane() {
     dictState = await rpc("dictJson"); renderDict();
     var name = dictState.name || "dictionary.json";
     downloadBlob(name, dictState.json, "application/json");
-    toast("「" + name + "」をダウンロードフォルダに書き出しました（" + dictState.count + " 件）");
+    toast("辞書を書き出しました（" + dictState.count + " 件）。ダウンロードフォルダに「" + name + "」があることを確かめてから閉じてください");
   });
   document.getElementById("btn-dict-import").addEventListener("click", async function () {
     var f = await pickOneFile("application/json", ".json");

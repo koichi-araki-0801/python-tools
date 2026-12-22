@@ -9,6 +9,7 @@ from typing import List, Tuple
 from .elements import Rect
 
 Point = Tuple[float, float]
+Step = List[Point]
 
 _CMD_RE = re.compile(r"([A-Za-z])([^A-Za-z]*)")
 _NUM_RE = re.compile(r"-?\d+(?:\.\d+)?")
@@ -45,13 +46,15 @@ class AxisMap:
         return Rect(self.x(r.x), self.y(r.y), r.w * self.sx, r.h * self.sy)
 
 
-def path_outlines(d: str) -> List[List[Point]]:
-    """path の `d` を、ひと続きの線ごとの点の並びに分ける。曲線は端点だけにする。
+def path_outlines(d: str) -> List[List[Step]]:
+    """path の `d` を、ひと続きの線ごとの「歩み」の並びに分ける。
 
-    `map_path_d` と同じく絶対座標の M/L/C/H/V/Z だけを扱い、ほかがあれば空を返す。
-    例: "M0,0 H10 V5 Z M2,2 L4,2" -> [[(0,0), (10,0), (10,5), (0,0)], [(2,2), (4,2)]]
+    歩みは、前の点から進むときに通る点の並びで、最後が着いた点。直線は 1 点、曲線は制御点 2 つと
+    着いた点の 3 点になる。`map_path_d` と同じく絶対座標の M/L/C/H/V/Z だけを扱い、ほかがあれば
+    空を返す。
+    例: "M0,0 H10 C10,3 8,5 5,5" -> [[[(0,0)], [(10,0)], [(10,3), (8,5), (5,5)]]]
     """
-    outlines: List[List[Point]] = [[(0.0, 0.0)]]
+    outlines: List[List[Step]] = [[[(0.0, 0.0)]]]
     for cmd, args in _CMD_RE.findall(d):
         v = [float(n) for n in _NUM_RE.findall(args)]
         line = outlines[-1]
@@ -59,15 +62,18 @@ def path_outlines(d: str) -> List[List[Point]]:
             line.append(line[0])
             outlines.append([line[0]])  # M を挟まずに続くときは、始点から描き始める
         elif cmd == "H":
-            line.extend((n, line[-1][1]) for n in v)
+            line.extend([(n, line[-1][-1][1])] for n in v)
         elif cmd == "V":
-            line.extend((line[-1][0], n) for n in v)
-        elif cmd in _XY_CMDS:
+            line.extend([(line[-1][-1][0], n)] for n in v)
+        elif cmd == "C":
             points = list(zip(v[::2], v[1::2]))
+            line.extend(points[i : i + 3] for i in range(0, len(points), 3))
+        elif cmd in _XY_CMDS:
+            steps = [[p] for p in zip(v[::2], v[1::2])]
             if cmd == "M":
-                outlines.append(points)
+                outlines.append(steps)
             else:
-                line.extend(points[2::3] if cmd == "C" else points)
+                line.extend(steps)
         else:
             return []
     return [line for line in outlines if len(line) > 1]
@@ -87,7 +93,8 @@ def path_contains(d: str, x: float, y: float) -> bool:
     winding = 0
     for line in path_outlines(d):
         # 開いた図形も、塗りでは閉じたものとして扱う (終点から始点へ戻る)
-        winding += sum(edge(a, b) for a, b in zip(line, [*line[1:], line[0]]))
+        ends = [step[-1] for step in line]
+        winding += sum(edge(a, b) for a, b in zip(ends, [*ends[1:], ends[0]]))
     return winding != 0
 
 

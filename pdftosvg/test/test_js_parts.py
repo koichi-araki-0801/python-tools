@@ -241,6 +241,20 @@ def test_clamp_delta_stops_at_the_page_edge(page, dx, dy, want):
 
 
 @pytest.mark.parametrize(
+    "dx, dy, straight, want",
+    [
+        (30, -8, False, (30, -8)),
+        (30, -8, True, (30, 0)),
+        (5, -8, True, (0, -8)),
+        (0, 0, True, (0, 0)),
+    ],
+)
+def test_straight_delta_keeps_the_longer_axis(page, dx, dy, straight, want):
+    got = page.evaluate("(a) => move.straightDelta(...a)", [dx, dy, straight])
+    assert got == {"dx": want[0], "dy": want[1]}
+
+
+@pytest.mark.parametrize(
     "key, shift, want",
     [
         ("ArrowLeft", False, {"dx": -1, "dy": 0}),

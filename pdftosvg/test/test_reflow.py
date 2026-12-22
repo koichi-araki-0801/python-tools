@@ -267,6 +267,8 @@ def test_other_selections_are_refused(els):
         (dict(kind="bar", y=104), False),  # 細い四角で描いた罫線
         (dict(kind="frame", y=104), False),  # 下の行を囲む枠の上の辺
         (dict(kind="path", y=104), False),  # 1 つのパスにまとまった罫線
+        (dict(kind="arc", y=104), True),  # 両端だけが同じ高さの弧
+        (dict(kind="arc", y=104, bulge=0), False),  # 曲線の命令で書いた、まっすぐな線
         (dict(kind="fill", y=104), True),  # 枠の無い背景の塗り
         (dict(kind="line", y=101.5), True),  # 上の行の下線
         (dict(kind="line", y=130), True),  # 2 行の外
@@ -275,13 +277,17 @@ def test_other_selections_are_refused(els):
         (dict(kind="line", y=104, w=8, repeat=5), False),  # 列ごとに分かれた罫線
         (dict(kind="bar", y=104, w=2, repeat=10, step=4), False),  # 点線
     ],
-    ids="line bar frame path fill underline outside short column pieces dots".split(),
+    ids="line bar frame path arc flat_curve fill underline outside short column pieces dots".split(),
 )
 def test_rule_between_the_lines_blocks_joining(rule, joins):
     """表の別々の行を、罫線をまたいでつながない (選んだのは文字だけ)。"""
     y, x, w = rule["y"], rule.get("x", 40), rule.get("w", 40)
     if rule["kind"] == "line":
         el = LineElement(bbox=Rect(x, y, w, 0), x0=x, y0=y, x1=x + w, y1=y)
+    elif rule["kind"] == "arc":
+        top, end = y - rule.get("bulge", 12), x + w
+        d = f"M{x},{y} C{x + 10},{top} {end - 10},{top} {end},{y}"
+        el = PathElement(bbox=Rect(x, top, w, y - top), d=d)
     elif rule["kind"] == "path":
         el = PathElement(
             bbox=Rect(x, 90, w, 30),

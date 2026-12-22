@@ -25,7 +25,7 @@ import {
 } from "./rect-overlay.js";
 import { initTextEdit, syncTextForm, hasPendingText } from "./text-edit.js";
 import {
-  initMove, drawMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, clickSelect, reselect, selectedIds,
+  initMove, drawMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, selectAll, clickSelect, reselect, selectedIds,
   editableTextIds, isMoveActive, resetPercent, clearMoveSel, handleMoveKey,
   cutSel, copySel, pasteHere, dropClipboard, paintCutMarks, handleClipKey,
 } from "./move.js";
@@ -1231,14 +1231,17 @@ import {
     document.getElementById("btn-cut").addEventListener("click", cutSel);
     document.getElementById("btn-copy").addEventListener("click", copySel);
     document.getElementById("btn-paste").addEventListener("click", pasteHere);
-    document.getElementById("btn-deletesel").addEventListener("click", async function () {
-      var pg = S.PAGES[S.page]; if (!pg) { return; }
-      var ids = idsToDelete();
-      if (!ids.length) { return; }
-      clearAllSel(); // 消した要素が選択に残らないよう、応答を待たずに解く
-      await rpc("applyDelete", pageArgs(pg, { elIds: ids }));
-      await afterEdit();
-    });
+    document.getElementById("btn-deletesel").addEventListener("click", deleteSelected);
+  }
+
+  /** 選んでいるものを消す (「削除」ボタンと Delete キー) */
+  async function deleteSelected() {
+    var pg = S.PAGES[S.page]; if (!pg) { return; }
+    var ids = idsToDelete();
+    if (!ids.length) { return; }
+    clearAllSel(); // 消した要素が選択に残らないよう、応答を待たずに解く
+    await rpc("applyDelete", pageArgs(pg, { elIds: ids }));
+    await afterEdit();
   }
 
   // 文字入力中の要素か。入力欄では Ctrl+Z が「打った文字を戻す」意味になるため、
@@ -1247,6 +1250,12 @@ import {
     if (!target || !target.tagName) { return false; }
     var tag = target.tagName.toLowerCase();
     return tag === "input" || tag === "textarea" || !!target.isContentEditable;
+  }
+
+  // Delete と Ctrl+A を、文字の編集に使う欄か。チェックボックスと色の欄は含めない (切り替えた直後でも、
+  // 選んだ要素に効くように)。
+  function isTyping(target) {
+    return !!target.closest && target.closest("textarea, select, input[type=text], input[type=number], input:not([type])") !== null;
   }
 
   /** 入力欄にフォーカスが残っていれば外す。キャンバスの操作 (ラバーバンドの開始・編集の成功) の
@@ -1290,6 +1299,20 @@ import {
       if (isTextEntry(e.target) || (e.target && e.target.tagName === "SELECT")) { return; }
       if (!S.TOTAL || !S.PAGES[S.page]) { return; }
       if (handleMoveKey(e)) { e.preventDefault(); }
+    });
+    // Delete (手順 3 の「削除」と同じ) と Ctrl+A (「移動・編集」の全選択)。マウスで引いている間は効かせない:
+    // 引いている要素が消えると、離したときに無い要素を動かそうとして失敗する。
+    var pressing = false;
+    window.addEventListener("mousedown", function () { pressing = true; }, true);
+    ["mouseup", "blur"].forEach(function (ev) { window.addEventListener(ev, function () { pressing = false; }, true); });
+    window.addEventListener("keydown", function (e) {
+      if (isTyping(e.target) || e.altKey || e.shiftKey || e.metaKey) { return; }
+      if (e.ctrlKey && e.key.toLowerCase() === "a") {
+        e.preventDefault(); // 画面の文字が選ばれて青くなるのを防ぐ
+        if (!pressing) { selectAll(); }
+      } else if (e.key === "Delete" && !e.ctrlKey && !pressing && S.phase === 3) {
+        deleteSelected();
+      }
     });
   }
 
