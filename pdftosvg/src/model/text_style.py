@@ -61,13 +61,57 @@ def is_hand_edited(el: TextElement) -> bool:
 
 
 def is_drawn_edited(el: TextElement) -> bool:
-    """書き出しで「編集済み」の描き方をするか (文言が変わった、または手の値がある)。"""
-    return el.text != el.original_text or is_hand_edited(el)
+    """書き出しで「編集済み」の描き方をするか (文言が変わった、または手の値がある)。
+
+    置換していない元の文字は、書体や太さだけを変えたなら未編集の描き方のままにする (原点と
+    幅が元のまま残るので、右揃えの数字や行の途中の文字が隣へずれない)。
+    """
+    if el.text != el.original_text:
+        return True
+    if is_raw_text(el):
+        return fixed_size(el) is not None
+    return is_hand_edited(el)
+
+
+def is_raw_text(el: TextElement) -> bool:
+    """PDF に元からある、辞書で置換していない文字か。"""
+    return not el.manual_cover and el.dict_match is None
+
+
+def is_raw_edited(el: TextElement) -> bool:
+    """手で直した元の文字か (一覧・件数・「元の文字に戻す」の対象)。"""
+    return is_raw_text(el) and is_hand_edited(el)
+
+
+def is_hand_worded(el: TextElement) -> bool:
+    """辞書の照合から外す文字か。利用者が文言を決めたものと、置換後に手で直したもの。
+
+    書体や太さだけを変えた元の文字は外さない (辞書の候補から黙って消えないように)。
+    """
+    if not is_hand_edited(el):
+        return False
+    return not is_raw_text(el) or el.text != el.original_text
 
 
 def is_edit_target(el: TextElement) -> bool:
-    """「文字の編集」の対象か (未削除の、辞書置換した文字か上書き)。"""
-    return not el.deleted and (el.manual_cover or el.dict_match is not None)
+    """文言や書体を手で直せる文字か。
+
+    置換していない透明な OCR 文字は除く (見えている字は画像なので、文字だけ直しても
+    変わらない)。
+    """
+    return not el.deleted and not (el.invisible and el.dict_match is None)
+
+
+def has_cover_box(el: TextElement) -> bool:
+    """文字の後ろに背景色の四角を描くか。"""
+    if el.cover_box is not None:
+        return el.cover_box
+    return el.invisible and el.dict_match is not None
+
+
+def is_cover_box_locked(el: TextElement) -> bool:
+    """四角を外せない文字か (画像の字の上に描く置換。外すと画像の字と二重に見える)。"""
+    return el.invisible and not el.manual_cover
 
 
 def allows_bold(el: TextElement, family: Optional[str]) -> bool:

@@ -171,7 +171,7 @@ def test_parse_pages_parses_in_order_and_reports_counts(session):
     for p in res["pages"]:
         pg = doc.pages[p["pageInFile"]]
         assert p["matches2"] == list(rpc_methods._page_match_counts(pg, session.store))
-        assert p["edits3"] == [0, 0, 0]
+        assert p["edits3"] == [0, 0, 0, 0]
         assert p["scanned"] is False
         assert p["moveBlocked"] is False
         # 劣化の通知は解析の完了時に `state` から出すので、`parsePages` は返さない。

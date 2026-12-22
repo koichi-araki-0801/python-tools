@@ -57,13 +57,11 @@ def test_font_choices(tmp_path):
     assert [f["bold"] for f in fonts[1:]] == [f.has_bold for f in EDIT_FONTS]
 
 
-def test_editable_rejects_unreplaced(tmp_path):
-    el = _text("Alpha", 10, 20)
-    s = _session(tmp_path, [el])
-    with pytest.raises(
-        ValueError, match="辞書で置換した文字か上書きを選んでください。"
-    ):
-        _call(s, "editableText", elId=el.id)
+def test_editable_rejects_hidden_and_deleted(tmp_path):
+    for el in (_text("A", 10, 20, invisible=True), _text("A", 10, 20, deleted=True)):
+        s = _session(tmp_path, [el])
+        with pytest.raises(ValueError, match="この文字は直せません"):
+            _call(s, "editableText", elId=el.id)
 
 
 def test_editable_reports_values_and_same_count(tmp_path):
@@ -81,6 +79,9 @@ def test_editable_reports_values_and_same_count(tmp_path):
         "origBold": True,
         "origBoldAllowed": True,
         "sameCount": 2,
+        "coverBox": False,
+        "coverBoxLocked": False,
+        "canRevert": False,
     }
 
 
@@ -202,12 +203,10 @@ def test_bad_scope_rejected(tmp_path):
         _call(s, "editText", elId=el.id, scope="all", changes={"size": 9})
 
 
-def test_edit_rejects_unreplaced(tmp_path):
-    el = _text("Alpha", 10, 20)
+def test_edit_rejects_hidden_text(tmp_path):
+    el = _text("Alpha", 10, 20, invisible=True)
     s = _session(tmp_path, [el])
-    with pytest.raises(
-        ValueError, match="辞書で置換した文字か上書きを選んでください。"
-    ):
+    with pytest.raises(ValueError, match="この文字は直せません"):
         _call(s, "editText", elId=el.id, scope="one", changes={"size": 9})
 
 
@@ -231,7 +230,7 @@ def test_empty_text_rejected_for_replaced(tmp_path):
         dict_match=DictMatch(source="", target="上書き"),
     )
     s = _session(tmp_path, [el, cover])
-    with pytest.raises(ValueError, match="置換した文字は空にできません。"):
+    with pytest.raises(ValueError, match="文字は空にできません"):
         _call(s, "editText", elId=el.id, scope="one", changes={"text": "  "})
     assert el.text == "アルファ"
     _call(s, "editText", elId=cover.id, scope="one", changes={"text": ""})

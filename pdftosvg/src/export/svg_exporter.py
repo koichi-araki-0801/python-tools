@@ -36,6 +36,7 @@ from model.text_style import (
     draw_pitch,
     draw_size,
     draw_weight,
+    has_cover_box,
     is_drawn_edited,
 )
 from model.text_wrap import LINE_PITCH_RATIO, element_layout
@@ -276,11 +277,11 @@ def page_to_svg(
                 svg = _text_to_svg(el, color_fn, transparent=True)
                 emits_text = True
             else:
-                colors = sampler(el)
-                if colors.fallback and report is not None:
-                    report.cover_fallback += 1
-                svg = _cover_svg(el, colors)
+                svg = _backed_text_svg(el, sampler, color_fn, report)
                 emits_text = bool(el.text)
+        elif isinstance(el, TextElement) and has_cover_box(el):
+            svg = _backed_text_svg(el, sampler, color_fn, report)
+            emits_text = True
         else:
             svg = _element_to_svg(el, color_fn, image_fn)
             emits_text = isinstance(el, TextElement)
@@ -335,7 +336,28 @@ def _center(box: Rect) -> Tuple[float, float]:
     return box.x + box.w / 2, box.y + box.h / 2
 
 
-def _cover_svg(el: TextElement, colors: cover.CoverColors) -> str:
+def _backed_text_svg(el: TextElement, sampler, color_fn: _ColorFn, report) -> str:
+    """画像の上に描く文字か、四角を付けた文字。色の決め方は `backed_colors`。"""
+    colors, text_color = _backed_colors(el, sampler, color_fn)
+    if not has_cover_box(el):
+        return _text_to_svg(el, sanitize_color, fill=text_color, edited=True)
+    if colors.fallback and report is not None:
+        report.cover_fallback += 1
+    return _cover_svg(el, colors, text_color)
+
+
+def _backed_colors(
+    el: TextElement, sampler, color_fn: _ColorFn
+) -> Tuple[cover.CoverColors, str]:
+    """四角の色と文字の色。文字の色は、画像の上に描くもの (不可視) は下の色から採り、
+    見えていた文字は自分の色のままにする。"""
+    colors = sampler(el)
+    if el.invisible:
+        return colors, colors.foreground
+    return colors, color_fn(el.color) or colors.foreground
+
+
+def _cover_svg(el: TextElement, colors: cover.CoverColors, text_color: str) -> str:
     """不可視・置換済みの文字: 背景色の矩形で元の字面を隠し、その上に置換語を描く。
 
     色は `_cover_sampler` が**書き出しに乗る画像**から採った値なので、ここで
@@ -359,7 +381,7 @@ def _cover_svg(el: TextElement, colors: cover.CoverColors) -> str:
         + "/>"
     )
     text = (
-        _text_to_svg(el, sanitize_color, fill=colors.foreground, edited=True)
+        _text_to_svg(el, sanitize_color, fill=text_color, edited=el.invisible or None)
         if el.text
         else ""
     )
@@ -907,6 +929,7 @@ def _image_tag(
 with_margin = _with_margin
 intersects_export = _intersects_export
 cover_box = _cover_box
+backed_colors = _backed_colors
 cover_sampler = _cover_sampler
 mergeable_fill = _mergeable_fill
 fullwidth_punct_anchor = _fullwidth_punct_anchor

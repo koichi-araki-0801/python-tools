@@ -185,8 +185,8 @@ class RevertDictMatchCommand:
         # で、この要素自身が置換の一部として削除したとは限らない)。実測値を控え、
         # undo では強制 True ではなくここへ戻す。
         self.extra_was_deleted = [e.deleted for e in self.extras]
-        # 「戻す」は手で直した書体・大きさも外す。undo で手の値ごと編集後へ戻す。
-        self.cur_style = el.manual_style
+        # 「戻す」は手で直した書体・大きさ・背景の四角も外す。undo で手の値ごと編集後へ戻す。
+        self.cur_style = (el.manual_style, el.cover_box)
 
     def redo(self) -> None:
         self.el.text = self.info.text
@@ -199,6 +199,7 @@ class RevertDictMatchCommand:
         self.el.dict_match = None
         self.el.dict_revert = None
         self.el.manual_style = None
+        self.el.cover_box = None
         for ex in self.extras:
             ex.deleted = False
 
@@ -212,7 +213,7 @@ class RevertDictMatchCommand:
         )
         self.el.dict_match = self.cur_match
         self.el.dict_revert = self.info
-        self.el.manual_style = self.cur_style
+        self.el.manual_style, self.el.cover_box = self.cur_style
         for ex, was_deleted in zip(self.extras, self.extra_was_deleted):
             ex.deleted = was_deleted
 
@@ -226,11 +227,17 @@ class TextEdit:
     dict_match: Optional[DictMatch]
     font_size: float
     manual_style: Optional[ManualStyle]
+    cover_box: Optional[bool] = None
 
     @staticmethod
     def of(el: TextElement) -> "TextEdit":
         return TextEdit(
-            el.text, el.original_text, el.dict_match, el.font_size, el.manual_style
+            el.text,
+            el.original_text,
+            el.dict_match,
+            el.font_size,
+            el.manual_style,
+            el.cover_box,
         )
 
     def write(self, el: TextElement) -> None:
@@ -239,10 +246,11 @@ class TextEdit:
         el.dict_match = self.dict_match
         el.font_size = self.font_size
         el.manual_style = self.manual_style
+        el.cover_box = self.cover_box
 
 
 class EditTextCommand:
-    """置換した文字・上書きの文言と手の値 (書体・大きさ・太さ) を変える。
+    """文字の文言と手の値 (書体・大きさ・太さ・背景の四角) を変える。
 
     「このページの同じ語すべて」も 1 つのコマンドにまとめ、Undo 1 回で全部戻す。
     新しい値は呼び手 (`rpc_methods._rpc_editText`) が要素ごとに求めて渡す。

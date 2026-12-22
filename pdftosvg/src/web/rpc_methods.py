@@ -286,8 +286,8 @@ def _page_fingerprint(page: Page) -> int:
     `dictionary/apply.py` の照合が見る値だけを入れる: 対象の絞り込み (`_text_elements` の
     deleted / manual_cover)、折返しの判定 (`_is_wrap_follower` の bbox / origin_y /
     font_size / stretch_x)、行の中の並び (origin_x)、照合する文字 (text)、置換済みか (dict_match)、
-    文字の向き (rotation。向きのある文字は折返し連結から外れる)、手で編集したか
-    (manual_style。手で編集した要素は置換し直さない)。
+    文字の向き (rotation。向きのある文字は折返し連結から外れる)、手で文言を
+    決めたか (`text_style.is_hand_worded`。決めた要素は置換し直さない)。
     照合が新しい値を見るようになったら、ここにも足すこと (足し忘れると覚えた古い件数が返る)。
     """
     return hash(
@@ -307,7 +307,7 @@ def _page_fingerprint(page: Page) -> int:
                 e.font_size,
                 e.stretch_x,
                 e.rotation,
-                e.manual_style is None,
+                text_style.is_hand_worded(e),
             )
             for e in page.elements
             if isinstance(e, TextElement)
@@ -329,9 +329,18 @@ def _folded_ids(page: Page) -> set:
     return folded
 
 
-def _page_edit_counts(page: Page) -> Tuple[int, int, int]:
-    """手順 3 のページ件数 `[削除, 枠線, 上書き]`。`removedList` / `borderList` / `coverList`
-    と同じ述語で数える。"""
+def _raw_edited(page: Page) -> List[TextElement]:
+    """手で直した元の文字 (未削除)。"""
+    return [
+        e
+        for e in page.elements
+        if isinstance(e, TextElement) and not e.deleted and text_style.is_raw_edited(e)
+    ]
+
+
+def _page_edit_counts(page: Page) -> Tuple[int, int, int, int]:
+    """手順 3 のページ件数 `[削除, 枠線, 文字追加, 文字修正]`。`removedList` / `borderList` /
+    `coverList` / `editedList` と同じ述語で数える。"""
     folded = _folded_ids(page)
     removed = sum(1 for el in page.elements if el.deleted and el.id not in folded)
     borders = sum(
@@ -344,7 +353,7 @@ def _page_edit_counts(page: Page) -> Tuple[int, int, int]:
         for e in page.elements
         if isinstance(e, TextElement) and e.manual_cover and not e.deleted
     )
-    return removed, borders, covers
+    return removed, borders, covers, len(_raw_edited(page))
 
 
 def _human_size(n: int) -> str:
@@ -572,7 +581,25 @@ def _rpc_pageSvg(s: WebSession, args: dict) -> dict:
         "height": pg.height_pt,
         # 上書き矩形の色を画像から採れず白へ倒した件数 (黙って白抜きにしない)。
         "coverFallback": report.cover_fallback,
+        # 文言や書体を直せる文字の id。動かせないページでは、選べるのもこれだけにする
+        "textIds": _editable_ids(pg),
     }
+
+
+def _editable_ids(pg: Page) -> List[int]:
+    """画面で文言や書体を直せる文字の id。
+
+    動かせないページ (`_move_blocked`) では、見えている字の多くが画像なので、置換した文字と
+    手で置いた文字だけにする。
+    """
+    blocked = _move_blocked(pg)
+    return [
+        e.id
+        for e in pg.elements
+        if isinstance(e, TextElement)
+        and text_style.is_edit_target(e)
+        and not (blocked and text_style.is_raw_text(e))
+    ]
 
 
 def _rpc_planPage(s: WebSession, args: dict) -> dict:
@@ -619,7 +646,7 @@ def _rpc_planPage(s: WebSession, args: dict) -> dict:
 _KIND_LABEL = {
     "text": "文字",
     "line": "罫線",
-    "rect": "矩形",
+    "rect": "四角",
     "path": "図形",
     "image": "画像",
 }
@@ -637,10 +664,21 @@ def _rpc_removedList(s: WebSession, args: dict) -> dict:
         label = _KIND_LABEL.get(el.kind, "要素")
         if isinstance(el, TextElement):
             snippet = el.text.strip()[:16]
-            kind_label = "上書き" if el.manual_cover else "文字"
+            kind_label = "文字追加" if el.manual_cover else "文字"
             label = f"{kind_label}「{snippet}」" if snippet else kind_label
         removed.append({"elId": el.id, "kind": el.kind, "label": label})
     return {"removed": removed}
+
+
+def _rpc_editedList(s: WebSession, args: dict) -> dict:
+    """手で直した元の文字の一覧 (「このページの編集」の行)。"""
+    pg = s.page(_int_arg(args["fileIndex"]), _int_arg(args["pageInFile"]))
+    return {
+        "edited": [
+            {"elId": e.id, "text": e.text, "original": e.original_text}
+            for e in _raw_edited(pg)
+        ]
+    }
 
 
 # ---- 辞書 ----
@@ -802,6 +840,11 @@ def _rpc_applyDelete(s: WebSession, args: dict) -> dict:
     els = [e for e in pg.elements if e.id in ids and not e.deleted]
     if els:
         s.undo.push(DeleteCommand(els))
+        clip = s.clipboard
+        # 切り取り待ちの要素を消したら、貼れないものが置き場に残らないようにする
+        if clip is not None and clip.kind == "cut" and clip.page is pg:
+            if any(i in ids for i in clip.ids):
+                s.clipboard = None
     return {}
 
 
@@ -878,14 +921,19 @@ def _rpc_selectRegion(s: WebSession, args: dict) -> dict:
 
     ``drawnIds`` は、画面に描かれた大きさで矩形に入った要素の id。短い訳語に置換した文字は
     元の文字列の箱を持ち続けるので、箱だけで判定すると見えている文字を囲んでも選べない。
-    live でない id は黙って落とす (描き直しと行き違うことがある)。
+    live でない id は黙って落とす (描き直しと行き違うことがある)。``drawnIds`` があれば
+    ``rect`` は省ける (クリックで選ぶときと、Undo の後に選択を作り直すとき)。
     """
     pg = s.page(_int_arg(args["fileIndex"]), _int_arg(args["pageInFile"]))
     rect = _parse_rect_arg(args, "rect", pg, inside_page=False)
-    if rect is None:
-        raise ValueError("範囲を指定してください。")
     drawn = _id_set_arg(args, "drawnIds")
-    els = [e for e in pg.live_elements() if e.id in drawn or _bbox_inside(e.bbox, rect)]
+    if rect is None and not drawn:
+        raise ValueError("範囲を指定してください。")
+    els = [
+        e
+        for e in pg.live_elements()
+        if e.id in drawn or (rect is not None and _bbox_inside(e.bbox, rect))
+    ]
     return {"elIds": [e.id for e in els], "bbox": _rect_payload(_union_bbox(els))}
 
 
@@ -1266,7 +1314,7 @@ def _cover_text(args: dict) -> str:
     if text is None:
         text = ""
     elif not isinstance(text, str):
-        raise ValueError("上書きの語が文字列ではありません。")
+        raise ValueError("追加する文字の指定が正しくありません。")
     # 切り詰めた末尾が改行や空白で終わると空の末尾行が残るので、切った後にも strip する。
     return (
         normalize_newlines(sanitize_text(text)).strip()[:MAX_COVER_TEXT_CHARS].strip()
@@ -1289,6 +1337,19 @@ def _manual_cover(pg: Page, el_id) -> TextElement:
     raise ValueError(f"対象の要素が見つかりません（{el_id!r}）。")
 
 
+def _bool_arg(args: dict, key: str, *, default: bool) -> bool:
+    value = args.get(key, default)
+    if not isinstance(value, bool):
+        raise ValueError("背景の四角の指定が正しくありません。")
+    return value
+
+
+def _check_visible(text: str, has_box: bool) -> None:
+    """文字も四角も無いものは、見えず選べもしないので作らせない。"""
+    if not text and not has_box:
+        raise ValueError("文字が空欄のときは、背景の四角を外せません。")
+
+
 def _rpc_addCover(s: WebSession, args: dict) -> dict:
     """ドラッグした矩形へ手動の上書き (背景色の矩形 + 置換語) を 1 つ置く (Undo 可)。
 
@@ -1300,6 +1361,9 @@ def _rpc_addCover(s: WebSession, args: dict) -> dict:
     if rect is None:
         raise ValueError("範囲を指定してください。")
     text = _cover_text(args)
+    # 四角を付けない指定だけを持つ (None = 既定の「付ける」)
+    cover_box = None if _bool_arg(args, "coverBox", default=True) else False
+    _check_visible(text, cover_box is None)
     mapped = fonts.map_font(
         "sans-serif", text
     )  # フォント名は無いので文字種の既定へ倒す
@@ -1320,6 +1384,7 @@ def _rpc_addCover(s: WebSession, args: dict) -> dict:
         manual_cover=True,
         dict_match=DictMatch(source="", target=text),
         rotation=rotation,
+        cover_box=cover_box,
     )
     s.undo.push(AddElementCommand(pg, el))
     return {"elId": el.id}
@@ -1348,7 +1413,9 @@ def _rpc_updateCover(s: WebSession, args: dict) -> dict:
     rect = _parse_rect_arg(args, "rect", pg)
     text = _cover_text(args) if "text" in args else None
     if rect is None and text is None:
-        raise ValueError("範囲か上書きの語のどちらかを指定してください。")
+        raise ValueError("範囲か文字のどちらかを指定してください。")
+    if text is not None:
+        _check_visible(text, text_style.has_cover_box(el))
     font_size = _cover_font_size(
         rect or el.bbox,
         el.text if text is None else text,
@@ -1360,7 +1427,7 @@ def _rpc_updateCover(s: WebSession, args: dict) -> dict:
     return {}
 
 
-# ---- 文字の編集 (置換した文字・上書きの文言と書体・大きさ・太さ) ----
+# ---- 文字の編集 (文言と書体・大きさ・太さ・背景の四角) ----
 
 _EDIT_SIZE_MIN = 4.0  # 手で決める文字の大きさの範囲 (pt)
 _EDIT_SIZE_MAX = 72.0
@@ -1368,9 +1435,11 @@ _BOLD_WEIGHT = 700
 _REGULAR_WEIGHT = 400
 _BOLD_MIN_WEIGHT = 600  # これ以上を太字とみなす (`TextElement.bold` と同じ)
 _EDIT_SCOPES = ("one", "page")
-_NOT_EDITABLE = "辞書で置換した文字か上書きを選んでください。"
+_NOT_EDITABLE = "この文字は直せません。画像の中の文字は「文字追加」で直してください。"
 _NO_BOLD_FONT = "太字の無い書体の箇所が含まれています。"
-_EMPTY_REPLACED = "置換した文字は空にできません。"
+_EMPTY_TEXT = "文字は空にできません。消すときは「削除」を使ってください。"
+_BOX_LOCKED = "画像の上に描いた文字の四角は外せません。"
+_NOT_REVERTABLE = "元の文字に戻せるのは、直した元の文字だけです。"
 
 
 def _edit_target(pg: Page, el_id) -> TextElement:
@@ -1419,6 +1488,9 @@ def _rpc_editableText(s: WebSession, args: dict) -> dict:
         # 「元のフォント」を選んだときに太字を選べるか (手の書体ではなく元の書体で決める)
         "origBoldAllowed": text_style.allows_bold(el, el.font_family),
         "sameCount": len(_same_word(pg, el)),
+        "coverBox": text_style.has_cover_box(el),
+        "coverBoxLocked": text_style.is_cover_box_locked(el),
+        "canRevert": text_style.is_raw_edited(el),
     }
 
 
@@ -1452,6 +1524,8 @@ def _edit_changes(raw) -> dict:
         if bold is not None and not isinstance(bold, bool):
             raise ValueError("太字の指定が正しくありません。")
         out["bold"] = bold
+    if "coverBox" in raw:
+        out["coverBox"] = _bool_arg(raw, "coverBox", default=False)
     if not out:
         raise ValueError("変更する項目がありません。")
     return out
@@ -1475,22 +1549,56 @@ def _edited_style(el: TextElement, ch: dict) -> ManualStyle:
 def _text_edit(el: TextElement, ch: dict) -> TextEdit:
     """要素 1 つの編集後の値。置換文字の `font_size` などの元の値は書き換えない
     (辞書の照合が見るため)。上書きの文言を変えるときだけ大きさを計算し直す。"""
-    style = _edited_style(el, ch)
-    if "text" not in ch:
-        return dataclasses.replace(TextEdit.of(el), manual_style=style)
-    text = ch["text"]
+    new = dataclasses.replace(
+        TextEdit.of(el),
+        manual_style=_edited_style(el, ch),
+        cover_box=_edited_box(el, ch),
+    )
+    text = ch.get("text", el.text)
     if not text and not el.manual_cover:
-        raise ValueError(_EMPTY_REPLACED)
+        raise ValueError(_EMPTY_TEXT)
+    has_box = ch.get("coverBox", text_style.has_cover_box(el))
+    _check_visible(text, has_box)
+    if "text" not in ch:
+        return new
+    if text_style.is_raw_text(el):
+        return dataclasses.replace(new, text=text)
     source = el.dict_match.source if el.dict_match is not None else ""
     match = DictMatch(source=source, target=text)
     if not el.manual_cover:
-        return TextEdit(text, el.original_text, match, el.font_size, style)
+        return dataclasses.replace(new, text=text, dict_match=match)
     size = _cover_font_size(el.bbox, text, el.rotation, el.stretch_x)
-    return TextEdit(text, text, match, size, style)
+    return dataclasses.replace(
+        new, text=text, original_text=text, dict_match=match, font_size=size
+    )
+
+
+def _edited_box(el: TextElement, ch: dict) -> Optional[bool]:
+    """背景の四角の新しい値。既定と同じになる指定は None (既定) で持つ。"""
+    if "coverBox" not in ch:
+        return el.cover_box
+    want = ch["coverBox"]
+    if not want and text_style.is_cover_box_locked(el):
+        raise ValueError(_BOX_LOCKED)
+    plain = dataclasses.replace(el, cover_box=None)
+    return None if text_style.has_cover_box(plain) == want else want
+
+
+def _rpc_revertText(s: WebSession, args: dict) -> dict:
+    """手で直した元の文字を、元の文言と書体へ戻す (Undo 可)。位置と拡大縮小は戻さない。"""
+    pg = s.page(_int_arg(args["fileIndex"]), _int_arg(args["pageInFile"]))
+    el = _edit_target(pg, args.get("elId"))
+    if not text_style.is_raw_edited(el):
+        raise ValueError(_NOT_REVERTABLE)
+    old = dataclasses.replace(
+        TextEdit.of(el), text=el.original_text, manual_style=None, cover_box=None
+    )
+    s.undo.push(EditTextCommand(pg, [(el, old)]))
+    return {}
 
 
 def _rpc_editText(s: WebSession, args: dict) -> dict:
-    """置換した文字・上書きを手で直す (Undo 1 回で戻る)。``scope="page"`` は押した時点で
+    """文字を手で直す (Undo 1 回で戻る)。``scope="page"`` は押した時点で
     選んだ要素と文言が同じ編集対象すべてへ、``changes`` にある項目だけを当てる。"""
     pg = s.page(_int_arg(args["fileIndex"]), _int_arg(args["pageInFile"]))
     el = _edit_target(pg, args.get("elId"))
@@ -1908,6 +2016,8 @@ _HANDLERS: Dict[str, Callable[[WebSession, dict], dict]] = {
     "textFontChoices": _rpc_textFontChoices,
     "editableText": _rpc_editableText,
     "editText": _rpc_editText,
+    "revertText": _rpc_revertText,
+    "editedList": _rpc_editedList,
     "undo": _rpc_undo,
     "redo": _rpc_redo,
 }

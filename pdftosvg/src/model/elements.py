@@ -244,6 +244,9 @@ class TextElement(Element):
     # 文字の進む向きだけに掛ける伸び率。縦横を別々の比で拡大縮小したときの、縦の比に対する
     # 横の比 (縦の比は `font_size` などへ掛け終えている)。1.0 = 字形を伸ばさない。
     stretch_x: float = 1.0
+    # 文字の後ろに背景色の四角を描くか (画面の「背景を四角で隠す」)。None = 既定の規則
+    # (`text_style.has_cover_box`: 不可視の置換と手で置いた文字は描き、ほかは描かない)。
+    cover_box: Optional[bool] = None
 
     def __post_init__(self) -> None:
         if not self.original_text:

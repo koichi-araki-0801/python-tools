@@ -13,6 +13,7 @@ from typing import List, Optional, Tuple
 
 from model.document import Page
 from model.elements import DictMatch, DictRevertInfo, Rect, TextElement
+from model.text_style import is_hand_worded
 from model.text_wrap import layout_box, target_overflow
 
 from dictionary.store import DictionaryStore
@@ -276,7 +277,7 @@ def joined_candidate(
 
 
 def _has_hand_edit(group: List[TextElement]) -> bool:
-    return any(t.manual_style is not None for t in group)
+    return any(is_hand_worded(t) for t in group)
 
 
 def _iter_replacements(page: Page, store: DictionaryStore):
@@ -300,7 +301,7 @@ def _iter_replacements(page: Page, store: DictionaryStore):
             continue
         source, target = hit
         top = group[0]
-        # 手で編集した要素 (`manual_style`) は利用者が決めた文言と値を持つので置換し直さない。
+        # 手で文言を決めた要素 (`is_hand_worded`) は利用者が決めた文言と値を持つので置換し直さない。
         # グループは一致したときと同じく使用済みにし、隣の行の単独照合の結果を変えない。
         if target != top.text and not _has_hand_edit(group):
             # 折返しは結合テキストをグループ全体の合成領域へ据え直す。縦は下揃え
@@ -332,7 +333,7 @@ def _iter_replacements(page: Page, store: DictionaryStore):
             consumed.add(id(t))
 
     for el in texts:
-        if id(el) in consumed or el.manual_style is not None:
+        if id(el) in consumed or is_hand_worded(el):
             continue
         target = store.lookup(el.text)
         if target is not None and target != el.text:

@@ -72,7 +72,8 @@ def test_draw_weight_keeps_no_bold_original():
 def test_edit_target():
     assert is_edit_target(_el(dict_match=DictMatch("a", "b"))) is True
     assert is_edit_target(_el(manual_cover=True)) is True
-    assert is_edit_target(_el()) is False
+    assert is_edit_target(_el()) is True  # 置換していない元の文字も直せる
+    assert is_edit_target(_el(invisible=True)) is False  # 透明な OCR 文字は直せない
     assert is_edit_target(_el(dict_match=DictMatch("a", "b"), deleted=True)) is False
 
 
@@ -105,8 +106,14 @@ def test_draw_pitch_scales():
 def test_drawn_edited():
     el = _el(text="x", original_text="x")
     assert is_drawn_edited(el) is False
-    el.manual_style = ManualStyle()
+    # 元の文字は、書体や太さだけなら未編集の描き方のまま。大きさを決めたら編集済み
+    el.manual_style = ManualStyle(family="Meiryo", weight=700)
+    assert is_drawn_edited(el) is False
+    el.manual_style = ManualStyle(size=9.0)
     assert is_drawn_edited(el) is True
+    same = _el(text="x", original_text="x", dict_match=DictMatch("x", "x"))
+    same.manual_style = ManualStyle()
+    assert is_drawn_edited(same) is True
     el2 = _el(text="y", original_text="x")
     assert is_drawn_edited(el2) is True
 

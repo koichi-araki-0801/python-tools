@@ -46,7 +46,13 @@ from model.pdf_ops import (
     Segments,
     TextOp,
 )
-from model.text_style import draw_family, draw_size, draw_weight, is_drawn_edited
+from model.text_style import (
+    draw_family,
+    draw_size,
+    draw_weight,
+    has_cover_box,
+    is_drawn_edited,
+)
 from model.text_wrap import element_layout
 from PIL import Image, ImageColor
 
@@ -136,12 +142,13 @@ def page_to_pdf_spec(
             run.append(el)
             continue
         flush()
-        if isinstance(el, TextElement) and el.invisible:
-            if el.dict_match is not None:
-                colors = sampler(el)
-                if colors.fallback and report is not None:
-                    report.cover_fallback += 1
-                ops.extend(_cover_ops(el, colors))
+        if isinstance(el, TextElement) and el.invisible and el.dict_match is None:
+            continue
+        if isinstance(el, TextElement) and (el.invisible or has_cover_box(el)):
+            colors, text_color = svg.backed_colors(el, sampler, color_fn)
+            if has_cover_box(el) and colors.fallback and report is not None:
+                report.cover_fallback += 1
+            ops.extend(_backed_ops(el, colors, text_color))
             continue
         ops.extend(_element_ops(el, color_fn, image_fn))
     flush()
@@ -290,16 +297,20 @@ def _flip_pixels(data: bytes, op: Optional[Image.Transpose]) -> bytes:
         return data
 
 
-def _cover_ops(el: TextElement, colors: cover.CoverColors) -> List[Op]:
-    """置換済みの透明な文字: 背景色の矩形で元の字面を隠し、その上に置換語を描く。
+def _backed_ops(
+    el: TextElement, colors: cover.CoverColors, text_color: str
+) -> List[Op]:
+    """画像の上に描く文字か、四角を付けた文字: 四角があれば先に描き、その上に文字を描く。
 
     色は書き出しに乗る画像から採った値なので `color_fn` を通さない (`_cover_svg` と同じ)。
     """
-    ops: List[Op] = [
-        RectOp(svg.cover_box(el), _rgba(sanitize_color(colors.background)), None, 0.0)
-    ]
+    ops: List[Op] = []
+    if has_cover_box(el):
+        fill = _rgba(sanitize_color(colors.background))
+        ops.append(RectOp(svg.cover_box(el), fill, None, 0.0))
     if el.text:
-        ops.extend(_text_ops(el, sanitize_color, fill=colors.foreground, edited=True))
+        edited = el.invisible or None
+        ops.extend(_text_ops(el, sanitize_color, fill=text_color, edited=edited))
     return ops
 
 

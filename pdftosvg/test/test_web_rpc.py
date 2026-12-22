@@ -98,7 +98,7 @@ def test_state(session):
     assert st["files"][0]["pages"] == 1
     # ページごとの件数だけを返す (確認状態は持たない)。changed2 / changed3 は廃止
     assert st["matches2"] == [[1, 0]]  # dict_match のある要素 1 つ、未適用の候補 0
-    assert st["edits3"] == [[0, 0, 0]]
+    assert st["edits3"] == [[0, 0, 0, 0]]
     assert "changed2" not in st and "changed3" not in st
 
 
@@ -144,7 +144,7 @@ def test_state_counts_removed_borders_and_covers_per_page(session):
         },
     )
     st = rpc_methods.dispatch(session, "state", {})
-    assert st["edits3"] == [[1, 1, 1]]
+    assert st["edits3"] == [[1, 1, 1, 0]]
     # 折返し畳み込みで隠した行は「削除」に数えない (removedList と同じ)
     from model.elements import DictRevertInfo
 
@@ -156,7 +156,7 @@ def test_state_counts_removed_borders_and_covers_per_page(session):
         origin_y=hdr.origin_y,
         extra_ids=[body.id],
     )
-    assert rpc_methods.dispatch(session, "state", {})["edits3"] == [[0, 1, 1]]
+    assert rpc_methods.dispatch(session, "state", {})["edits3"] == [[0, 1, 1, 0]]
 
 
 def test_state_counts_scanned_pages_that_lost_their_background(session):
@@ -1149,7 +1149,7 @@ def test_manual_cover_is_not_a_dictionary_change(session):
     assert all(c["elId"] != el_id for c in changes)
     rpc_methods.dispatch(session, "applyDelete", _cover_args(elIds=[el_id]))
     removed = rpc_methods.dispatch(session, "removedList", _cover_args())["removed"]
-    assert {"elId": el_id, "kind": "text", "label": "上書き「A」"} in removed
+    assert {"elId": el_id, "kind": "text", "label": "文字追加「A」"} in removed
 
 
 def test_placing_cover_does_not_count_as_a_dictionary_match(session):
