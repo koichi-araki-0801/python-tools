@@ -21,8 +21,8 @@ from model.document import Document, Page
 from model.elements import DictMatch, ImageElement, LineElement, Rect, TextElement
 from PIL import Image
 from web import rpc_methods
-from web.rpc_export import _pdf_file_name
 from web.rpc_common import WebSession
+from web.rpc_export import _pdf_file_name
 
 from .test_web_rpc import FakeUndo
 

@@ -8,7 +8,10 @@
 // 欄は「値を取った要素の id」(`formId`) を自分で覚え、適用はその id へ送る。選択が変わったら、値の
 // 応答を待たずに打ちかけの値を捨てて欄を押せなくする。選択の id を送る形だと、欄が A の値のまま B を
 // 選んだ瞬間に適用を押したとき、A に打った値が B に書かれる。
-var ui = null;        // { rpc, afterEdit, pageOf, toast, selectedIds, reselect, textIds, isActive } を app.js が注入する
+import { errText, toast } from "./dom.js";
+import { pageArgs } from "./state.js";
+
+var ui = null;        // { rpc, afterEdit, pageOf, selectedIds, reselect, textIds, isActive } を app.js が注入する
 var formId = null;    // 欄に値を映している要素の id
 var formKey = "";     // `formId` のページ ("fi:pi")
 var fonts = [];       // `textFontChoices` の [{family|null, label, bold}]。先頭は「元のフォント」。取れなければ空で、欄は無効のまま
@@ -147,11 +150,11 @@ async function loadValues(id) {
   var seq = ++fetchSeq;
   var v;
   try {
-    v = await ui.rpc("editableText", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elId: id });
+    v = await ui.rpc("editableText", pageArgs(pg, { elId: id }));
   } catch (e) {
     if (seq !== fetchSeq) { return; }
     clearForm();
-    ui.toast(String((e && e.message) || e), "error");
+    toast(errText(e), "error");
     return;
   }
   if (seq !== fetchSeq) { return; } // 応答が届く前に選び直した
@@ -188,9 +191,9 @@ function isFormCurrent() {
 async function send(method, extra) {
   var pg = ui.pageOf(), key = curKey();
   try {
-    await ui.rpc(method, Object.assign({ fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elId: formId }, extra));
+    await ui.rpc(method, Object.assign(pageArgs(pg, { elId: formId }), extra));
   } catch (e) {
-    ui.toast(String((e && e.message) || e), "error");
+    toast(errText(e), "error");
     return;
   }
   // 触れた項目を空にしてから描き直す。描いた後の `syncTextForm` が同じ要素の値を取り直す
@@ -235,7 +238,7 @@ async function initTextEdit(deps) {
   try {
     res = await ui.rpc("textFontChoices", {});
   } catch (e) {
-    ui.toast(String((e && e.message) || e), "error");
+    toast(errText(e), "error");
     return;
   }
   fonts = (res && res.fonts) || [];

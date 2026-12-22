@@ -4,23 +4,26 @@
 // 役割: 4 ステップ状態機械として、データ・ページ描画・編集・書き出しを
 // Python バックエンド (`window.rpc`) に接続する。状態に依存しない純粋ヘルパは
 // `dom.js` / `geometry.js` が持つ (type="module" で読込)。
-import { esc, svg } from "./dom.js";
-import { clientToPage, parseSpec, rectFromDrag, pageSizeOf } from "./geometry.js";
 import {
-  S, curElSel, pkey,
-  applyState, applyParsed, syncParsed, parseProgress, resetPhaseUi, advancePhase,
-  exportPageList, expCount, zipName, chunkBySize, pdfJobs, exportFormat, svgNameTail,
-  figKey, svgKey, svgKeys, figSelOf, figSelPeek, figCount, seedFigSel, exportFigureList,
+  svg, esc, fileIcon, xIcon, ckMark, errText, setHint, toast, closeToast, addSelBox, pickViaInput,
+} from "./dom.js";
+import { clientToPage, rectFromDrag, pageSizeOf } from "./geometry.js";
+import {
+  S, curElSel, pkey, pageArgs, allParsed,
+  applyState, applyParsed, syncParsed, parseProgress, resetPhaseUi, advancePhase, exportFormat,
+  figKey, svgKey, svgKeys, figSelPeek, figCount, seedFigSel,
   phaseAfterLoad, phaseBeforeExport, phaseBeforeTrim, stepAllowed, skipsPhase2, firstEditablePage2, landOnPhase2,
   matchCount, nextMatched, scannedCountOf, scannedTotal, matchTotals, editTotals,
 } from "./state.js";
-import { fileIcon, xIcon, ckMark } from "./icons.js";
-import { initRail, buildRail } from "./rail.js";
-import { initPageJump, buildPageJump } from "./page-jump.js";
-import { initFigure, buildFigRail, buildFigSelist, drawFigOverlay, installFigDrag } from "./figure.js";
-import { initCover, drawCoverOverlay, installCoverDrag, commitCoverText, commitCoverBox, syncCoverBox, clearCoverSel } from "./cover.js";
+import { initRail, buildRail, buildPageJump } from "./rail.js";
+import { initDict, activateTab, wireConfirmPick, escMultiline } from "./dict.js";
+import { initExport, refreshExport, exportSummaryRows, exportNameHint, figName } from "./export.js";
+import { initFigure, buildFigRail, drawFigOverlay, installFigDrag } from "./figure.js";
+import {
+  initOverlays, drawCoverOverlay, installCoverDrag, commitCoverText, commitCoverBox, syncCoverBox, clearCoverSel,
+  drawBorderOverlay, installBorderDrag, commitBorderStyle, clearBorderSel,
+} from "./rect-overlay.js";
 import { initTextEdit, syncTextForm, hasPendingText } from "./text-edit.js";
-import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, clearBorderSel } from "./border.js";
 import {
   initMove, drawMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, clickSelect, reselect, selectedIds,
   editableTextIds, isMoveActive, resetPercent, clearMoveSel, handleMoveKey,
@@ -33,22 +36,6 @@ import {
   var app = document.getElementById("app");
 
   // 可変状態は state.js の `S` に集める (導出・遷移の関数も同居)。
-
-  // ── ファイル入出力 ──
-  // File System Access API のネイティブピッカー (`showOpenFilePicker` / `showSaveFilePicker` /
-  // `showDirectoryPicker`) は VDI/リモートデスクトップの管理された Edge でレンダラごとクラッシュ
-  // するため一切使わない。開くのは `<input type=file>`、保存は `<a download>` (保存先は
-  // ダウンロードフォルダ固定) に統一する。
-
-  // `<input type=file>` でファイルを開く小ヘルパ (multiple/accept を指定可)。
-  function pickViaInput(accept, multiple) {
-    return new Promise(function (resolve) {
-      var inp = document.createElement("input");
-      inp.type = "file"; inp.accept = accept; inp.multiple = !!multiple;
-      inp.addEventListener("change", function () { resolve([].slice.call(inp.files)); });
-      inp.click();
-    });
-  }
 
   async function pickPdfFiles() {
     return await pickViaInput(".pdf,application/pdf", true);
@@ -67,88 +54,37 @@ import {
     return j.data;
   }
 
-  function downloadBlob(name, text, mime) {
-    var url = URL.createObjectURL(new Blob([text], { type: mime || "application/octet-stream" }));
-    var a = document.createElement("a");
-    a.href = url; a.download = name; document.body.appendChild(a); a.click();
-    setTimeout(function () { a.remove(); URL.revokeObjectURL(url); }, 1000);
-  }
-
-  // 1 ファイルを開いて File を返す。キャンセルで null。
-  async function pickOneFile(mime, ext) {
-    var files = await pickViaInput(ext + "," + mime, false);
-    return files[0] || null;
-  }
-
-  // base64 → Uint8Array。ZIP 等のバイナリを `downloadBlob` (BlobPart) へ渡すための小ヘルパ。
-  function b64ToBytes(b64) {
-    var bin = atob(b64);
-    var out = new Uint8Array(bin.length);
-    for (var i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }
-    return out;
-  }
-
-  // 画面下部の通知 (graph-editor と同型)。フッター文字 (`setHint`) は視線が届きにくい
-  // ため、完了などの重要イベントはこちらでも知らせる。`aria-live` は index.html 側に付与。
-  // 知らせ ("info") は文字数に比例した時間で消える。失敗 ("error") は読み終える前に消えると
-  // 理由が分からなくなるので、× を押すまで残し (`sticky`)、選択やコピーもできるようにする。
-  var TOAST_MIN_MS = 3200;
-  var TOAST_PER_CHAR_MS = 80;
-  var TOAST_MAX_MS = 10000;
-  var _toastTimer = null;
-  function toast(msg, kind) {
-    var t = document.getElementById("toast");
-    t.querySelector(".toast-body").textContent = msg;
-    t.classList.add("on");
-    clearTimeout(_toastTimer);
-    if (kind === "error") {
-      t.classList.add("sticky");
-      return;
-    }
-    t.classList.remove("sticky");
-    var ms = Math.min(TOAST_MAX_MS, TOAST_MIN_MS + TOAST_PER_CHAR_MS * String(msg).length);
-    _toastTimer = setTimeout(function () { t.classList.remove("on"); }, ms);
-  }
   // 受け止める処理の無い失敗 (サーバの拒否・通信の切断) も、黙って終わらせず理由を出す。操作ごとに
   // `catch` を書かなくても、ボタンの処理が投げた例外はすべてここへ来る。
   window.addEventListener("unhandledrejection", function (e) {
-    toast(String((e.reason && e.reason.message) || e.reason || "操作に失敗しました"), "error");
+    toast(errText(e.reason, "操作に失敗しました"), "error");
   });
-  document.querySelector("#toast .toast-close").addEventListener("click", function () {
-    clearTimeout(_toastTimer);
-    document.getElementById("toast").classList.remove("on", "sticky");
-  });
+  document.querySelector("#toast .toast-close").addEventListener("click", closeToast);
 
   // ── 読み込み ──
-  // 資源上限による劣化の直前値 (要素の切り捨て / 背景の欠落)。同じ状態で何度も通知しない。
-  var degradedNoticed = { truncated: 0, noBackground: 0, ocrPages: 0, unreadableText: 0 };
+  // 開いた PDF について知らせること (`state` の件数の名前 -> 文)。ページの要素が欠けたり背景が白紙に
+  // なったりするので、黙っておかない。件数が前に知らせたときから変わったものだけを出す。
+  var NOTICES = {
+    truncated: function (n) { return n + " ページが要素数の上限を超えたため、一部の要素を読み飛ばしました"; },
+    noBackground: function (n) { return n + " ページは大きすぎて背景画像を生成できませんでした"; },
+    ocrPages: function (n) { return "画像 + OCR 文字のページを " + n + " ページ検出しました。置換箇所は画像の上に四角と文字を重ねます"; },
+    unreadableText: function (n) { return n + " ページに、文字を読み取れないフォントがあります（PDF に文字の対応表がありません）。元の PDF と見比べてください"; },
+  };
+  var noticed = {}; // 前に知らせた件数
   async function reloadState() {
     var st = await rpc("state");
     applyState(st);
     noticeDegraded(st);
   }
 
-  /** 上限で劣化したページの数が増えていたら伝える (`state` の件数で判定する)。 */
   function noticeDegraded(st) {
-    // 上限で劣化したページは要素が欠ける・背景が白紙になる。黙って欠落させず必ず伝える。
-    // toast は 1 つしか出せないので、同時に起きた分は連結する (片方を捨てない)。
+    // 通知は 1 つしか出せないので、同時に起きた分はつなげる
     var msgs = [];
-    if (st.truncated && st.truncated !== degradedNoticed.truncated) {
-      msgs.push(st.truncated + " ページが要素数の上限を超えたため、一部の要素を読み飛ばしました");
-    }
-    if (st.noBackground && st.noBackground !== degradedNoticed.noBackground) {
-      msgs.push(st.noBackground + " ページは大きすぎて背景画像を生成できませんでした");
-    }
-    if (st.ocrPages && st.ocrPages !== degradedNoticed.ocrPages) {
-      msgs.push("画像 + OCR 文字のページを " + st.ocrPages + " ページ検出しました。置換箇所は画像の上に四角と文字を重ねます");
-    }
-    if (st.unreadableText && st.unreadableText !== degradedNoticed.unreadableText) {
-      msgs.push(st.unreadableText + " ページに、文字を読み取れないフォントがあります（PDF に文字の対応表がありません）。元の PDF と見比べてください");
-    }
-    degradedNoticed.truncated = st.truncated || 0;
-    degradedNoticed.noBackground = st.noBackground || 0;
-    degradedNoticed.ocrPages = st.ocrPages || 0;
-    degradedNoticed.unreadableText = st.unreadableText || 0;
+    Object.keys(NOTICES).forEach(function (key) {
+      var n = st[key] || 0;
+      if (n && n !== (noticed[key] || 0)) { msgs.push(NOTICES[key](n)); }
+      noticed[key] = n;
+    });
     if (msgs.length) { toast(msgs.join(" / ")); }
   }
 
@@ -165,7 +101,7 @@ import {
         var buf = await files[i].arrayBuffer();
         await uploadPdf(files[i].name, buf);
       } catch (e) {
-        failures.push("「" + files[i].name + "」を読み込めませんでした: " + String((e && e.message) || e));
+        failures.push("「" + files[i].name + "」を読み込めませんでした: " + errText(e));
       }
     }
     if (failures.length) { toast(failures.join(" / "), "error"); }
@@ -185,12 +121,10 @@ import {
   var parseWaiters = [];
   var PARSE_RENDER_INTERVAL_MS = 1000;  // 解析中に画面を描き直す間隔 (レールの描き直しが重いため)
 
-  function allParsed() { var p = parseProgress(); return p.done >= p.total; }
-
   function renderParseProgress() {
     var p = parseProgress();
     var el = document.getElementById("parse-progress");
-    el.hidden = p.done >= p.total;
+    el.hidden = allParsed();
     el.textContent = "ページを解析中 " + p.done + " / " + p.total;
     document.getElementById("parse-wait-text").textContent = el.textContent;
   }
@@ -210,17 +144,20 @@ import {
     return null;
   }
 
+  /** 手順 2 / 3 のフッターの案内 (件数)。 */
+  function countHint() {
+    if (S.phase === 3) { return "削除・枠線の編集 — 編集したページ <b>" + editTotals().pages + "</b> / " + S.TOTAL; }
+    var mt = matchTotals();
+    return "用語の置換 — 辞書に一致 <b>" + mt.pages + "</b> ページ ・ 置換 <b>" + mt.applied + "</b> か所 / 未置換 <b>" + mt.pending + "</b> か所";
+  }
+
   /** 解析中の定期的な描き直し。件数を出す部分 (ファイルカード・ヒント・レール) だけを描き直し、
    *  手順 2 / 3 の編集中のページ (SVG) は作り直さない (操作の途中で DOM が差し替わらないように)。 */
   function refreshCounts() {
     renderFileCards();
-    if (S.phase === 2 && S.TOTAL) {
-      var mt = matchTotals();
-      setHint("用語の置換 — 辞書に一致 <b>" + mt.pages + "</b> ページ ・ 置換 <b>" + mt.applied + "</b> か所 / 未置換 <b>" + mt.pending + "</b> か所");
-      buildRail("pagenav");
-    } else if (S.phase === 3 && S.TOTAL) {
-      setHint("削除・枠線の編集 — 編集したページ <b>" + editTotals().pages + "</b> / " + S.TOTAL);
-      buildRail("pagenav-3");
+    if ((S.phase === 2 || S.phase === 3) && S.TOTAL) {
+      setHint(countHint());
+      buildRail(S.phase === 2 ? "pagenav" : "pagenav-3");
     } else if (S.phase === 1) {
       render();
     }
@@ -256,7 +193,7 @@ import {
       noticeDegraded(await rpc("state"));
     } catch (e) {
       parseLoopFailed = true;
-      toast("ページの解析に失敗しました: " + String((e && e.message) || e), "error");
+      toast("ページの解析に失敗しました: " + errText(e), "error");
     } finally {
       parseLoopRunning = false;
       renderParseProgress();
@@ -417,7 +354,7 @@ import {
     var pg = S.PAGES[S.page];
     var data = pg && S.svgCache[svgKey(pg.fileIndex, pg.pageInFile)];
     if (svgEl && data) {
-      scalePage(svgEl, data.width, data.height, app.querySelector('[data-screen="' + S.phase + '"] .editor'));
+      scalePage(svgEl, data.width, data.height, editorOf(S.phase));
       // 枠はどれも host 相対の px なので、大きさが変わったら置き直す
       if (S.phase === 3) {
         drawSelBoxes(host);
@@ -439,7 +376,7 @@ import {
   // 現ページの SVG へ同じリスナーが二重に付き、クリックが往復して選択できなくなる。
   async function mountPage(host, editorEl, withSelect, onMounted) {
     var pg = S.PAGES[S.page];
-    var token = pg.fileIndex + ":" + pg.pageInFile + ":" + (++mountSeq);
+    var token = pkey() + ":" + (++mountSeq);
     host.dataset.token = token;
     var data;
     if (!S.svgCache[svgKey(pg.fileIndex, pg.pageInFile)]) {
@@ -452,7 +389,7 @@ import {
     } catch (e) {
       if (host.dataset.token !== token) { return; } // ページが変わった
       host.classList.remove("empty");
-      host.innerHTML = '<div class="page-loading" style="padding:24px">ページの表示に失敗しました<br>' + esc(e && e.message || e) + "</div>";
+      host.innerHTML = '<div class="page-loading" style="padding:24px">ページの表示に失敗しました<br>' + esc(errText(e)) + "</div>";
       return;
     }
     if (host.dataset.token !== token) { return; } // ページが変わった
@@ -476,18 +413,18 @@ import {
       return;
     }
     var pg = S.PAGES[S.page];
-    var token = pg.fileIndex + ":" + pg.pageInFile;
+    var token = pkey();
     var data;
     try {
-      data = await rpc("planPage", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile });
+      data = await rpc("planPage", pageArgs(pg));
     } catch (e) {
-      if (token !== S.PAGES[S.page].fileIndex + ":" + S.PAGES[S.page].pageInFile) { return; } // ページが変わった
+      if (token !== pkey()) { return; } // ページが変わった
       S.lastChanges = [];
       drawChangeMarkers([]);
-      renderPaneError(el, "変更の一覧を取得できませんでした: " + String((e && e.message) || e));
+      renderPaneError(el, "変更の一覧を取得できませんでした: " + errText(e));
       return;
     }
-    if (token !== S.PAGES[S.page].fileIndex + ":" + S.PAGES[S.page].pageInFile) { return; } // ページが変わった
+    if (token !== pkey()) { return; } // ページが変わった
     var applied = data.changes.filter(function (c) { return c.state === "applied"; }).length;
     var pending = data.changes.length - applied;
     var rows = data.changes.map(function (ch, i) {
@@ -527,7 +464,7 @@ import {
       row.addEventListener("click", function () { flashElement("doc-master", elId); });
       row.addEventListener("mouseenter", function () { highlightElement("doc-master", elId, true); });
       row.addEventListener("mouseleave", function () { highlightElement("doc-master", elId, false); });
-      var args = { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elId: elId };
+      var args = pageArgs(pg, { elId: elId });
       // 置換の有無が変わると SVG も一覧も変わるので、再適用ボタンと同じく再生成→再描画する。
       async function after() {
         highlightElement("doc-master", elId, false);
@@ -563,12 +500,8 @@ import {
     var host = document.getElementById(hostId);
     var svgEl = host.querySelector("svg"); if (!svgEl) { return; }
     var target = svgEl.querySelector('[data-el="' + elId + '"]'); if (!target) { return; }
-    var hb = host.getBoundingClientRect(); var tb = target.getBoundingClientRect();
-    var box = document.createElement("div");
-    box.className = "sel-box";
-    box.style.left = (tb.left - hb.left - 3) + "px"; box.style.top = (tb.top - hb.top - 3) + "px";
-    box.style.width = (tb.width + 6) + "px"; box.style.height = (tb.height + 6) + "px";
-    box.style.transition = "opacity .9s ease"; host.appendChild(box);
+    var box = addSelBox(host, target, 3);
+    box.style.transition = "opacity .9s ease";
     setTimeout(function () { box.style.opacity = "0"; }, 350);
     setTimeout(function () { box.remove(); }, 1300);
   }
@@ -581,12 +514,7 @@ import {
     if (!on) { return; }
     var svgEl = host.querySelector("svg"); if (!svgEl) { return; }
     var target = svgEl.querySelector('[data-el="' + elId + '"]'); if (!target) { return; }
-    var hb = host.getBoundingClientRect(); var tb = target.getBoundingClientRect();
-    var box = document.createElement("div");
-    box.className = "sel-box"; box.dataset.hl = elId;
-    box.style.left = (tb.left - hb.left - 3) + "px"; box.style.top = (tb.top - hb.top - 3) + "px";
-    box.style.width = (tb.width + 6) + "px"; box.style.height = (tb.height + 6) + "px";
-    host.appendChild(box);
+    addSelBox(host, target, 3).dataset.hl = elId;
   }
 
   // 一覧の通し番号をページ上の該当要素の左上へ描く。SVG のユーザー座標に置くので
@@ -645,30 +573,36 @@ import {
     return '<div class="howto"><b>' + (scanned ? "スキャン画像のページの使い方" : "使い方") + "</b><ul>" +
       HOWTO[scanned ? "scanned" : "normal"].map(function (s) { return "<li>" + s + "</li>"; }).join("") + "</ul></div>";
   }
+  /** 編集の一覧の 1 行。`act` は右のボタンの働き ("restore" / "revert" は戻す、"del" は削除)。 */
+  function editRow(kind, title, label, act, elId) {
+    return '<div class="edit-row" data-kind="' + kind + '"><span class="k">' + title + '</span><span class="rlabel">' + label +
+      '</span><button class="row-btn" data-' + act + '="' + elId + '">' + (act === "del" ? "削除" : "戻す") + "</button></div>";
+  }
+  function editedLabel(t) {
+    if (t.original !== t.text) { return esc(t.original) + " → " + esc(t.text); }
+    return t.joined ? "行をつなぎ直し「" + esc(t.text) + "」" : "「" + esc(t.text) + "」（書式）";
+  }
   async function renderTrim() {
     var el = document.getElementById("trim-dyn");
     var pg = S.PAGES[S.page];
-    var token = pg.fileIndex + ":" + pg.pageInFile;
-    var args = { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile };
+    var token = pkey();
+    var args = pageArgs(pg);
     var lists;
     try {
       lists = await Promise.all([rpc("removedList", args), rpc("borderList", args), rpc("coverList", args), rpc("editedList", args)]);
     } catch (e) {
-      if (token !== S.PAGES[S.page].fileIndex + ":" + S.PAGES[S.page].pageInFile) { return; } // ページが変わった
-      renderPaneError(el, "このページの編集の一覧を取得できませんでした: " + String((e && e.message) || e));
+      if (token !== pkey()) { return; } // ページが変わった
+      renderPaneError(el, "このページの編集の一覧を取得できませんでした: " + errText(e));
       return;
     }
-    if (token !== S.PAGES[S.page].fileIndex + ":" + S.PAGES[S.page].pageInFile) { return; } // ページが変わった
+    if (token !== pkey()) { return; } // ページが変わった
     var removed = lists[0].removed, borders = lists[1].borders, covers = lists[2].covers, edited = lists[3].edited;
-    var rows = removed.map(function (r) {
-      return '<div class="edit-row" data-kind="removed"><span class="k">削除</span><span class="rlabel">' + esc(r.label) + '</span><button class="row-btn" data-restore="' + r.elId + '">戻す</button></div>';
-    }).concat(borders.map(function (b) {
-      return '<div class="edit-row" data-kind="border"><span class="k">枠線</span><span class="rlabel">' + esc(b.color) + " ・ " + esc(String(b.width)) + ' pt</span><button class="row-btn" data-del="' + b.elId + '">削除</button></div>';
-    })).concat(covers.map(function (c) {
-      return '<div class="edit-row" data-kind="cover"><span class="k">文字追加</span><span class="rlabel">' + (c.text ? "「" + esc(c.text) + "」" : "（四角のみ）") + '</span><button class="row-btn" data-del="' + c.elId + '">削除</button></div>';
-    })).concat(edited.map(function (t) {
-      return '<div class="edit-row" data-kind="edited"><span class="k">文字修正</span><span class="rlabel">' + (t.original === t.text ? (t.joined ? "行をつなぎ直し「" + esc(t.text) + "」" : "「" + esc(t.text) + "」（書式）") : esc(t.original) + " → " + esc(t.text)) + '</span><button class="row-btn" data-revert="' + t.elId + '">戻す</button></div>';
-    })).join("");
+    var rows = [].concat(
+      removed.map(function (r) { return editRow("removed", "削除", esc(r.label), "restore", r.elId); }),
+      borders.map(function (b) { return editRow("border", "枠線", esc(b.color + " ・ " + b.width + " pt"), "del", b.elId); }),
+      covers.map(function (c) { return editRow("cover", "文字追加", c.text ? "「" + esc(c.text) + "」" : "（四角のみ）", "del", c.elId); }),
+      edited.map(function (t) { return editRow("edited", "文字修正", editedLabel(t), "revert", t.elId); })
+    ).join("");
     el.innerHTML = '<div class="field-label">このページの編集</div>' +
       (rows ? '<div class="change-list">' + rows + "</div>" : '<div class="edit-empty">このページに編集はありません</div>') +
       howtoHTML();
@@ -676,53 +610,55 @@ import {
       b.addEventListener("click", async function () {
         // 行の要素だけを戻す。全体の undo は直近 1 件しか戻せず、複数回に分けて削除した
         // 後や別ページで削除した後に押すと無関係な操作を取り消してしまう。
-        await rpc("restoreElements", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elIds: [+b.dataset.restore] });
+        await rpc("restoreElements", pageArgs(pg, { elIds: [+b.dataset.restore] }));
         await afterEdit();
       });
     });
     el.querySelectorAll("[data-revert]").forEach(function (b) {
       b.addEventListener("click", async function () {
         try {
-          await rpc("revertText", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elId: +b.dataset.revert });
-        } catch (e) { toast(String((e && e.message) || e), "error"); }
+          await rpc("revertText", pageArgs(pg, { elId: +b.dataset.revert }));
+        } catch (e) { toast(errText(e), "error"); }
         await afterEdit();
         reselect(selectedIds()); // 戻した文字を選んでいたら、枠の幅と分け直せるかを取り直す
       });
     });
     el.querySelectorAll("[data-del]").forEach(function (b) {
       b.addEventListener("click", async function () {
-        // 選択中の枠線・追加した文字を消すことがあるので、先に選択を解く。残すと `syncDeleteButton`
-        // が消えた id を選択中と見なし、入力欄も消えた要素の値のまま残る (`#btn-deletesel` と同じ)。
-        clearCoverSel();
-        clearBorderSel();
-        clearMoveSel();
-        await rpc("applyDelete", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elIds: [+b.dataset.del] });
+        clearAllSel(); // 選択中の要素を消すことがある
+        await rpc("applyDelete", pageArgs(pg, { elIds: [+b.dataset.del] }));
         await afterEdit();
       });
     });
   }
 
   // ── 手順3 エディタ操作 ──
-  /** 「削除」ボタンの押下可否を今の選択から決める。要素 (青枠)・追加した文字 (緑枠)・枠線のどれかを
-   *  選んでいれば押せる。何も選んでいない間は押しても何も起きないので無効にする (押下可否で
-   *  「いま何を選んでいるか」が分かる)。位置は動かさない — 出し入れすると隣のボタンの位置が
-   *  ずれて目が迷う。選択が変わる経路 (`render()`・クリック選択・オーバーレイの選択・移動の選択) から呼ぶ。 */
+  /** 「削除」の対象の id。青枠の要素・追加した文字 (緑枠)・枠線・「移動・編集」で選んだ要素。 */
+  function idsToDelete() {
+    var ids = Object.keys(curElSel()).concat([S.coverSel, S.borderSel], selectedIds());
+    ids = ids.filter(function (id) { return id !== null; }).map(String);
+    return Array.from(new Set(ids));
+  }
+
+  /** 何も選んでいない間は「削除」を押せなくする。選択が変わる経路のすべてから呼ぶ。 */
   function syncDeleteButton() {
-    var del = document.getElementById("btn-deletesel");
-    del.disabled = !Object.keys(curElSel()).length && S.coverSel === null && S.borderSel === null && !selectedIds().length;
+    document.getElementById("btn-deletesel").disabled = !idsToDelete().length;
+  }
+
+  /** 選択をすべて解き、入力欄も「次に置く値」へ戻す。 */
+  function clearAllSel() {
+    S.elSel = {};
+    clearCoverSel();
+    clearBorderSel();
+    clearMoveSel();
   }
 
   function drawSelBoxes(host) {
     host.querySelectorAll(".sel-box").forEach(function (b) { b.remove(); });
     var svgEl = host.querySelector("svg"); if (!svgEl) { return; }
-    var sel = curElSel(); var hb = host.getBoundingClientRect();
-    Object.keys(sel).forEach(function (id) {
-      var t = svgEl.querySelector('[data-el="' + id + '"]'); if (!t) { return; }
-      var tb = t.getBoundingClientRect();
-      var box = document.createElement("div"); box.className = "sel-box";
-      box.style.left = (tb.left - hb.left - 2) + "px"; box.style.top = (tb.top - hb.top - 2) + "px";
-      box.style.width = (tb.width + 4) + "px"; box.style.height = (tb.height + 4) + "px";
-      host.appendChild(box);
+    Object.keys(curElSel()).forEach(function (id) {
+      var t = svgEl.querySelector('[data-el="' + id + '"]');
+      if (t) { addSelBox(host, t, 2); }
     });
   }
 
@@ -750,11 +686,14 @@ import {
   // 文字追加 (cover)・移動する要素の選択 (move)。
   // リスナーは起動時に一度だけ設置し、イベント時に S.phase/S.tool を判定する。
   var CLICK_SLOP_PX = 4; // 押した点から離した点までがこれ以内なら、ドラッグでなくクリック
+  // 範囲を引く道具 -> 引いている間の四角のクラス
+  var RUBBER_CLASS = { crop: "crop-rubber", border: "border-rubber", cover: "cover-rubber", move: "move-rubber" };
+
   function installCropDrag() {
     var host = document.getElementById("trim-stage");
     host.addEventListener("mousedown", function (e) {
-      if (S.phase !== 3 || (S.tool !== "crop" && S.tool !== "border" && S.tool !== "cover" && S.tool !== "move")) { return; }
-      if (e.target.closest(".cover-box") || e.target.closest(".border-box") || e.target.closest(".move-box")) { return; } // オーバーレイ上の移動・伸縮・選択は cover.js / border.js / move.js が扱う
+      if (S.phase !== 3 || !RUBBER_CLASS[S.tool]) { return; }
+      if (e.target.closest(".cover-box, .border-box, .move-box")) { return; } // オーバーレイ上の移動・伸縮・選択は rect-overlay.js / move.js が扱う
       if (!host.querySelector("svg")) { return; }
       if (S.tool === "cover") { clearCoverSel(); } // 空白のクリックは選択を解く (新規追加のラバーバンドへ進む)
       if (S.tool === "border") { clearBorderSel(); } // 枠線も同様
@@ -766,7 +705,7 @@ import {
       }
       blurTextEntry(); // 選択を解いたあとで外す (順序を入れ替えると確定 RPC が飛ぶ)
       var rubber = document.createElement("div");
-      rubber.className = S.tool === "border" ? "border-rubber" : S.tool === "cover" ? "cover-rubber" : S.tool === "move" ? "move-rubber" : "crop-rubber";
+      rubber.className = RUBBER_CLASS[S.tool];
       host.appendChild(rubber);
       S.cropDrag = { origin: { x: e.clientX, y: e.clientY }, rubber: rubber, mode: S.tool, additive: additive };
       e.preventDefault();
@@ -803,15 +742,15 @@ import {
       var noText = false;
       try {
         if (d.mode === "border") {
-          await rpc("addBorder", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, rect: rect, color: S.borderColor, width: S.borderWidth });
+          await rpc("addBorder", pageArgs(pg, { rect: rect, color: S.borderColor, width: S.borderWidth }));
         } else if (d.mode === "cover") {
-          await rpc("addCover", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, rect: rect, text: S.coverText, coverBox: S.coverBox || !S.coverText });
+          await rpc("addCover", pageArgs(pg, { rect: rect, text: S.coverText, coverBox: S.coverBox || !S.coverText }));
         } else {
-          var del = await rpc("deleteRegion", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, rect: rect, textOnly: !S.cropAll });
+          var del = await rpc("deleteRegion", pageArgs(pg, { rect: rect, textOnly: !S.cropAll }));
           noText = !S.cropAll && del && del.deleted === 0;
         }
       } catch (err) {
-        toast(String((err && err.message) || "操作に失敗しました"), "error");
+        toast(errText(err, "操作に失敗しました"), "error");
         return;
       }
       await afterEdit();
@@ -836,7 +775,7 @@ import {
     try {
       await reloadState();
     } catch (e) {
-      toast("状態を取り直せませんでした: " + String((e && e.message) || e), "error");
+      toast("状態を取り直せませんでした: " + errText(e), "error");
     } finally {
       render();
     }
@@ -855,116 +794,7 @@ import {
   }
   function pageLabel() { var pg = S.PAGES[S.page]; return "<b>" + esc(S.FILES[pg.fileIndex].name) + "</b> ・ " + (pg.pageInFile + 1) + " ページ"; }
 
-  // ── 辞書ペイン ──
-  var dictState = { entries: [], suggestJoin: false };
-  // クリック取り込みが折返し連結した候補かの記憶。登録時にエントリの連結由来
-  // (joined) として送り、一括適用の連結照合の対象を決める。#dict-src を手編集
-  // したら連結由来は外す (連結文字列でなくなるため)。
-  var pendingJoined = false;
-  // 辞書ファイルの読み込み異常を通知したかの記憶。起動後 1 度だけ出す
-  // (`loadDict` は辞書ペインを開くたびに走るので、毎回出すと邪魔になる)。
-  var dictLoadNoticeShown = false;
-  async function loadDict() {
-    dictState = await rpc("dictList");
-    // 壊れた要素は黙って消さない: 起動時に捨てた件数・読めなかった事実を利用者へ返す。
-    if (!dictLoadNoticeShown) {
-      dictLoadNoticeShown = true;
-      if (dictState.loadFailed) { toast("辞書ファイルを読み込めませんでした。空の辞書で開始します", "error"); }
-      else if (dictState.loadSkipped) { toast("辞書ファイルの " + dictState.loadSkipped + " 件を読み飛ばしました（形式が不正）"); }
-    }
-    renderDict();
-  }
-  /** 置換語を HTML へ。先にエスケープしてから、改行だけを `↵` の印に替える。 */
-  function escMultiline(text) {
-    return esc(text).replace(/\n/g,'<span class="nl-mark">↵</span>');
-  }
-  function renderDict() {
-    document.getElementById("dict-count").textContent = "登録済みの用語（" + dictState.entries.length + "）";
-    document.getElementById("dict-rows").innerHTML = dictState.entries.map(function (m) {
-      var joinBadge = m.joined ? ' <span class="join-badge" title="折返し連結の取り込み由来。再適用時に 2 行を連結して照合します">連結</span>' : "";
-      return '<div class="dict-row" data-id="' + m.id + '"><span class="src">' + esc(m.source) + joinBadge + '</span><span class="arr">' +
-        svg('<path d="M4 12h15"/><path d="m13 6 6 6-6 6"/>', 14) + '</span><span class="tgt">' + escMultiline(m.target) + "</span>" +
-        '<button class="iconbtn" data-del="' + m.id + '" title="削除" style="width:26px;height:26px">' + svg(xIcon, 15) + "</button></div>";
-    }).join("");
-    document.getElementById("dict-rows").querySelectorAll("[data-del]").forEach(function (b) {
-      b.addEventListener("click", async function () {
-        dictState = await rpc("dictDelete", { id: +b.dataset.del }); renderDict();
-        // 削除した語に当たっていたページは一致件数 (`S.matches2`) が変わるため、state を取り直す。
-        // 取り直さないとレールの件数タグとフッターの件数が消えた語を数え続ける。
-        await reloadState(); render();
-      });
-    });
-    var chkJoin = document.getElementById("chk-suggest-join");
-    chkJoin.querySelector(".box").classList.toggle("on", !!dictState.suggestJoin);
-  }
-
-  // 手順2 のパネルタブ切替 (タブクリック・機能1 の双方から使う)
-  function activateTab(name) {
-    app.querySelectorAll(".panel-tab").forEach(function (t) {
-      t.setAttribute("aria-selected", t.dataset.tab === name ? "true" : "false");
-    });
-    app.querySelectorAll('[data-screen="2"] .tabpane').forEach(function (p) {
-      p.classList.toggle("on", p.dataset.pane === name);
-    });
-    if (name === "dict") { loadDict(); }
-  }
-
-  // 機能1: 手順2 のページ上の文字クリック → 「元の語」に取り込む。
-  // 「クリック取り込みで折返しを連結」チェックが ON のとき、折返しで複数行に分かれた
-  // 1 文 (セル) はサーバの dictSuggest がマッチャと同じ束ね方で連結した文字列を返す
-  // (連結したかは pendingJoined に記録し、登録エントリの連結由来になる)。取得に
-  // 失敗したときはクリック行の textContent をそのまま使う。
-  function wireConfirmPick() {
-    var host = document.getElementById("doc-master");
-    var svgEl = host.querySelector("svg");
-    if (!svgEl) { return; }
-    svgEl.addEventListener("click", async function (e) {
-      var t = e.target.closest("[data-el]");
-      if (!t || t.tagName.toLowerCase() !== "text") { return; }
-      var txt = (t.textContent || "").trim();
-      if (!txt) { return; }
-      activateTab("dict");
-      var pg = S.PAGES[S.page];
-      var joined = false;
-      if (pg) {
-        try {
-          var r = await rpc("dictSuggest", {
-            fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elId: t.getAttribute("data-el"),
-          });
-          if (r && r.source) { txt = r.source; joined = !!r.joined; }
-        } catch (_) { /* 折返し連結の取得失敗時はクリック行の文字列を使う */ }
-      }
-      pendingJoined = joined;
-      document.getElementById("dict-src").value = txt;
-      document.getElementById("dict-tgt").focus();
-      flashElement("doc-master", t.getAttribute("data-el"));
-    });
-  }
-
   // ── 描画 ──
-  function setHint(html) { document.getElementById("nav-hint").innerHTML = html; }
-
-  /** 手順 4 のまとめの表 (PDF / 用語の置換 / 削除・枠線)。0 の項目は省く */
-  function exportSummaryRows() {
-    var mt = matchTotals(), et = editTotals();
-    var terms = [];
-    if (mt.applied) { terms.push("置換 <b>" + mt.applied + "</b> か所（<b>" + mt.pages + "</b> ページ）"); }
-    if (mt.pending) { terms.push("未置換 <b>" + mt.pending + "</b> か所"); }
-    if (mt.scanned) { terms.push("対象外（スキャン画像） <b>" + mt.scanned + "</b> ページ"); }
-    if (!terms.length) { terms.push("辞書に一致した語はありません"); }
-    var edits = [];
-    if (et.pages) {
-      edits.push("編集したページ <b>" + et.pages + "</b>");
-      if (et.removed) { edits.push("削除 <b>" + et.removed + "</b>"); }
-      if (et.borders) { edits.push("枠線 <b>" + et.borders + "</b>"); }
-      if (et.covers) { edits.push("文字追加 <b>" + et.covers + "</b>"); }
-      if (et.texts) { edits.push("文字修正 <b>" + et.texts + "</b>"); }
-    } else { edits.push("編集したページはありません"); }
-    function row(th, items) { return "<tr><th>" + th + "</th><td>" + items.map(function (x) { return "<span>" + x + "</span>"; }).join("") + "</td></tr>"; }
-    return row("PDF", ["<b>" + S.FILES.length + "</b> ファイル・全 <b>" + S.TOTAL + "</b> ページ"]) +
-      row("用語の置換", terms) + row("削除・枠線", edits);
-  }
-
   // RPC で通しページ g の候補を取得し `S.figCand`/`S.figSel` へ記録する下位ヘルパ。
   // 「未取得か」の判定と二重要求ガードは呼び出し側 (`ensureFigCand`/`prefetchFigCand`) が持つ
   // (ここでは無条件に取得しに行く)。取得中は `null` を立てる (`seedFigSel` の初回判定にも使う印)。
@@ -973,7 +803,7 @@ import {
     var k = figKey(pg);
     S.figCand[k] = null;
     try {
-      var res = await rpc("figureCandidates", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile });
+      var res = await rpc("figureCandidates", pageArgs(pg));
       seedFigSel(g, res.rects || []);
     } catch (e) {
       delete S.figCand[k];
@@ -988,7 +818,7 @@ import {
     try {
       await fetchFigCand(g);
     } catch (e) {
-      toast("図の検出に失敗しました: " + String((e && e.message) || e), "error");
+      toast("図の検出に失敗しました: " + errText(e), "error");
       return;
     }
     if (S.phase === 4 && S.gray) { render(); }
@@ -1014,7 +844,7 @@ import {
         } catch (e) {
           if (!toastedFailure) {
             toastedFailure = true;
-            toast("図の検出に失敗しました: " + String((e && e.message) || e), "error");
+            toast("図の検出に失敗しました: " + errText(e), "error");
           }
         }
       }
@@ -1042,140 +872,155 @@ import {
     { id: "move-opts", tool: "move" },
     { id: "scale-opts", tool: "move" },
   ];
+  var TOOLS = ["crop", "border", "cover", "move"];
 
+  function setText(id, text) { document.getElementById(id).textContent = text; }
+  function setHidden(id, hidden) { document.getElementById(id).hidden = hidden; }
+  function editorOf(phase) { return app.querySelector('[data-screen="' + phase + '"] .editor'); }
+
+  /** 画面全体を今の状態 (`S`) に合わせて描き直す。状態を変えたら必ずこれを呼ぶ。 */
   function render() {
-    var steps = [].slice.call(app.querySelectorAll("#stepbar .step"));
-    var screens = [].slice.call(app.querySelectorAll(".screen"));
-    var btnBack = document.getElementById("btn-back");
-    var btnNext = document.getElementById("btn-next");
-    var btnExport = document.getElementById("btn-export");
-    var ctxText = document.getElementById("ctx-text");
+    var skip2 = !S.gray && skipsPhase2(); // 全ページがスキャン画像なら手順 2 を省く
+    renderStepbar(skip2);
+    renderMode(skip2);
+    renderFooter(skip2);
+    if (S.phase === 4) { renderExportSummary(); }
+    if (!S.TOTAL) { return; }
+    if (S.phase === 2) { renderPhase2(); }
+    if (S.phase === 3) { renderPhase3(); }
+    if (S.phase === 4 && S.gray) { renderFigures(); }
+  }
 
-    screens.forEach(function (s) { s.classList.toggle("on", +s.dataset.screen === S.phase); });
+  /** 上の手順の帯と、表示する手順の切り替え */
+  function renderStepbar(skip2) {
+    app.querySelectorAll(".screen").forEach(function (s) { s.classList.toggle("on", +s.dataset.screen === S.phase); });
     var stepbar = document.getElementById("stepbar");
     stepbar.classList.toggle("gray-mode", S.gray);
-    document.getElementById("gray-skipnote").hidden = !S.gray;
-    // 手順 2 の省略 (全ページが純スキャン)。グレーモード中はそちらの注記だけ出す
-    var skip2 = !S.gray && skipsPhase2();
     stepbar.classList.toggle("skip2", skip2);
-    document.getElementById("scan-skipnote").hidden = !skip2;
-    // 書き出す形式 (SVG / PDF) で替わる文言。グレーモードの見出しは形式によらない
-    var fmt = exportFormat() === "pdf" ? "PDF" : "SVG";
-    document.getElementById("step4-label").textContent = S.gray ? "図をグレーで書き出す" : fmt + "に書き出す";
-    var screen4 = app.querySelector('[data-screen="4"]');
-    screen4.classList.toggle("gray", S.gray);
-    document.getElementById("pagenav-4").hidden = !S.gray;
-    document.getElementById("fig-editor").hidden = !S.gray;
-    document.getElementById("exp-modes-gray").hidden = !S.gray;
-    // 「ページを指定」の案内。グレーモードにはその選択肢が無い
-    document.getElementById("exp-range-note").hidden = S.gray;
-    // グレーモードは SVG だけなので、形式の切り替えを出さない
-    document.getElementById("exp-format-box").hidden = S.gray;
-    document.getElementById("fig-selist-box").hidden = !S.gray;
-    document.getElementById("export-title").textContent = S.gray ? "図をグレーで書き出す" : fmt + " に書き出す";
-    document.getElementById("export-lead").textContent = "内容を確かめて、右下の「" + fmt + " に書き出す」を押します。";
-    document.getElementById("btn-export-label").textContent = fmt + "に書き出す";
-    document.getElementById("exp-unit").textContent = fmt === "PDF" ? "ページ" : "個のSVG";
-    app.querySelectorAll("#exp-format [data-format]").forEach(function (b) {
-      b.setAttribute("aria-pressed", b.dataset.format === S.expFormat ? "true" : "false");
+    setHidden("gray-skipnote", !S.gray);
+    setHidden("scan-skipnote", !skip2);
+    stepbar.querySelectorAll(".step").forEach(function (st) {
+      var n = +st.dataset.step, done = n < S.phase;
+      st.classList.toggle("done", done);
+      st.classList.toggle("active", n === S.phase);
+      st.classList.toggle("future", n > S.phase);
+      st.classList.toggle("clickable", n <= S.phase);
+      st.querySelector(".n").innerHTML = done ? ckMark : n;
     });
-    document.getElementById("exp-name-hint").textContent = exportNameHint();
+  }
+
+  /** 手順 1 のモードの欄と、モード・書き出す形式で変わる手順 4 の表示 */
+  function renderMode(skip2) {
     document.getElementById("mode-normal-box").classList.toggle("on", !S.gray);
     document.getElementById("mode-gray-box").classList.toggle("on", S.gray);
     document.getElementById("flow-step2").classList.toggle("skip", skip2);
     renderScanBanner();
-    steps.forEach(function (st) {
-      var n = +st.dataset.step; var done = n < S.phase, active = n === S.phase;
-      st.classList.toggle("done", done); st.classList.toggle("active", active);
-      st.classList.toggle("future", !done && !active); st.classList.toggle("clickable", n <= S.phase);
-      st.querySelector(".n").innerHTML = done ? ckMark : n;
+
+    app.querySelector('[data-screen="4"]').classList.toggle("gray", S.gray);
+    ["pagenav-4", "fig-editor", "exp-modes-gray", "fig-selist-box"].forEach(function (id) { setHidden(id, !S.gray); });
+    // グレーモードに「ページを指定」は無く、形式は SVG だけ
+    ["exp-range-note", "exp-format-box"].forEach(function (id) { setHidden(id, S.gray); });
+
+    var fmt = exportFormat() === "pdf" ? "PDF" : "SVG";
+    setText("step4-label", S.gray ? "図をグレーで書き出す" : fmt + "に書き出す");
+    setText("export-title", S.gray ? "図をグレーで書き出す" : fmt + " に書き出す");
+    setText("export-lead", "内容を確かめて、右下の「" + fmt + " に書き出す」を押します。");
+    setText("btn-export-label", fmt + "に書き出す");
+    setText("exp-unit", fmt === "PDF" ? "ページ" : "個のSVG");
+    setText("exp-name-hint", exportNameHint());
+    app.querySelectorAll("#exp-format [data-format]").forEach(function (b) {
+      b.setAttribute("aria-pressed", b.dataset.format === S.expFormat ? "true" : "false");
     });
-    btnBack.style.visibility = S.phase === 1 ? "hidden" : "visible";
+  }
+
+  /** フッターのボタン・案内と、右上の表示中のファイル */
+  function renderFooter(skip2) {
+    var btnNext = document.getElementById("btn-next");
+    document.getElementById("btn-back").style.visibility = S.phase === 1 ? "hidden" : "visible";
+    document.getElementById("btn-export").style.display = S.phase === 4 ? "" : "none";
     btnNext.style.display = S.phase < 4 ? "" : "none";
-    btnExport.style.display = S.phase === 4 ? "" : "none";
     btnNext.childNodes[0].nodeValue = S.phase === 3 ? "書き出しへ" : "次へ";
-    btnNext.disabled = (S.phase === 1 && S.TOTAL === 0);
+    btnNext.disabled = S.phase === 1 && !S.TOTAL;
     btnNext.style.opacity = btnNext.disabled ? ".5" : "";
 
-    if (S.phase === 1) {
-      var sc = scannedTotal();
-      setHint(!S.TOTAL ? "変換するPDFを選びます"
-        : S.gray ? "「次へ」で図の選択に進みます（手順 2・3 は省略）"
-        : skip2 ? "「次へ」で削除・枠線の編集に進みます（スキャン画像のみのため用語の置換は省略）"
-        : "「次へ」で用語の置換に進みます" + (sc ? "（スキャン画像の " + sc + " ページは対象外）" : ""));
-      ctxText.textContent = S.TOTAL ? S.FILES.length + " ファイル・" + S.TOTAL + " ページ" : "ファイル未選択";
-    } else if (S.phase === 4 && S.gray) {
-      var pg4 = S.PAGES[S.page];
-      setHint("図を確認して書き出します。採用 <b>" + figCount() + "</b> 図");
-      // pg4 はページ列の再取得中などで一時的に欠けうる (figSelPeek と同じ流儀。無ければ表示だけ諦める)
-      if (pg4) { ctxText.textContent = S.FILES[pg4.fileIndex].name + " ・ " + (pg4.pageInFile + 1) + "/" + S.FILES[pg4.fileIndex].pages + " ページ"; }
-      refreshExport();
-      document.getElementById("export-summary").innerHTML =
-        S.FILES.length + "ファイル・全" + S.TOTAL + "ページ<br/>採用 " + figCount() + " 図・グレースケール";
-    } else if (S.phase === 4) {
-      ctxText.textContent = S.FILES.length + " ファイル・" + S.TOTAL + " ページ";
-      refreshExport(); // フッターの案内 (何個書き出すか) も refreshExport が出す
-      document.getElementById("export-summary").innerHTML = exportSummaryRows();
-    } else {
-      var pg = S.PAGES[S.page];
-      if (S.phase === 2) {
-        var mt = matchTotals();
-        setHint("用語の置換 — 辞書に一致 <b>" + mt.pages + "</b> ページ ・ 置換 <b>" + mt.applied + "</b> か所 / 未置換 <b>" + mt.pending + "</b> か所");
-      } else {
-        setHint("削除・枠線の編集 — 編集したページ <b>" + editTotals().pages + "</b> / " + S.TOTAL);
-      }
-      ctxText.textContent = S.FILES[pg.fileIndex].name + " ・ " + (pg.pageInFile + 1) + "/" + S.FILES[pg.fileIndex].pages + " ページ";
-    }
+    if (S.phase === 1) { setHint(loadHint(skip2)); }
+    if (S.phase === 2 || S.phase === 3) { setHint(countHint()); }
+    if (S.phase === 4 && S.gray) { setHint("図を確認して書き出します。採用 <b>" + figCount() + "</b> 図"); }
+    setText("ctx-text", contextText());
+  }
 
-    if (S.phase === 2 && S.TOTAL) {
-      buildRail("pagenav");
-      wirePageFoot("prev-page-2", "next-match-2", function () { return nextMatched(S.page); });
-      buildPageJump("pgnav-2");
-      mountPage(document.getElementById("doc-master"), app.querySelector('[data-screen="2"] .editor'), false, function () {
-        wireConfirmPick();
-        drawChangeMarkers(S.lastChanges || []);
-      });
-      renderConfirm();
-      updateZoomLabel();
-    }
-    if (S.phase === 3 && S.TOTAL) {
-      buildRail("pagenav-3");
-      wirePageFoot("prev-page-3", "next-page-3", function () { return S.page < S.TOTAL - 1 ? S.page + 1 : -1; });
-      buildPageJump("pgnav-3");
-      var ed3 = app.querySelector('[data-screen="3"] .editor');
-      ed3.classList.toggle("tool-crop", S.tool === "crop");
-      ed3.classList.toggle("tool-border", S.tool === "border");
-      ed3.classList.toggle("tool-cover", S.tool === "cover");
-      ed3.classList.toggle("tool-move", S.tool === "move");
-      // 押下表示は `S.tool` から毎回付け直す (手順の移動で `resetPhaseUi` がツールを戻す経路もあるため)
-      app.querySelectorAll(".float-tools [data-tool]").forEach(function (x) { x.setAttribute("aria-pressed", x.dataset.tool === S.tool ? "true" : "false"); });
-      TOOL_OPTS.forEach(function (o) { document.getElementById(o.id).hidden = S.tool !== o.tool; });
-      syncDeleteButton();
-      mountPage(document.getElementById("trim-stage"), ed3, true, function () {
-        wireTrimStage();
-        paintCutMarks(document.getElementById("trim-stage").querySelector("svg"));
-        drawCoverOverlay(document.getElementById("trim-stage"));
-        drawBorderOverlay(document.getElementById("trim-stage"));
-        drawMoveOverlay();
-        syncTextForm(true);
-      });
-      renderTrim();
-      updateZoomLabel();
-    }
-    if (S.phase === 4 && S.gray && S.TOTAL) {
-      buildFigRail("pagenav-4");
-      document.getElementById("pgnav-4").innerHTML = pageLabel();
-      var host4 = document.getElementById("fig-stage");
-      ensureFigCand(S.page);
-      // 検出ゼロ (取得済みで候補も採用も無い) のページは手動へ誘導する
-      var candCur = pg4 && S.figCand[figKey(pg4)];
-      document.getElementById("fig-hint").innerHTML =
-        (Array.isArray(candCur) && !candCur.length && !figSelPeek(S.page).length)
-          ? "このページに図は見つかりませんでした。範囲を<b>ドラッグ</b>で指定してください"
-          : "<b>クリック</b>で採用 / 解除 ・ 何もない場所を<b>ドラッグ</b>で範囲を追加";
-      mountPage(host4, app.querySelector('[data-screen="4"] .editor'), false, function () { drawFigOverlay(host4); });
-      updateZoomLabel();
-    }
+  function loadHint(skip2) {
+    if (!S.TOTAL) { return "変換するPDFを選びます"; }
+    if (S.gray) { return "「次へ」で図の選択に進みます（手順 2・3 は省略）"; }
+    if (skip2) { return "「次へ」で削除・枠線の編集に進みます（スキャン画像のみのため用語の置換は省略）"; }
+    var scanned = scannedTotal();
+    return "「次へ」で用語の置換に進みます" + (scanned ? "（スキャン画像の " + scanned + " ページは対象外）" : "");
+  }
+
+  function contextText() {
+    if (S.phase === 1 && !S.TOTAL) { return "ファイル未選択"; }
+    var pg = S.PAGES[S.page];
+    if (S.phase === 1 || (S.phase === 4 && !S.gray) || !pg) { return S.FILES.length + " ファイル・" + S.TOTAL + " ページ"; }
+    var f = S.FILES[pg.fileIndex];
+    return f.name + " ・ " + (pg.pageInFile + 1) + "/" + f.pages + " ページ";
+  }
+
+  function renderExportSummary() {
+    refreshExport(); // 範囲の欄と、フッターの案内 (何個書き出すか)
+    document.getElementById("export-summary").innerHTML = S.gray
+      ? S.FILES.length + "ファイル・全" + S.TOTAL + "ページ<br/>採用 " + figCount() + " 図・グレースケール"
+      : exportSummaryRows();
+  }
+
+  function renderPhase2() {
+    buildRail("pagenav");
+    wirePageFoot("prev-page-2", "next-match-2", function () { return nextMatched(S.page); });
+    buildPageJump("pgnav-2");
+    mountPage(document.getElementById("doc-master"), editorOf(2), false, function () {
+      wireConfirmPick();
+      drawChangeMarkers(S.lastChanges || []);
+    });
+    renderConfirm();
+    updateZoomLabel();
+  }
+
+  function renderPhase3() {
+    buildRail("pagenav-3");
+    wirePageFoot("prev-page-3", "next-page-3", function () { return S.page < S.TOTAL - 1 ? S.page + 1 : -1; });
+    buildPageJump("pgnav-3");
+    TOOLS.forEach(function (t) { editorOf(3).classList.toggle("tool-" + t, S.tool === t); });
+    // 押下表示は毎回付け直す (手順を移ると `resetPhaseUi` が道具を戻すため)
+    app.querySelectorAll(".float-tools [data-tool]").forEach(function (b) {
+      b.setAttribute("aria-pressed", b.dataset.tool === S.tool ? "true" : "false");
+    });
+    TOOL_OPTS.forEach(function (o) { setHidden(o.id, S.tool !== o.tool); });
+    syncDeleteButton();
+    var host = document.getElementById("trim-stage");
+    mountPage(host, editorOf(3), true, function () {
+      wireTrimStage();
+      paintCutMarks(host.querySelector("svg"));
+      drawCoverOverlay(host);
+      drawBorderOverlay(host);
+      drawMoveOverlay();
+      syncTextForm(true);
+    });
+    renderTrim();
+    updateZoomLabel();
+  }
+
+  function renderFigures() {
+    buildFigRail("pagenav-4");
+    document.getElementById("pgnav-4").innerHTML = pageLabel();
+    ensureFigCand(S.page);
+    // 検出が済んで候補も採用も無いページでは、手で範囲を引くよう案内する
+    var found = S.figCand[figKey(S.PAGES[S.page])];
+    var none = Array.isArray(found) && !found.length && !figSelPeek(S.page).length;
+    document.getElementById("fig-hint").innerHTML = none
+      ? "このページに図は見つかりませんでした。範囲を<b>ドラッグ</b>で指定してください"
+      : "<b>クリック</b>で採用 / 解除 ・ 何もない場所を<b>ドラッグ</b>で範囲を追加";
+    var host = document.getElementById("fig-stage");
+    mountPage(host, editorOf(4), false, function () { drawFigOverlay(host); });
+    updateZoomLabel();
   }
 
   // ── ナビゲーション ──
@@ -1225,8 +1070,12 @@ import {
     wireZoom();
     wireNav();
     wireEditTools();
-    wireDictPane();
-    wireExportPane();
+    initDict({
+      app: app, render: render, reloadState: reloadState, invalidate: invalidate, waitParsed: waitParsed,
+      flashElement: flashElement,
+    });
+    initExport({ app: app, render: render, waitParsed: waitParsed });
+    wireShortcuts();
   }
 
   /** 手順1: ファイル選択・ドロップゾーン (D&D と誤ドロップ時のバックストップ含む) */
@@ -1334,19 +1183,14 @@ import {
       b.addEventListener("click", function () {
         // 押下中のタブをもう一度押したら無選択へ戻す (ドラッグ操作を止めてクリック選択だけにする)
         S.tool = S.tool === b.dataset.tool ? null : b.dataset.tool;
-        // ツールを離れたら要素の選択 (青枠)・追加した文字の選択 (緑枠)・枠線の選択を解く。残すと複数の枠が
-        // 同時に出て、「削除」が画面で選んだつもりの無い側まで消す
-        S.elSel = {};
-        clearCoverSel();
-        clearBorderSel();
-        clearMoveSel();
+        clearAllSel(); // 残すと、画面で選んだつもりの無い要素まで「削除」が消す
         render();
       });
     });
     // 枠線ツールの色・太さ。枠線を選んでいる間、入力欄は選択中の枠線の編集に使う。
     // `input` は未選択のときだけ「次に置く枠線」の値を直接更新する (選択中は触れない —
     // 触れると、選択を解いたあとに置く枠線へ編集中の値が紛れ込む)。確定 (`change`/Enter) は
-    // `border.js` の `commitBorderStyle` へ渡し、選択の有無での書き分けもそちら 1 箇所に持たせる。
+    // `rect-overlay.js` の `commitBorderStyle` へ渡し、選択の有無での書き分けもそちら 1 箇所に持たせる。
     var cropAll = document.getElementById("crop-all");
     cropAll.checked = S.cropAll;
     cropAll.addEventListener("change", function () { S.cropAll = this.checked; });
@@ -1376,7 +1220,7 @@ import {
     // 文字追加ツールの文字。追加した文字を選んでいる間、入力欄は選択中の要素の語の編集に使う。
     // `input` は未選択のときだけ次に置く語 (`S.coverText`) を直接更新する (選択中は
     // `S.coverText` に触れない — 触れると、選択を解いたあとに置く文字へ編集中の語が
-    // 紛れ込む)。確定 (`change`/Enter) は `cover.js` の `commitCoverText` へ渡し、
+    // 紛れ込む)。確定 (`change`/Enter) は `rect-overlay.js` の `commitCoverText` へ渡し、
     // 選択の有無での書き分けもそちら 1 箇所に持たせる。
     var coverInput = document.getElementById("cover-text");
     coverInput.addEventListener("input", function () { if (S.coverSel === null) { S.coverText = this.value; } syncCoverBox(); });
@@ -1389,104 +1233,11 @@ import {
     document.getElementById("btn-paste").addEventListener("click", pasteHere);
     document.getElementById("btn-deletesel").addEventListener("click", async function () {
       var pg = S.PAGES[S.page]; if (!pg) { return; }
-      var ids = Object.keys(curElSel());
-      // 文字追加ツールで選んだ文字 (緑枠) も同じ削除経路へ載せる。ツールを切り替えると要素の選択は解けるため、
-      // 実際に入るのはどちらか片方だけ
-      if (S.coverSel !== null && ids.indexOf(String(S.coverSel)) < 0) { ids.push(String(S.coverSel)); }
-      if (S.borderSel !== null && ids.indexOf(String(S.borderSel)) < 0) { ids.push(String(S.borderSel)); }
-      ids = ids.concat(selectedIds());
+      var ids = idsToDelete();
       if (!ids.length) { return; }
-      // 削除する要素の選択を即座に解く (elIds はここまでに ids へ確定済みなので、この後 RPC 往復を
-      // 待たずに消しても削除自体には影響しない)。`await rpc` の後まで残すと、`afterEdit` →
-      // `render()` → `syncDeleteButton()` が削除予定の id をまだ選択中と見て有効のままにし、
-      // 非同期の一覧再取得 (オーバーレイの `draw()`) が届くまでボタンが一瞬ずれる。
-      // 選択解除は `rect-overlay.js` の `clearOverlaySel` 経由に一元化されているため、
-      // ここも `S.coverSel` / `S.borderSel` への直接代入ではなく `clearCoverSel` / `clearBorderSel`
-      // を呼ぶ。直接代入だと `clearOverlaySel` の `onSelect(null)` を通らず、入力欄が削除済み要素の
-      // 値のまま残る (`syncDeleteButton()` の呼び出しも一緒に素通りする)。
-      clearCoverSel();
-      clearBorderSel();
-      clearMoveSel(); // 移動で選んでいた要素を消すことがある (残すと次の移動が消えた id を送る)
-      await rpc("applyDelete", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elIds: ids });
+      clearAllSel(); // 消した要素が選択に残らないよう、応答を待たずに解く
+      await rpc("applyDelete", pageArgs(pg, { elIds: ids }));
       await afterEdit();
-    });
-  }
-
-  function reapplyMessage(head, r) {
-    var over = r.warnings ? "、うち " + r.warnings + " 件 枠を超過" : "";
-    return head + "（" + r.count + " 件置換" + over + "）";
-  }
-
-  /** 辞書ペイン (追加・折返し連結・再適用・入出力) */
-  function wireDictPane() {
-    document.getElementById("dict-add").addEventListener("click", async function () {
-      var src = document.getElementById("dict-src"); var tgt = document.getElementById("dict-tgt");
-      if (!src.value.trim()) { return; }
-      try {
-        dictState = await rpc("dictAdd", { source: src.value, target: tgt.value, joined: pendingJoined });
-      } catch (e) {
-        // 件数上限に達した等。握り潰すと「押しても増えない」になるので理由を出す。
-        toast(String((e && e.message) || "用語を追加できませんでした"), "error");
-        return;
-      }
-      pendingJoined = false;
-      src.value = ""; tgt.value = ""; renderDict();
-      // 登録した語に当たるページは一致件数 (`S.matches2`) が変わるため、他の辞書操作
-      // (再適用・戻す) と同じく state を取り直す。
-      await reloadState(); render();
-    });
-    // 置換後は複数行。Enter は改行、Ctrl+Enter で追加する。
-    document.getElementById("dict-tgt").addEventListener("keydown", function (e) {
-      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); document.getElementById("dict-add").click(); }
-    });
-    // 元の語を手編集したら連結由来を外す (取り込んだ連結文字列ではなくなるため)
-    document.getElementById("dict-src").addEventListener("input", function () {
-      pendingJoined = false;
-    });
-    document.getElementById("chk-suggest-join").addEventListener("click", async function () {
-      dictState.suggestJoin = !dictState.suggestJoin;
-      await rpc("setSuggestJoin", { value: dictState.suggestJoin }); renderDict();
-    });
-    document.getElementById("btn-reapply").addEventListener("click", async function () {
-      // 全ページが対象なので、解析が終わるまで待つ (未解析ページの取りこぼしを防ぐ)。
-      if (!(await waitParsed(allParsed))) { return; }
-      var r = await rpc("reapplyDict");
-      await reloadState();
-      render();
-      toast(reapplyMessage("辞書を再適用しました", r));
-    });
-    document.getElementById("btn-reapply-page").addEventListener("click", async function () {
-      if (S.page >= S.TOTAL) { return; }
-      var pg = S.PAGES[S.page];
-      var r = await rpc("reapplyDictPage", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile });
-      invalidate(pg.fileIndex, pg.pageInFile);  // 置換で SVG が変わるため当該ページを再生成
-      await reloadState();
-      render();
-      toast(reapplyMessage("このページに再適用しました", r));
-    });
-    document.getElementById("btn-dict-export").addEventListener("click", async function () {
-      var r = await rpc("dictJson");
-      downloadBlob("dictionary.json", r.json, "application/json");
-      setHint("辞書を書き出しました（" + (r.count || 0) + " 件）");
-    });
-    document.getElementById("btn-dict-import").addEventListener("click", async function () {
-      var f = await pickOneFile("application/json", ".json");
-      if (!f) { return; }
-      var text = await f.text();
-      var r;
-      try {
-        r = await rpc("dictImportJson", { json: text });
-      } catch (e) {
-        // 件数上限超過・読み込み失敗はサーバが理由付きで拒否する。握り潰すと
-        // 「押しても何も起きない」になるので、必ず理由を出す。
-        toast(String((e && e.message) || "辞書を読み込めませんでした"), "error");
-        return;
-      }
-      dictState = r; renderDict();
-      // 捨てた件数も必ず出す (取り込み件数だけ見せると、壊れた要素が黙って消える)。
-      var msg = "辞書を読み込みました（" + (r.imported || 0) + " 件";
-      if (r.skipped) { msg += "、" + r.skipped + " 件は形式が不正のため読み飛ばし"; }
-      setHint(msg + "）");
     });
   }
 
@@ -1512,25 +1263,8 @@ import {
     if (isTextEntry(el)) { el.blur(); }
   }
 
-  /** 書き出し範囲・実行・ショートカット・進捗 */
-  function wireExportPane() {
-    app.querySelectorAll(".segment [data-mode]").forEach(function (b) {
-      b.addEventListener("click", function () { S.expMode = b.dataset.mode; refreshExport(); });
-    });
-    document.getElementById("exp-file").addEventListener("change", function () { S.expFile = +this.value; refreshExport(); });
-    document.getElementById("exp-spec").addEventListener("input", refreshExport);
-    document.getElementById("exp-name").addEventListener("input", function () {
-      expName.edited = true;
-      if (S.gray) { buildFigSelist("fig-selist"); }
-    });
-    app.querySelectorAll("#exp-format [data-format]").forEach(function (b) {
-      b.addEventListener("click", function () {
-        if (S.expFormat === b.dataset.format) { return; }
-        S.expFormat = b.dataset.format;
-        render();
-      });
-    });
-    document.getElementById("btn-export").addEventListener("click", doExport);
+  /** キーボードのショートカット */
+  function wireShortcuts() {
     // ショートカット。ページが 1 つも無い間は後処理が現在ページを前提にできないので撃たず、
     // 入力欄でのキー操作はブラウザ標準の取り消しへ譲る。押さえた時だけ既定動作を止める。
     window.addEventListener("keydown", function (e) {
@@ -1559,273 +1293,6 @@ import {
     });
   }
 
-  // 書き出し範囲テキスト入力の現在値 (state.js は DOM 非依存のため引数で渡す)
-  function expSpecValue() { return document.getElementById("exp-spec").value; }
-
-  // 「ファイル名：」の案内 (名前の入力欄を出さないとき)。形式とグレーモードで替わる
-  function exportNameHint() {
-    if (exportFormat() === "pdf") {
-      return "元ファイル名_抽出.pdf（元が複数なら pdf_export.zip にまとめます）";
-    }
-    return S.gray ? "元ファイル名_p8_fig1_gray.svg …（svg_export_gray.zip にまとめます）"
-      : "元ファイル名_p1.svg, _p2.svg …（svg_export.zip にまとめます）";
-  }
-
-  // 今の設定で書き出す一覧 ([{fileIndex, pageInFile}]、グレーモードは図ごとに clip 付き)。
-  // PDF 書き出しは「表示中のページのみ」も同じ一覧の経路で扱う。
-  function exportItems() {
-    if (S.gray) { return exportFigureList(); }
-    if (S.expMode === "page") {
-      var pg = S.PAGES[S.page];
-      return pg ? [{ fileIndex: pg.fileIndex, pageInFile: pg.pageInFile }] : [];
-    }
-    return exportPageList(expSpecValue(), parseSpec);
-  }
-
-  // 名前の入力欄の状態。`key` は欄の意味を決める「形式・元ファイル・1 個か複数か」、`def` は
-  // 既定値、`edited` は利用者が書き換えたか。`key` が替わったら入れた名前を持ち越さず既定値に戻す。
-  // 書き換えていない間は、既定値の変化 (1 個のときのページの移動など) に付いていく。
-  var expName = { key: null, def: "", edited: false };
-
-  function stemOf(fi) { return S.FILES[fi] ? S.FILES[fi].name.replace(/\.pdf$/i, "") : ""; }
-
-  // 対象の元ファイルが 1 本のときだけ、名前の入力欄を案内の代わりに出す。
-  function syncExportName(list, jobs) {
-    var input = document.getElementById("exp-name");
-    var suffix = document.getElementById("exp-name-suffix");
-    var show = jobs.length === 1;
-    input.hidden = suffix.hidden = !show;
-    document.getElementById("exp-name-hint").hidden = show;
-    // 0 件はページ指定を打ち直す途中でも通るので、入れた名前を残す
-    if (!show) { if (jobs.length) { expName.key = null; } return; }
-    var fi = jobs[0].fileIndex, pdf = exportFormat() === "pdf", single = list.length === 1;
-    // 元ファイルを外すと後ろのファイルが同じ番号に来るので、名前も鍵に入れる
-    var kind = pdf ? "pdf" : (S.gray ? "gray" : "svg") + (single ? "-single" : "");
-    var key = [kind, fi, stemOf(fi)].join(":");
-    if (key !== expName.key) { expName.key = key; expName.edited = false; }
-    expName.def = stemOf(fi) + (pdf ? "_抽出" : single ? svgNameTail(list[0]) : "");
-    if (!expName.edited) { input.value = expName.def; }
-    suffix.textContent = pdf ? ".pdf" : single ? ".svg"
-      : S.gray ? svgNameTail(list[0]) + ".svg …（ZIP は _gray_svg.zip）" : "_p1.svg, _p2.svg …（ZIP は _svg.zip）";
-  }
-
-  // SVG の書き出しに使う、利用者が決めた名前。既定のままなら `null` (今までの名前の付け方に任せる)
-  function typedSvgName() {
-    var input = document.getElementById("exp-name");
-    if (input.hidden || !expName.edited || exportFormat() === "pdf") { return null; }
-    var name = input.value.trim().replace(/\.svg$/i, "");
-    return name && name !== expName.def ? name : null;
-  }
-
-  // 「採用した図」の一覧に出す書き出し予定名。今の範囲に入らない図は元の名前のまま
-  function figName(it) {
-    var list = exportItems(), typed = typedSvgName();
-    var inRange = list.some(function (x) {
-      return x.fileIndex === it.fileIndex && x.pageInFile === it.pageInFile && x.figIndex === it.figIndex;
-    });
-    if (typed === null || !inRange) { return stemOf(it.fileIndex) + svgNameTail(it) + ".svg"; }
-    return typed + (list.length === 1 ? "" : svgNameTail(it)) + ".svg";
-  }
-
-  function refreshExport() {
-    app.querySelectorAll(".segment [data-mode]").forEach(function (b) {
-      b.setAttribute("aria-pressed", b.dataset.mode === S.expMode ? "true" : "false");
-    });
-    document.getElementById("exp-spec-row").style.display = S.expMode === "spec" ? "flex" : "none";
-    var sel = document.getElementById("exp-file");
-    sel.innerHTML = S.FILES.map(function (f, i) {
-      return '<option value="' + i + '">' + esc(f.name) + "（" + f.pages + "ページ）</option>";
-    }).join("");
-    if (S.expFile >= S.FILES.length) { S.expFile = 0; }
-    sel.value = String(S.expFile);
-    var num = S.gray ? (S.expMode === "page" ? figSelOf(S.page).length : figCount()) : expCount(expSpecValue(), parseSpec);
-    document.getElementById("exp-num").textContent = num;
-    var items = exportItems();
-    var jobs = pdfJobs(items);
-    syncExportName(items, jobs);
-    if (S.gray) { buildFigSelist("fig-selist"); }
-    // 書き出す個数はフッターの案内にも出す。範囲のボタン・ファイル選択・ページ指定の
-    // 入力は `render()` を通らずここだけを呼ぶため、案内の文言もここで作らないと古い件数が残る。
-    // グレーモードの案内は採用した図の数を出す別の文言なので、`render()` 側に置いたままにする。
-    if (S.phase === 4 && exportFormat() === "pdf") {
-      setHint(num === 0 ? "書き出すページがありません"
-        : jobs.length <= 1 ? num + " ページを 1 個の PDF に保存します"
-        : jobs.length + " 個の PDF を zip にまとめて保存します");
-    } else if (S.phase === 4 && !S.gray) {
-      setHint(num === 0 ? "書き出すページがありません"
-        : num === 1 ? "1 個の SVG を保存します"
-        : num + " 個の SVG を zip にまとめて保存します");
-    }
-    document.getElementById("btn-export").disabled = S.gray && num === 0;
-  }
-
-  // 書き出し完了トーストへ連結する「背景色を採れなかった箇所」の追記。件数が 0 なら
-  // 空文字列 (既存の完了トーストの文言は変えないため、足さない)。
-  function coverSuffix(n) { return n ? " / 背景色を取得できなかった " + n + " か所は、白い四角にしました" : ""; }
-
-  // ZIP 集約 1 リクエストの送信バイト予算。サーバの RPC 本文上限 (8 MiB) の 9 割を使い、
-  // 残りは JSON の外枠 (メソッド名・引数キー) の余白に充てる。
-  var ZIP_REQUEST_BUDGET = Math.floor(8 * 1024 * 1024 * 0.9);
-  var _utf8 = new TextEncoder();
-  // 1 entry が JSON 本文に占めるバイト数。SVG は引用符が多くエスケープで膨らむので、
-  // 文字数ではなく直列化後の実バイト数で数える (区切りのカンマ分を 1 足す)。
-  function entryRequestBytes(e) { return _utf8.encode(JSON.stringify(e)).length + 1; }
-
-  // 複数 ZIP に分かれたときの各本の名前 (`sample_svg.zip` → `sample_svg_1.zip`)。
-  function zipPartName(base, index) { return base.replace(/\.zip$/i, "") + "_" + index + ".zip"; }
-
-  async function doExport() {
-    var btn = document.getElementById("btn-export");
-    var prog = document.getElementById("exp-progress");
-    try {
-      if (exportFormat() === "pdf") {
-        await exportPdf(btn, prog);
-        return;
-      }
-      if (S.gray) {
-        var figs = exportFigureList();
-        if (!figs.length) { setHint("採用した図がありません。ページ上の候補をクリックしてください。"); return; }
-        await exportEntries(figs, btn, prog);
-        return;
-      }
-      if (S.expMode === "page") {
-        var pg = S.PAGES[S.page] || { fileIndex: 0, pageInFile: 0 };
-        var one = await rpc("exportSvg", withSvgName({ fileIndex: pg.fileIndex, pageInFile: pg.pageInFile }, typedSvgName(), true));
-        downloadBlob(one.name, one.svg, "image/svg+xml");
-        setHint('<b style="color:var(--good-ink)">1個のSVGを書き出しました。</b>');
-        toast("1個のSVGを書き出しました" + coverSuffix(one.coverFallback));
-        return;
-      }
-      var list = exportPageList(expSpecValue(), parseSpec);
-      if (!list.length) { setHint("書き出す対象のページがありません。"); return; }
-      // 複数ページの書き出しは解析が終わるまで待つ (表示と件数を揃えてから書き出す)。
-      if (!(await waitParsed(allParsed))) { return; }
-      await exportEntries(list, btn, prog);
-    } catch (e) {
-      // 失敗を握り潰すと「押しても何も起きない」になる。理由を出して再試行できる状態へ戻す。
-      toast(String((e && e.message) || "書き出しに失敗しました"), "error");
-      setHint("書き出しに失敗しました。内容を確認して、もう一度お試しください。");
-    } finally {
-      btn.disabled = false;
-      prog.hidden = true;
-    }
-  }
-
-  // `exportSvg` の引数に利用者の名前を足す。`single` ならその名前のまま、複数なら元ファイル名の代わり
-  function withSvgName(args, name, single) {
-    return name === null ? args : Object.assign({ name: name, nameAs: single ? "file" : "prefix" }, args);
-  }
-
-  // `exportSvg` をページ (または図) ごとに呼び、1 件なら直接ダウンロード、複数は ZIP へ集約する。
-  // 既存の全ページ書き出しと図の書き出しで同じ経路を使う (進捗・ZIP 分割・文言を二重に持たない)。
-  async function exportEntries(list, btn, prog) {
-    // 変換中はボタンを止め、総数が既知の i/N を進捗バーでも示す (フッター文字だけでは
-    // 固まったように見える)。SVG 変換はページごとに `exportSvg` を呼んで進捗を刻む。
-    btn.disabled = true;
-    prog.hidden = false; prog.max = list.length; prog.value = 0;
-    var entries = [];
-    var coverFallbackTotal = 0;
-    var typed = typedSvgName(); // 書き出しの途中で欄を書き換えても、名前が混ざらないよう先に採る
-    for (var i = 0; i < list.length; i++) {
-      setHint("書き出し中 " + (i + 1) + "/" + list.length);
-      var svgArgs = withSvgName(list[i], typed, list.length === 1);
-      var item;
-      if (list[i].clip) {
-        // グレーモード (図の切り出し) はどのページ・どの図で失敗したかが分からないと
-        // 探し直せない。カラー側 (clip 無し) は元の文言のまま出す。
-        try {
-          item = await rpc("exportSvg", svgArgs);
-        } catch (e) {
-          throw new Error((list[i].pageInFile + 1) + " ページ目の図 " + (list[i].figIndex || "") + ": " + String((e && e.message) || e));
-        }
-      } else {
-        item = await rpc("exportSvg", svgArgs);
-      }
-      coverFallbackTotal += item.coverFallback || 0;
-      entries.push({ name: item.name, text: item.svg });
-      prog.value = i + 1;
-    }
-    if (entries.length === 1) {
-      // `downloadBlob` はブラウザ任せの保存で、ブロックされたかを Web API から検知できないので、
-      // 完了を断定しない文言にする。
-      downloadBlob(entries[0].name, entries[0].text, "image/svg+xml");
-      setHint('<b style="color:var(--good-ink)">1個のSVGのダウンロードを開始しました。</b>');
-      toast("1個のSVGのダウンロードを開始しました" + coverSuffix(coverFallbackTotal));
-      return;
-    }
-    // 複数ページは ZIP へ集約する — N 個の個別ダウンロード (Edge の連続 DL 確認に
-    // 阻まれ、ダウンロードフォルダも散らかる) を避ける。集約はサーバ側 `zipEntries`。
-    // 1 リクエストの本文上限を超える量は複数本へ分ける (1 本に詰めると書き出しごと失敗する)。
-    var chunks = chunkBySize(entries, entryRequestBytes, ZIP_REQUEST_BUDGET);
-    var base = zipName(list);
-    var total = 0;
-    for (var c = 0; c < chunks.length; c++) {
-      setHint(chunks.length === 1 ? "ZIP にまとめています…"
-        : "ZIP にまとめています… " + (c + 1) + "/" + chunks.length);
-      var z = await rpc("zipEntries", Object.assign({ entries: chunks[c] }, typed === null ? {} : { name: typed, grayscale: S.gray }));
-      var zipFile = z.name || base;
-      downloadBlob(chunks.length === 1 ? zipFile : zipPartName(zipFile, c + 1),
-        b64ToBytes(z.zipBase64), "application/zip");
-      total += z.count;
-    }
-    var suffix = chunks.length === 1 ? " ZIP でダウンロード開始しました。" : " ZIP " + chunks.length + " 本に分けてダウンロード開始しました。";
-    setHint('<b style="color:var(--good-ink)">' + total + "個のSVGを" + suffix + "</b>");
-    toast(total + "個のSVGを" + (chunks.length === 1 ? " ZIP 1 ファイルで" : " ZIP " + chunks.length + " ファイルに分けて") + "ダウンロード開始しました" + coverSuffix(coverFallbackTotal));
-  }
-
-  // 1 回の `exportPdfAdd` で送るページ (図) の数。サーバは書き出しの間ロックを握るので、
-  // 文字の多いページが続くと 1 回で数十秒かかり、その間ほかの操作がすべて待たされる。
-  // 少しずつ送ってロックを手放す間をつくり、進捗も細かく刻む。
-  var PDF_ADD_BATCH = 20;
-
-  // PDF 書き出し: 開始 → 元ファイルごとにページを少しずつ足す (最後の回に `last`) → 完了。
-  // PDF はサーバの一時フォルダに溜まり、完了で 1 本の PDF (元が複数なら ZIP) が返る。
-  async function exportPdf(btn, prog) {
-    var list = exportItems();
-    if (!list.length) { setHint("書き出す対象のページがありません。"); return; }
-    // 複数ページの書き出しは解析が終わるまで待つ (SVG の書き出しと同じ)
-    if (S.expMode !== "page" && !(await waitParsed(allParsed))) { return; }
-    var jobs = pdfJobs(list);
-    // 名前の入力欄は元が 1 本のときだけ出ている。サーバは元が 2 本以上なら名前を読まない
-    var name = jobs.length === 1 ? document.getElementById("exp-name").value : null;
-    btn.disabled = true;
-    prog.hidden = false; prog.max = list.length; prog.value = 0;
-    var jobId = (await rpc("exportPdfBegin", {})).jobId;
-    var done = 0;
-    var coverFallbackTotal = 0;
-    var end;
-    try {
-      for (var j = 0; j < jobs.length; j++) {
-        var items = jobs[j].items;
-        for (var k = 0; k < items.length; k += PDF_ADD_BATCH) {
-          setHint("書き出し中 " + (done + 1) + "/" + list.length);
-          var last = k + PDF_ADD_BATCH >= items.length;
-          var args = { jobId: jobId, fileIndex: jobs[j].fileIndex, items: items.slice(k, k + PDF_ADD_BATCH), last: last };
-          if (last && name !== null) { args.name = name; }
-          var r = await rpc("exportPdfAdd", args);
-          done += r.pages;
-          coverFallbackTotal += r.coverFallback || 0;
-          prog.value = done;
-        }
-      }
-      end = await rpc("exportPdfEnd", { jobId: jobId });
-    } catch (e) {
-      // 書きかけの PDF をサーバに残さない。捨てる処理の失敗は元の失敗を隠さないよう無視する
-      try { await rpc("exportPdfAbort", { jobId: jobId }); } catch (_ignored) { /* 無視 */ }
-      throw e;
-    }
-    var zip = /\.zip$/i.test(end.name);
-    downloadBlob(end.name, b64ToBytes(end.base64), zip ? "application/zip" : "application/pdf");
-    // `downloadBlob` は保存の成否を検知できないので、SVG と同じく完了を断定しない文言にする
-    if (!zip) {
-      setHint('<b style="color:var(--good-ink)">1個のPDFのダウンロードを開始しました。</b>');
-      toast("1個のPDFのダウンロードを開始しました" + coverSuffix(coverFallbackTotal));
-      return;
-    }
-    setHint('<b style="color:var(--good-ink)">' + end.count + "個のPDFを ZIP でダウンロード開始しました。</b>");
-    toast(end.count + "個のPDFを ZIP 1 ファイルでダウンロード開始しました" + coverSuffix(coverFallbackTotal));
-  }
-
   // ── ライフサイクル (サーバ常駐管理) ──
   // `app.py` は「窓を閉じた時の /quit ビーコン」＋「/ping ハートビート途絶を見張る
   // watchdog」でサーバを終了する設計。クライアントがこれらを送らないと、Edge の
@@ -1852,17 +1319,15 @@ import {
     window.__toast = toast; // E2E: 通知の表示時間と置き換えを直接確かめる
     window.__waitParsed = waitParsed; // E2E: 解析待ちを重ねたときの待ち画面を直接確かめる
     initRail({ render: render });
-    initPageJump({ render: render });
     initFigure({ render: render, figName: figName });
-    initCover({ rpc: rpc, afterEdit: afterEdit, pageOf: function () { return S.PAGES[S.page]; }, syncDeleteButton: syncDeleteButton, toast: toast });
-    initBorder({ rpc: rpc, afterEdit: afterEdit, pageOf: function () { return S.PAGES[S.page]; }, syncDeleteButton: syncDeleteButton });
+    initOverlays({ rpc: rpc, afterEdit: afterEdit, pageOf: function () { return S.PAGES[S.page]; }, syncDeleteButton: syncDeleteButton });
     initMove({
-      rpc: rpc, afterEdit: afterEdit, toast: toast, host: document.getElementById("trim-stage"), hasPendingText: hasPendingText,
+      rpc: rpc, afterEdit: afterEdit, host: document.getElementById("trim-stage"), hasPendingText: hasPendingText,
       onSelection: function () { syncDeleteButton(); syncTextForm(); },
     });
     syncCoverBox();
     initTextEdit({
-      rpc: rpc, afterEdit: afterEdit, pageOf: function () { return S.PAGES[S.page]; }, toast: toast,
+      rpc: rpc, afterEdit: afterEdit, pageOf: function () { return S.PAGES[S.page]; },
       selectedIds: selectedIds, reselect: reselect, textIds: editableTextIds, isActive: isMoveActive,
     });
     wireStatic();

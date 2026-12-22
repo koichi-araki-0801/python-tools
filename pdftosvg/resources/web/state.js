@@ -28,7 +28,7 @@ var S = {
   coverText: "",        // 文字追加ツールの文字 (空なら四角だけ)
   coverBox: true,       // 文字追加ツールで背景を四角で隠すか
   coverSel: null,       // 文字追加ツールで選んでいる要素 id (null = 未選択。入力欄は次に置く語)
-  coverDrag: null,      // 追加した文字の移動・伸縮中の状態 (`cover.js` が使う)
+  coverDrag: null,      // 追加した文字の移動・伸縮中の状態 (`rect-overlay.js` が使う)
   elSel: {},            // "fi:pi" -> {elId:true} (要素選択)
   svgCache: {},         // "fi:pi" (グレーは "fi:pi:g") -> `pageSvg` の応答
   zoomFor: { 2: 1, 3: 1, 4: 1 },        // 手順2/3/4 のキャンバス内ズーム倍率
@@ -36,7 +36,7 @@ var S = {
   borderWidth: 1,       // 枠線ツールの太さ (pt。未選択のとき = 次に置く枠線の太さ)
   cropAll: false,       // 範囲削除ツールで線や図形も消すか (false = 文字だけ。ページ・手順の移動では保つ)
   borderSel: null,      // 枠線ツールで選んでいる要素 id (null = 未選択。入力欄は次に置く値)
-  borderDrag: null,     // 枠線の移動・伸縮中の状態 (`border.js` が使う)
+  borderDrag: null,     // 枠線の移動・伸縮中の状態 (`rect-overlay.js` が使う)
   moveSel: null,        // 移動ツールの選択 {elIds, bbox, limit, reflow, pinned} (null = 未選択。意味は `move.js` の冒頭)
   moveBlocked: [],      // ページごとの「移動できない」判定 (`state` の `moveBlocked[]`。スキャン・OCR 文字層のページ)
   clipboard: null,      // 切り取り・コピーの置き場 (`state` の `clipboard`。null = 空 / {kind:"cut"|"copy", fileIndex, pageInFile, elIds})
@@ -54,6 +54,12 @@ var S = {
 // ── 2. 導出 (現在ページの別名参照) ──
 
 function pkey() { var pg = S.PAGES[S.page]; return pg.fileIndex + ":" + pg.pageInFile; }
+/** サーバへ送る引数。ページ `pg` の指定に `more` を足す。 */
+function pageArgs(pg, more) {
+  return Object.assign({ fileIndex: pg.fileIndex, pageInFile: pg.pageInFile }, more);
+}
+/** 開いているページの解析がすべて済んだか。 */
+function allParsed() { var p = parseProgress(); return p.done >= p.total; }
 function curElSel() { var k = pkey(); return (S.elSel[k] = S.elSel[k] || {}); }
 
 function figKey(pg) { return pg.fileIndex + ":" + pg.pageInFile; }
@@ -400,7 +406,7 @@ function pdfJobs(list) {
 }
 
 export {
-  S, pkey, curElSel,
+  S, pkey, pageArgs, allParsed, curElSel,
   figKey, svgKey, svgKeys, figSelOf, figSelPeek, figCount, seedFigSel, exportFigureList, adoptedFigures,
   matchCount, editCount, railPages, nextMatched, scannedCountOf, scannedTotal, matchTotals, editTotals,
   phaseAfterLoad, phaseBeforeExport, phaseBeforeTrim, stepAllowed, skipsPhase2, firstEditablePage2, landOnPhase2,

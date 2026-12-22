@@ -1,17 +1,13 @@
 // =============================================================================
 // rect-overlay.js — ページ上の矩形を HTML の箱で重ね、移動・角ハンドル伸縮させる共通部分
 // =============================================================================
-// 手順 3 の「文字追加」(`cover.js`) と「枠線」(`border.js`) は、置いた矩形を後から選び・動かし・
-// 大きさを変える点で同じ振る舞いをする。モデルを正とし (表示 SVG から座標を拾わない)、ドラッグ中は
-// 箱だけを動かし、mouseup の 1 回だけ更新 RPC を送る、という流儀もそろえる。両者で違うのは
-// 「どの一覧 RPC を引くか」「選択したとき入力欄に何を映すか」「いまこのオーバーレイを描くべきか」
-// (`isActive`) だけなので、それを `opts` で受け取る。複製して 2 本持つと、片方だけ直した不具合が
-// もう片方に残る。このファイルは `S` を読まない。手順やツールの状態は `opts.isActive()` で受け取る。
-// 単体テストが共有ページの `S` を書き換えずに済み、部品として本当に `opts` だけで動く。
-// 矩形操作のヘルパ (`copyRect` / `pageSizeOf` / `clampToPage` / `placeRect` / `MIN_SIZE_PT` /
-// `resizeFromPointer` / `CORNER_HANDLES_HTML`) は手順 4 の採用矩形と共通なので `geometry.js` から読む。
-// ジッターのしきい値 `JITTER_EPS_PT` も移動ツール (`move.js`) と共通なので同じく `geometry.js` に置く。
+// 手順 3 の「文字追加」と「枠線」は、置いた矩形を後から選び・動かし・大きさを変える。共通の動きは
+// `createRectOverlay` が持ち、違い (どの一覧を取るか、選んだとき入力欄に何を映すか) だけを `opts` で渡す。
+// 座標はサーバの一覧から取り (表示中の SVG からは拾わない)、ドラッグ中は箱だけを動かして、離したときに
+// 1 回だけ更新を送る。
+import { errText, toast } from "./dom.js";
 import { clientToPage, copyRect, pageSizeOf, clampToPage, placeRect, MIN_SIZE_PT, JITTER_EPS_PT, resizeFromPointer, CORNER_HANDLES_HTML } from "./geometry.js";
+import { S, pageArgs } from "./state.js";
 
 /** 2 矩形が `JITTER_EPS_PT` 未満の差しか無いか (クリックの手ブレとみなせるか) */
 function rectsNearlyEqual(a, b) {
@@ -45,7 +41,7 @@ function createRectOverlay(opts) {
   /** 選択を解き、入力欄を「次に置く値」へ戻す。選択解除の経路 (ツール切替・空白クリック・
    *  ページ移動・選んでいた要素が消えた等) をここへ一元化し、選択中に編集した値が
    *  「次に置く値」へ紛れ込んだまま入力欄に残らないようにする。
-   *  公開名は呼び出し側（`cover.js` / `border.js`）に合わせて `clearSel`。 */
+   *  公開名は呼び出し側に合わせて `clearSel`。 */
   function clearOverlaySel() {
     opts.setSel(null);
     opts.onSelect(null);
@@ -59,7 +55,7 @@ function createRectOverlay(opts) {
     if (!opts.isActive()) { clearOverlaySel(); return; }
     var svgEl = host.querySelector("svg"); if (!svgEl) { if (ui.syncDeleteButton) { ui.syncDeleteButton();  }return; }
     var pg = ui.pageOf();
-    var res = await ui.rpc(opts.listRpc, { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile });
+    var res = await ui.rpc(opts.listRpc, pageArgs(pg));
     if (seq !== drawSeq) { return; }                     // 取得中に新しい draw() が始まった (追い越された)
     if (host.querySelector("svg") !== svgEl) { return; } // 取得中にページが変わった
     var items = res[opts.listKey] || [];
@@ -136,7 +132,7 @@ function createRectOverlay(opts) {
       }
       var pg = ui.pageOf();
       try {
-        await ui.rpc(opts.updateRpc, { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elId: d.elId, rect: r });
+        await ui.rpc(opts.updateRpc, pageArgs(pg, { elId: d.elId, rect: r }));
       } catch (e) {
         await draw(host); // 動かした箱を元の位置へ戻してから、失敗を知らせる
         throw e;
@@ -148,4 +144,144 @@ function createRectOverlay(opts) {
   return { draw: draw, installDrag: installDrag, clearSel: clearOverlaySel };
 }
 
-export { createRectOverlay };
+// ── 「枠線」と「文字追加」 ──
+
+let ui = null; // { rpc, afterEdit, pageOf, syncDeleteButton } を app.js が渡す
+let border = null, cover = null; // `createRectOverlay` の返り値
+
+function initOverlays(deps) {
+  ui = deps;
+  initBorder(deps);
+  initCover(deps);
+}
+
+// ── 枠線: 色と太さの欄 ──
+
+function initBorder(deps) {
+  border = createRectOverlay({
+    ui: deps,
+    boxClass: "border-box",
+    isActive: function () { return S.phase === 3 && S.tool === "border"; },
+    listRpc: "borderList",
+    listKey: "borders",
+    updateRpc: "updateBorder",
+    getSel: function () { return S.borderSel; },
+    setSel: function (id) { S.borderSel = id; },
+    getDrag: function () { return S.borderDrag; },
+    setDrag: function (d) { S.borderDrag = d; },
+    onSelect: syncStyleInputs,
+  });
+}
+
+/** 選んでいる枠線の色・太さを入力欄へ。未選択 (`item === null`) なら「次に置く枠線」の値へ戻す */
+function syncStyleInputs(item) {
+  var color = document.getElementById("border-color");
+  var width = document.getElementById("border-width");
+  if (color) { color.value = item ? item.color : S.borderColor; }
+  if (width) { width.value = String(item ? item.width : S.borderWidth); }
+}
+
+function drawBorderOverlay(host) { return border.draw(host); }
+function installBorderDrag(host) { return border.installDrag(host); }
+function clearBorderSel() { border.clearSel(); }
+
+/** 色・太さの確定。枠線を選んでいれば選択中の枠線だけを変え、「次に置く枠線」の値
+ *  (`S.borderColor` / `S.borderWidth`) には触れない。未選択なら次に置く値を確定する。
+ *  (選択中の編集で次に置く値を書き換えると、選択を解いたあとに置く枠線へ編集中の値が
+ *  紛れ込む — `commitCoverText` と同じ守り方) */
+async function commitBorderStyle(patch) {
+  if (S.borderSel === null) {
+    if (patch.color !== undefined) { S.borderColor = patch.color; }
+    if (patch.width !== undefined) { S.borderWidth = patch.width; }
+    return;
+  }
+  var pg = ui.pageOf();
+  var res = await ui.rpc("borderList", pageArgs(pg));
+  var cur = (res.borders || []).find(function (b) { return b.elId === S.borderSel; });
+  if (!cur) { return; }
+  if (patch.color !== undefined && cur.color === patch.color) { return; }
+  if (patch.width !== undefined && cur.width === patch.width) { return; }
+  var args = pageArgs(pg, { elId: S.borderSel });
+  if (patch.color !== undefined) { args.color = patch.color; }
+  if (patch.width !== undefined) { args.width = patch.width; }
+  await ui.rpc("updateBorder", args);
+  await ui.afterEdit();
+}
+
+// ── 文字追加: 文字の欄と「背景を四角で隠す」 ──
+
+let coverBoxOn = true; // 「背景を四角で隠す」の値 (空欄で入って見せている間も、元の値を覚えておく)
+
+function initCover(deps) {
+  cover = createRectOverlay({
+    ui: deps,
+    boxClass: "cover-box",
+    isActive: function () { return S.phase === 3 && S.tool === "cover"; },
+    listRpc: "coverList",
+    listKey: "covers",
+    updateRpc: "updateCover",
+    getSel: function () { return S.coverSel; },
+    setSel: function (id) { S.coverSel = id; },
+    getDrag: function () { return S.coverDrag; },
+    setDrag: function (d) { S.coverDrag = d; },
+    onSelect: syncTextInput,
+  });
+}
+
+/** 選んでいる文字の値を欄へ。未選択 (`item === null`) なら「次に置く」値へ戻す */
+function syncTextInput(item) {
+  var input = document.getElementById("cover-text"); if (!input) { return; }
+  input.value = item ? item.text : S.coverText;
+  coverBoxOn = item ? item.coverBox : S.coverBox;
+  syncCoverBox();
+}
+
+/** 文字が空欄の間は四角を外せない (何も見えないものになる)。チェックは入って見せ、押せなくする */
+function syncCoverBox() {
+  var box = document.getElementById("cover-box"), empty = !document.getElementById("cover-text").value;
+  box.checked = empty || coverBoxOn;
+  box.disabled = empty;
+}
+
+function drawCoverOverlay(host) { return cover.draw(host); }
+function installCoverDrag(host) { return cover.installDrag(host); }
+function clearCoverSel() { cover.clearSel(); }
+
+/** 入力欄の確定 (Enter / change)。追加した文字を選んでいれば選択中の要素の語だけを変え、
+ *  `S.coverText` (次に置く語) には触れない。未選択なら次に置く語を確定する。
+ *  (選択中の編集で `S.coverText` を書き換えると、選択を解いたあとに置く文字へ
+ *  編集中の語が紛れ込む — `input` リスナーの選択有無ガードと対で守る) */
+async function commitCoverText(text) {
+  if (S.coverSel === null) { S.coverText = text; return; }
+  var pg = ui.pageOf();
+  var res = await ui.rpc("coverList", pageArgs(pg));
+  var cur = (res.covers || []).find(function (c) { return c.elId === S.coverSel; });
+  if (!cur || cur.text === text) { return; }
+  try {
+    await ui.rpc("updateCover", pageArgs(pg, { elId: S.coverSel, text: text }));
+  } catch (e) {
+    toast(errText(e), "error"); // 四角の無い文字は空欄にできない。欄は描き直しで戻る
+  }
+  await ui.afterEdit();
+}
+
+/** 「背景を四角で隠す」の確定。文字と同じく、選んでいればその要素だけを、未選択なら次に置く値を変える */
+async function commitCoverBox(on) {
+  coverBoxOn = on;
+  if (S.coverSel === null) { S.coverBox = on; return; }
+  var pg = ui.pageOf();
+  try {
+    await ui.rpc("editText", {
+      fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elId: S.coverSel, scope: "one", changes: { coverBox: on },
+    });
+  } catch (e) {
+    toast(errText(e), "error"); // 文字が空欄なら四角は外せない
+  }
+  await ui.afterEdit();
+}
+
+export {
+  createRectOverlay, initOverlays,
+  drawBorderOverlay, installBorderDrag, commitBorderStyle, clearBorderSel,
+  drawCoverOverlay, installCoverDrag, commitCoverText, commitCoverBox, syncCoverBox, clearCoverSel,
+};

@@ -1,5 +1,5 @@
 # =============================================================================
-# test_pdftosvg_page_jump_js.py — resources/web/page-jump.js の純粋関数の単体
+# test_pdftosvg_page_jump_js.py — resources/web/rail.js の `resolveJump` の純粋関数の単体
 # =============================================================================
 # `resolveJump` はファイル一覧と通し先頭 index を引数で受ける (S を読まない) ので、
 # 共有ページの状態を汚さずに境界だけを固定できる。
@@ -15,7 +15,7 @@ START = [0, 2]
 
 @pytest.fixture(scope="module")
 def pj(edge_page):
-    edge_page.evaluate("import('/page-jump.js').then(m => { window.__pj = m; })")
+    edge_page.evaluate("import('/rail.js').then(m => { window.__pj = m; })")
     return edge_page
 
 

@@ -31,7 +31,8 @@ import {
   clientToPage, pageSizeOf, placeRect, scaleFromHandle, CORNER_HANDLES_HTML, EDGE_HANDLES_HTML, JITTER_EPS_PT,
 } from "./geometry.js";
 import { pinnedAxes, previewScale, restoreNodes, snapshotNodes } from "./scale-preview.js";
-import { S, pkey, svgKey } from "./state.js";
+import { S, pkey, pageArgs, svgKey } from "./state.js";
+import { errText, toast } from "./dom.js";
 
 var MOVE_STEP_PT = 1;        // 矢印キー 1 回の移動量 (pt)
 var MOVE_STEP_SHIFT_PT = 10; // Shift+矢印キー 1 回の移動量 (pt)
@@ -59,7 +60,7 @@ var ARROW_DIRS = Object.freeze({
   ArrowDown: [0, 1],
 });
 
-let ui = null;     // { rpc, afterEdit, toast, host, hasPendingText, onSelection } を app.js が注入する
+let ui = null;     // { rpc, afterEdit, host, hasPendingText, onSelection } を app.js が注入する
 let selKey = null; // `S.moveSel` を選んだページのキー (`pkey()`)
 let drag = null;   // 選択枠のドラッグ中の状態 { origin, nodes, box, delta }
 // 送ったが応答待ちの選択の id。続けて Ctrl+クリックしたとき、先のクリックの分を落とさないために使う
@@ -239,10 +240,10 @@ async function requestSel(args) {
   var sent = wantedIds;
   var res;
   try {
-    res = await ui.rpc("selectRegion", Object.assign({ fileIndex: pg.fileIndex, pageInFile: pg.pageInFile }, args));
+    res = await ui.rpc("selectRegion", Object.assign(pageArgs(pg), args));
   } catch (err) {
     if (wantedIds === sent) { wantedIds = null; }
-    ui.toast(String((err && err.message) || "選択できませんでした"), "error");
+    toast(errText(err, "選択できませんでした"), "error");
     return true;
   }
   // 取得中にページかツールが変わったか、別の選択を始めていたら捨てる
@@ -258,10 +259,10 @@ async function requestSel(args) {
 /** ラバーバンドで引いた範囲 (ページ座標) に、見た目かモデルの箱が完全に入る要素を選ぶ。
  *  `additive` なら今の選択に足す */
 async function selectInRegion(rect, additive) {
-  if (isBlockedPage()) { ui.toast(BLOCKED_REGION_MSG); return; }
+  if (isBlockedPage()) { toast(BLOCKED_REGION_MSG); return; }
   var ids = drawnIdsInRect(ui.host.querySelector("svg"), rect);
   if (additive) { ids = ids.concat(wantedIds || selectedIds()); }
-  if (!(await requestSel({ rect: rect, drawnIds: ids }))) { ui.toast(NO_ELEMENTS_MSG); }
+  if (!(await requestSel({ rect: rect, drawnIds: ids }))) { toast(NO_ELEMENTS_MSG); }
 }
 
 /** 画面の点の下にある、クリックで選ぶ要素の id (上から順に見る)。無ければ `null`。
@@ -311,7 +312,7 @@ function clickSelect(e) {
   if (id !== null) { pickElement(id, additive); return; }
   if (additive || ui.hasPendingText()) { return; }
   clearMoveSel();
-  if (isBlockedPage()) { ui.toast(BLOCKED_CLICK_MSG); }
+  if (isBlockedPage()) { toast(BLOCKED_CLICK_MSG); }
 }
 
 // 選択枠の mousedown。選んだ要素の SVG ノードと、それが元から持つ `transform` を覚えておく
@@ -347,9 +348,9 @@ async function commitMove(dx, dy) {
   var pg = S.PAGES[S.page];
   var res;
   try {
-    res = await ui.rpc("moveElements", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elIds: sel.elIds, dx: dx, dy: dy });
+    res = await ui.rpc("moveElements", pageArgs(pg, { elIds: sel.elIds, dx: dx, dy: dy }));
   } catch (err) {
-    ui.toast(String((err && err.message) || "移動できませんでした"), "error");
+    toast(errText(err, "移動できませんでした"), "error");
     // 選んでいた要素が消えた等で送れない選択を持ち続けると、次の移動も同じ理由で失敗する
     clearMoveSel();
     return false;
@@ -398,7 +399,7 @@ async function commitScale(m) {
       fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elIds: sel.elIds, ox: m.ox, oy: m.oy, sx: m.sx, sy: m.sy,
     });
   } catch (err) {
-    ui.toast(String((err && err.message) || "拡大縮小できませんでした"), "error");
+    toast(errText(err, "拡大縮小できませんでした"), "error");
     clearMoveSel();
     return null;
   }
@@ -419,7 +420,7 @@ async function commitReflow(frame) {
       fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elIds: sel.elIds, x0: frame.x, x1: frame.x + frame.w,
     });
   } catch (err) {
-    ui.toast(String((err && err.message) || "行を分け直せませんでした"), "error");
+    toast(errText(err, "行を分け直せませんでした"), "error");
     clearMoveSel();
     return false;
   }
@@ -473,7 +474,7 @@ async function applyPercent() {
   if (Math.abs(res.sx - ratio[0]) < 0.005 && Math.abs(res.sy - ratio[1]) < 0.005) { return; }
   var pct = [res.sx, res.sy].map(function (v) { return Math.round(v * 100); });
   var grew = ratio[0] > res.sx || ratio[1] > res.sy;
-  ui.toast((grew ? "ページに収まる大きさ" : "小さくできる限度") + "（幅 " + pct[0] + "%・高さ " + pct[1] + "%）にしました");
+  toast((grew ? "ページに収まる大きさ" : "小さくできる限度") + "（幅 " + pct[0] + "%・高さ " + pct[1] + "%）にしました");
 }
 
 /** % の欄。起動時に一度だけ張る。確定は Enter か、欄のまとまりを離れたとき。
@@ -530,9 +531,9 @@ async function putOnClipboard(kind) {
   var pg = S.PAGES[S.page];
   var spec = CLIP_KINDS[kind];
   try {
-    await ui.rpc(spec.method, { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elIds: sel.elIds });
+    await ui.rpc(spec.method, pageArgs(pg, { elIds: sel.elIds }));
   } catch (err) {
-    ui.toast(String((err && err.message) || spec.failMsg), "error");
+    toast(errText(err, spec.failMsg), "error");
     return;
   }
   // サーバの `state.clipboard` と同じ形の写しを持つ (取り直すと SVG を描き直すことになる)
@@ -552,9 +553,9 @@ async function pasteHere() {
   var key = pkey();
   var res;
   try {
-    res = await ui.rpc("pasteElements", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile });
+    res = await ui.rpc("pasteElements", pageArgs(pg));
   } catch (err) {
-    ui.toast(String((err && err.message) || "貼り付けられませんでした"), "error");
+    toast(errText(err, "貼り付けられませんでした"), "error");
     // 元の要素が消えていたときはサーバが置き場を消しているので、`state` を取り直して合わせる
     await ui.afterEdit();
     return;
@@ -576,7 +577,7 @@ function dropClipboard() {
   paintCutMarks(ui.host.querySelector("svg"));
   syncClipButtons();
   ui.rpc("clearClipboard").catch(function (err) {
-    ui.toast(String((err && err.message) || "置き場を空にできませんでした"), "error");
+    toast(errText(err, "置き場を空にできませんでした"), "error");
   });
 }
 

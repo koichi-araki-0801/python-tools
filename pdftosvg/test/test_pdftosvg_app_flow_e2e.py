@@ -762,7 +762,7 @@ def test_manual_cover_jitter_click_does_not_push_noop_undo(e2e_page, ocr_layer_p
     """1px 程度のジッター付きクリックは `updateCover` の no-op を送らない。
 
     送ると矩形が変わらない 1 段が Undo スタックへ積まれ、次の Ctrl+Z が「何も起きない」
-    ように見える (`cover.js` の `rectsNearlyEqual`)。Undo 1 回で「置いた」こと自体が
+    ように見える (`rect-overlay.js` の `rectsNearlyEqual`)。Undo 1 回で「置いた」こと自体が
     取り消されることを確かめれば、ジッターの `updateCover` が積まれていないと分かる。
     """
     page = e2e_page
