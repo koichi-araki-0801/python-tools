@@ -1779,15 +1779,15 @@ def test_cut_partially_deleted_pastes_rest(session):
     assert r["elIds"] == [hdr.id] and hdr in pg2.elements and body not in pg2.elements
 
 
-def test_cut_all_deleted_rejects_and_clears(session):
+def test_cut_all_deleted_clears_the_clipboard(session):
     body, pg2 = _two_pages(session)
     rpc_methods.dispatch(session, "cutElements", _p(elIds=[body.id]))
     rpc_methods.dispatch(
         session, "deleteRegion", _p(rect={"x": 0, "y": 35, "w": 100, "h": 30})
     )
-    with pytest.raises(ValueError, match="対象の要素が見つかりません。"):
-        rpc_methods.dispatch(session, "pasteElements", _p(1))
     assert session.clipboard is None
+    with pytest.raises(ValueError, match="貼り付けるものがありません。"):
+        rpc_methods.dispatch(session, "pasteElements", _p(1))
 
 
 def test_clipboard_follows_file_id_after_remove_file(session):
