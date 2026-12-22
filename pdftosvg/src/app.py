@@ -4,7 +4,7 @@ OS 標準の Edge を「アプリモード」で開いて UI を表示する
 (graph-editor と同方式)。本ファイルは小さなローカル HTTP サーバ (web.server) を
 起動し、Edge を起動・常駐管理する。ファイル入出力は UI 側 (resources/web) が
 `<input type=file>` / `<a download>` で行う — File System Access API は
-VDI の管理された Edge でクラッシュするため使わない (`resources/web/app.js` の「ファイル入出力」参照)。
+VDI の管理された Edge でクラッシュするため使わない (`resources/web/dom.js` の「ファイルの受け渡し」参照)。
 """
 
 from __future__ import annotations

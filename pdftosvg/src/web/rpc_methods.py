@@ -216,7 +216,7 @@ def _rpc_pageSvg(s: WebSession, args: dict) -> dict:
 def _editable_ids(pg: Page) -> List[int]:
     """画面で文言や書体を直せる文字の id。
 
-    動かせないページ (`move_blocked`) では、見えている字の多くが画像なので、置換した文字と
+    動かせないページ (`is_move_blocked`) では、見えている字の多くが画像なので、置換した文字と
     手で置いた文字だけにする。
     """
     can_edit = edit_filter(pg)

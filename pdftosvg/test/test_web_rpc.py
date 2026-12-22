@@ -1049,7 +1049,7 @@ def test_add_cover_sanitizes_and_caps_text(session):
 
 @pytest.mark.parametrize("bad_text", [0, False, ["a"], {"a": "b"}, 3.5])
 def test_add_cover_rejects_non_string_text(session, bad_text):
-    """``text`` は `_parse_rect_arg` と同じ「信用しない」方針: 文字列以外は ``str()`` で
+    """``text`` は `parse_rect_arg` と同じ「信用しない」方針: 文字列以外は ``str()`` で
     黙って文字列化せず拒否する (`0` を "or" 判定で空文字へ落とさないのも含む)。"""
     with pytest.raises(ValueError):
         rpc_methods.dispatch(

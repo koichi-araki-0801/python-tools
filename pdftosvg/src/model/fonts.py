@@ -43,8 +43,9 @@ BUNDLED_FONTS: Dict[Tuple[str, int], str] = {
     ("BIZ UDPGothic", 700): "BIZUDPGothic-Bold.ttf",
 }
 
-# 静的フォントの @font-face font-weight 範囲。bucket → "min max"。
 BOLD_MIN_WEIGHT = 600  # この太さ以上を太字とみなす (下の表の境目と同じ)
+
+# 静的フォントの @font-face font-weight 範囲。bucket → "min max"。
 STATIC_WEIGHT_RANGE: Dict[int, str] = {400: "1 599", 700: "600 1000"}
 
 # 同梱・可変フォント。family → VF ファイル名。wght 軸を保持したままサブセット埋め込み

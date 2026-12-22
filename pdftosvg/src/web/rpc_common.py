@@ -214,7 +214,7 @@ def _page_match_counts(page: Page, store: DictionaryStore) -> Tuple[int, int]:
     if not store.all():
         return applied, 0
     # 候補 (未置換) は `plan_replacements` の結果から直接数える。`_rpc_planPage` は候補を
-    # 「`dict_match` が無い文字要素」の側からも絞るが、`_iter_replacements` が返す要素は
+    # 「`dict_match` が無い文字要素」の側からも絞るが、`plan_replacements` が返す要素は
     # その条件を満たすものだけなので、再走査せずに数えても行数は一致する。
     waiting = {id(e) for e in texts if e.dict_match is None}
     plans = dict_apply.plan_replacements(page, store)

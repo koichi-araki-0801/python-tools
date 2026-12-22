@@ -305,7 +305,7 @@ function exportPageList(specValue, parseSpecFn) {
     return parseSpecFn(specValue, S.FILES[fi].pages)
       .map(function (n) { return { fileIndex: fi, pageInFile: n - 1 }; });
   }
-  return []; // page モードは `exportItems` (`app.js`) が 1 ページだけを組む
+  return []; // page モードは `exportItems` (`export.js`) が 1 ページだけを組む
 }
 
 function expCount(specValue, parseSpecFn) {

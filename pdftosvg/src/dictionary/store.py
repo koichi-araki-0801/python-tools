@@ -214,7 +214,7 @@ class DictionaryStore:
         self._index = {}
         self._norm_index = {}
         # 中身が変わる操作 (読み込み・追加・更新・削除・取り込み) はすべてここを通るので、
-        # ここで版番号を進める。`web/rpc_methods` がページごとの一致数の覚え置きの照合に使う。
+        # ここで版番号を進める。`web/rpc_common` がページごとの一致数の覚え置きの照合に使う。
         self.version += 1
         for m in self._mappings:
             key = normalize(m.source_raw)

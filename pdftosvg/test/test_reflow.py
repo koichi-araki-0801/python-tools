@@ -20,6 +20,7 @@ from model.elements import (
     TextElement,
 )
 from web import rpc_common, rpc_methods
+from web.commands import clone_for_paste
 from web.rpc_common import WebSession
 from web.undo_stack import UndoStack
 
@@ -280,8 +281,10 @@ def test_other_selections_are_refused(tmp_path, els):
         (dict(kind="line", y=130), True),  # 2 行の外
         (dict(kind="line", y=104, w=15), True),  # 文字の幅の半分に届かない
         (dict(kind="line", y=104, x=300), True),  # 別の列
+        (dict(kind="line", y=104, w=8, repeat=5), False),  # 列ごとに分かれた罫線
+        (dict(kind="bar", y=104, w=2, repeat=10, step=4), False),  # 点線
     ],
-    ids="line bar frame path fill underline outside short column".split(),
+    ids="line bar frame path fill underline outside short column pieces dots".split(),
 )
 def test_rule_between_the_lines_blocks_joining(tmp_path, rule, joins):
     """表の別々の行を、罫線をまたいでつながない (選んだのは文字だけ)。"""
@@ -298,8 +301,12 @@ def test_rule_between_the_lines_blocks_joining(tmp_path, rule, joins):
         framed = rule["kind"] == "frame"
         color = dict(stroke="#000000" if framed else None, fill="#cccccc")
         el = RectElement(bbox=box, rect=box, **color)
+    step = rule.get("step", w)
+    rules = [
+        clone_for_paste([el], i * step, 0, 0)[0] for i in range(rule.get("repeat", 1))
+    ]
     els = _pair()
-    s, _page = _session(tmp_path, *els, el)
+    s, _page = _session(tmp_path, *els, *rules)
     ids = [e.id for e in els]
     assert _call(s, "selectRegion", drawnIds=ids)["reflow"] is joins
     if joins:

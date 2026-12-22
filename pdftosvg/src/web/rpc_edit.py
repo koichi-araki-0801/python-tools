@@ -395,7 +395,7 @@ def _rpc_pasteElements(s: WebSession, args: dict) -> dict:
 
 def _border_width(args: dict) -> float:
     """``args["width"]`` を枠線の太さ (pt) にする。外部由来なので範囲を見る —
-    ``float()`` は ``inf`` / ``nan`` を通し、``_fmt`` がそれを書いて SVG が壊れる。
+    ``float()`` は ``inf`` / ``nan`` を通し、``fmt_num`` がそれを書いて SVG が壊れる。
     未指定 (``None``) だけを既定 1.0 とみなす (``or`` だと明示的な ``0`` が「未指定」に
     化けて範囲検査をすり抜ける)。``addBorder`` と ``updateBorder`` が同じ検査を共有する
     (片方だけ緩むのを防ぐ)。"""

@@ -36,11 +36,15 @@ from web.commands import ChangeCommand
 # (`dictionary/apply.py` の `_LINE_GAP_RATIO`) より緩くし、行間の広い本文も通す。
 _PICKED_GAP_RATIO = 2.0
 
-# 行の間の罫線の見分け方。`_RATIO` のうち上の 2 つは、ベースラインからの距離 (字の大きさの倍数)。
-_UNDERLINE_RATIO = 0.2  # ここまでの横線は、上の行の下線
-_GLYPH_TOP_RATIO = 0.6  # ここから上が、下の行の字の外
-_RULE_COVER_RATIO = 0.5  # 文字の幅のこの割合以上に掛かる横線を罫線とみなす
+# 行の間の罫線の見分け方。見る高さは、上の行の下線のすぐ下から、下の行の字の上の方まで (字の上端に
+# 食い込んで引かれた罫線も拾う)。上の 2 つは、ベースラインからの距離 (字の大きさの倍数)。
+_UNDERLINE_RATIO = 0.2
+_RULE_BOTTOM_RATIO = 0.6
 _RULE_MAX_PT = 3.0  # 罫線の太さの上限
+_RULE_GAP_PT = (
+    3.0  # この幅までの切れ目は、続いた線とみなす (点線や、列ごとに分かれた罫線)
+)
+_RULE_COVER_RATIO = 0.5  # 横線が文字の幅のこの割合以上に掛かれば、罫線とみなす
 
 # 実際の幅 / 見積もりの幅の範囲。壊れた箱の幅で行分けが崩れないように抑える。
 _ADVANCE_RATIO_MIN = 0.5
@@ -78,15 +82,13 @@ def _is_picked_run(page: Page, els: Sequence[Element]) -> bool:
     if len(els) < 2 or not all(_is_plain_line(e) for e in els):
         return False
     run = sorted(els, key=lambda e: e.origin_y)
-    area = Rect.around([e.bbox for e in run])
-    near = [e for e in page.live_elements() if e.bbox.touches(area)]
-    rules = [edge for e in near for edge in _horizontal_edges(e)]
-    return all(
-        _look(a) == _look(b)
-        and is_wrap_follower(a, b, _PICKED_GAP_RATIO)
-        and not any(_is_between(edge, a, b) for edge in rules)
-        for a, b in zip(run, run[1:])
-    )
+    pairs = list(zip(run, run[1:]))
+    if not all(
+        _look(a) == _look(b) and is_wrap_follower(a, b, _PICKED_GAP_RATIO)
+        for a, b in pairs
+    ):
+        return False
+    return not any(_has_rule_between(page, a, b) for a, b in pairs)
 
 
 def _is_plain_line(el: Element) -> bool:
@@ -104,25 +106,48 @@ def _look(el: TextElement) -> tuple:
     return el.weight, el.italic, el.color, el.manual_style, el.cover_box
 
 
-def _horizontal_edges(el: Element) -> List[Rect]:
+def _has_rule_between(page: Page, above: TextElement, below: TextElement) -> bool:
+    """上下に並ぶ 2 行の間を、横の罫線が仕切っているか。
+
+    ABCDEFG      <- above
+    ___ ___      <- 横線。短く分かれていても、合わせた幅で判定する
+    HIJKLMN      <- below
+    """
+    text = Rect.around([above.bbox, below.bbox])
+    top = above.origin_y + above.font_size * _UNDERLINE_RATIO
+    bottom = below.origin_y - below.font_size * _RULE_BOTTOM_RATIO
+    spans = sorted(
+        (max(text.x, line.x), min(text.x1, line.x1 + _RULE_GAP_PT))
+        for el in page.live_elements()
+        if el.bbox.touches(text)
+        for line in _horizontal_lines(el)
+        if top < line.y + line.h / 2 < bottom
+    )
+    covered, end = 0.0, text.x
+    for x0, x1 in spans:  # 重なる所は 1 回だけ数える
+        covered += max(0.0, x1 - max(x0, end))
+        end = max(end, x1)
+    return covered >= text.w * _RULE_COVER_RATIO
+
+
+def _horizontal_lines(el: Element) -> List[Rect]:
     """要素が描く横線。斜めの線・縦線・枠の無い背景の塗りには無い。
 
     表の罫線は、線・細く塗った四角・枠線・それらを 1 つにまとめたパスのどれでも描かれる。
     """
     if isinstance(el, LineElement):
-        return [el.bbox] if _is_flat(el.bbox) else []
-    if not isinstance(el, (RectElement, PathElement)):
-        return []
-    outlines = path_outlines(el.d) if isinstance(el, PathElement) else [_corners(el)]
-    if el.stroke and el.stroke != "none":
-        sides = [pair for line in outlines for pair in zip(line, line[1:])]
+        lines = [el.bbox]
+    elif isinstance(el, (RectElement, PathElement)):
+        is_path = isinstance(el, PathElement)
+        outlines = path_outlines(el.d) if is_path else [_corners(el)]
+        if el.stroke and el.stroke != "none":
+            sides = [pair for line in outlines for pair in zip(line, line[1:])]
+        else:
+            sides = outlines  # 塗りだけなら、図形ごと細いものが罫線
+        lines = [_box_of(points) for points in sides]
     else:
-        sides = outlines  # 塗りだけなら、図形ごと細いものが罫線
-    return [box for box in map(_box_of, sides) if _is_flat(box)]
-
-
-def _is_flat(box: Rect) -> bool:
-    return box.h <= _RULE_MAX_PT < box.w
+        return []
+    return [r for r in lines if r.h <= _RULE_MAX_PT and r.h <= r.w]
 
 
 def _box_of(points: Sequence[Point]) -> Rect:
@@ -133,22 +158,6 @@ def _box_of(points: Sequence[Point]) -> Rect:
 def _corners(el: RectElement) -> List[Point]:
     r = el.rect
     return [(r.x, r.y), (r.x1, r.y), (r.x1, r.y1), (r.x, r.y1), (r.x, r.y)]
-
-
-def _is_between(edge: Rect, above: TextElement, below: TextElement) -> bool:
-    """横線 `edge` が、上下に並ぶ 2 行の間を仕切っているか。
-
-    ABCDEFG      <- above (下線はすぐ下に付くので、仕切りに数えない)
-    _______      <- edge
-    HIJKLMN      <- below
-    """
-    top = above.origin_y + above.font_size * _UNDERLINE_RATIO
-    bottom = below.origin_y - below.font_size * _GLYPH_TOP_RATIO
-    if not top < edge.y + edge.h / 2 < bottom:
-        return False
-    text = Rect.around([above.bbox, below.bbox])
-    covered = min(text.x1, edge.x1) - max(text.x, edge.x)
-    return covered >= text.w * _RULE_COVER_RATIO
 
 
 # ── 新しい幅 ──
@@ -181,9 +190,7 @@ class ReflowCommand(ChangeCommand):
     `dict_revert` に持つので、「元の文字に戻す」で元の場所に戻る。
     """
 
-    def __init__(
-        self, page: Page, els: Sequence[TextElement], x0: float, x1: float
-    ) -> Tuple[float, float]:
+    def __init__(self, page: Page, els: Sequence[TextElement], x0: float, x1: float):
         if not can_reflow(page, els):
             raise ValueError("この選択は行を分け直せません。")
         super().__init__(page)
