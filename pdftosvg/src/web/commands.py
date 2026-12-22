@@ -460,10 +460,10 @@ def _plan_text(changes: List[_Change], el: TextElement, m: AxisMap) -> None:
 # 当たらない)。ただし同じ向きのものが狭い間隔で何本も並んでいれば、バーコードや帯を積んだ塗りの
 # 一部とみなして普通に伸ばす (太さだけ残すと、間隔との比が変わって形が崩れる)。
 # 画面のプレビュー (`scale-preview.js` の `findRules`) と同じ条件に保つ。
-RULE_MAX_THICKNESS = 2.0
-RULE_MIN_ASPECT = 4.0
-RULE_PACK_RANGE = 10.0  # この距離 (pt) の中に
-RULE_PACK_COUNT = 3  # ほかの細い矩形がこの本数以上あれば、並びの一部とみなす
+_RULE_MAX_THICKNESS = 2.0
+_RULE_MIN_ASPECT = 4.0
+_RULE_PACK_RANGE = 10.0  # この距離 (pt) の中に
+_RULE_PACK_COUNT = 3  # ほかの細い矩形がこの本数以上あれば、並びの一部とみなす
 _RULE_SCAN_MAX = 200  # 1 本ごとに見る近所の上限 (矩形の多いページで固まらないように)
 
 
@@ -473,7 +473,7 @@ def _is_thin_fill(el: Element) -> bool:
     if el.fill in (None, "none"):
         return False
     short, long = sorted((el.rect.w, el.rect.h))
-    return short <= RULE_MAX_THICKNESS and long >= short * RULE_MIN_ASPECT
+    return short <= _RULE_MAX_THICKNESS and long >= short * _RULE_MIN_ASPECT
 
 
 def _rule_ids(picked: Sequence[Element]) -> set:
@@ -495,7 +495,7 @@ def _rule_ids(picked: Sequence[Element]) -> set:
 
 
 def _is_packed(spans: list, i: int) -> bool:
-    """i 番目の近くに、長辺が半分以上重なる矩形が `RULE_PACK_COUNT` 本以上並んでいるか。"""
+    """i 番目の近くに、長辺が半分以上重なる矩形が `_RULE_PACK_COUNT` 本以上並んでいるか。"""
     center, lo, hi, _id = spans[i]
     count = 0
     for step in (-1, 1):
@@ -504,11 +504,11 @@ def _is_packed(spans: list, i: int) -> bool:
             if not 0 <= j < len(spans):
                 break
             c, a, b, _other = spans[j]
-            if abs(c - center) > RULE_PACK_RANGE:
+            if abs(c - center) > _RULE_PACK_RANGE:
                 break
             if min(hi, b) - max(lo, a) >= min(hi - lo, b - a) / 2:
                 count += 1
-                if count >= RULE_PACK_COUNT:
+                if count >= _RULE_PACK_COUNT:
                     return True
     return False
 

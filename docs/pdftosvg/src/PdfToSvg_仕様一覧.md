@@ -181,7 +181,7 @@ title: PdfToSvg 仕様一覧（画面項目 / 入出力 / RPC・HTTP / テスト
 | 50 | `test_web_rpc.py::test_plan_page_warning_kind_for_applied_and_pending` ほか | `planPage` の `warning` が置換済み・未適用の両方で種類の文字列になること、行数が元と同じなら高さ超過にしないこと、1 行の語の改行は高さ超過、`_apply_plans` 経由で行情報が記録されること、辞書登録・上書き・JSON 読み込みで改行が正規化されること（`test_store_matcher.py::test_import_json_normalizes_target_newlines` を含む） | 枠超過の種類が正しく返り、改行が 1 種に揃う | 未 |
 | 51 | `test_web_rpc.py::test_cover_font_size_halves_for_two_lines` ほか、`test_cover.py::test_cover_rect_grows_to_cover_all_lines` | 上書きの字の大きさ（1 行は従来どおり高さ × 0.7、2 行で半分、下限 4pt、改行の段数が行数の下限）、語だけを変えても字の大きさを計算し直すこと、背景矩形が描く行の範囲まで広がること | 上書きの語が枠の中に収まり、元の字が透けない | 未 |
 | 52 | `test_dict_revert.py::test_replace_command_records_and_undoes_line_info` ほか | `ReplaceTextCommand` が行情報を書いて Undo で戻すこと、「戻す」で行情報が消えること、折返し置換のあとの単独行の置換でも行情報が保たれること | 行情報が置換・Undo・戻しと整合する | 未 |
-| 53 | `test_geometry_ops.py` | `translate_path_d` が M/L/C/H/V/Z の数値を平行移動し、矩形形・0・負の移動量も扱い、相対座標・円弧のコマンドを拒否すること | path と画像のクリップ形状を正しく動かせる | 未 |
+| 53 | `test_geometry_ops.py` | `map_path_d` が M/L/C/H/V/Z の数値を平行移動し、矩形形・0・負の移動量も扱い、相対座標・円弧のコマンドを拒否すること | path と画像のクリップ形状を正しく動かせる | 未 |
 | 54 | `test_move_command.py` | `MoveCommand` が型ごとの座標を平行移動し、z を前後関係を保ったまま最前面へ付け直し、Undo で座標と z を戻すこと、移動後の「戻す」が動いた先に残ること、動かせない path では何も変えず例外になること | 移動が Undo 可能で、他の機能と整合する | 未 |
 | 55 | `test_web_rpc.py::test_select_region_only_fully_inside` ほか | `selectRegion` が完全に入る要素だけを返すこと、`moveElements` のページ内への丸め・OCR 文字層のページでの拒否・他ページの id と数でない値の拒否・Undo、`state` の `moveBlocked`、折返し置換→移動→Undo ですべて戻ること | 移動の RPC がクライアントを信用せずに安全に動く | 未 |
 | 56 | `test_pdftosvg_move_js.py` | `clampDelta` がページの四辺で移動量を止めること、矢印キーの移動量（1pt / Shift で 10pt、矢印以外は null）と定数（実ブラウザ単体） | プレビューの位置が確定後の位置とそろう | 未 |

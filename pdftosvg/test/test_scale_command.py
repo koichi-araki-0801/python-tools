@@ -18,7 +18,7 @@ from model.elements import (
     Rect,
     RectElement,
 )
-from model.geometry_ops import scale_path_d
+from model.geometry_ops import AxisMap, map_path_d
 from web import rpc_methods
 from web.commands import (
     ReplaceTextCommand,
@@ -47,12 +47,11 @@ def _near(r, x, y, w, h):
     assert (r.x, r.y, r.w, r.h) == pytest.approx((x, y, w, h))
 
 
-def test_scale_path_d():
-    assert scale_path_d("M10,10 L20,10 H30 V40 Z", 10, 10, 2, 3) == (
-        "M10,10 L30,10 H50 V100 Z"
-    )
+def test_map_path_d_scales_about_a_point():
+    m = AxisMap.scale_about(10, 10, 2, 3)
+    assert map_path_d("M10,10 L20,10 H30 V40 Z", m) == ("M10,10 L30,10 H50 V100 Z")
     with pytest.raises(ValueError):
-        scale_path_d("M0,0 l1,1", 0, 0, 2, 2)
+        map_path_d("M0,0 l1,1", m)
 
 
 def test_scale_each_kind_keeps_line_widths():

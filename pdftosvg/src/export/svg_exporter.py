@@ -906,7 +906,6 @@ def _image_tag(
 # 指しているので、関数そのものは改名せず別名を足す。
 with_margin = _with_margin
 intersects_export = _intersects_export
-center = _center
 cover_box = _cover_box
 cover_sampler = _cover_sampler
 mergeable_fill = _mergeable_fill

@@ -41,24 +41,12 @@ class AxisMap:
         return Rect(self.x(r.x), self.y(r.y), r.w * self.sx, r.h * self.sy)
 
 
-def translate_path_d(d: str, dx: float, dy: float) -> str:
-    """path の `d` を (dx, dy) だけ平行移動する。
-
-    例: "M0,0 L10,0 Z" -> "M1,2 L11,2 Z" (dx=1, dy=2)
-    """
-    return map_path_d(d, AxisMap(tx=dx, ty=dy))
-
-
-def scale_path_d(d: str, ox: float, oy: float, sx: float, sy: float) -> str:
-    """path の `d` を、点 (ox, oy) を動かさずに拡大縮小する。"""
-    return map_path_d(d, AxisMap.scale_about(ox, oy, sx, sy))
-
-
 def map_path_d(d: str, m: AxisMap) -> str:
     """path の `d` の座標を `m` で写す。
 
     対象は絶対座標の M/L/C/H/V/Z だけ (`pdf_engine._items_to_path_d` の出力)。
     区切り文字はそのまま残し、数値だけ書き換える。
+    例: "M0,0 L10,0 Z" -> "M1,2 L11,2 Z" (tx=1, ty=2 の平行移動)
     """
     if _CMD_RE.sub("", d).strip():
         raise ValueError(_UNMOVABLE)
