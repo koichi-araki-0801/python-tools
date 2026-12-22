@@ -261,6 +261,8 @@
   place-items: center;
   min-width: 0;
   overflow: hidden;
+  /* 上下に浮かぶ帯の間にページを収める。値は帯の実寸から `app.js` の `watchBars` が入れる */
+  padding: var(--bar-top, 16px) 0 var(--bar-bottom, 16px);
 }
 
 /* ページ書類 */
@@ -632,45 +634,34 @@ textarea.multiline {
 .float-tools .segment button { white-space: nowrap; padding: 0 6px; gap: 5px; }
 .float-tools .ft-div { width: 1px; align-self: stretch; background: var(--border); margin: 3px 2px; }
 .float-tools .btn { height: 34px; padding: 0 6px; gap: 5px; }
-/* 枠線ツールの色・太さ */
-.border-opts, .crop-opts { display: flex; align-items: center; gap: 8px; }
-.border-opts[hidden], .crop-opts[hidden] { display: none; }
-.crop-opts label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink); white-space: nowrap; cursor: pointer; }
-.cover-opts { display: flex; align-items: center; gap: 8px; }
-.cover-opts[hidden] { display: none; }
 /* 移動ツールの切り取り・コピー・貼り付け */
 .move-opts { display: flex; align-items: center; gap: 2px; }
 .move-opts[hidden] { display: none; }
-.scale-opts { display: flex; align-items: center; gap: 10px; padding: 0 6px; }
-.scale-opts[hidden] { display: none; }
-/* 移動ツールの帯が 2 段に折り返す幅では、ページを帯の下から始める (上端の要素が帯に隠れて選べなくなるのを防ぐ) */
-@media (max-width: 1640px) {
-  .editor.tool-move { padding-top: 102px; }
-}
-.scale-opts label { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); white-space: nowrap; }
-.scale-opts input[type="number"] { box-sizing: border-box; width: 58px; height: 30px; border: 1px solid var(--border-strong); border-radius: 7px; text-align: center; font-family: var(--font-ui); font-size: 12px; color: var(--ink); background: var(--paper); }
-.scale-opts input:disabled { opacity: .45; cursor: not-allowed; }
+/* 道具ごとの入力欄（右のパネルの先頭に、選んでいる道具の分だけ出す） */
+.tool-opts { display: flex; flex-direction: column; gap: 8px; flex: none; }
+.tool-opts[hidden] { display: none; }
+.tool-opts .field-label { margin-bottom: -4px; }
+.tool-opts .row { display: flex; align-items: center; gap: 14px; }
+.tool-opts label:not(.field-label) { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink); white-space: nowrap; }
+.tool-opts input[type="number"] { box-sizing: border-box; width: 62px; height: 30px; border: 1px solid var(--border-strong); border-radius: 7px; text-align: center; font-family: var(--font-ui); font-size: 12px; color: var(--ink); background: var(--paper); }
+.tool-opts input[type="color"] { width: 30px; height: 30px; padding: 0; border: 1px solid var(--border-strong); border-radius: 7px; background: none; cursor: pointer; }
+.tool-opts :disabled { opacity: .45; cursor: not-allowed; }
 /* 文字の編集ツールの編集欄（右のパネルに縦に並べる。文言・書体・大きさと太字・適用） */
-.textedit-opts { display: flex; flex-direction: column; gap: 8px; flex: none; }
-.textedit-opts[hidden] { display: none; }
 .textedit-opts select, .textedit-opts input[type="number"] { height: 32px; border: 1px solid var(--border-strong); border-radius: 7px; font-family: var(--font-ui); font-size: 12px; color: var(--ink); background: var(--paper); }
 .textedit-opts .te-row { display: flex; align-items: center; gap: 8px; }
 .textedit-opts .te-size { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
 .textedit-opts .te-size input { box-sizing: border-box; width: 70px; text-align: center; }
-.textedit-opts .field-label { margin-bottom: -4px; }
 .textedit-opts .te-bold { display: flex; align-items: center; gap: 2px; color: var(--ink); cursor: pointer; }
 .textedit-opts .te-bold svg { width: 16px; height: 16px; }
 .textedit-opts .btn { justify-content: center; }
-.textedit-opts :disabled { opacity: .45; cursor: not-allowed; }
 .tool-textedit #trim-stage svg [data-el] { cursor: pointer; }
-/* 手順 3 の右パネルは、文字の編集の欄を出して収まらないときだけ縦にスクロールする (収まる間は見た目が変わらない)。
-   欄を出している間は「このページの編集」と「使い方」を縮めずに下へ続ける。`#trim-dyn` は縮めるための
+/* 手順 3 の右パネルは、道具の欄を出して収まらないときだけ縦にスクロールする。欄を出している間は「このページの編集」と
+   「使い方」を縮めずに続ける。余りがあれば伸ばすので、「使い方」はパネルの下端から動かない。`#trim-dyn` は縮めるための
    min-height:0 をインラインで持つので、ここだけ !important で上書きする */
 [data-screen="3"] .panel-body { overflow-y: auto; }
-.textedit-opts:not([hidden]) + #trim-dyn { min-height: auto !important; flex: none !important; }
+.tool-opts:not([hidden]) ~ #trim-dyn { min-height: auto !important; flex: 1 0 auto !important; }
 /* 文字の編集で選んだ要素の枠（上書きの選択と同じ緑。クリックを下の SVG へ通す） */
 .te-box { position: absolute; border: 2px solid var(--good); box-shadow: 0 0 0 3px oklch(0.62 0.12 150 / 0.25); border-radius: 3px; pointer-events: none; }
-.cover-opts input { width: 200px; height: 30px; border: 1px solid var(--border); border-radius: 8px; padding: 0 10px; font-size: 13px; }
 .cover-rubber { position: absolute; border: 1.5px dashed var(--good); background: oklch(0.62 0.12 150 / 0.08); pointer-events: none; border-radius: 2px; }
 .cover-box { position: absolute; border: 2px solid var(--good); background: transparent; cursor: move; border-radius: 3px; box-sizing: border-box; }
 .cover-box.sel { box-shadow: 0 0 0 3px oklch(0.62 0.12 150 / 0.25); }
@@ -682,9 +673,6 @@ textarea.multiline {
 .border-box .h { position: absolute; width: 10px; height: 10px; background: #fff; border: 2px solid var(--accent); border-radius: 2px; }
 .border-box .h.nw { left: -6px; top: -6px; cursor: nwse-resize; } .border-box .h.se { right: -6px; bottom: -6px; cursor: nwse-resize; }
 .border-box .h.ne { right: -6px; top: -6px; cursor: nesw-resize; } .border-box .h.sw { left: -6px; bottom: -6px; cursor: nesw-resize; }
-.border-opts input[type="color"] { width: 30px; height: 30px; padding: 0; border: 1px solid var(--border-strong); border-radius: 7px; background: none; cursor: pointer; }
-.border-opts .bo-w { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
-.border-opts .bo-w input { box-sizing: border-box; width: 58px; height: 30px; border: 1px solid var(--border-strong); border-radius: 7px; text-align: center; font-family: var(--font-ui); font-size: 12px; color: var(--ink); background: var(--paper); }
 
 /* キャンバス内ズーム: スクロール枠・操作子 */
 .canvas-scroll { max-width: 100%; max-height: 100%; overflow: auto; display: flex; }
@@ -814,7 +802,7 @@ a:focus-visible,
 
 /* `.editor{display:grid}` / `.segment{display:inline-flex}` (author CSS) は UA の
    `[hidden]{display:none}` より詳細度が高く負けるため、色モードでも空の枠・重複した
-   セグメントが描かれてしまう。他の `[hidden]` (`.border-opts`) と同様に上書きする。 */
+   セグメントが描かれてしまう。他の `[hidden]` (`.tool-opts`) と同様に上書きする。 */
 #fig-editor[hidden], #exp-modes-gray[hidden], #pagenav-4[hidden], #fig-selist-box[hidden] { display: none; }
 .screen[data-screen="4"].gray #export-center { flex: none; width: 380px; border-left: 1px solid var(--border); background: var(--surface); padding: 22px 18px; }
 .screen[data-screen="4"].gray .sheet { max-width: none; }

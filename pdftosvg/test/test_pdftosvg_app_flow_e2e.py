@@ -1272,7 +1272,7 @@ _MEASURE_FLOAT_TOOLS_JS = """() => {
     }
     let maxTop = -Infinity, minBottom = Infinity;
     for (const c of ft.children) {
-        if (!shown(c) || c.id === "scale-opts") { continue; }  // 移動の % の欄だけは 2 段目に出る
+        if (!shown(c)) { continue; }
         const r = c.getBoundingClientRect();
         maxTop = Math.max(maxTop, r.top);
         minBottom = Math.min(minBottom, r.bottom);
@@ -2779,24 +2779,150 @@ def test_escape_during_scale_restores_the_view(e2e_page, vector_pdf):
     assert _drawn(page, "Header A") == pytest.approx(a)
 
 
-def test_move_toolbar_fits_at_1280(e2e_page, vector_pdf):
+_TOOLS = ("crop", "border", "cover", "move", "textedit")
+
+
+@pytest.fixture
+def resize(e2e_page):
+    """窓の大きさを変える関数。テストの後で元へ戻す (ページはほかのテストと共有している)。"""
+    old = e2e_page.viewport_size
+    yield lambda w, h: e2e_page.set_viewport_size({"width": w, "height": h})
+    e2e_page.set_viewport_size(old)
+
+
+_OUTSIDE_INPUTS_JS = """() => {
+    const scr = document.querySelector('[data-screen="3"]');
+    const pane = scr.querySelector('.panel-body'), pr = pane.getBoundingClientRect();
+    return Array.from(scr.querySelectorAll('input, select, textarea'))
+        .filter((e) => e.getClientRects().length && !e.closest('.page-jump, .pagenav-rail'))
+        .map((e) => { const r = e.getBoundingClientRect();
+            return [e.id, pane.contains(e) && r.left >= pr.left && r.right <= pr.right]; });
+}"""
+
+
+def test_tool_inputs_live_in_the_right_panel(e2e_page, resize):
+    """道具の入力欄は右のパネルだけに出る。帯はどの道具でも同じ高さで、「使い方」は動かない。"""
     page = e2e_page
-    old = page.viewport_size
-    page.set_viewport_size({"width": 1280, "height": 720})
-    try:
-        _goto_step3(page, vector_pdf)
-        page.click('[data-tool="move"]')
-        ed = page.locator('[data-screen="3"] .editor').bounding_box()
-        ids = ["#btn-cut", "#btn-paste", "#btn-deletesel", "#scale-w", "#scale-lock"]
-        for s in ids:
-            b = page.locator(s).bounding_box()
-            assert b["x"] >= ed["x"] and b["x"] + b["width"] <= ed["x"] + ed["width"], s
-        # 帯が 2 段になっても、ページの上端は帯の下にある
-        bar = page.locator('[data-screen="3"] .float-tools').bounding_box()
-        svg = page.locator("#trim-stage svg").bounding_box()
-        assert svg["y"] >= bar["y"] + bar["height"]
-    finally:
-        page.set_viewport_size(old)
+    resize(1920, 1080)
+    _goto_step3(page, FIXTURE)
+    assert page.evaluate(_OUTSIDE_INPUTS_JS) == []
+    bar = page.locator('[data-screen="3"] .float-tools')
+    bar_h = bar.bounding_box()["height"]
+    howto = page.locator("#trim-dyn .howto").bounding_box()
+    want = {
+        "crop": ["crop-all"],
+        "border": ["border-color", "border-width"],
+        "cover": ["cover-text"],
+        "move": ["scale-w", "scale-h", "scale-lock"],
+    }
+    for tool in _TOOLS:
+        page.click(f'[data-tool="{tool}"]')
+        seen = page.evaluate(_OUTSIDE_INPUTS_JS)
+        assert seen and all(ok for _id, ok in seen), (tool, seen)
+        if tool in want:
+            assert [i for i, _ok in seen] == want[tool]
+        assert bar.bounding_box()["height"] == bar_h, tool
+        now = page.locator("#trim-dyn .howto").bounding_box()
+        assert now["y"] + now["height"] == pytest.approx(
+            howto["y"] + howto["height"], abs=1
+        ), tool
+
+
+@pytest.mark.parametrize("tool", _TOOLS)
+def test_right_panel_scrolls_to_the_end_at_1280(e2e_page, tool):
+    page = e2e_page
+    _goto_step3(page, FIXTURE)
+    page.click(f'[data-tool="{tool}"]')
+    body = page.locator('[data-screen="3"] .panel-body')
+    body.evaluate("(e) => { e.scrollTop = e.scrollHeight; }")
+    end = page.locator("#trim-dyn .howto li").last.bounding_box()
+    pane = body.bounding_box()
+    assert end["y"] + end["height"] <= pane["y"] + pane["height"]
+
+
+# いちばん上・いちばん下までスクロールしたときに、帯の下へ隠れているページの高さ (px)
+_HIDDEN_JS = """() => {
+    const scr = document.querySelector('.screen.on'), R = (e) => e.getBoundingClientRect();
+    const cs = scr.querySelector('.canvas-scroll'), svg = cs.querySelector('svg');
+    const top = scr.querySelector('.float-tools');
+    const low = [...scr.querySelectorAll('.page-nav, .fig-hint')].filter((e) => R(e).height);
+    cs.scrollTop = 0;
+    const a = top ? Math.max(0, R(top).bottom - R(svg).top) : 0;
+    const y = R(svg).top;
+    cs.scrollTop = 1e6;
+    const b = Math.max(0, R(svg).bottom - Math.min(...low.map((e) => R(e).top)));
+    cs.scrollTop = 0;
+    return { a: a, b: b, y: y };
+}"""
+
+
+def _assert_edges_visible(page, screen, tools=(None,)):
+    zoom_in = f'[data-screen="{screen}"] [data-zoomact="in"]'
+    for zoomed in (False, True):
+        for _ in range(6 if zoomed else 0):
+            page.click(zoom_in)
+        tops = set()
+        for tool in tools:
+            if tool:
+                page.click(f'[data-tool="{tool}"]')
+            page.wait_for_timeout(100)
+            m = page.evaluate(_HIDDEN_JS)
+            assert (m["a"], m["b"]) == (0, 0), (screen, tool, zoomed, m)
+            tops.add(round(m["y"]))
+        assert len(tops) == 1, (screen, zoomed, tops)  # 道具を替えてもページは動かない
+
+
+@pytest.mark.parametrize("w,h", [(1280, 720), (1920, 1080), (1050, 720)])
+def test_bars_never_cover_the_page_edges(e2e_page, resize, stewardship_pdf, w, h):
+    """上下の帯は、100% でも拡大しても、ページの端を隠さない (1050px では帯が 2 段になる)。"""
+    page = e2e_page
+    resize(w, h)
+    page.goto(f"/?token={TOKEN}")
+    reset_session(page)
+    with page.expect_file_chooser() as fc_info:
+        page.click("#btn-pick")
+    fc_info.value.set_files(FIXTURE)
+    expect(page.locator("#filelist-count")).to_contain_text(
+        "1 ファイル", timeout=30_000
+    )
+    page.click("#btn-next")
+    expect(page.locator("#doc-master svg")).to_be_visible()
+    _assert_edges_visible(page, 2)
+    page.click("#btn-next")
+    expect(page.locator("#trim-stage svg")).to_be_visible()
+    # 1050px では、ボタンの多い「移動」だけ帯の段数が違うのでページの位置は変わってよい
+    tools = (None, *_TOOLS)
+    if w >= 1280:
+        _assert_edges_visible(page, 3, tools)
+    else:
+        for tool in tools:
+            _assert_edges_visible(page, 3, (tool,))
+            page.click('[data-screen="3"] [data-zoomact="reset"]')
+    page.goto(f"/?token={TOKEN}")
+    reset_session(page)
+    page.check("#mode-gray")
+    with page.expect_file_chooser() as fc_info:
+        page.click("#btn-pick")
+    fc_info.value.set_files(stewardship_pdf)
+    expect(page.locator("#filelist-count")).to_contain_text(
+        "1 ファイル", timeout=30_000
+    )
+    page.click("#btn-next")
+    expect(page.locator("#fig-stage svg")).to_be_visible(timeout=30_000)
+    _assert_edges_visible(page, 4)
+
+
+def test_move_box_follows_the_zoom(e2e_page, vector_pdf):
+    """選んだまま拡大しても、選択枠は文字に付いていく。"""
+    page = e2e_page
+    _goto_step3(page, vector_pdf)
+    _select_header_with_move_tool(page)
+    page.click('[data-screen="3"] [data-zoomact="in"]')
+    page.click('[data-screen="3"] [data-zoomact="in"]')
+    page.wait_for_timeout(200)
+    r = _drawn(page, "Header A")
+    ob = page.locator("#trim-stage .move-box").bounding_box()
+    assert (ob["x"], ob["width"]) == pytest.approx((r["x"], r["width"]), abs=2)
 
 
 _ALL_BOXES_JS = """() => Object.fromEntries(

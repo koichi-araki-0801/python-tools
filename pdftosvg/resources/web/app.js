@@ -384,12 +384,39 @@ import {
   // zoom=1 なら従来表示と一致。
   function scalePage(svgEl, w, h, editorEl) {
     var avW = Math.max(120, editorEl.clientWidth - 90);
-    var avH = Math.max(120, editorEl.clientHeight - 96);
+    // 上下の帯の分は `.editor` の padding で空けてある (`watchBars`)。その内側に余白 16px を残す
+    var pad = getComputedStyle(editorEl);
+    var avH = Math.max(120, editorEl.clientHeight - parseFloat(pad.paddingTop) - parseFloat(pad.paddingBottom) - 16);
     var fit = Math.min(avW / w, avH / h);
     fit = Math.max(0.05, Math.min(fit, 3));
     var sc = fit * curZoom();
     svgEl.style.width = (w * sc) + "px";
     svgEl.style.height = (h * sc) + "px";
+  }
+
+  var BAR_GAP_PX = 8; // 帯とページの表示域の間
+  /** 上下に浮かぶ帯の実寸を測り、ページの表示域を帯の間に限る。帯がページの端を隠すと、そこの要素を
+   *  見ることも選ぶこともできない。窓が狭いと帯が折り返して高くなるので、固定値にせず測り続ける。 */
+  function watchBars() {
+    app.querySelectorAll(".screen .editor").forEach(function (ed) {
+      var bars = Array.from(ed.querySelectorAll(".float-tools, .page-nav, .fig-hint"));
+      if (!bars.length) { return; }
+      var ob = new ResizeObserver(function () {
+        var box = ed.getBoundingClientRect(), top = 0, bottom = 0;
+        if (!box.height) { return; } // 表示していない手順
+        bars.forEach(function (b) {
+          var r = b.getBoundingClientRect(); if (!r.height) { return; }
+          if (b.classList.contains("float-tools")) { top = r.bottom - box.top; } else { bottom = Math.max(bottom, box.bottom - r.top); }
+        });
+        var want = [top, bottom].map(function (v) { return v ? Math.ceil(v) + BAR_GAP_PX + "px" : ""; }).join(" ");
+        if (ed.dataset.bars === want) { return; }
+        ed.dataset.bars = want;
+        ed.style.setProperty("--bar-top", want.split(" ")[0] || "16px");
+        ed.style.setProperty("--bar-bottom", want.split(" ")[1] || "16px");
+        if (ed.closest(".screen.on")) { rescaleCurrent(); }
+      });
+      bars.forEach(function (b) { ob.observe(b); });
+    });
   }
 
   // ── 7. キャンバス内ズーム (手順2・3、キャンバスのみ拡大縮小) ──
@@ -411,7 +438,11 @@ import {
     var data = pg && S.svgCache[svgKey(pg.fileIndex, pg.pageInFile)];
     if (svgEl && data) {
       scalePage(svgEl, data.width, data.height, app.querySelector('[data-screen="' + S.phase + '"] .editor'));
-      if (S.phase === 3) { drawSelBoxes(host); drawTextEditBox(); } // sel-box は host 相対なので再計算
+      // 枠はどれも host 相対の px なので、大きさが変わったら置き直す
+      if (S.phase === 3) {
+        drawSelBoxes(host); drawTextEditBox();
+        drawCoverOverlay(host); drawBorderOverlay(host); drawMoveOverlay();
+      }
       if (S.phase === 4) { drawFigOverlay(host); }
     }
     updateZoomLabel();
@@ -633,7 +664,7 @@ import {
   // ── 10. 編集ペイン (手順3): このページの編集 (削除・枠線・上書き) と使い方 ──
   var HOWTO = {
     normal: ["要素をクリックして「削除」。", "「範囲削除」はドラッグ範囲をまとめて削除。", "「枠線」「上書き」はドラッグで置きます。", "置いた後も動かせます。", "「移動」は範囲で囲んだ要素をドラッグか矢印キーで動かします。", "選択枠の四隅のつまみで拡大縮小します。Shift を押すと縦横を別々に伸ばせます。"],
-    scanned: ["画像の文字は辞書で置き換えられません。", "「上書き」を選び、置く所をドラッグします。", "上のボックスに置換語を入れます。", "画像の上に矩形と語が乗ります。", "置いた上書きは後から動かせます。"],
+    scanned: ["画像の文字は辞書で置き換えられません。", "「上書き」を選び、置く所をドラッグします。", "右の欄に置換語を入れます。", "画像の上に矩形と語が乗ります。", "置いた上書きは後から動かせます。"],
   };
   function howtoHTML() {
     var scanned = !!S.scanned[S.page];
@@ -1207,6 +1238,7 @@ import {
     installCropDrag();
     installCoverDrag(document.getElementById("trim-stage"));
     installBorderDrag(document.getElementById("trim-stage"));
+    watchBars();
     installMoveDrag();
     installScaleDrag();
     wireScaleOpts();
