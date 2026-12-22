@@ -195,6 +195,7 @@ def test_four_step_flow(e2e_page):
     # グレーモード専用のペインは色モードでは描かれない (hidden が .editor/.segment の display に負けない)
     expect(page.locator("#fig-editor")).to_be_hidden()
     expect(page.locator("#exp-modes-gray")).to_be_hidden()
+    expect(page.locator("#exp-range-note")).to_be_visible()
     expect(page.locator("#pagenav-4")).to_be_hidden()
     expect(page.locator("#fig-selist-box")).to_be_hidden()
     # ファイル名の案内は色モードの文言のまま (グレーモード専用の _fig1_gray. にならない)
@@ -503,6 +504,9 @@ def test_gray_figure_flow(e2e_page, stewardship_pdf):
 
     expect(page.locator('#stepbar .step[data-step="2"]')).to_be_hidden()
     expect(page.locator("#pagenav-4")).to_be_visible()
+    # 「ページを指定」はこのモードに無いので、その案内も出さない
+    expect(page.locator("#exp-spec-btn")).to_be_hidden()
+    expect(page.locator("#exp-range-note")).to_be_hidden()
     # 検出できたページは最初から採用済み (実線 1 つ)
     expect(page.locator("#fig-stage .fig-cand.sel")).to_have_count(1)
     expect(page.locator("#pagenav-4 .pg-row2.done")).to_have_count(1)

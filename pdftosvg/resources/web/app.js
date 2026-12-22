@@ -1077,6 +1077,8 @@ import {
     document.getElementById("pagenav-4").hidden = !S.gray;
     document.getElementById("fig-editor").hidden = !S.gray;
     document.getElementById("exp-modes-gray").hidden = !S.gray;
+    // 「ページを指定」の案内。グレーモードにはその選択肢が無い
+    document.getElementById("exp-range-note").hidden = S.gray;
     // グレーモードは SVG だけなので、形式の切り替えを出さない
     document.getElementById("exp-format-box").hidden = S.gray;
     document.getElementById("fig-selist-box").hidden = !S.gray;
