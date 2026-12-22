@@ -12,6 +12,7 @@ import copy
 import dataclasses
 from typing import List, Optional, Sequence, Tuple
 
+from dictionary.apply import can_reflow, join_fields
 from model.document import Page
 from model.elements import (
     DictMatch,
@@ -25,6 +26,7 @@ from model.elements import (
     RectElement,
     TextElement,
     cover_origin,
+    revert_info_of,
 )
 from model.geometry_ops import AxisMap, map_path_d
 
@@ -115,18 +117,7 @@ class ReplaceTextCommand:
         self.old_origin_y = el.origin_y
         self.old_revert = el.dict_revert
         # 箇所単位の「戻す」が復元に使う置換前状態。後続行 (extras) は id で持つ。
-        self.revert_info = DictRevertInfo(
-            text=el.text,
-            bbox=el.bbox,
-            wrap_align=el.wrap_align,
-            origin_y=el.origin_y,
-            extra_ids=[e.id for e in (extras or [])],
-            line_pitch=el.line_pitch,
-            wrap_first_baseline=el.wrap_first_baseline,
-            wrap_line_count=el.wrap_line_count,
-            manual_style=el.manual_style,
-            cover_box=el.cover_box,
-        )
+        self.revert_info = revert_info_of(el, extras or [])
 
     def redo(self) -> None:
         self.el.text = self.new_text
@@ -189,6 +180,7 @@ class RevertDictMatchCommand:
         self.extra_was_deleted = [e.deleted for e in self.extras]
         # 「戻す」は手で直した書体・大きさ・背景の四角も、置換する前の値へ戻す。undo で手の値ごと編集後へ戻す。
         self.cur_style = (el.manual_style, el.cover_box)
+        self.cur_reflow = (el.reflow, el.original_text)
 
     def redo(self) -> None:
         self.el.text = self.info.text
@@ -202,6 +194,9 @@ class RevertDictMatchCommand:
         self.el.dict_revert = None
         self.el.manual_style = self.info.manual_style
         self.el.cover_box = self.info.cover_box
+        self.el.reflow = self.info.reflow
+        if self.info.original_text is not None:
+            self.el.original_text = self.info.original_text
         for ex in self.extras:
             ex.deleted = False
 
@@ -216,6 +211,7 @@ class RevertDictMatchCommand:
         self.el.dict_match = self.cur_match
         self.el.dict_revert = self.info
         self.el.manual_style, self.el.cover_box = self.cur_style
+        self.el.reflow, self.el.original_text = self.cur_reflow
         for ex, was_deleted in zip(self.extras, self.extra_was_deleted):
             ex.deleted = was_deleted
 
@@ -611,6 +607,39 @@ class ScaleCommand:
         self.pages = (page,)
         by_id = {e.id: e for e in page.elements}
         self._changes = _plan_map(elements, by_id, AxisMap.scale_about(ox, oy, sx, sy))
+
+    def redo(self) -> None:
+        _apply(self._changes)
+
+    def undo(self) -> None:
+        _unapply(self._changes)
+
+
+class ReflowCommand:
+    """折り返した文字の箱を横 x0〜x1 に引き直し、字を伸ばさずに行を分け直す。
+
+    2 つ以上の元の行を渡すと、先頭の 1 つにつないで後続行を隠す (`head` が残る要素)。先頭の
+    `dict_revert` は写さないので、「戻す」では元の行が元の場所に戻る。
+    """
+
+    def __init__(self, page: Page, elements: Sequence[Element], x0: float, x1: float):
+        if not can_reflow(elements):
+            raise ValueError("この選択は行を分け直せません。")
+        self.label = "行の分け直し"
+        self.pages = (page,)
+        self.head = elements[0]
+        self.extras: List[Element] = []
+        fields: dict = {}
+        if len(elements) > 1:
+            self.head, extras, fields = join_fields(elements)
+            self.extras = list(extras)
+        box = fields.get("bbox", self.head.bbox)
+        fields.update(bbox=Rect(x0, box.y, x1 - x0, box.h), reflow=True)
+        self._changes: List[_Change] = []
+        for name, value in fields.items():
+            _add(self._changes, self.head, name, value)
+        for ex in self.extras:
+            _add(self._changes, ex, "deleted", True)
 
     def redo(self) -> None:
         _apply(self._changes)

@@ -377,9 +377,9 @@ def _body_ops(
                 anchor = punct
                 x = box.x + box.w * _ANCHOR_SHIFT[anchor]
     elif el.wrap_align is not None:
-        # 折返し連結の置換 (1 行): 下揃えのベースライン、横は元の行の揃え。
+        # 折返し連結の置換 (1 行): 縦は SVG と同じ `line_ys`、横は元の行の揃え。
         anchor = _WRAP_ANCHOR.get(el.wrap_align, "start")
-        x, y = box.x + box.w * _ANCHOR_SHIFT[anchor], el.origin_y
+        x, y = box.x + box.w * _ANCHOR_SHIFT[anchor], svg.line_ys(el, 1)[0][0]
         if not fonts.is_width_overflow(el.text, size, box.w):
             stretch = None
     else:

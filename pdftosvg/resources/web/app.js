@@ -664,7 +664,7 @@ import {
 
   // ── 10. 編集ペイン (手順3): このページの編集 (削除・枠線・上書き) と使い方 ──
   var HOWTO = {
-    normal: ["「範囲削除」はドラッグした範囲の文字を削除します。", "「枠線」「文字追加」はドラッグした範囲に追加します。", "「移動・編集」はクリックまたはドラッグで選択し、移動・拡大縮小・文字の修正・削除ができます。", "辺のつまみは縦か横だけ、四隅のつまみは縦横を一緒に伸ばせます。"],
+    normal: ["「範囲削除」はドラッグした範囲の文字を削除します。", "「枠線」「文字追加」はドラッグした範囲に追加します。", "「移動・編集」はクリックまたはドラッグで選択し、移動・拡大縮小・文字の修正・削除ができます。", "辺のつまみは縦か横だけ、四隅のつまみは縦横を一緒に伸ばせます。", "2 行以上の文字は、左右の辺で行を分け直せます。"],
     scanned: ["画像の文字は辞書で置き換えられません。", "「文字追加」を選び、追加する範囲をドラッグします。", "右の欄に文字を入力します。", "画像の上に四角と文字を重ねて表示します。", "追加した文字は、後から動かせます。"],
   };
   function howtoHTML() {
@@ -696,7 +696,7 @@ import {
     })).concat(covers.map(function (c) {
       return '<div class="edit-row" data-kind="cover"><span class="k">文字追加</span><span class="rlabel">' + (c.text ? "「" + esc(c.text) + "」" : "（四角のみ）") + '</span><button class="row-btn" data-del="' + c.elId + '">削除</button></div>';
     })).concat(edited.map(function (t) {
-      return '<div class="edit-row" data-kind="edited"><span class="k">文字修正</span><span class="rlabel">' + (t.original === t.text ? "「" + esc(t.text) + "」（書式）" : esc(t.original) + " → " + esc(t.text)) + '</span><button class="row-btn" data-revert="' + t.elId + '">戻す</button></div>';
+      return '<div class="edit-row" data-kind="edited"><span class="k">文字修正</span><span class="rlabel">' + (t.original === t.text ? (t.joined ? "行をつなぎ直し「" + esc(t.text) + "」" : "「" + esc(t.text) + "」（書式）") : esc(t.original) + " → " + esc(t.text)) + '</span><button class="row-btn" data-revert="' + t.elId + '">戻す</button></div>';
     })).join("");
     el.innerHTML = '<div class="field-label">このページの編集</div>' +
       (rows ? '<div class="change-list">' + rows + "</div>" : '<div class="edit-empty">このページに編集はありません</div>') +
@@ -715,6 +715,7 @@ import {
           await rpc("revertText", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elId: +b.dataset.revert });
         } catch (e) { toast(String((e && e.message) || e), "error"); }
         await afterEdit();
+        reselect(selectedIds()); // 戻した文字を選んでいたら、枠の幅と分け直せるかを取り直す
       });
     });
     el.querySelectorAll("[data-del]").forEach(function (b) {
@@ -1898,7 +1899,7 @@ import {
     syncCoverBox();
     initTextEdit({
       rpc: rpc, afterEdit: afterEdit, pageOf: function () { return S.PAGES[S.page]; }, toast: toast,
-      selectedIds: selectedIds, textIds: editableTextIds, isActive: isMoveActive,
+      selectedIds: selectedIds, reselect: reselect, textIds: editableTextIds, isActive: isMoveActive,
     });
     wireStatic();
     render();

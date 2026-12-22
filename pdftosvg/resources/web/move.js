@@ -12,6 +12,9 @@
 // 拡大縮小は、選択枠の四隅と辺のつまみ (反対の角・辺が基準) か、右のパネルの % の欄 (左上が基準) で行う。
 // つまみのドラッグも移動と同じく、離した 1 回だけ `scaleElements` を送る。
 //
+// 折り返した文字を選んだとき (`reflow`。判定はサーバ) の左右の辺だけは、字を伸ばさずに行を
+// 分け直す (`reflowText`)。行の分け方はサーバしか知らないので、引いている間は枠だけを動かす。
+//
 // 選択 (`S.moveSel`) はどのページで選んだかを `selKey` で覚え、表示ページが変わったら捨てる。
 // ページ送りの経路 (レール・ページ移動・前後ボタン) は `S.page` を書き換えて `render()` を呼ぶ
 // だけなので、各経路で解除を足すより、選択を読む所 (`currentSel`) で突き合わせる方が漏れない。
@@ -19,6 +22,7 @@
 // 選択は矩形を 2 つ持つ。`bbox` は画面に描かれた大きさで、選択枠の位置に使う。`limit` はモデルの
 // 箱の和で、ページ内へ収める丸めに使う (サーバと同じ箱で丸めないと、プレビューと確定後がずれる)。
 // 短い訳語に置換した文字は元の文字列の箱を持ち続けるので、2 つは一致しないことがある。
+// `reflow` の選択だけは、枠の横を `limit` に合わせる。引く幅が行を分ける幅そのものになるように。
 //
 // 切り取り・コピー・貼り付けの置き場はサーバに 1 つだけあり、画面は `state` の `clipboard` の
 // 写し (`S.clipboard`) で貼り付けボタンの可否と切り取り待ちの印を決める。印はページの SVG の
@@ -164,6 +168,7 @@ function drawMoveOverlay() {
   // 枠は描き直すたびに SVG のノードから測る (貼り付けた直後の選択はまだ `bbox` を持たない)
   sel.bbox = nodesBBox(svgEl, sel.elIds);
   if (!sel.bbox) { clearMoveSel(); return; }
+  if (sel.reflow) { sel.bbox.x = sel.limit.x; sel.bbox.w = sel.limit.w; }
   var box = document.createElement("div");
   box.className = "move-box";
   box.classList.toggle("fixed", isBlockedPage());
@@ -244,7 +249,7 @@ async function requestSel(args) {
   if (seq !== selSeq || key !== pkey() || !isMoveActive()) { return true; }
   if (!res.elIds.length) { clearMoveSel(); return false; }
   if (wantedIds === sent) { wantedIds = null; } // 待つ間に次を予約していたら、その分は残す
-  S.moveSel = { elIds: res.elIds, bbox: null, limit: res.bbox };
+  S.moveSel = { elIds: res.elIds, bbox: null, limit: res.bbox, reflow: res.reflow };
   selKey = key;
   drawMoveOverlay();
   return true;
@@ -368,7 +373,8 @@ function startScale(e, handle, box, svgEl) {
     x: e.clientX - (handle.indexOf("e") >= 0 ? r.right : r.left),
     y: e.clientY - (handle.indexOf("s") >= 0 ? r.bottom : r.top),
   };
-  scaling = { handle: handle, off: off, nodes: snapshotNodes(svgEl, sel.elIds), box: box, svgEl: svgEl, m: null };
+  var reflow = !!sel.reflow && (handle === "e" || handle === "w");
+  scaling = { handle: handle, off: off, nodes: snapshotNodes(svgEl, sel.elIds), box: box, svgEl: svgEl, m: null, reflow: reflow };
   ui.host.classList.add(SCALING_CLASS);
 }
 
@@ -397,9 +403,29 @@ async function commitScale(m) {
     return null;
   }
   if (res.sx === 1 && res.sy === 1) { return res; }
-  if (S.moveSel === sel) { sel.limit = res.bbox; }
+  if (S.moveSel === sel) { sel.limit = res.bbox; sel.reflow = res.reflow; }
   await ui.afterEdit();
   return res;
+}
+
+/** 枠の横の範囲 `frame` を `reflowText` で送り、行を分け直して描き直す。失敗したら false。
+ *  元の行をつないだときは、残った 1 つが選択になる */
+async function commitReflow(frame) {
+  var sel = currentSel(); if (!sel) { return false; }
+  var pg = S.PAGES[S.page];
+  var res;
+  try {
+    res = await ui.rpc("reflowText", {
+      fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elIds: sel.elIds, x0: frame.x, x1: frame.x + frame.w,
+    });
+  } catch (err) {
+    ui.toast(String((err && err.message) || "行を分け直せませんでした"), "error");
+    clearMoveSel();
+    return false;
+  }
+  if (S.moveSel === sel) { sel.elIds = res.elIds; sel.limit = res.bbox; sel.reflow = res.reflow; }
+  await ui.afterEdit();
+  return true;
 }
 
 /** つまみのドラッグ。起動時に一度だけ張る */
@@ -410,7 +436,7 @@ function installScaleDrag() {
     var p = clientToPage(d.svgEl, e.clientX - d.off.x, e.clientY - d.off.y);
     d.m = scaleFromHandle(sel.bbox, sel.limit, d.handle, p, pageSizeOf(d.svgEl));
     S.dragMoved = true;
-    previewScale(d.nodes, d.m);
+    if (!d.reflow) { previewScale(d.nodes, d.m); }
     placeBox(d.box, scaledFrame(sel.bbox, d.m), d.svgEl);
   });
   window.addEventListener("mouseup", async function () {
@@ -419,8 +445,14 @@ function installScaleDrag() {
     var sel = S.moveSel, to = d.m && sel ? scaledFrame(sel.bbox, d.m) : null;
     // 手ブレ程度の動きは移動と同じくクリック扱い (`JITTER_EPS_PT`)
     var still = !to || (Math.abs(to.w - sel.bbox.w) < JITTER_EPS_PT && Math.abs(to.h - sel.bbox.h) < JITTER_EPS_PT);
-    var res = still ? null : await commitScale(d.m);
-    if (!res || (res.sx === 1 && res.sy === 1)) {
+    var done = false;
+    if (!still && d.reflow) {
+      done = await commitReflow(to);
+    } else if (!still) {
+      var res = await commitScale(d.m);
+      done = !!res && (res.sx !== 1 || res.sy !== 1);
+    }
+    if (!done) {
       endScalePreview(d);
       drawMoveOverlay();
     }
@@ -529,7 +561,7 @@ async function pasteHere() {
   }
   clearMoveSel();
   if (res.elIds.length && key === pkey()) {
-    S.moveSel = { elIds: res.elIds, bbox: null, limit: res.bbox };
+    S.moveSel = { elIds: res.elIds, bbox: null, limit: res.bbox, reflow: res.reflow };
     selKey = key;
   }
   await ui.afterEdit();

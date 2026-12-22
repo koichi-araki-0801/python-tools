@@ -3440,3 +3440,104 @@ def test_scale_preview_matches_for_every_kind(e2e_page, tmp_path, handle):
     assert done != before
     for k, box in preview.items():
         assert done[k] == pytest.approx(box, abs=1.5), k
+
+
+# ── 左右の辺で行を分け直す ──
+
+
+def _two_line_pdf(tmp_path, *, rule=False):
+    doc = pymupdf.open()
+    pg = doc.new_page(width=600, height=400)
+    for i, t in enumerate(("Net asset value", "per share ratio")):
+        pg.insert_text((100, 100 + 24 * i), t, fontname="helv", fontsize=20)
+    if rule:
+        pg.draw_rect((100, 135, 240, 135.5), color=None, fill=(0, 0, 0))
+    pdf = tmp_path / "lines.pdf"
+    doc.save(pdf)
+    doc.close()
+    return pdf
+
+
+def _pick_lines(page, count):
+    page.click('[data-tool="move"]')
+    a, b = _drawn(page, "Net asset value"), _drawn(page, "per share ratio")
+    right = max(a["x"] + a["width"], b["x"] + b["width"])
+    _drag_region_px(page, a["x"] - 8, a["y"] - 8, right + 30, b["y"] + b["height"] + 20)
+    _wait_sel(page, count)
+    return a, b
+
+
+def _drag_region_px(page, x0, y0, x1, y1):
+    page.mouse.move(x0, y0)
+    page.mouse.down()
+    page.mouse.move(x1, y1, steps=5)
+    page.mouse.up()
+
+
+def _wait_line_count(page, text, count):
+    page.wait_for_function(
+        """([text, count]) => {
+            const n = Array.from(document.querySelectorAll('#trim-stage svg [data-el]'))
+                .find((t) => t.textContent.indexOf(text) >= 0);
+            return n && (n.querySelectorAll('tspan').length || 1) === count
+                && !document.querySelector('#trim-stage.scaling');
+        }""",
+        arg=[text, count],
+        timeout=10_000,
+    )
+
+
+def test_side_handle_joins_two_lines_and_splits_them_again(e2e_page, tmp_path):
+    page = e2e_page
+    _goto_step3(page, _two_line_pdf(tmp_path))
+    a, b = _pick_lines(page, 2)
+    grow = a["width"] * 1.6
+    _drag_handle(page, "e", grow, 0, release=False)
+    # 引いている間は枠だけが広がり、文字は元のまま
+    assert _drawn(page, "Net asset value")["width"] == pytest.approx(a["width"], abs=1)
+    frame = page.locator("#trim-stage .move-box").bounding_box()
+    assert frame["width"] > a["width"] * 2
+    page.mouse.up()
+    _wait_line_count(page, "Net asset value per", 1)
+    one = _drawn(page, "Net asset value per")
+    assert one["height"] == pytest.approx(a["height"], abs=3)
+    mid = (a["y"] + b["y"] + b["height"]) / 2
+    assert one["y"] + one["height"] / 2 == pytest.approx(mid, abs=3)
+    # 離しても枠は引いた幅のまま
+    after = page.locator("#trim-stage .move-box").bounding_box()
+    assert after["width"] == pytest.approx(frame["width"], abs=3)
+    expect(page.locator("#trim-dyn")).to_contain_text("行をつなぎ直し")
+    _drag_handle(page, "e", -grow, 0)
+    _wait_line_count(page, "Net asset value", 2)
+    page.locator("#trim-dyn [data-revert]").click()
+    _wait_line_count(page, "per share ratio", 1)
+    expect(page.locator("#trim-dyn [data-revert]")).to_have_count(0)
+
+
+def test_side_handle_stretches_when_a_rule_is_also_selected(e2e_page, tmp_path):
+    page = e2e_page
+    _goto_step3(page, _two_line_pdf(tmp_path, rule=True))
+    a, _b = _pick_lines(page, 3)
+    frame = page.locator("#trim-stage .move-box").bounding_box()
+    _drag_handle(page, "e", frame["width"], 0)
+    _wait_drawn_width(page, "Net asset value", a["width"], 2)
+    assert _drawn(page, "per share ratio")
+
+
+def test_side_handle_rewraps_a_replaced_word(e2e_page, tmp_path):
+    """辞書の連結で置き換えた文字も、字の大きさを変えずに 1 行にも 3 行以上にもなる。"""
+    page = e2e_page
+    word = "一口当たり純資産価額比率"
+    source = "Net asset value per share ratio"
+    _replace_and_goto_step3(page, _two_line_pdf(tmp_path), source, word, joined=True)
+    _wait_line_count(page, word, 2)
+    size = (
+        "() => document.querySelector('#trim-stage svg text').getAttribute('font-size')"
+    )
+    before = page.evaluate(size)
+    a = _pick_glyphs(page, word)
+    _drag_handle(page, "e", a["width"] * 1.3, 0)
+    _wait_line_count(page, word, 1)
+    _drag_handle(page, "e", -a["width"] * 1.7, 0)
+    _wait_line_count(page, word, 3)
+    assert page.evaluate(size) == before

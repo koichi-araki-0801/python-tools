@@ -394,7 +394,7 @@ def _cover_box(el: TextElement) -> Rect:
     """上書き矩形の箱。元の bbox を、複数行で描くときは行の範囲との和へ広げる。"""
     box = el.bbox
     lines, size = element_layout(el) if el.text else ([], draw_size(el))
-    if len(lines) > 1:
+    if len(lines) > 1 or (lines and el.reflow):
         if el.rotation:
             # 向きのある文字は回転前の箱で行の範囲を測り、表示の向きへ回して元の bbox と合わせる。
             local = _local_copy(el)
@@ -774,10 +774,10 @@ def _text_body_svg(
             elif punct == "middle":
                 x, base = el.bbox.x + el.bbox.w / 2, ' text-anchor="middle"'
     elif el.wrap_align is not None:
-        # 折返し畳み込み置換: 縦は下揃え (origin_y = 最終行のベースラインに据え直し済み)、
+        # 折返し畳み込み置換: 縦は下揃え (`_line_ys`。幅を引き直した文字は元の行の中央)、
         # 横は元の折返し行の揃え (`wrap_align`) を text-anchor で踏襲する。全幅への
         # 引き伸ばしはせず、合成領域の幅を超える恐れがあるときだけ textLength で圧縮する。
-        y, base = el.origin_y, ""
+        y, base = _line_ys(el, 1)[0][0], ""
         if el.wrap_align == "center":
             x, base = el.bbox.x + el.bbox.w / 2, ' text-anchor="middle"'
         elif el.wrap_align == "right":
@@ -826,7 +826,7 @@ _INK_DESCENT = 0.25
 
 
 def _line_ys(el: TextElement, k: int) -> Tuple[List[float], bool]:
-    """k 行 (k >= 2) の各行の y と、y が縦中央 (`dominant-baseline="central"`) か。
+    """k 行の各行の y と、y が縦中央 (`dominant-baseline="central"`) か。
 
     折返し連結はベースラインで並べる。元の行数 n 以下なら下揃え、超えたら上揃え:
 
@@ -836,6 +836,8 @@ def _line_ys(el: TextElement, k: int) -> Tuple[List[float], bool]:
         y1 = origin_y                y1 = y0 + p
                                      y2 = y0 + 2p
 
+    幅を引き直した文字 (`reflow`) の k <= n は、1 行目と最終行のベースラインの真ん中を中心に並べる
+    (k = n なら元の位置と同じ)。
     p は記録した `line_pitch` (手で大きさを固定したらその比で伸縮した `draw_pitch`)。行情報の
     無い要素 (記録より前に置換したもの) は下揃えにし、行間は描く大きさ × `LINE_PITCH_RATIO`
     にする。1 行の語は 1 行目を今の位置 (bbox の縦中央) に置いて下へ、上書きは行の固まり (高さ k 行分) を bbox の縦中央に置く。
@@ -846,6 +848,9 @@ def _line_ys(el: TextElement, k: int) -> Tuple[List[float], bool]:
         n, first = el.wrap_line_count, el.wrap_first_baseline
         if n is not None and first is not None and k > n:
             return [first + i * pitch for i in range(k)], False
+        if el.reflow and first is not None:
+            mid = (first + el.origin_y) / 2
+            return [mid + (i - (k - 1) / 2) * pitch for i in range(k)], False
         return [el.origin_y - (k - 1 - i) * pitch for i in range(k)], False
     cy = el.bbox.y + el.bbox.h / 2
     if el.manual_cover:

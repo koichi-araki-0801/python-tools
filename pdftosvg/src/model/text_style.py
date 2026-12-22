@@ -64,9 +64,10 @@ def is_drawn_edited(el: TextElement) -> bool:
     """書き出しで「編集済み」の描き方をするか (文言が変わった、または手の値がある)。
 
     置換していない元の文字は、書体や太さだけを変えたなら未編集の描き方のままにする (原点と
-    幅が元のまま残るので、右揃えの数字や行の途中の文字が隣へずれない)。
+    幅が元のまま残るので、右揃えの数字や行の途中の文字が隣へずれない)。行を分け直した文字は、
+    文言が同じでも行を組み直して描く。
     """
-    if el.text != el.original_text:
+    if el.reflow or el.text != el.original_text:
         return True
     if is_raw_text(el):
         return fixed_size(el) is not None
@@ -82,7 +83,17 @@ def is_raw_edited(el: TextElement) -> bool:
     """手で直した元の文字か (一覧・件数・「元の文字に戻す」の対象)。"""
     if not is_raw_text(el):
         return False
-    return el.text != el.original_text or is_hand_edited(el) or el.cover_box is not None
+    return (
+        el.text != el.original_text
+        or is_hand_edited(el)
+        or el.cover_box is not None
+        or is_joined_raw(el)
+    )
+
+
+def is_joined_raw(el: TextElement) -> bool:
+    """元の文字の複数行を 1 つにつないだものか (つなぐ前の行へ戻せるもの)。"""
+    return is_raw_text(el) and el.dict_revert is not None
 
 
 def is_hand_worded(el: TextElement) -> bool:

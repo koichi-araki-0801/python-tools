@@ -57,6 +57,7 @@ from web.commands import (
     EditTextCommand,
     MoveCommand,
     PasteCopyCommand,
+    ReflowCommand,
     ReplaceTextCommand,
     RestoreCommand,
     RevertDictMatchCommand,
@@ -682,7 +683,12 @@ def _rpc_editedList(s: WebSession, args: dict) -> dict:
     pg = s.page(_int_arg(args["fileIndex"]), _int_arg(args["pageInFile"]))
     return {
         "edited": [
-            {"elId": e.id, "text": e.text, "original": e.original_text}
+            {
+                "elId": e.id,
+                "text": e.text,
+                "original": e.original_text,
+                "joined": text_style.is_joined_raw(e),
+            }
             for e in _raw_edited(pg)
         ]
     }
@@ -820,10 +826,15 @@ def _rpc_revertDictMatch(s: WebSession, args: dict) -> dict:
     el = _find_text_element(pg, _int_arg(args["elId"]))
     if el is None or el.dict_revert is None:
         return {"reverted": False}
+    s.undo.push(_unfold_command(pg, el))
+    return {"reverted": True}
+
+
+def _unfold_command(pg: Page, el: TextElement) -> RevertDictMatchCommand:
+    """`el` を、置換する前か行をつなぐ前へ戻すコマンド。"""
     ids = set(el.dict_revert.extra_ids)
     extras = [e for e in pg.elements if e.id in ids and isinstance(e, TextElement)]
-    s.undo.push(RevertDictMatchCommand(el, extras))
-    return {"reverted": True}
+    return RevertDictMatchCommand(el, extras)
 
 
 def _rpc_applyDictMatch(s: WebSession, args: dict) -> dict:
@@ -944,7 +955,11 @@ def _rpc_selectRegion(s: WebSession, args: dict) -> dict:
     if _move_blocked(pg):  # 見えている字が画像のページでは、直せる文字だけを選ばせる
         can_edit = _edit_filter(pg)
         els = [e for e in els if can_edit(e)]
-    return {"elIds": [e.id for e in els], "bbox": _rect_payload(_union_bbox(els))}
+    return {
+        "elIds": [e.id for e in els],
+        "bbox": _rect_payload(_union_bbox(els)),
+        "reflow": not _move_blocked(pg) and dict_apply.can_reflow(els),
+    }
 
 
 def _num_arg(value, what: str = "移動量") -> float:
@@ -1049,7 +1064,56 @@ def _rpc_scaleElements(s: WebSession, args: dict) -> dict:
     if sx == 1.0 and sy == 1.0:
         return {"sx": 1, "sy": 1}
     s.undo.push(ScaleCommand(pg, els, ox, oy, sx, sy))
-    return {"sx": sx, "sy": sy, "bbox": _rect_payload(_union_bbox(els))}
+    return {
+        "sx": sx,
+        "sy": sy,
+        "bbox": _rect_payload(_union_bbox(els)),
+        "reflow": dict_apply.can_reflow(els),
+    }
+
+
+def _fit_reflow(u: Rect, pg: Page, x0: float, x1: float, least: float) -> Rect:
+    """引き直した横の範囲をページ内に収め、`least` より狭くしない。
+
+    狭すぎるときは、引いていない側の辺を動かさない。もとからはみ出している端は押し戻さない。
+    """
+    x0 = max(min(0.0, u.x), x0)
+    x1 = min(max(pg.width_pt, u.x1), x1)
+    if x1 - x0 < least:
+        if abs(x0 - u.x) > abs(x1 - u.x1):
+            x0 = x1 - least
+        else:
+            x1 = x0 + least
+    return Rect(x0, u.y, x1 - x0, u.h)
+
+
+def _rpc_reflowText(s: WebSession, args: dict) -> dict:
+    """折り返した文字の箱を横 x0〜x1 に引き直し、行を分け直す (Undo 可)。
+
+    元の文字の行を 2 つ以上選んでいれば 1 つにつなぐ。残った要素の id と新しい箱を返す。
+    """
+    pg = s.page(_int_arg(args["fileIndex"]), _int_arg(args["pageInFile"]))
+    if _move_blocked(pg):
+        raise ValueError("スキャンした画像のページでは、文字や線を動かせません。")
+    x0, x1 = (_num_arg(args.get(k), "幅") for k in ("x0", "x1"))
+    ids = _id_set_arg(args)
+    live = {e.id: e for e in pg.live_elements()}
+    if not ids or any(i not in live for i in ids):
+        raise ValueError("対象の要素が見つかりません。")
+    els = [live[i] for i in ids]
+    if not dict_apply.can_reflow(els):
+        raise ValueError("この選択は行を分け直せません。")
+    least = max(text_style.draw_size(e) * e.stretch_x for e in els)
+    box = _fit_reflow(_union_bbox(els), pg, x0, x1, least)
+    cmd = ReflowCommand(pg, els, box.x, box.x1)
+    s.undo.push(cmd)
+    clip = s.clipboard
+    if clip is not None and clip.kind == "cut" and clip.page is pg:
+        # 切り取り待ちの行をつないで隠したら、貼れないものが置き場に残らないようにする
+        if any(e.id in clip.ids for e in cmd.extras):
+            s.clipboard = None
+    head = cmd.head
+    return {"elIds": [head.id], "bbox": _rect_payload(head.bbox), "reflow": True}
 
 
 _PASTE_OFFSET_PT = 10.0  # 同じページへコピーを貼るときの右下へのずらし
@@ -1122,6 +1186,7 @@ def _paste_cut(s: WebSession, clip: _Clipboard, dst: Page) -> dict:
         "elIds": [e.id for e in els],
         "cleared": True,
         "bbox": _rect_payload(_union_bbox(els)),
+        "reflow": dict_apply.can_reflow(els),
     }
 
 
@@ -1141,6 +1206,7 @@ def _paste_copy(s: WebSession, clip: _Clipboard, dst: Page, file_id: int) -> dic
         "elIds": [c.id for c in clones],
         "cleared": False,
         "bbox": _rect_payload(_union_bbox(clones)),
+        "reflow": dict_apply.can_reflow(clones),
     }
 
 
@@ -1594,15 +1660,22 @@ def _edited_box(el: TextElement, ch: dict) -> Optional[bool]:
 
 
 def _rpc_revertText(s: WebSession, args: dict) -> dict:
-    """手で直した元の文字を、元の文言と書体へ戻す (Undo 可)。位置と拡大縮小は戻さない。"""
+    """手で直した元の文字を、元の文言と書体へ戻す (Undo 可)。位置と拡大縮小は戻さない。
+
+    行をつないだ文字は、つなぐ前の行へ戻す。先頭の行を先に手で直していたら、それも戻す。
+    """
     pg = s.page(_int_arg(args["fileIndex"]), _int_arg(args["pageInFile"]))
     el = _edit_target(pg, args.get("elId"))
     if not text_style.is_raw_edited(el):
         raise ValueError(_NOT_REVERTABLE)
+    s.undo.beginMacro()
+    if text_style.is_joined_raw(el):
+        s.undo.push(_unfold_command(pg, el))
     old = dataclasses.replace(
         TextEdit.of(el), text=el.original_text, manual_style=None, cover_box=None
     )
     s.undo.push(EditTextCommand(pg, [(el, old)]))
+    s.undo.endMacro()
     return {}
 
 
@@ -2042,6 +2115,7 @@ _HANDLERS: Dict[str, Callable[[WebSession, dict], dict]] = {
     "selectRegion": _rpc_selectRegion,
     "moveElements": _rpc_moveElements,
     "scaleElements": _rpc_scaleElements,
+    "reflowText": _rpc_reflowText,
     "copyElements": _rpc_copyElements,
     "cutElements": _rpc_cutElements,
     "pasteElements": _rpc_pasteElements,

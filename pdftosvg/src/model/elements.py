@@ -9,7 +9,7 @@ from __future__ import annotations
 import itertools
 import re
 from dataclasses import dataclass, field
-from typing import List, Optional, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 # 要素 ID 採番 (プロセス内で一意であれば十分)
 _id_counter = itertools.count(1)
@@ -182,6 +182,10 @@ class DictRevertInfo:
     # 置換する前から手で決めていた書体・太さと背景の四角 (元の文字も直せるため)。
     manual_style: Optional["ManualStyle"] = None
     cover_box: Optional[bool] = None
+    # 左右の辺で行を分け直していたか。
+    reflow: bool = False
+    # 行をつなぐ前の `original_text`。None = 戻すときに触らない。
+    original_text: Optional[str] = None
 
 
 @dataclass
@@ -247,6 +251,12 @@ class TextElement(Element):
     # 文字の進む向きだけに掛ける伸び率。縦横を別々の比で拡大縮小したときの、縦の比に対する
     # 横の比 (縦の比は `font_size` などへ掛け終えている)。1.0 = 字形を伸ばさない。
     stretch_x: float = 1.0
+    # 左右の辺で幅を引き直した印 (`wrap_align` を持つ要素だけ)。字を縮めずに行を分け、元の行数
+    # より減った行は元の行の固まりの縦中央に置く。
+    reflow: bool = False
+    # 元の行の実際の幅 / 見積もりの幅。元の文字をつないだとき (`ReflowCommand`) に求め、
+    # 行分けの幅の補正に使う (見積もりは字幅の詰まった書体で 1〜2 割大きい)。
+    advance_ratio: float = 1.0
     # 文字の後ろに背景色の四角を描くか (画面の「背景を四角で隠す」)。None = 既定の規則
     # (`text_style.has_cover_box`: 不可視の置換と手で置いた文字は描き、ほかは描かない)。
     cover_box: Optional[bool] = None
@@ -259,6 +269,24 @@ class TextElement(Element):
     def bold(self) -> bool:
         """太字相当か (weight>=600)。weight を単一ソースとする (辞書ヘッダ判定・エディタ表示の互換用)。"""
         return self.weight >= 600
+
+
+def revert_info_of(el: TextElement, extras: Sequence[Element]) -> DictRevertInfo:
+    """今の `el` へ戻すための復元情報。`extras` は一緒に隠す後続行。"""
+    return DictRevertInfo(
+        text=el.text,
+        bbox=el.bbox,
+        wrap_align=el.wrap_align,
+        origin_y=el.origin_y,
+        extra_ids=[e.id for e in extras],
+        line_pitch=el.line_pitch,
+        wrap_first_baseline=el.wrap_first_baseline,
+        wrap_line_count=el.wrap_line_count,
+        manual_style=el.manual_style,
+        cover_box=el.cover_box,
+        reflow=el.reflow,
+        original_text=el.original_text,
+    )
 
 
 @dataclass

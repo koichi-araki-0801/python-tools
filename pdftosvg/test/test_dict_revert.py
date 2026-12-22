@@ -27,6 +27,7 @@ def test_replace_command_records_revert_info_and_undo_clears_it():
         wrap_align=None,
         origin_y=20,
         extra_ids=[],
+        original_text="Item No.",
     )
     stack.undo()
     assert el.text == "Item No." and el.dict_revert is None

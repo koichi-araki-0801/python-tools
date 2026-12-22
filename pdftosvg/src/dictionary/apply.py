@@ -8,13 +8,21 @@ PDF には意味的な「表ヘッダ」が無いため、ヒューリスティ�
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field, replace
-from typing import List, Optional, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 from model.document import Page
-from model.elements import DictMatch, DictRevertInfo, Rect, TextElement
-from model.text_style import is_hand_worded
-from model.text_wrap import layout_box, target_overflow
+from model.elements import (
+    DictMatch,
+    Element,
+    Rect,
+    TextElement,
+    revert_info_of,
+)
+from model.fonts import estimate_text_width
+from model.text_style import is_hand_worded, is_raw_text
+from model.text_wrap import element_lines, layout_box, target_overflow
 
 from dictionary.store import DictionaryStore
 
@@ -29,6 +37,8 @@ _COLUMN_OVERLAP_RATIO = 0.5  # 同一列とみなす bbox 横方向オーバー�
 # 縦隣接とみなす baseline 差 (フォントサイズ比)。折返し leading は実測で font*1.0〜1.2
 # が標準。表の行ピッチ (= 別行のセル) を巻き込んで誤連結しないよう上限を 1.3 に絞る。
 _LINE_GAP_RATIO = 1.3
+# 利用者が自分で選んだ行をつなぐときの上限。選んだことが意図の印なので、行間の広い本文も通す。
+_PICKED_GAP_RATIO = 2.0
 _FONT_SIZE_TOL = 0.5  # 同一スタイルとみなす font_size 許容差(pt)
 _STRETCH_TOL = 1e-6  # 同一スタイルとみなす stretch_x の許容差 (計算の誤差の分だけ)
 
@@ -110,11 +120,13 @@ def _x_overlap_ratio(a: TextElement, b: TextElement) -> float:
     return ov / narrow if (ov > 0 and narrow > 0) else 0.0
 
 
-def _is_wrap_follower(top: TextElement, below: TextElement) -> bool:
+def _is_wrap_follower(
+    top: TextElement, below: TextElement, gap_ratio: float = _LINE_GAP_RATIO
+) -> bool:
     """below が top の直下に折り返された同一セルの続き行とみなせるか。"""
     gap = below.origin_y - top.origin_y
     return (
-        0 < gap <= max(top.font_size, below.font_size) * _LINE_GAP_RATIO
+        0 < gap <= max(top.font_size, below.font_size) * gap_ratio
         and _x_overlap_ratio(top, below) >= _COLUMN_OVERLAP_RATIO
         and abs(top.font_size - below.font_size) <= _FONT_SIZE_TOL
         and abs(top.stretch_x - below.stretch_x) <= _STRETCH_TOL
@@ -276,6 +288,110 @@ def joined_candidate(
     return element.text.strip(), False
 
 
+# ---- 選んだ行をつないで分け直す (画面の左右の辺のつまみ) ----
+
+
+def _can_join(el: Element) -> bool:
+    return (
+        isinstance(el, TextElement)
+        and is_raw_text(el)
+        and not el.invisible
+        and el.rotation == 0
+        and el.wrap_align is None
+        and el.dict_revert is None
+    )
+
+
+def _look(el: TextElement) -> tuple:
+    """つなぐ行どうしで揃っているべき見た目。元の書体名は含めない (表に無い書体は、同じ 1 つの
+    書体でも、和文の行と英数字だけの行で別の名前に置き換わる)。"""
+    return el.weight, el.italic, el.color, el.manual_style, el.cover_box
+
+
+def _is_picked_run(els: Sequence[Element]) -> bool:
+    """選んだ要素が、上から下へ 1 列に並ぶ元の文字だけで、1 つの文の続き行とみなせるか。"""
+    if len(els) < 2 or not all(_can_join(e) for e in els):
+        return False
+    run = sorted(els, key=lambda e: e.origin_y)
+    return all(
+        _look(a) == _look(b) and _is_wrap_follower(a, b, _PICKED_GAP_RATIO)
+        for a, b in zip(run, run[1:])
+    )
+
+
+def can_reflow(els: Sequence[Element]) -> bool:
+    """左右の辺で行を分け直せる選択か。
+
+    折返しの行情報を持つ 2 行以上の文字 1 つか、つなげる元の行の 1 組。一度分け直した文字は、
+    1 行になっていても分け直せる (狭めれば 2 行に戻せるように)。
+    """
+    if len(els) != 1:
+        return _is_picked_run(els)
+    el = els[0]
+    return (
+        isinstance(el, TextElement)
+        and el.wrap_align is not None
+        and not el.manual_cover
+        and el.rotation == 0
+        and (el.reflow or len(element_lines(el)) > 1)
+    )
+
+
+def _needs_space(left: str, right: str) -> bool:
+    """行の境目に空白をはさむか。両側が欧文のときだけ。桁の続き (`10,` と `000`) は詰める。"""
+    if not left or not right:
+        return False
+    a, b = left[-1], right[0]
+    if any(unicodedata.east_asian_width(c) in ("W", "F") for c in (a, b)):
+        return False
+    return not (b.isdigit() and (a.isdigit() or a in ",."))
+
+
+def _join_visible(parts: Sequence[str]) -> str:
+    """描く文としてつなぐ。`_join_for_candidate` は照合用で、和文が混ざると欧文の間も詰める。"""
+    out = ""
+    for part in (p.strip() for p in parts):
+        out += (" " if _needs_space(out, part) else "") + part
+    return out
+
+
+_ADVANCE_RATIO_RANGE = (0.5, 1.5)  # 壊れた箱の幅で行分けが崩れないように抑える
+
+
+def _advance_ratio(run: Sequence[TextElement]) -> float:
+    real = sum(t.bbox.w / t.stretch_x for t in run)
+    guess = sum(estimate_text_width(t.original_text, t.font_size) for t in run)
+    if real <= 0 or guess <= 0:
+        return 1.0
+    lo, hi = _ADVANCE_RATIO_RANGE
+    return min(hi, max(lo, real / guess))
+
+
+def join_fields(
+    els: Sequence[TextElement],
+) -> Tuple[TextElement, List[TextElement], dict]:
+    """つなげる組 (`can_reflow`) の先頭・後続行と、先頭へ書く項目 (項目名 -> 値)。"""
+    run = sorted(els, key=lambda e: e.origin_y)
+    head, extras = run[0], run[1:]
+    last = run[-1].origin_y
+    return (
+        head,
+        extras,
+        {
+            "text": _join_visible([t.text for t in run]),
+            "original_text": _join_visible([t.original_text for t in run]),
+            "bbox": _merged_bbox(run),
+            "origin_y": last,
+            "wrap_align": _detect_wrap_align(run),
+            "line_pitch": (last - head.origin_y) / len(extras),
+            "wrap_first_baseline": head.origin_y,
+            "wrap_line_count": len(run),
+            "advance_ratio": _advance_ratio(run),
+            "dict_revert": revert_info_of(head, extras),
+        },
+    )
+
+
 def _has_hand_edit(group: List[TextElement]) -> bool:
     return any(is_hand_worded(t) for t in group)
 
@@ -294,7 +410,8 @@ def _iter_replacements(page: Page, store: DictionaryStore):
     # 参照)。連結で一致しなければグループは解放され、
     # 各行が従来どおり単独照合される (後方互換)。
     for group in _wrap_groups(texts):
-        if len(group) < 2:
+        # つないだ文字は隠した後続行を自分の復元情報に持つ。さらに畳むとその情報が食い違う。
+        if len(group) < 2 or any(t.reflow for t in group):
             continue
         hit = _lookup_joined(store, group)
         if hit is None:
@@ -373,18 +490,8 @@ def has_replacement_candidate(page: Page, store: DictionaryStore) -> bool:
 def _apply_replacement(rep: _Replacement) -> None:
     """置換案をモデルへ反映 (初期自動適用用。Undo が要る場面では Command を使う)。"""
     # 箇所単位の「戻す」が復元に使う置換前状態 (`ReplaceTextCommand` と同じ内容)。
-    rep.element.dict_revert = DictRevertInfo(
-        text=rep.element.text,
-        bbox=rep.element.bbox,
-        wrap_align=rep.element.wrap_align,
-        origin_y=rep.element.origin_y,
-        extra_ids=[e.id for e in rep.extras],
-        line_pitch=rep.element.line_pitch,
-        wrap_first_baseline=rep.element.wrap_first_baseline,
-        wrap_line_count=rep.element.wrap_line_count,
-        manual_style=rep.element.manual_style,
-        cover_box=rep.element.cover_box,
-    )
+    if rep.element.dict_revert is None:
+        rep.element.dict_revert = revert_info_of(rep.element, rep.extras)
     rep.element.text = rep.target
     rep.element.dict_match = DictMatch(source=rep.source, target=rep.target)
     if rep.new_bbox is not None:  # 折返し畳み込み: 合成領域へ据え直す

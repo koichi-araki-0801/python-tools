@@ -24,7 +24,7 @@ from .fonts import (
     fits_width,
     is_width_overflow,
 )
-from .text_style import draw_pitch, fixed_size
+from .text_style import draw_pitch, draw_size, fixed_size, is_raw_text
 
 # 改行・上書きの行間隔 = `font_size * LINE_PITCH_RATIO`。
 LINE_PITCH_RATIO = 1.2
@@ -441,6 +441,20 @@ def layout_box(el: TextElement) -> Rect:
     return Rect(box.x, box.y, box.w / el.stretch_x, box.h)
 
 
+def _reflow_layout(el: TextElement) -> Tuple[List[str], float]:
+    """幅を引き直した文字の行と字の大きさ。縮めず、入らなければ行を増やす。
+
+    元の文字は `advance_ratio` で見積もりの幅を実際の幅へ直す (箱の側を割る)。行数が増えない
+    範囲で、語の途中で折れない分け方を選ぶ。
+    """
+    size = draw_size(el)
+    box_w = layout_box(el).w
+    if is_raw_text(el):
+        box_w /= el.advance_ratio
+    count = len(_target_lines(el.text, size, box_w, auto=True))
+    return _fit_without_shrink(el.text, size, box_w, count), size
+
+
 def element_layout(el: TextElement) -> Tuple[List[str], float]:
     """置換済みの要素が描く行と字の大きさ。書き出しと警告の判定が同じ分け方を使うための入口。
 
@@ -450,6 +464,8 @@ def element_layout(el: TextElement) -> Tuple[List[str], float]:
     大きさはモデルへ書き込まず、呼ぶたびに求める。
     幅は `layout_box` の幅 (向きのある文字では表示上の bbox の高さから決まる)。
     """
+    if el.reflow:
+        return _reflow_layout(el)
     box_w = layout_box(el).w
     max_lines = el.wrap_line_count if el.wrap_align is not None else None
     return _place_lines(
@@ -524,6 +540,11 @@ def target_overflow(
 
 def element_overflow(el: TextElement) -> Optional[str]:
     """置換済みの要素の警告種別 (`element_lines` と同じ行分け、同じ「回転前の箱」)。"""
+    if el.reflow:
+        lines, size = _reflow_layout(el)
+        box = layout_box(el)
+        pitch = draw_pitch(el) or size * LINE_PITCH_RATIO
+        return overflow_kind(lines, size, box.w, box.h, pitch, el.wrap_line_count)
     auto = _is_auto_wrap(el)
     if el.manual_cover:
         max_lines = None

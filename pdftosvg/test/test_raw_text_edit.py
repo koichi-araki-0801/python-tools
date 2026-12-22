@@ -47,7 +47,7 @@ def test_raw_text_is_editable_and_not_counted_as_replaced(tmp_path):
     assert st["edits3"] == [[0, 0, 0, 1]]
     assert _call(s, "planPage")["changes"] == []
     assert _call(s, "editedList")["edited"] == [
-        {"elId": el.id, "text": "合計", "original": "Total"}
+        {"elId": el.id, "text": "合計", "original": "Total", "joined": False}
     ]
     assert "合計" in _svg(s) and "Total" not in _svg(s)
 

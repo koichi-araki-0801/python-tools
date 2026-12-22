@@ -1444,7 +1444,7 @@ def test_select_region_only_fully_inside(session):
     empty = rpc_methods.dispatch(
         session, "selectRegion", _args(rect={"x": 150, "y": 150, "w": 5, "h": 5})
     )
-    assert empty == {"elIds": [], "bbox": None}
+    assert empty == {"elIds": [], "bbox": None, "reflow": False}
 
 
 def test_select_region_adds_drawn_ids(session):
@@ -1455,12 +1455,13 @@ def test_select_region_adds_drawn_ids(session):
     r = rpc_methods.dispatch(
         session, "selectRegion", _args(rect=inside, drawnIds=[body.id, 999999])
     )
-    assert r == {"elIds": [body.id], "bbox": {"x": 10, "y": 40, "w": 60, "h": 12}}
+    assert r["elIds"] == [body.id] and r["reflow"] is False
+    assert r["bbox"] == {"x": 10, "y": 40, "w": 60, "h": 12}
     body.deleted = True
     r = rpc_methods.dispatch(
         session, "selectRegion", _args(rect=inside, drawnIds=[body.id])
     )
-    assert r == {"elIds": [], "bbox": None}
+    assert r == {"elIds": [], "bbox": None, "reflow": False}
 
 
 @pytest.mark.parametrize("bad", ["12", 3, ["a"], [None]])
@@ -1626,6 +1627,7 @@ def test_cut_paste_moves_to_other_page_and_clears(session):
         "elIds": [body.id],
         "cleared": True,
         "bbox": {"x": 10, "y": 40, "w": 60, "h": 12},
+        "reflow": False,
     }
     assert body not in session.page(0, 0).elements and body in pg2.elements
     assert rpc_methods.dispatch(session, "state", {})["clipboard"] is None
