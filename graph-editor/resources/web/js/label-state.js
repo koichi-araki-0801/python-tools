@@ -4,7 +4,7 @@
 
 import { CONFIG, WHITE } from "./constants.js";
 import { parseTranslate, parsePath, buildPath, normColor } from "./geom.js";
-import { createSvgEl, extractPercentText, safeGetBBox, STATE_FIELDS } from "./utils.js";
+import { createSvgEl, extractPercentText, safeGetBBox, STATE_FIELDS, stateEquals } from "./utils.js";
 
 // ── 1. ラベル状態 (1 ラベル分の状態と実 DOM 同期) ──
 
@@ -65,7 +65,12 @@ class LabelState {
     this._hitRect = null;  // ドラッグ用の透明ヒット矩形
     // リセット用の初期スナップショット
     this.initial = this.snapshot();
+    this.saved = this.initial; // 最後に保存したとき (まだなら開いたとき) の状態
   }
+
+  /** 今の状態を、保存したものとして覚える */
+  markSaved() { this.saved = this.snapshot(); }
+  hasUnsavedEdits() { return !stateEquals(this, this.saved); }
 
   snapshot() {
     const snap = {};

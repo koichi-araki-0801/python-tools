@@ -166,11 +166,8 @@ def test_inspector_real_clicks_wire_leader_add_bend_lines_fill_reset(e2e_page):
     assert final["fill"] == "#111111"
 
 
-def test_switching_files_from_rail_with_unsaved_edits_confirms_and_cancel_keeps_edits(
-    e2e_page,
-):
-    # レール (手順2 の左一覧) に 2 ファイルを載せ、1 つ目を開いた状態にする。
-    page = e2e_page
+def _open_two(page):
+    """first.svg (開いている) と second.svg の 2 つを一覧に載せる。"""
     page.evaluate(
         """
         async (svg) => {
@@ -187,7 +184,8 @@ def test_switching_files_from_rail_with_unsaved_edits_confirms_and_cancel_keeps_
         SVG,
     )
 
-    # 1 つ目を編集する (`load` は履歴ごと作り直すので、切替えると Undo でも戻せない)。
+
+def _move_alpha(page):
     page.evaluate("""
         () => {
             const ed = window.__editor;
@@ -196,63 +194,109 @@ def test_switching_files_from_rail_with_unsaved_edits_confirms_and_cancel_keeps_
         }
     """)
 
-    def alpha_tx():
-        return page.evaluate("""
-            () => {
-                const s = window.__editor.labels.find((l) => l.name === "Alpha");
-                return { ...s.textTx, id: window.__editor.currentId };
-            }
-        """)
 
-    assert alpha_tx() == {"x": 25, "y": 15, "id": 1}
-
-    # キャンセル: 確認ダイアログが出て、切替は起きず編集も残る。
-    seen = {"message": ""}
-
-    def _on_dialog_dismiss(dialog):
-        seen["message"] = dialog.message
-        dialog.dismiss()
-
-    page.once("dialog", _on_dialog_dismiss)
-    page.click('.fileitem[data-id="2"]')
-    assert "second.svg" in seen["message"]
-    assert alpha_tx() == {"x": 25, "y": 15, "id": 1}
-
-    # 承諾: 切替が起きて、新しいファイルは未編集の状態で開く。
-    page.once("dialog", lambda dialog: dialog.accept())
-    page.click('.fileitem[data-id="2"]')
-    page.wait_for_function("() => window.__editor.currentId === 2")
-    assert alpha_tx() == {"x": 0, "y": 0, "id": 2}
-
-
-def test_switching_files_without_unsaved_edits_does_not_prompt(e2e_page):
-    page = e2e_page
-    page.evaluate(
-        """
-        async (svg) => {
-            const ed = window.__editor;
-            ed.items = [
-                { name: "first.svg", id: 1, content: svg, edited: false },
-                { name: "second.svg", id: 2, content: svg, edited: false },
-            ];
-            ed._itemSeq = 2;
-            await ed.load(ed.items[0]);
-            ed.renderList();
+def _alpha(page):
+    return page.evaluate("""
+        () => {
+            const s = window.__editor.labels.find((l) => l.name === "Alpha");
+            return { ...s.textTx, id: window.__editor.currentId };
         }
-        """,
-        SVG,
+    """)
+
+
+def _drop(page, name, content):
+    """ファイルを 1 つドロップして開く (開き終わるまで待つ)。"""
+    page.evaluate(
+        "([name, text]) => window.__editor.handleDrop({ files: [new File([text], name)] })",
+        [name, content],
     )
 
-    dialogs = {"count": 0}
+
+def _answer_dialogs(page, accept):
+    """確認の画面に答え、出た文言をためる一覧を返す。"""
+    messages = []
 
     def _on_dialog(dialog):
-        dialogs["count"] += 1
-        dialog.dismiss()
+        messages.append(dialog.message)
+        dialog.accept() if accept else dialog.dismiss()
 
     page.on("dialog", _on_dialog)
+    return messages
+
+
+@pytest.mark.parametrize("how", ["rail", "open another"])
+@pytest.mark.parametrize("accept", [False, True], ids=["cancel", "accept"])
+def test_leaving_unsaved_edits_asks_first(e2e_page, how, accept):
+    """調整は履歴ごと消えて Undo でも戻せないので、別のファイルを開く前に必ず確かめる。"""
+    page = e2e_page
+    _open_two(page)
+    _move_alpha(page)
+    messages = _answer_dialogs(page, accept)
+    if how == "rail":
+        page.click('.fileitem[data-id="2"]')
+        opened = 2
+    else:
+        _drop(page, "third.svg", SVG)
+        opened = 3
+        assert (
+            page.locator('.fileitem[data-id="3"]').count() == 1
+        )  # 断っても一覧には残る
+    if accept:
+        page.wait_for_function("(id) => window.__editor.currentId === id", arg=opened)
+        assert _alpha(page) == {"x": 0, "y": 0, "id": opened}
+    else:
+        assert _alpha(page) == {"x": 25, "y": 15, "id": 1}
+    assert len(messages) == 1 and "first.svg" in messages[0]
+
+
+def test_switching_without_unsaved_edits_does_not_ask(e2e_page):
+    page = e2e_page
+    _open_two(page)
+    messages = _answer_dialogs(page, False)
     page.click('.fileitem[data-id="2"]')
     page.wait_for_function("() => window.__editor.currentId === 2")
-    assert dialogs["count"] == 0
+    assert messages == []
+
+
+def test_saved_edits_are_kept_when_coming_back(e2e_page):
+    """保存した調整は「保存されていません」と言われず、戻ってきたときも残っている。"""
+    page = e2e_page
+    _open_two(page)
+    _move_alpha(page)
+    with page.expect_download():
+        page.evaluate("() => window.__editor.save()")
+    messages = _answer_dialogs(page, False)
+    page.click('.fileitem[data-id="2"]')
+    page.wait_for_function("() => window.__editor.currentId === 2")
+    page.click('.fileitem[data-id="1"]')
+    page.wait_for_function(
+        "() => window.__editor.currentId === 1 && window.__editor.labels.length >= 2"
+    )
+    assert messages == []
+    # 動かした分は座標に焼き込まれている (元は x=529)
+    alpha = page.locator('#labels g[data-name="Alpha"] text')
+    assert alpha.get_attribute("x") == "554"
+
+
+def test_opening_the_current_file_again_keeps_the_edits(e2e_page):
+    page = e2e_page
+    _open_two(page)
+    _move_alpha(page)
+    page.evaluate("() => window.__editor.goPhase(1)")
+    page.locator(".file-card.clickable", has_text="first.svg").click()
+    page.wait_for_function("() => window.__editor.phase === 2")
+    assert _alpha(page) == {"x": 25, "y": 15, "id": 1}
+
+
+def test_unreadable_file_reports_the_reason(e2e_page):
+    """読めなかった理由が、続く画面の切り替えの知らせに上書きされない。"""
+    page = e2e_page
+    _open_two(page)
+    _drop(page, "broken.svg", "not an svg")
+    assert (
+        "broken.svg: SVG を解釈できませんでした" in page.locator("#toast").inner_text()
+    )
+    assert page.evaluate("() => window.__editor.phase") == 1
 
 
 def test_shortcuts_gate_by_step_and_focus_and_arrow_repeat_does_not_pile_up_history(

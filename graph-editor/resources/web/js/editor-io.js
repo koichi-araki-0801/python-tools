@@ -35,25 +35,26 @@ function abortLoad(ed, message) {
   ed.renderList();
 }
 
-/** ファイル切替 (レール / ファイルカード) の関所。切替先が別ファイルで、未保存の調整が
- *  残っていれば確認を挟む。`load` は `history` / `redoStack` ごと作り直すため、切替えた後は
- *  Undo でも調整を取り戻せない。文言と作法は `editor-events.js` の全体リセットに合わせる。
+/** `item` を開く。ファイルを開く操作はすべてここを通す。
  *
- *  @returns {Promise<boolean>} 実際に読み込んだか (キャンセルなら false) */
+ *  `load` は `history` / `redoStack` ごと作り直すので、開いた後は Undo でも前のファイルの調整を
+ *  戻せない。保存していない調整が残っていれば、先に確かめる。今開いているファイルなら開き直さず、
+ *  調整を残す。戻り値は `item` が開いた状態になったか。 */
 async function switchTo(ed, item) {
   if (!item) { return false; }
-  if (item.id !== ed.currentId && ed.labels.some((s) => ed.isLabelEdited(s))) {
+  if (item.id === ed.currentId) { return true; }
+  if (ed.labels.some((s) => s.hasUnsavedEdits())) {
     const ok = window.confirm(
       `「${ed.name}」の調整は保存されていません。破棄して「${item.name}」を開きます。よろしいですか？`,
     );
     if (!ok) { return false; }
   }
-  await load(ed, item);
-  return true;
+  return await load(ed, item);
 }
 
+/** `item` を読み込む。戻り値は開けたか (読めずに中止したか、途中で別のファイルに替わったら false)。 */
 async function load(ed, item) {
-  if (!item || typeof item.content !== "string") { return; }
+  if (!item || typeof item.content !== "string") { return false; }
   const seq = ++ed._loadSeq; // この呼び出しの世代 (後勝ち判定用)
   ed.name = item.name;
   ed.currentId = item.id;
@@ -85,7 +86,7 @@ async function load(ed, item) {
   }
   if (!res) {
     abortLoad(ed, `${item.name}: SVG を解釈できませんでした (壊れているか、上限を超えています)`);
-    return;
+    return false;
   }
   // ラベル数の上限。以降の処理 (ヒット領域の生成・オーバーレイ・レール描画・履歴の
   // スナップショット) はいずれもラベル数に比例するため、ここで拒否しないと細工 SVG 1 枚で
@@ -94,7 +95,7 @@ async function load(ed, item) {
   const labelCount = res.root.querySelectorAll("#labels > g.label").length;
   if (labelCount > CONFIG.maxLabels) {
     abortLoad(ed, `${item.name}: ラベルが多すぎます (${labelCount} 個 / 上限 ${CONFIG.maxLabels} 個)。読み込みを中止しました`);
-    return;
+    return false;
   }
   ed.dom.canvas.replaceChildren(res.root);
   const svg = res.root;
@@ -117,7 +118,7 @@ async function load(ed, item) {
     /* fonts API 非対応でも続行 */
   }
   // await 中に別ファイルが読み込まれていたら後勝ち。古い継続は中断する。
-  if (seq !== ed._loadSeq) { return; }
+  if (seq !== ed._loadSeq) { return false; }
 
   // 各ラベルにヒット領域を付与 + 状態構築。
   // **測定 (`getBBox`) と DOM 変更を交互にしない**: ヒット矩形を 1 個挿しては次のラベルを
@@ -160,6 +161,7 @@ async function load(ed, item) {
   } else {
     ed.setStatus(`${item.name}  (ラベル ${ed.labels.length} 個)`);
   }
+  return true;
 }
 
 /** ラベルにドラッグ用の透明ヒット矩形 (`<rect>`) を追加。
@@ -206,7 +208,11 @@ async function save(ed) {
   downloadSvg(out, ed.name || "edited.svg");
   ed.setStatus("ダウンロードフォルダに保存しました", "ok");
   const it = ed.items.find((i) => i.id === ed.currentId);
-  if (it) { it.edited = true; }
+  if (it) {
+    it.edited = true;
+    it.content = out; // 別のファイルへ移って戻ってきたとき、保存した調整が残るように
+  }
+  ed.labels.forEach((s) => s.markSaved());
   ed.renderList();
 }
 
@@ -306,8 +312,8 @@ async function addAndOpen(ed, files) {
     return it;
   });
   ed.renderList();
-  await load(ed, added[0]);
-  ed.goPhase(2);
+  if (await switchTo(ed, added[0])) { ed.goPhase(2); }
+  else if (!ed.svg) { ed.goPhase(1); } // 読めなかった。理由は `load` が知らせている
 }
 
 /** `<input type=file>` で SVG を選ぶ (複数可)。選ばなければ空の配列 */
