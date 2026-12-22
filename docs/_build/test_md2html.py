@@ -80,3 +80,10 @@ def test_callout_keeps_lists_as_lists(tmp_path):
         '<div class="callout callout-INFO"><span class="callout-tag">INFO</span>'
         "次の点が違います。<ul><li>一つめ</li><li>二つめ</li></ul>続きの段落</div>"
     )
+
+
+def test_toc_drops_markdown_marks(tmp_path):
+    _html, toc = md2html._render_markdown(
+        "## 3.1 `a.py` の **表**", 0, tmp_path, [], "x"
+    )
+    assert [text for *_rest, text in toc] == ["3.1 a.py の 表"]

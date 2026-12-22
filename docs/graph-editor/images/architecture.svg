@@ -50,7 +50,7 @@
   <line class="edge" x1="620" y1="348" x2="620" y2="316"/>
   <text class="small" x="645" y="338">配信</text>
   <line class="dep" x1="824" y1="248" x2="985" y2="395"/>
-  <text class="small" x="1010" y="380">graph-editor の vitest と</text>
-  <text class="small" x="1010" y="400">同一実装を共有</text>
+  <text class="small" x="1010" y="380">graph-editor のテストが</text>
+  <text class="small" x="1010" y="400">同じ計算を確かめる</text>
   <text class="small" x="1010" y="420">（pie-chart とは並行実装）</text>
 </svg>

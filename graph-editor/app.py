@@ -6,8 +6,8 @@ pie-chart が生成した SVG を読み込み、ラベル (テキスト + leader
 設計: ブラウザエンジンを同梱せず、OS に標準搭載の Edge を「アプリモード」で開いて UI を表示する。
   - 本ファイル = 小さなローカル HTTP サーバ (127.0.0.1 のみ) で `ui.html` を配信し、Edge を
     起動・常駐管理する。
-  - ファイル入出力は `ui.html` 側でブラウザの File System Access API を使う (http://127.0.0.1 は
-    secure context なので利用可能)。よって本サーバは静的配信とライフサイクル管理のみを担う。
+  - ファイルを開く・保存するのは画面の側 (`<input type=file>` とダウンロード) で行う。本サーバは
+    画面の配信と、起動・終了の管理だけを担う。
 
 これにより WebView2 ランタイムや pywebview を同梱せずに済み、配布物は ~10MB の単一 exe で済む。
 
@@ -792,7 +792,7 @@ def _log_dir():
 def _setup_logging():
     """起動診断ログを `data/logs/startup.log` へ出す。
 
-    exe は `console=False` (`LabelEditor.spec` / `scripts\build.bat` の --windowed) で stderr が無く、
+    exe は `console=False` (`scripts/build.py` の --windowed) で stderr が無く、
     起動失敗が一切見えないため、ポータブルな `data/logs/` にファイル出力して可観測性を確保する。
     ログの用意に失敗しても起動は止めない (`NullHandler` へフォールバック)。"""
     log = logging.getLogger("labeleditor")

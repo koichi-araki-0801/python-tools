@@ -254,8 +254,9 @@ def _render_inline(children, env) -> str:
 
 
 def _inline_text(inline_token) -> str:
-    """インライントークンの素テキスト（TOC 見出し用。`code`/**bold** マーカーはそのまま残す）。"""
-    return "".join(c.content for c in (inline_token.children or []) if c.type == "text")
+    """見出しの素の文字（目次用。`code` と **bold** の記号は落とす）。"""
+    text = "".join(c.content for c in inline_token.children or [] if c.type == "text")
+    return text.replace("`", "").replace("**", "")
 
 
 def _img_html(tok, env) -> str:
