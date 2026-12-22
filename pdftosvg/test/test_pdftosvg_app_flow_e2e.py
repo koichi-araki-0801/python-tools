@@ -2544,3 +2544,51 @@ def test_gray_mode_hides_format_and_exports_svg(e2e_page, stewardship_pdf):
         "aria-pressed", "true"
     )
     expect(page.locator("#btn-export")).to_have_text("PDFに書き出す")
+
+
+# ── 並んだ欄の枠の高さ ──
+
+
+def _heights(page, *selectors):
+    return [page.locator(s).bounding_box()["height"] for s in selectors]
+
+
+def _assert_same_height(page, *selectors):
+    hs = _heights(page, *selectors)
+    assert max(hs) - min(hs) <= 1, dict(zip(selectors, hs))
+
+
+def test_dict_source_input_matches_target_height(e2e_page):
+    """「元の語」は、置換後が 2 行でも 4 行でも同じ高さになる。"""
+    page = e2e_page
+    page.goto(f"/?token={TOKEN}")
+    reset_session(page)
+    with page.expect_file_chooser() as fc_info:
+        page.click("#btn-pick")
+    fc_info.value.set_files(FIXTURE)
+    expect(page.locator("#filelist-count")).to_contain_text(
+        "1 ファイル", timeout=30_000
+    )
+    page.click("#btn-next")
+    page.click('[data-tab="dict"]')
+    _assert_same_height(page, "#dict-src", "#dict-tgt")
+    page.fill("#dict-tgt", "a\nb\nc\nd")
+    _assert_same_height(page, "#dict-src", "#dict-tgt")
+
+
+def test_number_inputs_match_neighbour_height(e2e_page, vector_pdf):
+    """数値の欄は、余白と枠の分だけ隣より高くならない。"""
+    page = e2e_page
+    _goto_step3(page, vector_pdf)
+    _assert_same_height(page, "#pgnav-3 .pj-file", "#pgnav-3 .pj-num")
+    page.click('[data-tool="border"]')
+    _assert_same_height(page, "#border-color", "#border-width")
+    page.click('[data-tool="textedit"]')
+    _assert_same_height(page, "#te-size-mode", "#te-size")
+    expect(page.locator('label[for="te-family"]')).to_have_text("フォント")
+    page.click("#btn-next")
+    page.click("#exp-spec-btn")
+    _assert_same_height(page, "#exp-file", "#exp-spec")
+    radius = "(e) => getComputedStyle(e).borderTopLeftRadius"
+    assert page.locator("#exp-file").evaluate(radius) == "8px"
+    assert page.locator("#exp-spec").evaluate(radius) == "8px"

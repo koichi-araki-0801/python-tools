@@ -129,7 +129,7 @@ def test_text_edit_bold_disabled(e2e_page):
     expect(page.locator("#te-bold")).to_be_disabled()
     expect(page.locator("#te-bold")).not_to_be_checked()
     # 太字を選べる書体へ戻すと、太字の無い書体で外れて見えていた太字が戻る
-    _select_family(page, "元のまま")
+    _select_family(page, "元のフォント（既定）")
     expect(page.locator("#te-bold")).to_be_enabled()
     expect(page.locator("#te-bold")).to_be_checked()
 
@@ -168,7 +168,9 @@ def test_text_edit_undo(e2e_page):
     _wait_family(page, _REPLACED, lambda f: f.startswith('"MS Mincho"'))
     page.keyboard.press("Control+z")
     _wait_family(page, _REPLACED, lambda f: f == before["family"])
-    expect(page.locator("#te-family option:checked")).to_have_text("元のまま")
+    expect(page.locator("#te-family option:checked")).to_have_text(
+        "元のフォント（既定）"
+    )
 
 
 def test_text_edit_does_not_select_for_delete(e2e_page):

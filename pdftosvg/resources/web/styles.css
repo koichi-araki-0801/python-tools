@@ -379,6 +379,8 @@ textarea.multiline {
 
 .addform { background: var(--accent-soft); border: 1px solid var(--accent-line); border-radius: var(--r-md); padding: 12px; }
 .addform .row { display: flex; gap: 8px; align-items: center; }
+/* 「元の語」(1 行) を、2〜4 行に伸びる「置換後」と同じ高さにする */
+.addform .row .input { align-self: stretch; height: auto; }
 .arrow-mini { color: var(--accent-ink); flex: none; }
 
 /* 辞書テーブル */
@@ -645,7 +647,8 @@ textarea.multiline {
 .textedit-opts select, .textedit-opts input[type="number"] { height: 32px; border: 1px solid var(--border-strong); border-radius: 7px; font-family: var(--font-ui); font-size: 12px; color: var(--ink); background: var(--paper); }
 .textedit-opts .te-row { display: flex; align-items: center; gap: 8px; }
 .textedit-opts .te-size { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
-.textedit-opts .te-size input { width: 64px; text-align: center; }
+.textedit-opts .te-size input { box-sizing: border-box; width: 70px; text-align: center; }
+.textedit-opts .field-label { margin-bottom: -4px; }
 .textedit-opts .te-bold { display: flex; align-items: center; gap: 2px; color: var(--ink); cursor: pointer; }
 .textedit-opts .te-bold svg { width: 16px; height: 16px; }
 .textedit-opts .btn { justify-content: center; }
@@ -672,7 +675,7 @@ textarea.multiline {
 .border-box .h.ne { right: -6px; top: -6px; cursor: nesw-resize; } .border-box .h.sw { left: -6px; bottom: -6px; cursor: nesw-resize; }
 .border-opts input[type="color"] { width: 30px; height: 30px; padding: 0; border: 1px solid var(--border-strong); border-radius: 7px; background: none; cursor: pointer; }
 .border-opts .bo-w { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
-.border-opts .bo-w input { width: 52px; height: 30px; border: 1px solid var(--border-strong); border-radius: 7px; text-align: center; font-family: var(--font-ui); font-size: 12px; color: var(--ink); background: var(--paper); }
+.border-opts .bo-w input { box-sizing: border-box; width: 58px; height: 30px; border: 1px solid var(--border-strong); border-radius: 7px; text-align: center; font-family: var(--font-ui); font-size: 12px; color: var(--ink); background: var(--paper); }
 
 /* キャンバス内ズーム: スクロール枠・操作子 */
 .canvas-scroll { max-width: 100%; max-height: 100%; overflow: auto; display: flex; }
@@ -834,6 +837,8 @@ a:focus-visible,
 .sum-table td span { white-space: nowrap; }
 .sum-table td span:not(:last-child)::after { content: "・"; color: var(--faint); margin: 0 6px; }
 .sum-table td b { font-weight: 700; }
+#exp-spec-row .input { width: 140px; height: 30px; padding: 0 8px; border-radius: 8px; }
+#exp-spec-row select.input { width: auto; }
 .opt-note { font-size: 12px; color: var(--muted); margin-top: 10px; }
 .note-line { display: flex; align-items: flex-start; gap: 6px; margin-top: 14px; font-size: 12px; color: var(--muted); }
 .note-line svg { width: 14px; height: 14px; flex: none; margin-top: 3px; }
@@ -860,7 +865,7 @@ a:focus-visible,
 .page-jump .pj-btn:disabled { opacity: .4; cursor: default; }
 .page-jump .pj-btn svg { width: 16px; height: 16px; }
 .page-jump .pj-file { height: 30px; max-width: 180px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--paper); font-family: var(--font-ui); font-size: 12.5px; color: var(--ink); padding: 0 8px; }
-.page-jump .pj-num { width: 44px; height: 30px; border: 1px solid var(--border-strong); border-radius: 8px; text-align: center; font-family: var(--font-ui); font-size: 13px; font-weight: 700; color: var(--ink); background: var(--surface); }
+.page-jump .pj-num { box-sizing: border-box; width: 50px; height: 30px; border: 1px solid var(--border-strong); border-radius: 8px; text-align: center; font-family: var(--font-ui); font-size: 13px; font-weight: 700; color: var(--ink); background: var(--surface); }
 .page-jump .pj-num::-webkit-outer-spin-button, .page-jump .pj-num::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 .page-jump .pj-of { font-size: 12.5px; color: var(--muted); white-space: nowrap; }
 .page-jump .pj-go { height: 30px; padding: 0 10px; font-size: 12px; }

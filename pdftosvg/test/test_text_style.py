@@ -64,7 +64,7 @@ def test_draw_weight_capped_for_no_bold_hand_font():
 
 
 def test_draw_weight_keeps_no_bold_original():
-    """「元のまま」は元の PDF の見た目なので、元の書体が太字の無い書体でも抑えない。"""
+    """「元のフォント」は元の PDF の見た目なので、元の書体が太字の無い書体でも抑えない。"""
     el = _el(font_family="MS Gothic", weight=700, manual_style=ManualStyle())
     assert draw_weight(el) == 700
 

@@ -1320,8 +1320,8 @@ def _same_word(pg: Page, el: TextElement) -> List[TextElement]:
 
 
 def _rpc_textFontChoices(_s: WebSession, _args: dict) -> dict:
-    """書体の選択肢。先頭は「元のまま」(family=None)。bold = 太字を選べるか。"""
-    head = {"family": None, "label": "元のまま", "bold": True}
+    """書体の選択肢。先頭は「元のフォント」(family=None)。bold = 太字を選べるか。"""
+    head = {"family": None, "label": "元のフォント（既定）", "bold": True}
     rest = [
         {"family": f.family, "label": f.label, "bold": f.has_bold}
         for f in fonts.EDIT_FONTS
@@ -1330,8 +1330,8 @@ def _rpc_textFontChoices(_s: WebSession, _args: dict) -> dict:
 
 
 def _rpc_editableText(s: WebSession, args: dict) -> dict:
-    """編集欄に出す今の値。family / size / bold の None は「元のまま」「自動」。
-    origBoldAllowed = 元の書体で太字を選べるか (「元のまま」の太字の可否)。"""
+    """編集欄に出す今の値。family / size / bold の None は「元のフォント」「自動」。
+    origBoldAllowed = 元の書体で太字を選べるか (「元のフォント」の太字の可否)。"""
     pg = s.page(_int_arg(args["fileIndex"]), _int_arg(args["pageInFile"]))
     el = _edit_target(pg, args.get("elId"))
     ms = el.manual_style or ManualStyle()
@@ -1342,7 +1342,7 @@ def _rpc_editableText(s: WebSession, args: dict) -> dict:
         "size": ms.size,
         "bold": None if ms.weight is None else ms.weight >= _BOLD_MIN_WEIGHT,
         "origBold": el.bold,
-        # 「元のまま」を選んだときに太字を選べるか (手の書体ではなく元の書体で決める)
+        # 「元のフォント」を選んだときに太字を選べるか (手の書体ではなく元の書体で決める)
         "origBoldAllowed": text_style.allows_bold(el, el.font_family),
         "sameCount": len(_same_word(pg, el)),
     }

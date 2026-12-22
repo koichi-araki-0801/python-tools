@@ -53,7 +53,7 @@ def test_font_choices(tmp_path):
     s = _session(tmp_path, [])
     fonts = _call(s, "textFontChoices")["fonts"]
     assert [f["family"] for f in fonts] == [None] + [f.family for f in EDIT_FONTS]
-    assert fonts[0] == {"family": None, "label": "元のまま", "bold": True}
+    assert fonts[0] == {"family": None, "label": "元のフォント（既定）", "bold": True}
     assert [f["bold"] for f in fonts[1:]] == [f.has_bold for f in EDIT_FONTS]
 
 
@@ -85,7 +85,7 @@ def test_editable_reports_values_and_same_count(tmp_path):
 
 
 def test_editable_orig_bold_allowed_ignores_manual_family(tmp_path):
-    """「元のまま」で太字を選べるかは手の書体ではなく元の書体で決める。"""
+    """「元のフォント」で太字を選べるかは手の書体ではなく元の書体で決める。"""
     plain = _replaced("Alpha", "アルファ", 10, 20, font_family="MS Gothic")
     styled = _replaced("Beta", "ベータ", 10, 60, font_family="Arial")
     styled.manual_style = ManualStyle("MS Gothic", None, None)
@@ -129,7 +129,7 @@ def test_bold_element_to_no_bold_font_draws_400(tmp_path):
 
 
 def test_no_bold_original_back_to_original_keeps_bold(tmp_path):
-    """太字の無い書体の太字 (元の PDF) を別の書体へ替えて「元のまま」へ戻すと、元の太字に戻る。"""
+    """太字の無い書体の太字 (元の PDF) を別の書体へ替えて「元のフォント」へ戻すと、元の太字に戻る。"""
     el = _replaced("Alpha", "アルファ", 10, 20, font_family="MS Gothic", weight=700)
     s = _session(tmp_path, [el])
     _call(s, "editText", elId=el.id, scope="one", changes={"family": "MS Mincho"})

@@ -11,10 +11,10 @@
 import { S } from "./state.js";
 
 var ui = null;        // { rpc, afterEdit, pageOf, toast } を app.js が注入する
-var fonts = [];       // `textFontChoices` の [{family|null, label, bold}]。先頭は「元のまま」。取れなければ空で、欄は無効のまま
+var fonts = [];       // `textFontChoices` の [{family|null, label, bold}]。先頭は「元のフォント」。取れなければ空で、欄は無効のまま
 var touched = {};     // 欄で変えた項目 ("text" / "family" / "size" / "bold") -> true
 var fetchSeq = 0;     // `editableText` の呼び出し通番 (古い応答で欄を上書きしない)
-var origBoldAllowed = true; // 選んだ要素の元の書体で太字を選べるか (「元のまま」の太字の可否)
+var origBoldAllowed = true; // 選んだ要素の元の書体で太字を選べるか (「元のフォント」の太字の可否)
 var wantBold = false; // 太字を選べる書体で描く太さ (手の値、無ければ元の太さ。欄で変えたらその値)
 
 // 大きさの入力の範囲と刻み (pt)。正典は index.html の `#te-size` の min / max / step。
@@ -47,11 +47,11 @@ function syncDependents() {
   var fam = document.getElementById("te-family");
   var choice = fonts[fam.selectedIndex];
   var bold = document.getElementById("te-bold");
-  // 「元のまま」(family=null) は元の書体で決まるので、選択肢の表ではなく要素ごとの値を見る
+  // 「元のフォント」(family=null) は元の書体で決まるので、選択肢の表ではなく要素ごとの値を見る
   var canBold = !choice ? true : (choice.family === null ? origBoldAllowed : choice.bold);
   bold.disabled = !canBold;
   // 押せなくても今の描き方を映す。太字の無い書体は細く描き (`text_style.draw_weight`)、
-  // 「元のまま」は元の太さで描く。太字を選べる書体へ戻したら、抑える前の太さへ戻す
+  // 「元のフォント」は元の太さで描く。太字を選べる書体へ戻したら、抑える前の太さへ戻す
   var noBoldFont = !!choice && choice.family !== null && !choice.bold;
   bold.checked = noBoldFont ? false : wantBold;
   var mode = document.getElementById("te-size-mode").value;
