@@ -5,6 +5,7 @@
 # 実ブラウザから叩く。ポートは OS に選ばせる（`e2e_server.py` の説明を参照）。
 # page は module スコープ共有(旧 TS はテスト毎に新規 page)だが、全テストが冒頭で
 # goto するため JS realm は毎回作り直され、サーバ状態は resetSession が戻す — 等価。
+import io
 import os
 import re
 import subprocess
@@ -16,6 +17,7 @@ from pathlib import Path
 
 import pymupdf
 import pytest
+from PIL import Image
 from playwright.sync_api import expect
 
 from .e2e_server import wait_for_port_file, wait_until_serving
@@ -2565,6 +2567,79 @@ def _assert_same_height(page, *selectors):
     assert max(hs) - min(hs) <= 1, dict(zip(selectors, hs))
 
 
+def _ink_center(page, selector):
+    """欄の中の文字の、画面上の縦の中心。欄の中の文字の位置は DOM から取れないので画像で測る。"""
+    b = page.locator(selector).bounding_box()
+    edge = 4  # 枠と角丸を除く
+    box = (
+        round(b["x"]) + edge,
+        round(b["y"]) + edge,
+        round(b["x"] + b["width"]) - edge,
+        round(b["y"] + b["height"]) - edge,
+    )
+    im = Image.open(io.BytesIO(page.screenshot())).convert("L").crop(box)
+    bg = im.getpixel((0, 0))
+    ink = im.point(lambda v: 255 if abs(v - bg) > 25 else 0).getbbox()
+    assert ink, selector
+    return box[1] + (ink[1] + ink[3]) / 2
+
+
+def _assert_same_ink(page, *selectors, tol=1):
+    ys = [_ink_center(page, s) for s in selectors]
+    assert max(ys) - min(ys) <= tol, dict(zip(selectors, ys))
+
+
+def test_dict_inputs_keep_their_text_at_the_same_height(e2e_page):
+    """「元の語」と「置換後」の文字は、空のとき (薄い案内) も 1 行のときも同じ高さに並ぶ。"""
+    page = e2e_page
+    page.goto(f"/?token={TOKEN}")
+    reset_session(page)
+    with page.expect_file_chooser() as fc_info:
+        page.click("#btn-pick")
+    fc_info.value.set_files(FIXTURE)
+    expect(page.locator("#filelist-count")).to_contain_text(
+        "1 ファイル", timeout=30_000
+    )
+    page.click("#btn-next")
+    page.click('[data-tab="dict"]')
+    for word in ("", "銘柄"):
+        page.fill("#dict-src", word)
+        page.fill("#dict-tgt", word)
+        page.locator("#dict-tgt").blur()
+        _assert_same_ink(page, "#dict-src", "#dict-tgt")
+    # 改行した語も、固まりごと中央に置く
+    page.fill("#dict-tgt", "銘柄\n銘柄\n銘柄")
+    page.locator("#dict-tgt").blur()
+    _assert_same_ink(page, "#dict-src", "#dict-tgt", tol=2)
+
+
+def test_join_badge_stays_on_one_line(e2e_page):
+    """「連結」の印は、語の長さによらず途中で折れない。"""
+    page = e2e_page
+    _goto_step3(page, FIXTURE)
+    page.click("#btn-back")
+    words = ["Maturity Date", "Principal Amount", "% of Net Assets", "Fair Value US$"]
+    for w in words:
+        page.evaluate(
+            "(w) => window.rpc('dictAdd', {source: w, target: '訳', joined: true})", w
+        )
+    page.click('[data-tab="dict"]')
+    page.fill("#dict-src", "Coupon Rate")  # 画面から足して一覧を描き直させる
+    page.fill("#dict-tgt", "クーポン")
+    page.click("#dict-add")
+    badges = page.locator("#dict-rows .join-badge")
+    expect(badges).to_have_count(len(words))
+    lines = badges.evaluate_all("(bs) => bs.map((b) => b.getClientRects().length)")
+    assert lines == [1] * len(words)
+    # 次の行へ送られた印は、語の左端に揃う
+    off = page.evaluate(
+        """() => Array.from(document.querySelectorAll('#dict-rows .join-badge')).map((b) => {
+            const s = b.parentElement.getBoundingClientRect(), r = b.getBoundingClientRect();
+            return r.top > s.top + 8 ? Math.abs(r.left - s.left) : 0; })"""
+    )
+    assert max(off) <= 1, off
+
+
 def test_dict_source_input_matches_target_height(e2e_page):
     """「元の語」は、置換後が 2 行でも 4 行でも同じ高さになる。"""
     page = e2e_page
@@ -2588,14 +2663,21 @@ def test_number_inputs_match_neighbour_height(e2e_page, vector_pdf):
     page = e2e_page
     _goto_step3(page, vector_pdf)
     _assert_same_height(page, "#pgnav-3 .pj-file", "#pgnav-3 .pj-num")
+    _assert_same_ink(page, "#pgnav-3 .pj-file", "#pgnav-3 .pj-num", "#pgnav-3 .pj-go")
     page.click('[data-tool="border"]')
     _assert_same_height(page, "#border-color", "#border-width")
     page.click('[data-tool="textedit"]')
     _assert_same_height(page, "#te-size-mode", "#te-size")
+    page.click('[data-tool="move"]')
+    _assert_same_ink(page, "#scale-w", "#scale-h")
+    page.click('[data-tool="textedit"]')
     expect(page.locator('label[for="te-family"]')).to_have_text("フォント")
     page.click("#btn-next")
     page.click("#exp-spec-btn")
     _assert_same_height(page, "#exp-file", "#exp-spec")
+    page.fill("#exp-spec", "123")
+    page.locator("#exp-spec").blur()
+    _assert_same_ink(page, "#exp-file", "#exp-spec")
     radius = "(e) => getComputedStyle(e).borderTopLeftRadius"
     assert page.locator("#exp-file").evaluate(radius) == "8px"
     assert page.locator("#exp-spec").evaluate(radius) == "8px"

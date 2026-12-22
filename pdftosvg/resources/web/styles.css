@@ -383,7 +383,10 @@ textarea.multiline {
 .addform .row { display: flex; gap: 8px; align-items: center; }
 /* 「元の語」(1 行) を、2〜4 行に伸びる「置換後」と同じ高さにする */
 .addform .row .input { align-self: stretch; height: auto; }
-.arrow-mini { color: var(--accent-ink); flex: none; }
+/* 文字の高さも「元の語」と揃える。1 行の欄は中央、改行できる欄は上から始まるので、後者も中央に置く
+   (上下の余白の差は、行の高さの丸めで残る 1px の分) */
+.addform .row textarea.multiline { align-content: center; padding-top: 6px; padding-bottom: 4px; }
+.arrow-mini { color: var(--accent-ink); flex: none; display: grid; place-items: center; }
 
 /* 辞書テーブル */
 .dict-list { flex: 1; min-height: 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--paper); display:flex; flex-direction:column;}
@@ -401,10 +404,10 @@ textarea.multiline {
 .dict-row:last-child { border-bottom: none; }
 .dict-row .src { color: var(--muted); }
 .dict-row .tgt { color: var(--ink); font-weight: 500; }
-.dict-row .arr { color: var(--faint); }
+.dict-row .arr { color: var(--faint); display: grid; place-items: center; }
 .dict-row .on { width: 16px; height: 16px; border-radius: 5px; background: var(--good); color:#fff; display:grid; place-items:center; }
 /* 折返し連結由来のエントリの印 (連結照合の対象になるエントリをユーザーが判別できるように) */
-.dict-row .join-badge { margin-left: 6px; padding: 1px 5px; border-radius: 4px; background: var(--sunk); color: var(--muted); font-size: 10px; font-weight: 700; }
+.dict-row .join-badge { display: inline-block; white-space: nowrap; padding: 1px 5px; border-radius: 4px; background: var(--sunk); color: var(--muted); font-size: 10px; font-weight: 700; }
 .dict-row .on svg { width: 11px; height: 11px; }
 .dict-head { display:flex; align-items:center; justify-content: space-between; padding: 8px 11px; background: var(--sunk); border-bottom: 1px solid var(--border); font-size: 11px; font-weight: 700; color: var(--muted); }
 
