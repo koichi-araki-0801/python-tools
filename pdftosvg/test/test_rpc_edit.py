@@ -6,7 +6,9 @@
 from __future__ import annotations
 
 import re
+from html.parser import HTMLParser
 
+import config
 import pytest
 from dictionary import apply as dict_apply
 from export import pdf_layout, svg_exporter
@@ -17,7 +19,7 @@ from model.elements import DictMatch, ManualStyle, PathElement, Rect, RectElemen
 from model.fonts import EDIT_FONTS
 from model.pdf_ops import RectOp, TextOp
 from model.text_style import draw_size, draw_weight
-from web import rpc_common
+from web import rpc_common, rpc_edit, server
 from web.commands import ReplaceTextCommand
 
 from .builders import by_id, call, open_session, sample_page, text
@@ -786,3 +788,42 @@ def test_box_color_follows_grayscale():
     svg = page_to_svg(s.docs[0].pages[0], grayscale=True)
     fills = re.findall(r'<rect [^>]*fill="([^"]+)"', svg)
     assert len(fills) == 2 and fills[0] == fills[1]
+
+
+# ---- 画面とサーバで同じにする範囲 ----
+
+
+def _web(name):
+    return config.resource_path("web", name).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "field, limits",
+    [
+        (
+            "border-width",
+            {"min": rpc_edit._BORDER_WIDTH_MIN, "max": rpc_edit._BORDER_WIDTH_MAX},
+        ),
+        ("te-size", {"min": rpc_edit._EDIT_SIZE_MIN, "max": rpc_edit._EDIT_SIZE_MAX}),
+        ("cover-text", {"maxlength": rpc_edit._MAX_COVER_TEXT_CHARS}),
+        ("te-text", {"maxlength": rpc_edit._MAX_COVER_TEXT_CHARS}),
+    ],
+)
+def test_input_limits_match_the_server(field, limits):
+    """片方だけ変えると、画面で入れられる値をサーバが断る (または黙って切り詰める)。"""
+    found = {}
+    parser = HTMLParser()
+    parser.handle_starttag = lambda tag, attrs: found.setdefault(
+        dict(attrs).get("id"), dict(attrs)
+    )
+    parser.feed(_web("index.html"))
+    assert {name: float(found[field][name]) for name in limits} == limits
+
+
+def test_zip_request_budget_matches_the_server():
+    """ZIP の中身は、サーバが受け取れる大きさの 9 割ごとに分けて送る。"""
+    budget = re.search(
+        r"ZIP_REQUEST_BUDGET = Math\.floor\((\d+) \* 1024 \* 1024 \* 0\.9\)",
+        _web("export.js"),
+    )
+    assert int(budget[1]) * 1024 * 1024 == server.MAX_RPC_BYTES

@@ -1,22 +1,22 @@
-"""pytest 共有フィクスチャ。テスト用 PDF を PyMuPDF で動的生成して `fixtures/` に置く。
+"""テストが共有する fixture。
 
-ベクタ/バナー/擬似スキャンの 3 種を session スコープで提供し、`engine` や
-`export` 層のテストへ渡す。
+前半はテスト用の PDF (PyMuPDF で作り、`fixtures/` に置く)、後半は JS の単体テストと E2E が使う
+サーバとブラウザ。
 """
 
 import functools
 import http.server
 import io
 import os
+import subprocess
+import sys
+import tempfile
 import threading
 from pathlib import Path
 
 import pymupdf
 import pytest
 from PIL import Image
-
-# GUI を伴うテストはオフスクリーンで実行 (`QT_QPA_PLATFORM=offscreen`)
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -190,13 +190,13 @@ def ocr_layer_two_page_pdf() -> Path:
     return _build_ocr_layer_pdf(FIXTURES / "ocr_layer_two_page_sample.pdf", 2)
 
 
-# ── JS の単体テスト・E2E 用の静的サーバとブラウザ ──
+# ── 実ブラウザ (Edge) を使うテスト ──
 
-WEB_ROOT = os.path.join(os.path.dirname(__file__), "..", "resources", "web")
+_WEB_ROOT = Path(__file__).parent.parent / "resources" / "web"
 
 
 class _QuietStaticHandler(http.server.SimpleHTTPRequestHandler):
-    """アクセスログを抑制する静的配信ハンドラ（テスト出力を汚さないため）。"""
+    """アクセスログを出さない、ファイルを配るだけのサーバ。"""
 
     def log_message(self, *args):
         pass
@@ -204,37 +204,23 @@ class _QuietStaticHandler(http.server.SimpleHTTPRequestHandler):
 
 @pytest.fixture(scope="session")
 def web_root_url():
-    """`resources/web` を配信する静的サーバ。ES module は URL 経由で読み込む
-    （インライン埋込だと CDP カバレッジの scriptCoverage.url が空になるため）。
-
-    ポート 0 を `ThreadingHTTPServer` へ直接束縛し OS に選定させる（空きポートを
-    先に probe してから同じ番号で再バインドする方式は、probe のクローズと実バインドの
-    間に他プロセスが同じポートを奪える TOCTOU を持つ）。"""
-    handler = functools.partial(
-        _QuietStaticHandler, directory=os.path.abspath(WEB_ROOT)
-    )
+    """`resources/web` を配る静的サーバ (JS の単体テスト用)。"""
+    handler = functools.partial(_QuietStaticHandler, directory=str(_WEB_ROOT))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    port = server.server_address[1]
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    yield f"http://127.0.0.1:{port}"
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_address[1]}"
     server.shutdown()
     server.server_close()
 
 
 @pytest.fixture(scope="session")
 def edge_page(web_root_url):
-    """Edge channel（端末既存の Edge・追加ダウンロード無し）の共有ページ。
+    """JS の単体テストが共有する、空のページ。
 
-    blank ページ（存在しないパス = 404 応答）を開く: index.html を開くと app.js が
-    静的 import した同一モジュールインスタンス（シングルトン `S`）を共有してしまい、
-    稼働中 app の /rpc 失敗処理・/ping ハートビートがテスト状態を汚すため。
-    404 の文書でも origin は静的サーバなので dynamic import は同じ URL 空間で解決する。
-
-    `/state.js` の `S` はモジュールシングルトンで、このページを共有する全テストに見える。
-    browser テストは原則 `S` を書き換えない（部品側が状態を `opts` で受け取る形にしてある）。
-    やむを得ず書き換えるときは fixture の teardown で元の値へ戻すこと。`edge_page` は session スコープで、
-    `pytest-randomly` を入れない運用のため順序に依存した汚染は黙って通る。"""
+    無いファイル (404) を開く。`index.html` を開くと画面が動き出し、`state.js` の状態を書き換えて
+    しまう。`state.js` の状態は全部のテストで 1 つなので、書き換えるテストは先に戻す
+    (`test_js_state.py`)。
+    """
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as p:
@@ -242,4 +228,41 @@ def edge_page(web_root_url):
         page = browser.new_page()
         page.goto(web_root_url + "/__pytest_blank__")
         yield page
+        browser.close()
+
+
+@pytest.fixture(scope="module")
+def e2e_server():
+    """本物のサーバ (`e2e_server.py`) を別のプロセスで動かし、その URL を返す。"""
+    from .e2e_server import wait_for_port_file
+
+    with tempfile.TemporaryDirectory(prefix="pdftosvg-e2e-port-") as tmp:
+        port_file = Path(tmp) / "port"
+        proc = subprocess.Popen(
+            [sys.executable, str(Path(__file__).with_name("e2e_server.py"))],
+            env={
+                **os.environ,
+                "PDFTOSVG_E2E_PORT": "0",
+                "PDFTOSVG_E2E_PORT_FILE": str(port_file),
+            },
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
+        try:
+            port = wait_for_port_file(port_file, proc)
+            # サーバのログを読み捨てる。溜めたままにすると、書き込みでサーバが止まる
+            threading.Thread(target=proc.stderr.read, daemon=True).start()
+            yield f"http://127.0.0.1:{port}"
+        finally:
+            proc.kill()
+            proc.wait()
+
+
+@pytest.fixture(scope="module")
+def e2e_page(e2e_server):
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(channel="msedge", headless=True)
+        yield browser.new_page(base_url=e2e_server)
         browser.close()

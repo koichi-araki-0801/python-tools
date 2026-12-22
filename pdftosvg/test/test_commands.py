@@ -32,7 +32,7 @@ from web.commands import (
     clone_for_paste,
     fit_move,
 )
-from web.undo_stack import UndoStack
+from web.undo_stack import MAX_UNDO_DEPTH, UndoStack
 
 from .builders import call, open_session, text
 from .test_pdf_layout import _KINDS, _el
@@ -282,6 +282,18 @@ def test_macro_pages_concatenate_without_duplicates():
         st.push(_Cmd("a", pages=pages))
     st.endMacro()
     assert st.undo().pages == (p, q, r)
+
+
+def test_undo_stack_drops_the_oldest_beyond_the_depth_limit():
+    """履歴は操作の前後の要素を持つので、際限なく積むとメモリが増え続ける。"""
+    st, log = UndoStack(), []
+    for i in range(MAX_UNDO_DEPTH + 50):
+        st.push(_Cmd(str(i), log))
+    undone = 0
+    while st.undo() is not None:
+        undone += 1
+    assert undone == MAX_UNDO_DEPTH
+    assert log[-1] == "-50"  # 残っていた中で最も古いもの
 
 
 # ---- 辞書の置換と「戻す」 ----

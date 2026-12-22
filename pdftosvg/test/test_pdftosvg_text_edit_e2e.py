@@ -1,23 +1,15 @@
-# =============================================================================
-# test_pdftosvg_text_edit_e2e.py — 手順 3「移動・編集」で文字を直す通し E2E
-# =============================================================================
-# `sample.pdf` の "Revenue" を辞書で「売上高」へ置換してから手順 3 へ進み、置換した文字を
-# クリックで選んで書体・大きさを直す。書体は表示 SVG の `[data-el]` の内側の `<text>` の
-# `font-family` で確かめる (置換文字は `<text data-el>`、不可視の置換は `<g data-el>` のため)。
-# サーバとブラウザは `test_pdftosvg_app_flow_e2e.py` のフィクスチャを共有する。
-import re
+"""手順 3「移動・編集」で文字を選び、文言・書体・大きさ・背景を直す流れを確かめる。
+
+`sample.pdf` の "Revenue" を辞書で「売上高」へ置換した状態から始める。書体は、描き直した SVG の
+`<text>` の `font-family` で見る。
+"""
+
 import time
 
 import pytest
 from playwright.sync_api import expect
 
-from . import test_pdftosvg_app_flow_e2e as _app_flow
-from .test_pdftosvg_app_flow_e2e import FIXTURE, TOKEN, reset_session
-
-# e2e_page / e2e_server はフィクスチャとして名前で引かれる。import で持ち込むと ruff が
-# 未使用の import・引数での再定義と見て、--fix が消してしまうので、代入で登録して共有する。
-e2e_server = _app_flow.e2e_server
-e2e_page = _app_flow.e2e_page
+from .test_pdftosvg_app_flow_e2e import FIXTURE, add_word, goto_step2, next_step
 
 pytestmark = [pytest.mark.browser, pytest.mark.e2e]
 
@@ -26,31 +18,22 @@ _UNREPLACED = "DeleteMe"
 
 
 def _goto_step3_replaced(page):
-    """`sample.pdf` を開き、"Revenue" を「売上高」へ置換してから手順 3 へ進む。"""
-    page.goto(f"/?token={TOKEN}")
-    reset_session(page)
-    with page.expect_file_chooser() as fc_info:
-        page.click("#btn-pick")
-    fc_info.value.set_files(FIXTURE)
-    expect(page.locator("#filelist-count")).to_contain_text(
-        "1 ファイル", timeout=30_000
-    )
-    page.click("#btn-next")
-    expect(page.locator('[data-screen="2"]')).to_have_class(re.compile("on"))
+    goto_step2(page, FIXTURE)
     page.click('[data-tab="dict"]')
-    page.fill("#dict-src", "Revenue")
-    page.fill("#dict-tgt", _REPLACED)
-    page.click("#dict-add")
+    add_word(page, "Revenue", _REPLACED)
     page.click("#btn-reapply")
     expect(page.locator("#doc-master")).to_contain_text(_REPLACED, timeout=15_000)
-    page.click("#btn-next")
-    expect(page.locator('[data-screen="3"]')).to_have_class(re.compile("on"))
+    next_step(page, 3)
     expect(page.locator("#trim-stage")).to_contain_text(_REPLACED, timeout=15_000)
 
 
-def _pick(page, text):
-    """「移動・編集」の道具で `text` を含む要素をクリックする。"""
+def _open_and_pick(page, text):
+    """手順 3 まで進み、「移動・編集」の道具で `text` をクリックして選ぶ。"""
+    _goto_step3_replaced(page)
+    page.click('[data-tool="move"]')
+    expect(page.locator("#textedit-opts")).to_be_hidden()
     page.locator("#trim-stage svg [data-el]", has_text=text).first.click()
+    expect(page.locator("#te-text")).to_have_value(text)
 
 
 def _text_attrs(page, text):
@@ -87,12 +70,9 @@ def _select_family(page, label):
 
 def test_text_edit_changes_family_and_size(e2e_page):
     page = e2e_page
-    _goto_step3_replaced(page)
-    page.click('[data-tool="move"]')
-    expect(page.locator("#textedit-opts")).to_be_hidden()
-    _pick(page, _REPLACED)
+    _open_and_pick(page, _REPLACED)
     expect(page.locator("#textedit-opts")).to_be_visible()
-    expect(page.locator("#te-text")).to_have_value(_REPLACED)
+    before = _text_attrs(page, _REPLACED)
     # ページに同じ語は 1 か所だけなので、まとめて当てるボタンは押せない
     expect(page.locator("#te-apply-page")).to_be_disabled()
     _select_family(page, "MS 明朝")
@@ -100,22 +80,23 @@ def test_text_edit_changes_family_and_size(e2e_page):
     page.fill("#te-size", "9")
     page.click("#te-apply-one")
     expect(page.locator("#trim-stage")).to_contain_text(_REPLACED, timeout=15_000)
-    _wait_family(page, _REPLACED, lambda f: f.startswith('"MS Mincho"'))
-    attrs = _text_attrs(page, _REPLACED)
-    assert attrs["family"].startswith('"MS Mincho"')
+    attrs = _wait_family(page, _REPLACED, lambda f: f.startswith('"MS Mincho"'))
     assert attrs["size"] == "9"
     # 適用のあとも同じ要素を選んだまま、欄は適用後の値を映す
     expect(page.locator("#te-family option:checked")).to_have_text("MS 明朝")
     expect(page.locator("#te-size")).to_have_value("9")
 
+    page.keyboard.press("Control+z")
+    attrs = _wait_family(page, _REPLACED, lambda f: f == before["family"])
+    assert attrs == before
+    family = page.locator("#te-family option:checked")
+    expect(family).to_have_text("元のフォント（既定）")
+
 
 def test_raw_text_can_be_rewritten_and_reverted(e2e_page):
     """置換していない元の文字も直せる。「このページの編集」に出て、元の文字へ戻せる。"""
     page = e2e_page
-    _goto_step3_replaced(page)
-    page.click('[data-tool="move"]')
-    _pick(page, _UNREPLACED)
-    expect(page.locator("#te-text")).to_have_value(_UNREPLACED)
+    _open_and_pick(page, _UNREPLACED)
     expect(page.locator("#te-revert")).to_be_hidden()
     page.fill("#te-text", "修正後")
     page.click("#te-apply-one")
@@ -135,10 +116,7 @@ def test_raw_text_can_be_rewritten_and_reverted(e2e_page):
 def test_values_never_go_to_another_element(e2e_page):
     """欄に打ったまま選択を変えても、打った値は別の文字へ書かれない。"""
     page = e2e_page
-    _goto_step3_replaced(page)
-    page.click('[data-tool="move"]')
-    _pick(page, _UNREPLACED)
-    expect(page.locator("#te-text")).to_have_value(_UNREPLACED)
+    _open_and_pick(page, _UNREPLACED)
     page.fill("#te-text", "打ちかけ")
     other = page.locator("#trim-stage svg [data-el]", has_text="Total").first
     other.click(modifiers=["Control"])
@@ -154,10 +132,7 @@ def test_values_never_go_to_another_element(e2e_page):
 
 def test_blank_click_keeps_unapplied_input(e2e_page):
     page = e2e_page
-    _goto_step3_replaced(page)
-    page.click('[data-tool="move"]')
-    _pick(page, _UNREPLACED)
-    expect(page.locator("#te-text")).to_have_value(_UNREPLACED)
+    _open_and_pick(page, _UNREPLACED)
     page.fill("#te-text", "打ちかけ")
     box = page.locator("#trim-stage svg").bounding_box()
     blank = (box["x"] + box["width"] * 0.6, box["y"] + box["height"] * 0.6)
@@ -171,10 +146,7 @@ def test_blank_click_keeps_unapplied_input(e2e_page):
 
 def test_emptying_the_text_does_not_tick_the_box(e2e_page):
     page = e2e_page
-    _goto_step3_replaced(page)
-    page.click('[data-tool="move"]')
-    _pick(page, _UNREPLACED)
-    expect(page.locator("#te-text")).to_have_value(_UNREPLACED)
+    _open_and_pick(page, _UNREPLACED)
     page.fill("#te-text", "")
     expect(page.locator("#te-box")).to_be_disabled()
     page.fill("#te-text", "別の文字")
@@ -185,10 +157,7 @@ def test_emptying_the_text_does_not_tick_the_box(e2e_page):
 def test_escape_cancels_a_waiting_click(e2e_page):
     """矢印キーの移動を待っているクリックも、Esc で取り消せる。"""
     page = e2e_page
-    _goto_step3_replaced(page)
-    page.click('[data-tool="move"]')
-    _pick(page, _UNREPLACED)
-    expect(page.locator("#te-text")).to_have_value(_UNREPLACED)
+    _open_and_pick(page, _UNREPLACED)
     # 矢印キー 3 回・別の文字のクリック・Esc を、応答を待たずに続けて送る
     page.evaluate(
         """() => {
@@ -224,9 +193,7 @@ def test_empty_placed_text_always_has_a_box(e2e_page):
 
 def test_background_box_toggle(e2e_page):
     page = e2e_page
-    _goto_step3_replaced(page)
-    page.click('[data-tool="move"]')
-    _pick(page, _UNREPLACED)
+    _open_and_pick(page, _UNREPLACED)
     expect(page.locator("#te-box")).not_to_be_checked()
     page.check("#te-box")
     page.click("#te-apply-one")
@@ -237,9 +204,7 @@ def test_background_box_toggle(e2e_page):
 
 def test_text_edit_bold_disabled(e2e_page):
     page = e2e_page
-    _goto_step3_replaced(page)
-    page.click('[data-tool="move"]')
-    _pick(page, _REPLACED)
+    _open_and_pick(page, _REPLACED)
     expect(page.locator("#te-bold")).to_be_enabled()
     page.check("#te-bold")
     _select_family(page, "MS ゴシック")
@@ -254,9 +219,7 @@ def test_text_edit_bold_disabled(e2e_page):
 def test_text_edit_empty_fixed_size_keeps_size(e2e_page):
     """「指定」で大きさの数値が空なら、大きさは変えない (「自動」へ戻さない)。"""
     page = e2e_page
-    _goto_step3_replaced(page)
-    page.click('[data-tool="move"]')
-    _pick(page, _REPLACED)
+    _open_and_pick(page, _REPLACED)
     page.select_option("#te-size-mode", label="指定")
     page.fill("#te-size", "9")
     page.click("#te-apply-one")
@@ -274,28 +237,9 @@ def test_text_edit_empty_fixed_size_keeps_size(e2e_page):
     assert attrs["size"] == "9"
 
 
-def test_text_edit_undo(e2e_page):
-    page = e2e_page
-    _goto_step3_replaced(page)
-    page.click('[data-tool="move"]')
-    _pick(page, _REPLACED)
-    before = _text_attrs(page, _REPLACED)
-    _select_family(page, "MS 明朝")
-    page.click("#te-apply-one")
-    _wait_family(page, _REPLACED, lambda f: f.startswith('"MS Mincho"'))
-    page.keyboard.press("Control+z")
-    _wait_family(page, _REPLACED, lambda f: f == before["family"])
-    expect(page.locator("#te-family option:checked")).to_have_text(
-        "元のフォント（既定）"
-    )
-
-
 def test_picked_text_can_be_deleted(e2e_page):
     page = e2e_page
-    _goto_step3_replaced(page)
-    page.click('[data-tool="move"]')
-    _pick(page, _REPLACED)
-    expect(page.locator("#te-text")).to_have_value(_REPLACED)
+    _open_and_pick(page, _REPLACED)
     page.click("#btn-deletesel")
     expect(page.locator("#trim-stage svg")).not_to_contain_text(_REPLACED)
     expect(page.locator("#btn-deletesel")).to_be_disabled()
