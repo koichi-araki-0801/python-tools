@@ -104,6 +104,41 @@ def test_thin_filled_rect_keeps_its_thickness(rect, size):
     assert rc.bbox == rc.rect
 
 
+def _bars(xs, w=1.0, h=30.0):
+    boxes = [Rect(x, 10, w, h) for x in xs]
+    return [RectElement(bbox=r, rect=r, stroke=None, fill="#000000") for r in boxes]
+
+
+def test_packed_thin_rects_scale_as_one_picture():
+    """バーコードや帯を積んだ塗りは罫線ではないので、幅と間隔を同じ比で伸ばす。"""
+    bars = _bars([10, 12, 14, 16, 18])
+    _scale(_page(*bars), bars, 10, 10, 3, 1)
+    assert [b.rect.x for b in bars] == pytest.approx([10, 16, 22, 28, 34])
+    assert [b.rect.w for b in bars] == pytest.approx([3] * 5)
+
+
+def test_table_rules_keep_their_thickness():
+    """行の間隔をあけて並ぶ罫線と、端をつないだ短い罫線は、並んでいても罫線のまま。"""
+    rows = [Rect(10, y, 100, 0.5) for y in (10, 18, 26, 34, 42)]
+    joined = [Rect(x, 60, 20, 0.5) for x in (10, 30, 50, 70, 90)]
+    els = [
+        RectElement(bbox=r, rect=r, stroke=None, fill="#000000") for r in rows + joined
+    ]
+    _scale(_page(*els), els, 0, 0, 2, 3)
+    assert [e.rect.h for e in els] == pytest.approx([0.5] * 10)
+    assert els[0].rect.w == pytest.approx(200)
+
+
+def test_scaling_back_restores_the_plain_drawing():
+    t = _el("short")
+    before = svg_exporter._text_to_svg(t)
+    page = _page(t)
+    for sx, sy in ((3, 7), (0.1, 0.3), (1 / 3 / 0.1, 1 / 7 / 0.3)):
+        _scale(page, [t], 0, 0, sx, sy)
+    assert t.stretch_x == 1.0
+    assert svg_exporter._text_to_svg(t) == before
+
+
 def test_uniform_scale_scales_every_text_size():
     t = _el("wrap", manual_style=ManualStyle(size=9.0))
     _scale(_page(t), [t], 0, 0, 1.5, 1.5)
@@ -135,6 +170,14 @@ def _drawn_xy(el):
     return x, y
 
 
+def _drawn_length(el):
+    """`textLength` で幅を決めた文字の、行列を当てた後の幅。幅を決めていなければ None。"""
+    svg = svg_exporter._text_to_svg(el)
+    m = re.search(r'textLength="([^"]+)"', svg)
+    k = re.search(r"matrix\((\S+)", svg)
+    return m and float(m.group(1)) * (float(k.group(1)) if k else 1)
+
+
 @pytest.mark.parametrize("kind", _KINDS)
 @pytest.mark.parametrize("sx,sy", [(2, 2), (3, 1), (1, 2.5), (0.7, 0.9)])
 def test_drawn_text_follows_the_scaled_point(kind, sx, sy):
@@ -142,11 +185,16 @@ def test_drawn_text_follows_the_scaled_point(kind, sx, sy):
     el = _el(kind)
     x, y = _drawn_xy(el)
     rows = text_wrap.element_lines(el)
+    length = _drawn_length(el)
     _scale(_page(el), [el], 20, 30, sx, sy)
     assert _drawn_xy(el) == pytest.approx(
         (20 + (x - 20) * sx, 30 + (y - 30) * sy), abs=0.01
     )
     assert text_wrap.element_lines(el) == rows
+    if length is None:
+        assert _drawn_length(el) is None
+    else:
+        assert _drawn_length(el) == pytest.approx(length * sx, abs=0.01)
 
 
 def _replaced_pair():

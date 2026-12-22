@@ -372,7 +372,11 @@ def _plan_map(picked: Sequence[Element], by_id: dict, m: AxisMap) -> List[_Chang
     """
     changes: List[_Change] = []
     done: set = set()
+    rules = set() if m.sx == m.sy == 1.0 else _rule_ids(picked)
     for el in picked:
+        if el.id in rules:
+            _plan_rule(changes, el, m, done)
+            continue
         _plan_element(changes, el, m, done)
         info = el.dict_revert if isinstance(el, TextElement) else None
         if info is None:
@@ -403,10 +407,6 @@ def _plan_element(changes: List[_Change], el: Element, m: AxisMap, done: set) ->
     if el.id in done:
         return
     done.add(el.id)
-    if isinstance(el, RectElement):
-        _add(changes, el, "bbox", _map_rect_element(el, el.bbox, m))
-        _add(changes, el, "rect", _map_rect_element(el, el.rect, m))
-        return
     _add(changes, el, "bbox", m.rect(el.bbox))
     if isinstance(el, TextElement):
         _plan_text(changes, el, m)
@@ -415,6 +415,8 @@ def _plan_element(changes: List[_Change], el: Element, m: AxisMap, done: set) ->
         _add(changes, el, "y0", m.y(el.y0))
         _add(changes, el, "x1", m.x(el.x1))
         _add(changes, el, "y1", m.y(el.y1))
+    elif isinstance(el, RectElement):
+        _add(changes, el, "rect", m.rect(el.rect))
     elif isinstance(el, PathElement):
         _add(changes, el, "d", map_path_d(el.d, m))
     elif isinstance(el, ImageElement):
@@ -423,6 +425,9 @@ def _plan_element(changes: List[_Change], el: Element, m: AxisMap, done: set) ->
             _add(changes, el, "clip_d", map_path_d(el.clip_d, m))
         if m.sx != m.sy:
             _add(changes, el, "stretched", True)
+
+
+_STRETCH_EPS = 1e-9
 
 
 def _plan_text(changes: List[_Change], el: TextElement, m: AxisMap) -> None:
@@ -436,7 +441,9 @@ def _plan_text(changes: List[_Change], el: TextElement, m: AxisMap) -> None:
         _add(changes, el, "wrap_first_baseline", m.y(el.wrap_first_baseline))
     along, across = (m.sy, m.sx) if el.rotation in (90, 270) else (m.sx, m.sy)
     if along != across:
-        _add(changes, el, "stretch_x", el.stretch_x * along / across)
+        k = el.stretch_x * along / across
+        # 伸ばして元へ戻したときに、計算の誤差で伸び率が残らないようにする
+        _add(changes, el, "stretch_x", 1.0 if abs(k - 1.0) < _STRETCH_EPS else k)
     if across == 1.0:
         return
     _add(changes, el, "font_size", el.font_size * across)
@@ -450,23 +457,71 @@ def _plan_text(changes: List[_Change], el: TextElement, m: AxisMap) -> None:
 
 # 罫線を細い塗り矩形で描く PDF がある。短辺がこの太さ (pt) 以下で、長辺が短辺のこの倍率以上の
 # 塗りだけの矩形は罫線とみなし、線と同じく拡大縮小で太さを変えない (QR のセルは正方形なので
-# 当たらない)。画面のプレビュー (`move.js` の `isThinFill`) と同じ条件に保つ。
+# 当たらない)。ただし同じ向きのものが狭い間隔で何本も並んでいれば、バーコードや帯を積んだ塗りの
+# 一部とみなして普通に伸ばす (太さだけ残すと、間隔との比が変わって形が崩れる)。
+# 画面のプレビュー (`scale-preview.js` の `findRules`) と同じ条件に保つ。
 RULE_MAX_THICKNESS = 2.0
 RULE_MIN_ASPECT = 4.0
+RULE_PACK_RANGE = 10.0  # この距離 (pt) の中に
+RULE_PACK_COUNT = 3  # ほかの細い矩形がこの本数以上あれば、並びの一部とみなす
+_RULE_SCAN_MAX = 200  # 1 本ごとに見る近所の上限 (矩形の多いページで固まらないように)
 
 
-def _is_rule(el: RectElement) -> bool:
-    if el.stroke not in (None, "none") or el.fill is None:
+def _is_thin_fill(el: Element) -> bool:
+    if not isinstance(el, RectElement) or el.stroke not in (None, "none"):
+        return False
+    if el.fill in (None, "none"):
         return False
     short, long = sorted((el.rect.w, el.rect.h))
     return short <= RULE_MAX_THICKNESS and long >= short * RULE_MIN_ASPECT
 
 
-def _map_rect_element(el: RectElement, r: Rect, m: AxisMap) -> Rect:
-    """矩形を写す。罫線とみなす矩形は、太さを変えずに中心だけを動かす。"""
+def _rule_ids(picked: Sequence[Element]) -> set:
+    """`picked` のうち、罫線とみなす塗り矩形の id。"""
+    ids: set = set()
+    thin = [e for e in picked if _is_thin_fill(e)]
+    for vertical in (False, True):
+        # (短辺方向の中心, 長辺の始まり, 長辺の終わり, id)
+        spans = sorted(
+            (r.x + r.w / 2, r.y, r.y1, e.id)
+            if vertical
+            else (r.y + r.h / 2, r.x, r.x1, e.id)
+            for e in thin
+            for r in (e.rect,)
+            if (r.w < r.h) == vertical
+        )
+        ids.update(s[3] for i, s in enumerate(spans) if not _is_packed(spans, i))
+    return ids
+
+
+def _is_packed(spans: list, i: int) -> bool:
+    """i 番目の近くに、長辺が半分以上重なる矩形が `RULE_PACK_COUNT` 本以上並んでいるか。"""
+    center, lo, hi, _id = spans[i]
+    count = 0
+    for step in (-1, 1):
+        for n in range(1, _RULE_SCAN_MAX + 1):
+            j = i + step * n
+            if not 0 <= j < len(spans):
+                break
+            c, a, b, _other = spans[j]
+            if abs(c - center) > RULE_PACK_RANGE:
+                break
+            if min(hi, b) - max(lo, a) >= min(hi - lo, b - a) / 2:
+                count += 1
+                if count >= RULE_PACK_COUNT:
+                    return True
+    return False
+
+
+def _plan_rule(changes: List[_Change], el: RectElement, m: AxisMap, done: set) -> None:
+    done.add(el.id)
+    _add(changes, el, "bbox", _map_rule(el, el.bbox, m))
+    _add(changes, el, "rect", _map_rule(el, el.rect, m))
+
+
+def _map_rule(el: RectElement, r: Rect, m: AxisMap) -> Rect:
+    """罫線とみなす矩形を、太さを変えずに中心だけ動かして写す。"""
     out = m.rect(r)
-    if not _is_rule(el):
-        return out
     if el.rect.w < el.rect.h:
         return Rect(out.x + (out.w - r.w) / 2, out.y, r.w, out.h)
     return Rect(out.x, out.y + (out.h - r.h) / 2, out.w, r.h)

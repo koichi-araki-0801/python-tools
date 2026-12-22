@@ -69,7 +69,7 @@ def test_flat_frame_stays_finite(geo):
     for free in (False, True):
         r = _corner(geo, "se", 100, 50, free=free, frame=flat)
         assert r["sx"] == pytest.approx(2)
-        assert r["sy"] in (1, pytest.approx(2))
+        assert r["sy"] == pytest.approx(1 if free else 2)
 
 
 def test_limit_box_wider_than_the_frame_stops_earlier(geo):

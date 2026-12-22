@@ -31,7 +31,7 @@ import { S, pkey } from "./state.js";
 var MOVE_STEP_PT = 1;        // 矢印キー 1 回の移動量 (pt)
 var MOVE_STEP_SHIFT_PT = 10; // Shift+矢印キー 1 回の移動量 (pt)
 var NO_ELEMENTS_MSG = "範囲に完全に入る要素がありません";
-var SCALING_CLASS = "scaling"; // つまみを掴んでから描き直しが済むまで `ui.host` に付ける印
+var SCALING_CLASS = "scaling"; // つまみを掴んでから描き直しが済むまで `ui.host` に付ける印 (見た目は変えない。E2E が確定を待つのに使う)
 var CUT_MARK_CLASS = "cut-pending"; // 切り取り待ちの要素の SVG ノードに付けるクラス
 
 // 置き場へ入れる 2 種類 → RPC の名前と、失敗したときの既定の文言
@@ -199,6 +199,7 @@ async function selectInRegion(rect) {
 // (プレビューの平行移動は元の変換の外側に足し、離したら元へ戻す)。
 function startDrag(e, box, svgEl) {
   var sel = currentSel(); if (!sel) { return; }
+  resetPercent(); // 確定していない % は捨てる (残すと、離したあとに欄から当たってしまう)
   var nodes = [];
   sel.elIds.forEach(function (id) {
     var el = svgEl.querySelector('[data-el="' + id + '"]');
@@ -247,6 +248,7 @@ async function commitMove(dx, dy) {
  *  (引かないと、掴んだ瞬間に差の分だけ大きさが跳ぶ) */
 function startScale(e, corner, box, svgEl) {
   var sel = currentSel(); if (!sel) { return; }
+  resetPercent();
   var r = box.getBoundingClientRect();
   var off = {
     x: e.clientX - (corner.indexOf("e") >= 0 ? r.right : r.left),
@@ -328,16 +330,20 @@ async function applyPercent() {
   ui.toast((grew ? "ページに収まる大きさ" : "小さくできる限度") + "（幅 " + pct[0] + "%・高さ " + pct[1] + "%）にしました");
 }
 
-/** % の欄と「縦横比を保つ」。起動時に一度だけ張る */
+/** % の欄と「縦横比を保つ」。起動時に一度だけ張る。確定は Enter か、欄のまとまりを離れたとき。
+ *  `change` は矢印キーで増減するたびに飛ぶので使わない。幅から高さへ移る間も確定しない
+ *  (確定すると描き直しがフォーカスを外し、高さを続けて入れられない) */
 function wireScaleOpts() {
+  var opts = document.getElementById("scale-opts");
+  opts.addEventListener("focusout", function (e) {
+    if (opts.contains(e.relatedTarget)) { return; }
+    keyQueue = keyQueue.catch(function () {}).then(applyPercent);
+  });
   var w = document.getElementById("scale-w"), h = document.getElementById("scale-h");
   var lock = document.getElementById("scale-lock");
   [[w, h], [h, w]].forEach(function (pair) {
     var self = pair[0], other = pair[1];
     self.addEventListener("input", function () { if (lock.checked) { other.value = self.value; } });
-    self.addEventListener("change", function () {
-      keyQueue = keyQueue.catch(function () {}).then(applyPercent);
-    });
     // Enter で確定したら欄を離れる (続く Ctrl+Z や矢印キーが、欄でなく選んだ要素に効くように)
     self.addEventListener("keydown", function (e) { if (e.key === "Enter") { self.blur(); } });
   });

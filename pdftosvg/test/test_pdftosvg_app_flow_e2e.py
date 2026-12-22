@@ -2694,13 +2694,76 @@ def test_scale_by_percent(e2e_page, vector_pdf):
     assert _drawn(page, "Header A")["height"] == pytest.approx(a["height"] * 1.5, abs=3)
 
 
+def _font_size(page, text):
+    return page.evaluate(
+        """(text) => +Array.from(document.querySelectorAll('#trim-stage svg text[data-el]'))
+            .find(function (t) { return t.textContent.indexOf(text) >= 0; })
+            .getAttribute('font-size')""",
+        text,
+    )
+
+
+def test_unconfirmed_percent_is_dropped_by_a_drag(e2e_page, vector_pdf):
+    """% を入れて確定しないまま枠を動かしたら、移動だけが当たる。"""
+    page = e2e_page
+    _goto_step3(page, vector_pdf)
+    el_id = _select_header_with_move_tool(page)
+    x0, size = _el_x(page, el_id), _font_size(page, "Header A")
+    page.fill("#scale-w", "150")
+    ob = page.locator("#trim-stage .move-box").bounding_box()
+    cx, cy = ob["x"] + ob["width"] / 2, ob["y"] + ob["height"] / 2
+    page.mouse.move(cx, cy)
+    page.mouse.down()
+    page.mouse.move(cx + 50, cy, steps=5)
+    page.mouse.up()
+    _wait_el_x(page, el_id, x0, changed=True)
+    page.wait_for_timeout(500)
+    assert _font_size(page, "Header A") == size
+    expect(page.locator("#scale-w")).to_have_value("100")
+
+
+def test_percent_waits_until_leaving_both_fields(e2e_page, vector_pdf):
+    """矢印キーの増減と、幅から高さへの移りでは確定しない。2 つの欄を離れたら確定する。"""
+    page = e2e_page
+    _goto_step3(page, vector_pdf)
+    _select_header_with_move_tool(page)
+    size = _font_size(page, "Header A")
+    page.uncheck("#scale-lock")
+    page.click("#scale-w")
+    page.keyboard.press("ArrowUp")
+    page.keyboard.press("ArrowUp")
+    expect(page.locator("#scale-w")).to_have_value("102")
+    page.keyboard.press("Tab")
+    expect(page.locator("#scale-h")).to_be_focused()
+    page.fill("#scale-h", "200")
+    page.wait_for_timeout(300)
+    assert _font_size(page, "Header A") == size
+    page.locator("#scale-h").blur()
+    expect(page.locator("#scale-h")).to_have_value("100")
+    page.wait_for_function(
+        """(want) => Array.from(document.querySelectorAll('#trim-stage svg text[data-el]'))
+            .some(function (t) { return +t.getAttribute('font-size') === want; })""",
+        arg=size * 2,
+        timeout=10_000,
+    )
+
+
 def test_scale_beyond_the_page_tells_the_actual_size(e2e_page, vector_pdf):
     page = e2e_page
     _goto_step3(page, vector_pdf)
     _select_header_with_move_tool(page)
+    limit = page.evaluate("() => window.__state.moveSel.limit")
+    frame = page.evaluate("() => window.__state.moveSel.bbox")
     page.fill("#scale-w", "1000")
     page.keyboard.press("Enter")
-    expect(page.locator("#toast")).to_contain_text("ページに収まる大きさ")
+    caps = (
+        (300 - frame["x"]) / (limit["x"] + limit["w"] - frame["x"]),
+        (200 - frame["y"]) / (limit["y"] + limit["h"] - frame["y"]),
+    )
+    pct = round(min(caps) * 100)
+    expect(page.locator("#toast")).to_contain_text(
+        f"ページに収まる大きさ（幅 {pct}%・高さ {pct}%）"
+    )
 
 
 def test_escape_during_scale_restores_the_view(e2e_page, vector_pdf):
@@ -2756,20 +2819,22 @@ def test_scale_preview_matches_for_every_kind(e2e_page, tmp_path, shift):
     pix.clear_with(120)
     pg.insert_image((60, 104, 80, 114), pixmap=pix)
     pg.insert_text((112, 128), "Side", fontsize=9, rotate=90)
+    for i in range(5):  # バーコードのような細い帯の並び
+        pg.draw_rect((62 + 2 * i, 118, 63 + 2 * i, 130), color=None, fill=(0, 0, 0))
     pdf = tmp_path / "kinds.pdf"
     doc.save(pdf)
     doc.close()
     page = e2e_page
     _goto_step3(page, pdf)
     before = page.evaluate(_ALL_BOXES_JS)
-    assert len(before) == 6
+    assert len(before) == 11
     page.click('[data-tool="move"]')
     page.mouse.move(*_page_to_client(page, 50, 62))
     page.mouse.down()
     page.mouse.move(*_page_to_client(page, 130, 140), steps=5)
     page.mouse.up()
     expect(page.locator("#trim-stage .move-box")).to_have_count(1)
-    assert len(page.evaluate("() => window.__state.moveSel.elIds")) == 6
+    assert len(page.evaluate("() => window.__state.moveSel.elIds")) == 11
     before = page.evaluate(_ALL_BOXES_JS)
     _drag_corner(page, "se", 60, 20, shift=shift, release=False)
     preview = page.evaluate(_ALL_BOXES_JS)
