@@ -202,12 +202,9 @@ def _replaced_pair():
     page = _page(a, b)
     ReplaceTextCommand(
         a,
-        "訳語",
         DictMatch("Abc Abc", "訳語"),
         extras=[b],
-        new_bbox=Rect(40, 60, 80, 24),
-        wrap_align="left",
-        baseline_y=82,
+        layout=dict(bbox=Rect(40, 60, 80, 24), wrap_align="left", origin_y=82),
     ).redo()
     return page, a, b
 

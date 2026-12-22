@@ -74,15 +74,16 @@ def test_move_then_revert_stays_at_moved_place():
     stack.push(
         ReplaceTextCommand(
             top,
-            "Product",
             DictMatch(source="商品名称", target="Product"),
-            new_bbox=Rect(50, 28, 20, 24),
-            wrap_align="left",
-            baseline_y=52.0,
             extras=[bottom],
-            line_pitch=12.0,
-            first_baseline=40.0,
-            line_count=2,
+            layout=dict(
+                bbox=Rect(50, 28, 20, 24),
+                wrap_align="left",
+                origin_y=52.0,
+                line_pitch=12.0,
+                wrap_first_baseline=40.0,
+                wrap_line_count=2,
+            ),
         )
     )
     bottom.deleted = True

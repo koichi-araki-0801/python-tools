@@ -33,7 +33,7 @@ def _text(s, x, oy, size=12.0, w=40.0, **kw) -> TextElement:
 def _replaced(src, dst, x, oy, **kw) -> TextElement:
     """辞書で src → dst に置換済みの文字 (`ReplaceTextCommand` で作り、戻し情報も持つ)。"""
     el = _text(src, x, oy, **kw)
-    ReplaceTextCommand(el, dst, DictMatch(source=src, target=dst)).redo()
+    ReplaceTextCommand(el, DictMatch(source=src, target=dst)).redo()
     return el
 
 

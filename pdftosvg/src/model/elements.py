@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import itertools
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import List, Optional, Sequence, Tuple
 
 # 要素 ID 採番 (プロセス内で一意であれば十分)
@@ -163,29 +163,35 @@ class DictMatch:
 
 @dataclass
 class DictRevertInfo:
-    """辞書置換を 1 箇所だけ戻すための置換前状態。
+    """「戻す」が書き戻す、置き換える前 (行をつなぐ前) の値。
 
-    置換コマンドは Undo マクロの中に埋まっていて個別には辿れず、Undo 深さ上限で
-    捨てられもするため、復元元は要素自身が持つ。`extra_ids` は折返し畳み込みで
-    論理削除した後続行の id (戻すときに再表示する)。
+    `extra_ids` 以外の項目名は `TextElement` と同じで、`revert_info_of` が控え、`values` が
+    書き戻す値を返す。戻す項目を足すときは、ここへ同じ名前で足すだけでよい。
+    操作の履歴は Undo の上限で捨てられるので、戻し先は要素自身が持つ。
     """
 
     text: str
     bbox: Rect
     wrap_align: Optional[str]
     origin_y: float
-    extra_ids: List[int] = field(default_factory=list)
-    # 折返し畳み込み前の行情報 (`TextElement` の同名項目の置換前の値)。
+    extra_ids: List[int] = field(default_factory=list)  # 一緒に隠した後続行の id
     line_pitch: Optional[float] = None
     wrap_first_baseline: Optional[float] = None
     wrap_line_count: Optional[int] = None
-    # 置換する前から手で決めていた書体・太さと背景の四角 (元の文字も直せるため)。
     manual_style: Optional["ManualStyle"] = None
     cover_box: Optional[bool] = None
-    # 左右の辺で行を分け直していたか。
     reflow: bool = False
-    # 行をつなぐ前の `original_text`。None = 戻すときに触らない。
-    original_text: Optional[str] = None
+    original_text: Optional[str] = None  # None = 戻すときに触らない
+
+    def values(self) -> dict:
+        """要素へ書き戻す項目 (項目名 -> 値)。"""
+        out = {name: getattr(self, name) for name in _REVERT_FIELDS}
+        if self.original_text is None:
+            del out["original_text"]
+        return out
+
+
+_REVERT_FIELDS = tuple(f.name for f in fields(DictRevertInfo) if f.name != "extra_ids")
 
 
 @dataclass
@@ -272,21 +278,9 @@ class TextElement(Element):
 
 
 def revert_info_of(el: TextElement, extras: Sequence[Element]) -> DictRevertInfo:
-    """今の `el` へ戻すための復元情報。`extras` は一緒に隠す後続行。"""
-    return DictRevertInfo(
-        text=el.text,
-        bbox=el.bbox,
-        wrap_align=el.wrap_align,
-        origin_y=el.origin_y,
-        extra_ids=[e.id for e in extras],
-        line_pitch=el.line_pitch,
-        wrap_first_baseline=el.wrap_first_baseline,
-        wrap_line_count=el.wrap_line_count,
-        manual_style=el.manual_style,
-        cover_box=el.cover_box,
-        reflow=el.reflow,
-        original_text=el.original_text,
-    )
+    """今の `el` へ戻すための控え。`extras` は一緒に隠す後続行。"""
+    now = {name: getattr(el, name) for name in _REVERT_FIELDS}
+    return DictRevertInfo(extra_ids=[e.id for e in extras], **now)
 
 
 @dataclass

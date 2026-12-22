@@ -69,14 +69,19 @@ def test_wrapped_header_joined_with_space(tmp_path):
     assert rep.element is top and rep.target == "製品名"
     assert rep.extras == [bottom]
     # 折返しは合成領域 new_bbox を持つ (SVG 出力で下揃え + 元の行揃えに据え直す)。
-    assert rep.new_bbox is not None
-    assert (rep.new_bbox.x, rep.new_bbox.y, rep.new_bbox.w, rep.new_bbox.h) == (
+    assert rep.layout["bbox"] is not None
+    assert (
+        rep.layout["bbox"].x,
+        rep.layout["bbox"].y,
+        rep.layout["bbox"].w,
+        rep.layout["bbox"].h,
+    ) == (
         50.0,
         28.0,
         20.0,
         24.0,
     )
-    assert rep.align == "left" and rep.baseline_y == 52.0
+    assert rep.layout["wrap_align"] == "left" and rep.layout["origin_y"] == 52.0
 
 
 def test_non_joined_entry_not_wrap_matched(tmp_path):
@@ -153,7 +158,10 @@ def test_wrap_align_detected_center(tmp_path):
     plans = dict_apply.plan_replacements(_detect(pg), store)
 
     assert len(plans) == 1
-    assert plans[0].align == "center" and plans[0].baseline_y == 52.0
+    assert (
+        plans[0].layout["wrap_align"] == "center"
+        and plans[0].layout["origin_y"] == 52.0
+    )
 
 
 def test_wrap_align_detected_right(tmp_path):
@@ -167,7 +175,7 @@ def test_wrap_align_detected_right(tmp_path):
     plans = dict_apply.plan_replacements(_detect(pg), store)
 
     assert len(plans) == 1
-    assert plans[0].align == "right"
+    assert plans[0].layout["wrap_align"] == "right"
 
 
 def test_svg_joined_replacement_bottom_left(tmp_path):
@@ -291,9 +299,13 @@ def test_wrap_replacement_records_line_info(tmp_path):
 
     by_el = {id(p.element): p for p in plans}
     wrap = by_el[id(top)]
-    assert (wrap.line_pitch, wrap.first_baseline, wrap.line_count) == (12, 100, 2)
+    assert (
+        wrap.layout["line_pitch"],
+        wrap.layout["wrap_first_baseline"],
+        wrap.layout["wrap_line_count"],
+    ) == (12, 100, 2)
     one = by_el[id(single)]
-    assert (one.line_pitch, one.first_baseline, one.line_count) == (None, None, None)
+    assert one.layout is None
 
 
 _TSPAN_Y = re.compile(r'<tspan x="[^"]*" y="([^"]*)"')

@@ -44,15 +44,16 @@ def test_transfer_carries_wrap_followers_and_revert_box():
     src, dst = _page(top, bottom), _page()
     ReplaceTextCommand(
         top,
-        "Product",
         DictMatch(source="商品名称", target="Product"),
-        new_bbox=Rect(50, 28, 20, 24),
-        wrap_align="left",
-        baseline_y=52.0,
         extras=[bottom],
-        line_pitch=12.0,
-        first_baseline=40.0,
-        line_count=2,
+        layout=dict(
+            bbox=Rect(50, 28, 20, 24),
+            wrap_align="left",
+            origin_y=52.0,
+            line_pitch=12.0,
+            wrap_first_baseline=40.0,
+            wrap_line_count=2,
+        ),
     ).redo()
     bottom.deleted = True
     before = (
@@ -84,7 +85,7 @@ def test_clone_for_paste_new_ids_and_no_revert():
     t.original_text = "前"
     t.dict_match = DictMatch(source="前", target="後")
     ReplaceTextCommand(
-        t, "後", DictMatch(source="前", target="後"), extras=[_text("x", 0, 0)]
+        t, DictMatch(source="前", target="後"), extras=[_text("x", 0, 0)]
     ).redo()
     t.dict_revert.extra_ids = [99]
     [c] = clone_for_paste([t], 10, 10, top_z=5)
@@ -134,15 +135,16 @@ def _wrapped_pair(top_x, z_top, z_bottom):
     )
     ReplaceTextCommand(
         top,
-        "Product",
         DictMatch(source="商品名称", target="Product"),
-        new_bbox=Rect(top_x, 28, 20, 24),
-        wrap_align="left",
-        baseline_y=52.0,
         extras=[bottom],
-        line_pitch=12.0,
-        first_baseline=40.0,
-        line_count=2,
+        layout=dict(
+            bbox=Rect(top_x, 28, 20, 24),
+            wrap_align="left",
+            origin_y=52.0,
+            line_pitch=12.0,
+            wrap_first_baseline=40.0,
+            wrap_line_count=2,
+        ),
     ).redo()
     bottom.deleted = True
     return top, bottom

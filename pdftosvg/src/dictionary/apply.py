@@ -8,20 +8,16 @@ PDF には意味的な「表ヘッダ」が無いため、ヒューリスティ�
 
 from __future__ import annotations
 
-import unicodedata
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from typing import List, Optional, Sequence, Tuple
 
 from model.document import Page
 from model.elements import (
-    Element,
     Rect,
     TextElement,
-    revert_info_of,
 )
-from model.fonts import estimate_text_width
-from model.text_style import is_hand_worded, is_raw_text
-from model.text_wrap import CJK_CHAR, element_lines, layout_box, target_overflow
+from model.text_style import is_hand_worded
+from model.text_wrap import CJK_CHAR, layout_box, target_overflow
 
 from dictionary.store import DictionaryStore
 
@@ -36,8 +32,6 @@ _COLUMN_OVERLAP_RATIO = 0.5  # 同一列とみなす bbox 横方向オーバー�
 # 縦隣接とみなす baseline 差 (フォントサイズ比)。折返し leading は実測で font*1.0〜1.2
 # が標準。表の行ピッチ (= 別行のセル) を巻き込んで誤連結しないよう上限を 1.3 に絞る。
 _LINE_GAP_RATIO = 1.3
-# 利用者が自分で選んだ行をつなぐときの上限。選んだことが意図の印なので、行間の広い本文も通す。
-_PICKED_GAP_RATIO = 2.0
 _FONT_SIZE_TOL = 0.5  # 同一スタイルとみなす font_size 許容差(pt)
 _STRETCH_TOL = 1e-6  # 同一スタイルとみなす stretch_x の許容差 (計算の誤差の分だけ)
 
@@ -57,23 +51,28 @@ class _Replacement:
     element: TextElement
     source: str
     target: str
-    # 折返しヘッダの 2 行目以降。置換時は描画から除外 (deleted) する。
-    extras: List[TextElement] = field(default_factory=list)
-    # 折返し畳み込み時、結合テキストを据え直す合成領域 (グループ全体の bbox)。
-    # SVG 書き出しは置換後テキストを下揃え (baseline_y) + 元の行揃え (align) で
-    # この箱へ収める (`svg_exporter.py` の `_text_to_svg`)。単独行は None で元 bbox のまま。
-    new_bbox: Optional[Rect] = None
-    # 折返し畳み込み時の水平揃え ("left"/"center"/"right")。元の折返し各行の揃えを
-    # 検出して踏襲する (`_detect_wrap_align`)。単独行は None。
-    align: Optional[str] = None
-    # 折返し畳み込み時のベースライン (= 最終行のベースライン)。縦は常に下揃え。
-    baseline_y: Optional[float] = None
-    # 折返し畳み込み時の元の行情報 (行間の平均・1 行目のベースライン・行数)。単独行は None。
-    line_pitch: Optional[float] = None
-    first_baseline: Optional[float] = None
-    line_count: Optional[int] = None
-    # 置換語が収め先の箱を超える恐れ ("width_overflow" / "height_overflow")。レビュー UI / ログ用。
-    warning: Optional[str] = None
+    # 置換語が収め先の箱を超える恐れ ("width_overflow" / "height_overflow")
+    warning: Optional[str]
+    # 折り返した行をまとめて置き換えるときの、2 行目以降 (隠す) と、先頭の行へ書く項目
+    extras: Sequence[TextElement] = ()
+    layout: Optional[dict] = None
+
+
+def wrap_fields(group: Sequence[TextElement]) -> dict:
+    """上から下へ並ぶ行 `group` を 1 つの文字にまとめるとき、先頭の行へ書く項目 (項目名 -> 値)。
+
+    箱は全行を包む範囲。縦は最終行のベースラインに下揃えし、横は元の行の揃えを引き継ぐ。行の間隔・
+    1 行目の位置・行数は、複数行で描くとき (`svg_exporter.py` の `line_ys`) に使う。
+    """
+    first, last = group[0].origin_y, group[-1].origin_y
+    return {
+        "bbox": _merged_bbox(group),
+        "origin_y": last,
+        "wrap_align": _detect_wrap_align(group),
+        "line_pitch": (last - first) / (len(group) - 1),
+        "wrap_first_baseline": first,
+        "wrap_line_count": len(group),
+    }
 
 
 def _merged_bbox(group: List[TextElement]) -> Rect:
@@ -119,15 +118,17 @@ def _x_overlap_ratio(a: TextElement, b: TextElement) -> float:
     return ov / narrow if (ov > 0 and narrow > 0) else 0.0
 
 
-def _is_wrap_follower(
+def is_wrap_follower(
     top: TextElement, below: TextElement, gap_ratio: float = _LINE_GAP_RATIO
 ) -> bool:
     """below が top の直下に折り返された同一セルの続き行とみなせるか。"""
     gap = below.origin_y - top.origin_y
+    if not 0 < gap <= max(top.font_size, below.font_size) * gap_ratio:
+        return False
+    if _x_overlap_ratio(top, below) < _COLUMN_OVERLAP_RATIO:
+        return False
     return (
-        0 < gap <= max(top.font_size, below.font_size) * gap_ratio
-        and _x_overlap_ratio(top, below) >= _COLUMN_OVERLAP_RATIO
-        and abs(top.font_size - below.font_size) <= _FONT_SIZE_TOL
+        abs(top.font_size - below.font_size) <= _FONT_SIZE_TOL
         and abs(top.stretch_x - below.stretch_x) <= _STRETCH_TOL
     )
 
@@ -163,7 +164,7 @@ def _horizontal_wrap_groups(ordered: List[TextElement]) -> List[List[TextElement
     諦める。①②は結果が変わらない純粋な高速化で、劣化しうるのは③だけである。
 
     打ち切りの上限には**残り候補の最大 font_size** を使う。追随判定
-    (`_is_wrap_follower`) の許容ギャップが `max(cur, u)` の font_size 基準であるため、
+    (`is_wrap_follower`) の許容ギャップが `max(cur, u)` の font_size 基準であるため、
     残りに存在しうる最大サイズで押さえれば追随候補を取りこぼさない。
     """
     n = len(ordered)
@@ -190,7 +191,7 @@ def _horizontal_wrap_groups(ordered: List[TextElement]) -> List[List[TextElement
             if u.origin_y - cur.origin_y > limit + _GAP_SORT_EPS:
                 break  # 以降はさらに下 = どれも追随になりえない
             scanned += 1
-            if not used[j] and _is_wrap_follower(cur, u):
+            if not used[j] and is_wrap_follower(cur, u):
                 group.append(u)
                 used[j] = True
                 cur = u
@@ -283,110 +284,6 @@ def joined_candidate(
     return element.text.strip(), False
 
 
-# ---- 選んだ行をつないで分け直す (画面の左右の辺のつまみ) ----
-
-
-def _can_join(el: Element) -> bool:
-    return (
-        isinstance(el, TextElement)
-        and is_raw_text(el)
-        and not el.invisible
-        and el.rotation == 0
-        and el.wrap_align is None
-        and el.dict_revert is None
-    )
-
-
-def _look(el: TextElement) -> tuple:
-    """つなぐ行どうしで揃っているべき見た目。元の書体名は含めない (表に無い書体は、同じ 1 つの
-    書体でも、和文の行と英数字だけの行で別の名前に置き換わる)。"""
-    return el.weight, el.italic, el.color, el.manual_style, el.cover_box
-
-
-def _is_picked_run(els: Sequence[Element]) -> bool:
-    """選んだ要素が、上から下へ 1 列に並ぶ元の文字だけで、1 つの文の続き行とみなせるか。"""
-    if len(els) < 2 or not all(_can_join(e) for e in els):
-        return False
-    run = sorted(els, key=lambda e: e.origin_y)
-    return all(
-        _look(a) == _look(b) and _is_wrap_follower(a, b, _PICKED_GAP_RATIO)
-        for a, b in zip(run, run[1:])
-    )
-
-
-def can_reflow(els: Sequence[Element]) -> bool:
-    """左右の辺で行を分け直せる選択か。
-
-    折返しの行情報を持つ 2 行以上の文字 1 つか、つなげる元の行の 1 組。一度分け直した文字は、
-    1 行になっていても分け直せる (狭めれば 2 行に戻せるように)。
-    """
-    if len(els) != 1:
-        return _is_picked_run(els)
-    el = els[0]
-    return (
-        isinstance(el, TextElement)
-        and el.wrap_align is not None
-        and not el.manual_cover
-        and el.rotation == 0
-        and (el.reflow or len(element_lines(el)) > 1)
-    )
-
-
-def _needs_space(left: str, right: str) -> bool:
-    """行の境目に空白をはさむか。両側が欧文のときだけ。桁の続き (`10,` と `000`) は詰める。"""
-    if not left or not right:
-        return False
-    a, b = left[-1], right[0]
-    if any(unicodedata.east_asian_width(c) in ("W", "F") for c in (a, b)):
-        return False
-    return not (b.isdigit() and (a.isdigit() or a in ",."))
-
-
-def _join_visible(parts: Sequence[str]) -> str:
-    """描く文としてつなぐ。`_join_for_candidate` は照合用で、和文が混ざると欧文の間も詰める。"""
-    out = ""
-    for part in (p.strip() for p in parts):
-        out += (" " if _needs_space(out, part) else "") + part
-    return out
-
-
-_ADVANCE_RATIO_RANGE = (0.5, 1.5)  # 壊れた箱の幅で行分けが崩れないように抑える
-
-
-def _advance_ratio(run: Sequence[TextElement]) -> float:
-    real = sum(t.bbox.w / t.stretch_x for t in run)
-    guess = sum(estimate_text_width(t.original_text, t.font_size) for t in run)
-    if real <= 0 or guess <= 0:
-        return 1.0
-    lo, hi = _ADVANCE_RATIO_RANGE
-    return min(hi, max(lo, real / guess))
-
-
-def join_fields(
-    els: Sequence[TextElement],
-) -> Tuple[TextElement, List[TextElement], dict]:
-    """つなげる組 (`can_reflow`) の先頭・後続行と、先頭へ書く項目 (項目名 -> 値)。"""
-    run = sorted(els, key=lambda e: e.origin_y)
-    head, extras = run[0], run[1:]
-    last = run[-1].origin_y
-    return (
-        head,
-        extras,
-        {
-            "text": _join_visible([t.text for t in run]),
-            "original_text": _join_visible([t.original_text for t in run]),
-            "bbox": _merged_bbox(run),
-            "origin_y": last,
-            "wrap_align": _detect_wrap_align(run),
-            "line_pitch": (last - head.origin_y) / len(extras),
-            "wrap_first_baseline": head.origin_y,
-            "wrap_line_count": len(run),
-            "advance_ratio": _advance_ratio(run),
-            "dict_revert": revert_info_of(head, extras),
-        },
-    )
-
-
 def _has_hand_edit(group: List[TextElement]) -> bool:
     return any(is_hand_worded(t) for t in group)
 
@@ -412,33 +309,17 @@ def plan_replacements(page: Page, store: DictionaryStore) -> List[_Replacement]:
         # 手で文言を決めた要素 (`is_hand_worded`) は利用者が決めた文言と値を持つので置換し直さない。
         # グループは一致したときと同じく使用済みにし、隣の行の単独照合の結果を変えない。
         if target != top.text and not _has_hand_edit(group):
-            # 折返しは結合テキストをグループ全体の合成領域へ据え直す。縦は下揃え
-            # (最終行のベースライン) 固定、横は元の折返し行の揃えを検出して踏襲する。
-            box = _merged_bbox(group)
-            pitch = (group[-1].origin_y - top.origin_y) / (len(group) - 1)
-            plans.append(
-                _Replacement(
-                    top,
-                    source,
-                    target,
-                    extras=group[1:],
-                    new_bbox=box,
-                    align=_detect_wrap_align(group),
-                    baseline_y=group[-1].origin_y,
-                    line_pitch=pitch,
-                    first_baseline=top.origin_y,
-                    line_count=len(group),
-                    warning=target_overflow(
-                        target,
-                        top.font_size,
-                        # 置換後は先頭行の伸び率のまま合成領域へ組む
-                        layout_box(replace(top, bbox=box)),
-                        pitch,
-                        auto=True,
-                        max_lines=len(group),
-                    ),
-                )
+            layout = wrap_fields(group)
+            warning = target_overflow(
+                target,
+                top.font_size,
+                # 置換後は先頭行の伸び率のまま、全行の範囲へ組む
+                layout_box(replace(top, bbox=layout["bbox"])),
+                layout["line_pitch"],
+                auto=True,
+                max_lines=len(group),
             )
+            plans.append(_Replacement(top, source, target, warning, group[1:], layout))
         for t in group:
             consumed.add(id(t))
 
@@ -447,20 +328,9 @@ def plan_replacements(page: Page, store: DictionaryStore) -> List[_Replacement]:
             continue
         target = store.lookup(el.text)
         if target is not None and target != el.text:
-            plans.append(
-                _Replacement(
-                    el,
-                    el.text,
-                    target,
-                    # 置換後の警告 (`element_overflow`) と同じく「回転前の箱」で測る。
-                    warning=target_overflow(
-                        target,
-                        el.font_size,
-                        layout_box(el),
-                        None,
-                        auto=False,
-                        max_lines=1,
-                    ),
-                )
+            # 置換後の警告 (`element_overflow`) と同じく「回転前の箱」で測る。
+            warning = target_overflow(
+                target, el.font_size, layout_box(el), None, auto=False, max_lines=1
             )
+            plans.append(_Replacement(el, el.text, target, warning))
     return plans

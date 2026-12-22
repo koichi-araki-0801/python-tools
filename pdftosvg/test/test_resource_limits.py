@@ -479,13 +479,13 @@ def _count_follower_checks(monkeypatch) -> list:
     from dictionary import apply as dict_apply
 
     calls: list = []
-    original = dict_apply._is_wrap_follower
+    original = dict_apply.is_wrap_follower
 
     def counting(top, below):
         calls.append(1)
         return original(top, below)
 
-    monkeypatch.setattr(dict_apply, "_is_wrap_follower", counting)
+    monkeypatch.setattr(dict_apply, "is_wrap_follower", counting)
     return calls
 
 

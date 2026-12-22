@@ -17,7 +17,7 @@ def _text(s, x, oy, size=12.0, w=20.0):
 
 def test_replace_command_records_revert_info_and_undo_clears_it():
     el = _text("Item No.", 10, 20, w=40)
-    cmd = ReplaceTextCommand(el, "品番", DictMatch(source="Item No.", target="品番"))
+    cmd = ReplaceTextCommand(el, DictMatch(source="Item No.", target="品番"))
     stack = UndoStack()
     stack.push(cmd)
     assert el.text == "品番"
@@ -40,12 +40,9 @@ def test_replace_command_records_extras_for_wrapped_group():
     bottom = _text("名称", 50, 52)
     cmd = ReplaceTextCommand(
         top,
-        "Product",
         DictMatch(source="商品名称", target="Product"),
-        new_bbox=Rect(50, 28, 20, 24),
-        wrap_align="left",
-        baseline_y=52.0,
         extras=[bottom],
+        layout=dict(bbox=Rect(50, 28, 20, 24), wrap_align="left", origin_y=52.0),
     )
     cmd.redo()
     assert top.dict_revert.extra_ids == [bottom.id]
@@ -62,9 +59,7 @@ def test_text_element_defaults():
 def test_revert_command_restores_single_line_and_is_undoable():
     el = _text("Item No.", 10, 20, w=40)
     stack = UndoStack()
-    stack.push(
-        ReplaceTextCommand(el, "品番", DictMatch(source="Item No.", target="品番"))
-    )
+    stack.push(ReplaceTextCommand(el, DictMatch(source="Item No.", target="品番")))
     stack.push(RevertDictMatchCommand(el, []))
     assert el.text == "Item No." and el.dict_match is None and el.dict_revert is None
     assert el.bbox == Rect(10, 8, 40, 12)
@@ -85,12 +80,9 @@ def test_revert_command_restores_wrapped_group():
     stack.push(
         ReplaceTextCommand(
             top,
-            "Product",
             DictMatch(source="商品名称", target="Product"),
-            new_bbox=Rect(50, 28, 20, 24),
-            wrap_align="left",
-            baseline_y=52.0,
             extras=[bottom],
+            layout=dict(bbox=Rect(50, 28, 20, 24), wrap_align="left", origin_y=52.0),
         )
     )
     bottom.deleted = True  # `_apply_plans` は extras を DeleteCommand で別途畳む
@@ -141,19 +133,14 @@ def test_chained_replace_keeps_the_first_revert_info():
     stack.push(
         ReplaceTextCommand(
             top,
-            "Product",
             DictMatch(source="商品名称", target="Product"),
-            new_bbox=Rect(50, 28, 20, 24),
-            wrap_align="left",
-            baseline_y=52.0,
             extras=[bottom],
+            layout=dict(bbox=Rect(50, 28, 20, 24), wrap_align="left", origin_y=52.0),
         )
     )
     bottom.deleted = True  # `_apply_plans` は extras を DeleteCommand で別途畳む
     # 置換済みのテキストへさらに別の語が当たる (Product → 製品)
-    stack.push(
-        ReplaceTextCommand(top, "製品", DictMatch(source="Product", target="製品"))
-    )
+    stack.push(ReplaceTextCommand(top, DictMatch(source="Product", target="製品")))
     assert top.dict_revert.text == "商品"
     assert top.dict_revert.extra_ids == [bottom.id]
 
@@ -166,15 +153,16 @@ def test_chained_replace_keeps_the_first_revert_info():
 def _wrap_cmd(top, bottom):
     return ReplaceTextCommand(
         top,
-        "Product",
         DictMatch(source="商品名称", target="Product"),
-        new_bbox=Rect(50, 28, 20, 24),
-        wrap_align="left",
-        baseline_y=52.0,
         extras=[bottom],
-        line_pitch=12.0,
-        first_baseline=40.0,
-        line_count=2,
+        layout=dict(
+            bbox=Rect(50, 28, 20, 24),
+            wrap_align="left",
+            origin_y=52.0,
+            line_pitch=12.0,
+            wrap_first_baseline=40.0,
+            wrap_line_count=2,
+        ),
     )
 
 
@@ -224,9 +212,7 @@ def test_chained_single_replace_keeps_line_info_and_revert_clears():
     stack = UndoStack()
     stack.push(_wrap_cmd(top, bottom))
     bottom.deleted = True
-    stack.push(
-        ReplaceTextCommand(top, "製品", DictMatch(source="Product", target="製品"))
-    )
+    stack.push(ReplaceTextCommand(top, DictMatch(source="Product", target="製品")))
     assert (top.line_pitch, top.wrap_first_baseline, top.wrap_line_count) == (
         12.0,
         40.0,

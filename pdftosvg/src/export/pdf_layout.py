@@ -23,7 +23,6 @@ import re
 from dataclasses import replace
 from typing import Callable, List, Optional, Tuple
 
-from model import fonts
 from model.document import Page
 from model.elements import (
     ImageElement,
@@ -48,12 +47,10 @@ from model.pdf_ops import (
 )
 from model.text_style import (
     draw_family,
-    draw_size,
     draw_weight,
     has_cover_box,
     is_drawn_edited,
 )
-from model.text_wrap import element_layout
 from PIL import Image, ImageColor
 
 from export import cover, pdf_fonts
@@ -65,8 +62,6 @@ _ImageFn = Callable[[bytes, str], Tuple[bytes, str]]
 
 # text-anchor ごとに、行の幅のどれだけを x から引くか。
 _ANCHOR_SHIFT = {"start": 0.0, "middle": 0.5, "end": 1.0}
-# 折返し連結の置換の揃え (`TextElement.wrap_align`) と text-anchor の対応。
-_WRAP_ANCHOR = {"left": "start", "center": "middle", "right": "end"}
 
 # 画像の向き (`ImageElement.orient`) のうち回転だけのもの -> 時計回りの角度。
 _ORIENT_TURNS = {
@@ -347,76 +342,32 @@ def _stretch_op(op: TextOp, x0: float, k: float) -> TextOp:
 def _body_ops(
     el: TextElement, color_fn: _ColorFn, fill: Optional[str], is_edited: bool
 ) -> List[TextOp]:
-    """横書きの文字の命令。枝は `_text_body_svg` と 1 対 1 に対応する。"""
+    """横書きの文字の命令。置き方は SVG と同じ `svg.text_layout` が決める。"""
     color = _rgba(color_fn(fill if fill is not None else el.color))
     if color is None:
         return []
-    box = el.bbox
-    lines, size = element_layout(el) if is_edited else ([], draw_size(el))
-    if len(lines) > 1:
-        ys, central = svg.line_ys(el, len(lines))
-        anchor = _WRAP_ANCHOR.get(el.wrap_align or "", "middle")
-        x = box.x + box.w * _ANCHOR_SHIFT[anchor]
-        ops = []
-        for line, y in zip(lines, ys):
-            fit = box.w if fonts.is_width_overflow(line, size, box.w) else None
-            op = _line_op(el, line, (x, y, size), color, anchor, central, fit)
-            if op is not None:
-                ops.append(op)
-        return ops
-
-    stretch: Optional[float] = box.w if box.w > 0 else None
-    central = False
-    if not is_edited:
-        # 未編集: 元のベースライン原点。全角約物は幅を合わせず字面の寄せだけを戻す。
-        x, y, anchor = el.origin_x, el.origin_y, "start"
-        punct = svg.fullwidth_punct_anchor(el.text) if box.w > 0 else None
-        if punct is not None:
-            stretch = None
-            if punct != "start":
-                anchor = punct
-                x = box.x + box.w * _ANCHOR_SHIFT[anchor]
-    elif el.wrap_align is not None:
-        # 折返し連結の置換 (1 行): 縦は SVG と同じ `line_ys`、横は元の行の揃え。
-        anchor = _WRAP_ANCHOR.get(el.wrap_align, "start")
-        x, y = box.x + box.w * _ANCHOR_SHIFT[anchor], svg.line_ys(el, 1)[0][0]
-        if not fonts.is_width_overflow(el.text, size, box.w):
-            stretch = None
-    else:
-        # 置換後 (1 行): 箱の縦中央。幅を超える恐れがあれば左端から箱の幅へ縮め、収まれば中央。
-        y, central = box.y + box.h / 2, True
-        if fonts.is_width_overflow(el.text, draw_size(el), box.w):
-            x, anchor = box.x, "start"
-        else:
-            stretch = None
-            x, anchor = box.x + box.w / 2, "middle"
-    op = _line_op(el, el.text, (x, y, size), color, anchor, central, stretch)
-    return [op] if op is not None else []
+    layout = svg.text_layout(el, is_edited)
+    ops = [_line_op(el, line, layout, color) for line in layout.lines]
+    return [op for op in ops if op is not None]
 
 
 def _line_op(
-    el: TextElement,
-    text: str,
-    at: Tuple[float, float, float],
-    color: Rgba,
-    anchor: str,
-    central: bool,
-    stretch: Optional[float],
+    el: TextElement, line: svg.TextLine, layout: svg.TextLayout, color: Rgba
 ) -> Optional[TextOp]:
-    """1 行の命令。`at` は SVG の (x, y, font-size)、`stretch` は textLength (無ければ `None`)。
+    """1 行の命令。描く字が無ければ `None`。
 
-    空白は SVG の既定と同じく畳んで前後を落とす (textLength の幅も畳んだ後の文字列の幅)。
+    空白は SVG の既定と同じく畳んで前後を落とす (合わせる幅も、畳んだ後の文字列の幅)。
     """
-    x, y, size = at
-    text = _SVG_SPACES.sub(" ", sanitize_text(text)).strip(" ")
+    text = _SVG_SPACES.sub(" ", sanitize_text(line.text)).strip(" ")
     runs = pdf_fonts.pick_runs(draw_family(el), draw_weight(el), el.italic, text)
-    width = sum(face.advance(t) for t, face in runs) * size
+    width = sum(face.advance(t) for t, face in runs) * layout.size
     if width <= 0:
         return None
-    scale = stretch / width if stretch is not None else 1.0
-    x -= width * scale * _ANCHOR_SHIFT[anchor]
-    if central:
+    scale = line.fit / width if line.fit is not None else 1.0
+    x = line.x - width * scale * _ANCHOR_SHIFT[layout.anchor]
+    y = line.y
+    if layout.central:
         # 字面の縦の中心 (ascender と descender の真ん中) が y に来るベースライン。
         face = runs[0][1]
-        y += (face.ascender + face.descender) / 2 * size
-    return TextOp(runs, x, y, size, color, scale, 0, (x, y))
+        y += (face.ascender + face.descender) / 2 * layout.size
+    return TextOp(runs, x, y, layout.size, color, scale, 0, (x, y))

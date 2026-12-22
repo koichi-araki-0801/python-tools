@@ -65,7 +65,7 @@ def _fmt(v: float) -> str:
     return f"{v:.3f}".rstrip("0").rstrip(".")
 
 
-def _with_margin(clip: Rect, page: Page) -> Rect:
+def with_margin(clip: Rect, page: Page) -> Rect:
     """clip の四辺へ `CLIP_MARGIN` を足す。ページの外へは出さない。"""
     x = max(0.0, clip.x - CLIP_MARGIN)
     y = max(0.0, clip.y - CLIP_MARGIN)
@@ -80,21 +80,10 @@ def _with_margin(clip: Rect, page: Page) -> Rect:
 def _clip_id(rect: Rect) -> str:
     """clip 矩形ごとに決定的な ``<clipPath>`` id を作る。
 
-    固定 id ``clip-export`` のままだと、複数ページの SVG を 1 文書へ inline したときに
-    id が衝突し、後勝ちの `<clipPath>` だけが効いてしまう。座標を id に含めれば
-    同一モデル・同一 clip から常に同じ id になり (決定性は保つ)、矩形が違えば別の id に
-    なる。XML id として安全な文字だけに寄せる (小数点の `.` は許可リストに無いので `_` へ畳む)。
+    固定の id だと、複数ページの SVG を 1 文書へ inline したときに衝突し、後勝ちの
+    `<clipPath>` だけが効いてしまう。XML id として安全な文字だけに寄せる (`.` は `_` へ畳む)。
     """
-    raw = (
-        "clip-"
-        + _fmt(rect.x)
-        + "-"
-        + _fmt(rect.y)
-        + "-"
-        + _fmt(rect.w)
-        + "-"
-        + _fmt(rect.h)
-    )
+    raw = "-".join(["clip", *(_fmt(v) for v in (rect.x, rect.y, rect.w, rect.h))])
     return re.sub(r"[^0-9A-Za-z_-]", "_", raw)
 
 
@@ -132,8 +121,59 @@ _ColorFn = Callable[[Optional[str]], Optional[str]]
 _ImageFn = Callable[[bytes, str], Tuple[bytes, str]]
 
 
-def _identity_image(data: bytes, ext: str) -> Tuple[bytes, str]:
+def identity_image(data: bytes, ext: str) -> Tuple[bytes, str]:
     return data, ext
+
+
+def _open_svg(rect: Rect) -> List[str]:
+    """XML 宣言と、`rect` を書き出し領域にした `<svg>` の開きタグ。"""
+    view = " ".join(_fmt(v) for v in (rect.x, rect.y, rect.w, rect.h))
+    root = _attrs(
+        ("xmlns", "http://www.w3.org/2000/svg"),
+        ("xmlns:xlink", "http://www.w3.org/1999/xlink"),
+        ("width", _fmt(rect.w)),
+        ("height", _fmt(rect.h)),
+        ("viewBox", view),
+    )
+    return ['<?xml version="1.0" encoding="UTF-8"?>', f"<svg {root}>"]
+
+
+def _open_clip(rect: Rect) -> List[str]:
+    """`rect` の外を切り落とす `<clipPath>` の定義と、それを掛ける `<g>` の開きタグ。
+
+    要素のはみ出しを標準の clipPath で切るので、Office / Illustrator でも効く。
+    """
+    clip_id = _clip_id(rect)
+    shape = f"<rect {_attrs(*_box_attrs(rect))}/>"
+    return [
+        f"<defs><clipPath {_attr('id', clip_id)}>{shape}</clipPath></defs>",
+        f"<g {_attr('clip-path', _url(clip_id))}>",
+    ]
+
+
+def _image_clip_defs(live: List[Element], select: Rect) -> List[str]:
+    """画像の切り抜き形状の `<defs>` (無ければ空)。個々の `<image>` は url(#...) で参照する。
+
+    要素のタグを 1 つに保つための分離である (`_with_data_el` は開きタグの最初の空白へ属性を
+    差し込むので、要素の直列化が <defs> で始まると data-el が <defs> に付いてしまう)。
+    """
+    shapes = {
+        _image_clip_id(el.clip_d): el.clip_d
+        for el in live
+        if isinstance(el, ImageElement) and el.clip_d
+        if intersects_export(el.bbox, select)
+    }
+    if not shapes:
+        return []
+    paths = "".join(
+        f"<clipPath {_attr('id', cid)}><path {_attr('d', d)}/></clipPath>"
+        for cid, d in shapes.items()
+    )
+    return [f"<defs>{paths}</defs>"]
+
+
+def _url(element_id: str) -> str:
+    return f"url(#{element_id})"
 
 
 def page_to_svg(
@@ -149,7 +189,7 @@ def page_to_svg(
     annotate=True のとき各要素タグに ``data-el="<id>"`` を付与する (Web UI が
     要素をクリック選択・ハイライトするため)。デフォルト False は書き出し用で、z 順に
     ``MERGE_MIN_RUN`` 個以上続く同色の小さな塗り矩形を 1 本の ``<path>`` にまとめる
-    (``_mergeable_fill``)。まとめない要素は編集画面と同じ直列化で出る。
+    (``mergeable_fill``)。まとめない要素は編集画面と同じ直列化で出る。
 
     grayscale=True は色を出すすべての箇所 (塗り・線・文字・画像・スキャン背景) を
     ``export/grayscale.py`` で灰色にする。モデルは変更しない。変換関数を引数で
@@ -164,91 +204,32 @@ def page_to_svg(
     report を渡すと degrade 件数 (上書き矩形の採色失敗など) を書き込む。
     """
     color_fn: _ColorFn = to_gray_color if grayscale else sanitize_color
-    image_fn: _ImageFn = to_gray_image if grayscale else _identity_image
+    image_fn: _ImageFn = to_gray_image if grayscale else identity_image
     # 要素の取捨は clip そのもの、viewBox と `<clipPath>` は余白を足した矩形で行う。
     select = clip if clip is not None else page.export_rect()
-    rect = _with_margin(clip, page) if clip is not None else select
-    lines: List[str] = []
-    lines.append('<?xml version="1.0" encoding="UTF-8"?>')
-    viewbox = f"{_fmt(rect.x)} {_fmt(rect.y)} {_fmt(rect.w)} {_fmt(rect.h)}"
-    lines.append(
-        "<svg "
-        + _attr("xmlns", "http://www.w3.org/2000/svg")
-        + " "
-        + _attr("xmlns:xlink", "http://www.w3.org/1999/xlink")
-        + " "
-        + _attr("width", _fmt(rect.w))
-        + " "
-        + _attr("height", _fmt(rect.h))
-        + " "
-        + _attr("viewBox", viewbox)
-        + ">"
-    )
-
+    rect = with_margin(clip, page) if clip is not None else select
+    lines = _open_svg(rect)
     if clip is not None:
         if clip.w <= 0 or clip.h <= 0:
             raise ValueError(f"図の範囲の大きさが正しくありません: {clip!r}")
-        # 交差する要素のはみ出しは標準の clipPath で切る (Office / Illustrator でも効く)。
-        # 属性は _attr 経由で組む (f-string で直接組むと test_export_escaping が止める)。
-        # id は clip 矩形ごとに決定的にする (複数ページを 1 文書へ inline しても衝突しない)。
-        clip_id = _clip_id(rect)
-        lines.append(
-            "<defs><clipPath "
-            + _attr("id", clip_id)
-            + "><rect "
-            + _attr("x", _fmt(rect.x))
-            + " "
-            + _attr("y", _fmt(rect.y))
-            + " "
-            + _attr("width", _fmt(rect.w))
-            + " "
-            + _attr("height", _fmt(rect.h))
-            + "/></clipPath></defs>"
-        )
-        lines.append("<g " + _attr("clip-path", "url(#" + clip_id + ")") + ">")
+        lines.extend(_open_clip(rect))
 
     # 要素列はこの関数の中で変わらないので 1 度だけ確定させる (`live_elements` は呼ぶたびに
     # 絞り込みと並べ替えをやり直す)。
     live = page.live_elements()
-    # 画像のクリップ形状はここで <defs> へまとめ、個々の <image> は url(#...) で参照する。
-    # 要素タグを単一タグに保つための分離である (`_with_data_el` は開きタグの最初の空白へ
-    # 属性を差し込むので、要素の直列化が <defs> で始まると data-el が <defs> に付いてしまう)。
-    # 収集は描画と同じ交差判定で行う (書き出し領域の外にある画像の定義を残さない)。
-    clip_defs: List[Tuple[str, str]] = []
-    seen_clip_ids = set()
-    for el in live:
-        if not isinstance(el, ImageElement) or not el.clip_d:
-            continue
-        if not _intersects_export(el.bbox, select):
-            continue
-        cid = _image_clip_id(el.clip_d)
-        if cid not in seen_clip_ids:
-            seen_clip_ids.add(cid)
-            clip_defs.append((cid, el.clip_d))
-    if clip_defs:
-        parts = ["<defs>"]
-        for cid, d in clip_defs:
-            parts.append(
-                "<clipPath "
-                + _attr("id", cid)
-                + "><path "
-                + _attr("d", d)
-                + "/></clipPath>"
-            )
-        parts.append("</defs>")
-        lines.append("".join(parts))
+    lines.extend(_image_clip_defs(live, select))
 
     # スキャン背景
     if page.background is not None:
         b = page.background
-        if _intersects_export(b.rect, select):
+        if intersects_export(b.rect, select):
             data, ext = image_fn(b.png_bytes, "png")
             lines.append(_image_tag(b.rect, data, ext))
 
     text_els: List[TextElement] = []
-    sampler = _cover_sampler(live, image_fn, page.background, color_fn)
+    sampler = cover_sampler(live, image_fn, page.background, color_fn)
     # 書き出し (annotate=False) では、z 順に途切れず続く同色の小さな塗り矩形が MERGE_MIN_RUN
-    # 個以上あれば 1 本の <path> にまとめる (`_mergeable_fill`)。編集画面はセルごとに data-el が
+    # 個以上あれば 1 本の <path> にまとめる (`mergeable_fill`)。編集画面はセルごとに data-el が
     # 要るのでまとめない。
     run: List[RectElement] = []
 
@@ -260,9 +241,9 @@ def page_to_svg(
         run.clear()
 
     for el in live:
-        if not _intersects_export(el.bbox, select):
+        if not intersects_export(el.bbox, select):
             continue
-        fill = None if annotate else _mergeable_fill(el)
+        fill = None if annotate else mergeable_fill(el)
         if fill is not None:
             if run and run[0].fill != fill:
                 flush()
@@ -318,7 +299,7 @@ def _with_data_el(svg: str, el_id: int) -> str:
     return f"{svg[:pos]} {_attr('data-el', el_id)}{svg[pos:]}"
 
 
-def _intersects_export(bbox: Rect, export: Rect) -> bool:
+def intersects_export(bbox: Rect, export: Rect) -> bool:
     # 幅または高さが 0 の要素 (水平・垂直の罫線、点) は閉区間で判定する。`Rect.intersects` は
     # 半開区間なので、書き出し領域の辺にちょうど乗る罫線を「交差しない」と見なして落として
     # しまう。図の外枠の下辺は図の最下端と同じ座標にあるのが普通で、切り出すと枠が開く。
@@ -339,7 +320,7 @@ def _center(box: Rect) -> Tuple[float, float]:
 
 def _backed_text_svg(el: TextElement, sampler, color_fn: _ColorFn, report) -> str:
     """画像の上に描く文字か、四角を付けた文字。色の決め方は `backed_colors`。"""
-    colors, text_color = _backed_colors(el, sampler, color_fn)
+    colors, text_color = backed_colors(el, sampler, color_fn)
     if not has_cover_box(el):
         return _text_to_svg(el, sanitize_color, fill=text_color, edited=True)
     if colors.fallback and report is not None:
@@ -347,7 +328,7 @@ def _backed_text_svg(el: TextElement, sampler, color_fn: _ColorFn, report) -> st
     return _cover_svg(el, colors, text_color)
 
 
-def _backed_colors(
+def backed_colors(
     el: TextElement, sampler, color_fn: _ColorFn
 ) -> Tuple[cover.CoverColors, str]:
     """四角の色と文字の色。文字の色は、画像の上に描くもの (不可視) は下の色から採り、
@@ -362,45 +343,34 @@ def _backed_colors(
 def _cover_svg(el: TextElement, colors: cover.CoverColors, text_color: str) -> str:
     """不可視・置換済みの文字: 背景色の矩形で元の字面を隠し、その上に置換語を描く。
 
-    色は `_cover_sampler` が**書き出しに乗る画像**から採った値なので、ここで
+    色は `cover_sampler` が**書き出しに乗る画像**から採った値なので、ここで
     `color_fn` を通さない (通すと灰色をもう一度灰色化することになり、周囲とずれる)。
     `<g>` で包むのは `_with_data_el` が 1 要素 1 開きタグを前提にするためである。
     複数行で描くときは、矩形を描く行の範囲と元の bbox の和へ広げる (行が bbox の外へ
     出ると、そこにある元の字面が透けるため)。
     """
-    box = _cover_box(el)
-    rect = (
-        "<rect "
-        + _attr("x", _fmt(box.x))
-        + " "
-        + _attr("y", _fmt(box.y))
-        + " "
-        + _attr("width", _fmt(box.w))
-        + " "
-        + _attr("height", _fmt(box.h))
-        + " "
-        + _attr("fill", sanitize_color(colors.background))
-        + "/>"
-    )
+    box = cover_box(el)
+    back = ("fill", sanitize_color(colors.background))
+    rect = f"<rect {_attrs(*_box_attrs(box), back)}/>"
     text = (
         _text_to_svg(el, sanitize_color, fill=text_color, edited=el.invisible or None)
         if el.text
         else ""
     )
-    return "<g>" + rect + text + "</g>"
+    return f"<g>{rect}{text}</g>"
 
 
-def _cover_box(el: TextElement) -> Rect:
+def cover_box(el: TextElement) -> Rect:
     """上書き矩形の箱。元の bbox を、複数行で描くときは行の範囲との和へ広げる。"""
     box = el.bbox
     lines, size = element_layout(el) if el.text else ([], draw_size(el))
     if len(lines) > 1 or (lines and el.reflow):
         if el.rotation:
             # 向きのある文字は回転前の箱で行の範囲を測り、表示の向きへ回して元の bbox と合わせる。
-            local = _local_copy(el)
+            local = local_copy(el)
             top, bottom = _lines_ink_span(local, len(lines), size)
             span = Rect.from_xyxy(local.bbox.x, top, local.bbox.x1, bottom)
-            span = _turn_box(span, el.rotation, *_center(el.bbox))
+            span = turn_box(span, el.rotation, *_center(el.bbox))
             box = Rect.from_xyxy(
                 min(box.x, span.x),
                 min(box.y, span.y),
@@ -413,7 +383,7 @@ def _cover_box(el: TextElement) -> Rect:
     return box
 
 
-def _cover_sampler(
+def cover_sampler(
     live: List[Element],
     image_fn: _ImageFn,
     background: Optional[RasterBackground],
@@ -498,7 +468,7 @@ MERGE_MAX_CELL = 5.0
 _TRANSLUCENT_HEX = re.compile(r"^#(?:[0-9a-fA-F]{4}|[0-9a-fA-F]{8})$")
 
 
-def _mergeable_fill(el) -> Optional[str]:
+def mergeable_fill(el) -> Optional[str]:
     """書き出しで隣の矩形と 1 本の ``<path>`` へまとめてよい塗り矩形なら、その塗り色を返す。
 
     1 セルずつ別の塗りで描かれた QR コードは、セルごとの ``<rect>`` だとブラウザ・Office が
@@ -530,68 +500,35 @@ def _merged_rects_svg(run: List[RectElement], color_fn: _ColorFn) -> str:
         f"M{_fmt(r.rect.x)},{_fmt(r.rect.y)}H{_fmt(r.rect.x1)}V{_fmt(r.rect.y1)}H{_fmt(r.rect.x)}Z"
         for r in run
     )
-    return (
-        "<path "
-        + _attr("d", d)
-        + " "
-        + _paint("fill", run[0].fill, color_fn)
-        + " "
-        + _paint("stroke", None, color_fn)
-        + "/>"
-    )
+    paint = _paint("fill", run[0].fill, color_fn), _paint("stroke", None, color_fn)
+    return f"<path {_attrs(('d', d), *paint)}/>"
 
 
 def _element_to_svg(
-    el, color_fn: _ColorFn = sanitize_color, image_fn: _ImageFn = _identity_image
+    el, color_fn: _ColorFn = sanitize_color, image_fn: _ImageFn = identity_image
 ) -> str:
     if isinstance(el, TextElement):
         return _text_to_svg(el, color_fn)
     if isinstance(el, LineElement):
-        return (
-            "<line "
-            + _attr("x1", _fmt(el.x0))
-            + " "
-            + _attr("y1", _fmt(el.y0))
-            + " "
-            + _attr("x2", _fmt(el.x1))
-            + " "
-            + _attr("y2", _fmt(el.y1))
-            + " "
-            + _attr("stroke", color_fn(el.color))
-            + " "
-            + _attr("stroke-width", _fmt(el.width))
-            + "/>"
+        attrs = _attrs(
+            ("x1", _fmt(el.x0)),
+            ("y1", _fmt(el.y0)),
+            ("x2", _fmt(el.x1)),
+            ("y2", _fmt(el.y1)),
+            ("stroke", color_fn(el.color)),
+            ("stroke-width", _fmt(el.width)),
         )
-    if isinstance(el, RectElement):
-        return (
-            "<rect "
-            + _attr("x", _fmt(el.rect.x))
-            + " "
-            + _attr("y", _fmt(el.rect.y))
-            + " "
-            + _attr("width", _fmt(el.rect.w))
-            + " "
-            + _attr("height", _fmt(el.rect.h))
-            + " "
-            + _paint("fill", el.fill, color_fn)
-            + " "
-            + _paint("stroke", el.stroke, color_fn)
-            + " "
-            + _attr("stroke-width", _fmt(el.stroke_width))
-            + "/>"
+        return f"<line {attrs}/>"
+    if isinstance(el, (RectElement, PathElement)):
+        is_rect = isinstance(el, RectElement)
+        shape = _box_attrs(el.rect) if is_rect else (("d", el.d),)
+        attrs = _attrs(
+            *shape,
+            _paint("fill", el.fill, color_fn),
+            _paint("stroke", el.stroke, color_fn),
+            ("stroke-width", _fmt(el.stroke_width)),
         )
-    if isinstance(el, PathElement):
-        return (
-            "<path "
-            + _attr("d", el.d)
-            + " "
-            + _paint("fill", el.fill, color_fn)
-            + " "
-            + _paint("stroke", el.stroke, color_fn)
-            + " "
-            + _attr("stroke-width", _fmt(el.stroke_width))
-            + "/>"
-        )
+        return f"<{'rect' if is_rect else 'path'} {attrs}/>"
     if isinstance(el, ImageElement):
         data, ext = image_fn(el.img_bytes, el.ext)
         clip_id = _image_clip_id(el.clip_d) if el.clip_d else None
@@ -605,29 +542,40 @@ def _attr(name: str, value) -> str:
     """SVG 属性 1 個を ``name="value"`` の形で直列化する。
 
     **SVG 属性はこの関数経由でのみ書く**。f-string で属性を直接組む箇所を残すと、
-    そこが次の注入点になる (色だけがエスケープ漏れしていた実績がそれ)。列挙ではなく
-    構造で守るという反転で、漏れは「この関数を使っていない箇所」として機械検出できる
+    そこがエスケープ漏れの入口になる。漏れは「この関数を使っていない箇所」として機械検出できる
     (``test/test_export_escaping.py``)。
 
-    出力バイトの不変則: ``quoteattr`` は ``"`` を含まない値へ ``"..."`` を付けるだけ
-    なので、``_attr`` 導入前の出力と 1 バイトも変わらない。
     """
     return f"{name}={quoteattr(str(value))}"
 
 
-def _paint(attr: str, color, color_fn: _ColorFn = sanitize_color) -> str:
-    """塗り/線の色属性。**出口側の関門**で、入口 (``_rpc_addBorder``) を迂回して
+def _attrs(*pairs: Tuple[str, object]) -> str:
+    """属性の並び。値が `None` のものは書かない。"""
+    return " ".join(_attr(name, v) for name, v in pairs if v is not None)
+
+
+def _paint(name: str, color, color_fn: _ColorFn = sanitize_color) -> Tuple[str, str]:
+    """塗り・線の色の属性。**出口側の関門**で、入口 (``_rpc_addBorder``) を迂回して
     モデルへ直接不正な色を入れられても、ここで ``ValueError`` になる。
     ``color_fn`` はグレー化のための差し替え点で、``to_gray_color`` も内部で
     ``sanitize_color`` を通すので関門は緩まない。"""
-    return _attr(attr, color_fn(color)) if color else _attr(attr, "none")
+    return name, color_fn(color) if color else "none"
+
+
+def _box_attrs(box: Rect) -> Tuple[Tuple[str, str], ...]:
+    return (
+        ("x", _fmt(box.x)),
+        ("y", _fmt(box.y)),
+        ("width", _fmt(box.w)),
+        ("height", _fmt(box.h)),
+    )
 
 
 # 中黒。全角約物のうち唯一、字面が枠の中央に来る。
 _MIDDLE_DOT = "・"
 
 
-def _fullwidth_punct_anchor(text: str) -> Optional[str]:
+def fullwidth_punct_anchor(text: str) -> Optional[str]:
     """全角約物 1 文字なら字面を寄せる向き ("start"/"middle"/"end")、それ以外は None。
 
     元 PDF は等幅の和文フォントで組まれ、開き約物は全角枠の右半分・閉じ約物と句読点は
@@ -669,36 +617,36 @@ def _text_to_svg(
             el, color_fn, fill=fill, transparent=transparent, edited=edited
         )
     is_edited = edited if edited is not None else is_drawn_edited(el)
-    local, (cx, cy) = _unrotate(el, is_edited)
+    local, (cx, cy) = unrotate(el, is_edited)
     moves = []
     if el.rotation:
         moves.append(f"rotate({el.rotation} {_fmt(cx)} {_fmt(cy)})")
     if el.stretch_x != 1.0:
-        local, x0 = _unstretch(local, is_edited)
+        local, x0 = unstretch(local, is_edited)
         # 先に丸めた比から平行移動を出す (別々に丸めると、x の大きい所で左端がずれる)
         k = round(el.stretch_x, 6)
         moves.append(f"matrix({k:g} 0 0 1 {_fmt(x0 * (1 - k))} 0)")
     svg = _text_body_svg(
         local, color_fn, fill=fill, transparent=transparent, edited=is_edited
     )
-    return "<text " + _attr("transform", " ".join(moves)) + " " + svg[len("<text ") :]
+    return f"<text {_attr('transform', ' '.join(moves))} {svg[len('<text ') :]}"
 
 
-def _unrotate(
+def unrotate(
     el: TextElement, is_edited: bool
 ) -> Tuple[TextElement, Tuple[float, float]]:
     """「回転前の箱」を持つ向き 0 の写しと、回す中心。向きの無い文字はそのまま返す。"""
     if is_edited:
         pivot = _center(el.bbox)
-        return (_local_copy(el) if el.rotation else el), pivot
+        return (local_copy(el) if el.rotation else el), pivot
     pivot = (el.origin_x, el.origin_y)
     if not el.rotation:
         return el, pivot
-    back = _turn_box(el.bbox, -el.rotation % 360, *pivot)
+    back = turn_box(el.bbox, -el.rotation % 360, *pivot)
     return replace(el, bbox=back, rotation=0), pivot
 
 
-def _unstretch(local: TextElement, is_edited: bool) -> Tuple[TextElement, float]:
+def unstretch(local: TextElement, is_edited: bool) -> Tuple[TextElement, float]:
     """横に伸ばす前の箱を持つ `stretch_x = 1` の写しと、伸ばすときに動かさない x。
 
     動かさない x は、置換後は箱の左端、未編集は描き始めの `origin_x`。
@@ -709,19 +657,87 @@ def _unstretch(local: TextElement, is_edited: bool) -> Tuple[TextElement, float]
     return replace(local, bbox=box, stretch_x=1.0), x0
 
 
-def _local_copy(el: TextElement) -> TextElement:
+def local_copy(el: TextElement) -> TextElement:
     """bbox を「回転前の箱」(`local_box`、bbox の中心で入れ替え) に差し替え、向きを 0 にした
     写し。置換後の文字の組み方に使う。"""
     return replace(el, bbox=local_box(el.bbox, el.rotation), rotation=0)
 
 
-def _turn_box(box: Rect, rotation: int, cx: float, cy: float) -> Rect:
+def turn_box(box: Rect, rotation: int, cx: float, cy: float) -> Rect:
     """`box` を (cx, cy) を中心に `rotation` (90/180/270) だけ回した、軸に揃った箱。"""
     turn = CLOCKWISE_TURNS[rotation]
     pts = [turn(x - cx, y - cy) for x in (box.x, box.x1) for y in (box.y, box.y1)]
     xs = [cx + p[0] for p in pts]
     ys = [cy + p[1] for p in pts]
     return Rect.from_xyxy(min(xs), min(ys), max(xs), max(ys))
+
+
+@dataclass(frozen=True)
+class TextLine:
+    """描く 1 行。`fit` は、この幅にぴったり合わせて描く (`None` なら合わせない)。"""
+
+    text: str
+    x: float
+    y: float
+    fit: Optional[float]
+
+
+@dataclass(frozen=True)
+class TextLayout:
+    """横書きの文字の置き方。SVG と PDF の書き出しが同じものを使う。
+
+    `anchor` は行の x がどこを指すか ("start" / "middle" / "end")。`central` なら y は字の縦の中央、
+    そうでなければベースライン。
+    """
+
+    lines: List[TextLine]
+    size: float
+    anchor: str
+    central: bool
+
+
+# 折返しの行の揃え (`TextElement.wrap_align`) と、行の x が指す所
+_WRAP_ANCHOR = {"left": "start", "center": "middle", "right": "end"}
+
+
+def _anchor_x(box: Rect, anchor: str) -> float:
+    return {"start": box.x, "middle": box.x + box.w / 2, "end": box.x1}[anchor]
+
+
+def text_layout(el: TextElement, is_edited: bool) -> TextLayout:
+    """横書きの文字 `el` をどこへどう置くか。
+
+    - 未編集: 元の PDF のベースライン原点に置き、代わりの書体でも幅が変わらないよう元の幅に
+      合わせる。全角の約物は、合わせると字面が潰れるので寄せる向きだけを戻す。
+    - 折り返した文字: 元の行の揃えで置く。
+    - そのほかの置き換えた文字: 箱の縦横の中央。横に入りきらない行だけ、箱の幅に縮める。
+    """
+    box = el.bbox
+    width = box.w if box.w > 0 else None
+    if not is_edited:
+        x, anchor, fit = el.origin_x, "start", width
+        punct = fullwidth_punct_anchor(el.text) if width else None
+        if punct is not None:
+            fit = None
+            if punct != "start":
+                x, anchor = _anchor_x(box, punct), punct
+        line = TextLine(el.text, x, el.origin_y, fit)
+        return TextLayout([line], draw_size(el), anchor, False)
+
+    rows, size = element_layout(el)
+    if len(rows) <= 1:
+        rows = [el.text]
+    over = [fonts.is_width_overflow(row, size, box.w) for row in rows]
+    if el.wrap_align is not None:
+        anchor = _WRAP_ANCHOR.get(el.wrap_align, "start")
+    else:
+        # 1 行で入りきらないときは左端から箱いっぱいに置く
+        anchor = "start" if len(rows) == 1 and over[0] else "middle"
+    x = _anchor_x(box, anchor)
+    ys, central = line_ys(el, len(rows))
+    fits = [width if o else None for o in over]
+    lines = [TextLine(row, x, y, fit) for row, y, fit in zip(rows, ys, fits)]
+    return TextLayout(lines, size, anchor, central)
 
 
 def _text_body_svg(
@@ -732,91 +748,42 @@ def _text_body_svg(
     transparent: bool = False,
     edited: Optional[bool] = None,
 ) -> str:
-    # 代替フォントでも崩れないよう和文補完 + 汎用名のフォールバックチェーンを付与
-    family = fonts.fallback_css(draw_family(el), el.text)
-    w = draw_weight(el)
-    weight = f" {_attr('font-weight', w)}" if w != 400 else ""
-    style = ' font-style="italic"' if el.italic else ""
-    # 元 PDF 上のグリフ箱の幅 (bbox.w) に収め、代替フォントの字幅差があっても元の
-    # 水平位置 (中央/左/右の揃え) を維持する。置換で箱に収まるほど短くなった場合は
-    # 後段の各枝が stretch を外す (引き伸ばしは超過の恐れがあるときだけ)。
-    stretch = ""
-    if el.bbox.w > 0:
-        stretch = (
-            f" {_attr('textLength', _fmt(el.bbox.w))}"
-            f" {_attr('lengthAdjust', 'spacingAndGlyphs')}"
-        )
-    opacity = " " + _attr("fill-opacity", 0) if transparent else ""
+    """横書きの文字の `<text>`。2 行以上なら、行ごとの `<tspan>` を中に並べる。"""
     is_edited = edited if edited is not None else is_drawn_edited(el)
-    # 折返し連結の置換は元の行数へ収めるため字を小さくすることがある (行間は元のまま)。
-    lines, size = element_layout(el) if is_edited else ([], draw_size(el))
-    if len(lines) > 1:
-        # 複数行は別の組み方。1 行 (k = 1) は下の各枝で描く。
-        head = (
-            _attr("font-family", family)
-            + " "
-            + _attr("font-size", _fmt(size))
-            + " "
-            + _attr("fill", color_fn(fill if fill is not None else el.color))
-            + f"{opacity}{weight}{style}"
-        )
-        return _multiline_svg(el, lines, size, head)
-    if not is_edited:
-        # 未編集: 元 PDF のベースライン原点に置く。
-        x, y, base = el.origin_x, el.origin_y, ""
-        punct = _fullwidth_punct_anchor(el.text) if el.bbox.w > 0 else None
-        if punct is not None:
-            # 全角約物は字面が枠の半分しかない。textLength で全角幅へ引き伸ばすとグリフ
-            # そのものが倍幅になって潰れるため、幅合わせをやめて字面の寄せだけ復元する。
-            stretch = ""
-            if punct == "end":
-                x, base = el.bbox.x1, ' text-anchor="end"'
-            elif punct == "middle":
-                x, base = el.bbox.x + el.bbox.w / 2, ' text-anchor="middle"'
-    elif el.wrap_align is not None:
-        # 折返し畳み込み置換: 縦は下揃え (`_line_ys`。幅を引き直した文字は元の行の中央)、
-        # 横は元の折返し行の揃え (`wrap_align`) を text-anchor で踏襲する。全幅への
-        # 引き伸ばしはせず、合成領域の幅を超える恐れがあるときだけ textLength で圧縮する。
-        y, base = _line_ys(el, 1)[0][0], ""
-        if el.wrap_align == "center":
-            x, base = el.bbox.x + el.bbox.w / 2, ' text-anchor="middle"'
-        elif el.wrap_align == "right":
-            x, base = el.bbox.x1, ' text-anchor="end"'
-        else:
-            x = el.bbox.x
-        if not fonts.is_width_overflow(el.text, size, el.bbox.w):
-            stretch = ""
-    else:
-        # 置換後 (単独行): 垂直は箱の縦中央へ `dominant-baseline="central"` で据える。
-        # フォント置換でアセントが変わっても縦中央が保たれ、ベースライン据えで起きる
-        # 「上詰まり」を防ぐ。水平は折返し枝と同じ超過判定で二分する — 元グリフ箱の幅を
-        # 超える恐れがあるときだけ左端 + textLength で全幅圧縮し、収まる場合は textLength
-        # を外して箱中央へ据える (spacingAndGlyphs はグリフ自体を水平拡大するため、短い
-        # 置換語を元の広い幅へ引き伸ばすと「横太り」に見える。中央据えは元テキストの
-        # 視覚中心を保ち、セルの真の揃えが不明でもずれを幅差の半分に抑える)。
-        y = el.bbox.y + el.bbox.h / 2
-        if fonts.is_width_overflow(el.text, draw_size(el), el.bbox.w):
-            x = el.bbox.x
-            base = ' dominant-baseline="central"'
-        else:
-            stretch = ""
-            x = el.bbox.x + el.bbox.w / 2
-            base = ' dominant-baseline="central" text-anchor="middle"'
-    return (
-        "<text "
-        + _attr("x", _fmt(x))
-        + " "
-        + _attr("y", _fmt(y))
-        + f"{base} "
-        + _attr("font-family", family)
-        + " "
-        + _attr("font-size", _fmt(size))
-        + " "
-        + _attr("fill", color_fn(fill if fill is not None else el.color))
-        + f"{opacity}{weight}{style}{stretch}>"
-        + escape(sanitize_text(el.text))
-        + "</text>"
+    layout = text_layout(el, is_edited)
+    weight = draw_weight(el)
+    central = ("dominant-baseline", "central" if layout.central else None)
+    first, single = layout.lines[0], len(layout.lines) == 1
+    attrs = _attrs(
+        ("x", _fmt(first.x)),
+        ("y", _fmt(first.y)),
+        central,
+        ("text-anchor", None if layout.anchor == "start" else layout.anchor),
+        # 代わりの書体でも崩れないよう、和文の補完と汎用名を後ろに並べる
+        ("font-family", fonts.fallback_css(draw_family(el), el.text)),
+        ("font-size", _fmt(layout.size)),
+        ("fill", color_fn(fill if fill is not None else el.color)),
+        ("fill-opacity", 0 if transparent else None),
+        ("font-weight", weight if weight != 400 else None),
+        ("font-style", "italic" if el.italic else None),
+        *(_fit_attrs(first) if single else ()),
     )
+    if single:
+        return f"<text {attrs}>{escape(sanitize_text(first.text))}</text>"
+    # y は行ごとの絶対値で書く (`dy` の積み上げはビューアで誤差が出やすい)。SVG 1.1 のビューアは
+    # dominant-baseline を <tspan> へ継承しないので、各行にも付ける。
+    spans = "".join(
+        f"<tspan {_attrs(('x', _fmt(n.x)), ('y', _fmt(n.y)), central, *_fit_attrs(n))}>"
+        f"{escape(sanitize_text(n.text))}</tspan>"
+        for n in layout.lines
+    )
+    return f"<text {attrs}>{spans}</text>"
+
+
+def _fit_attrs(line: TextLine) -> Tuple[Tuple[str, str], ...]:
+    if line.fit is None:
+        return ()
+    return ("textLength", _fmt(line.fit)), ("lengthAdjust", "spacingAndGlyphs")
 
 
 # 行の字面の縦の広がり (font_size に対する比)。上端 = ベースライン - 1.0 倍、下端 =
@@ -825,7 +792,7 @@ _INK_ASCENT = 1.0
 _INK_DESCENT = 0.25
 
 
-def _line_ys(el: TextElement, k: int) -> Tuple[List[float], bool]:
+def line_ys(el: TextElement, k: int) -> Tuple[List[float], bool]:
     """k 行の各行の y と、y が縦中央 (`dominant-baseline="central"`) か。
 
     折返し連結はベースラインで並べる。元の行数 n 以下なら下揃え、超えたら上揃え:
@@ -860,49 +827,12 @@ def _line_ys(el: TextElement, k: int) -> Tuple[List[float], bool]:
 
 def _lines_ink_span(el: TextElement, k: int, fs: float) -> Tuple[float, float]:
     """k 行を字の大きさ `fs` で描いたときの字面の上端と下端 (y)。"""
-    ys, central = _line_ys(el, k)
+    ys, central = line_ys(el, k)
     if central:
         # 縦中央は字面の上端と下端の真ん中とみなす。
         half = fs * (_INK_ASCENT + _INK_DESCENT) / 2
         return ys[0] - half, ys[-1] + half
     return ys[0] - fs * _INK_ASCENT, ys[-1] + fs * _INK_DESCENT
-
-
-def _multiline_svg(el: TextElement, lines: List[str], size: float, head: str) -> str:
-    """複数行の置換語を 1 つの `<text>` の中の行ごとの `<tspan>` で描く。
-
-    y は行ごとの絶対値で書く (`dy` の積み上げはビューアで誤差が出やすい)。横は折返し連結
-    なら元の行揃え、それ以外は中央。幅を超える恐れのある行だけ `textLength` で圧縮する。
-    `size` は描く字の大きさ、`head` は `<text>` の書体・大きさ・色の属性列。
-    """
-    ys, central = _line_ys(el, len(lines))
-    base = ' dominant-baseline="central"' if central else ""
-    # SVG 1.1 のビューアは dominant-baseline を <tspan> へ継承しないので、各行にも付ける。
-    span_base = base
-    if el.wrap_align == "left":
-        x = el.bbox.x
-    elif el.wrap_align == "right":
-        x, base = el.bbox.x1, base + ' text-anchor="end"'
-    else:
-        x, base = el.bbox.x + el.bbox.w / 2, base + ' text-anchor="middle"'
-    spans = []
-    for line, y in zip(lines, ys):
-        stretch = ""
-        if fonts.is_width_overflow(line, size, el.bbox.w):
-            stretch = (
-                f" {_attr('textLength', _fmt(el.bbox.w))}"
-                f" {_attr('lengthAdjust', 'spacingAndGlyphs')}"
-            )
-        spans.append(
-            f"<tspan {_attr('x', _fmt(x))} {_attr('y', _fmt(y))}{span_base}{stretch}>"
-            + escape(sanitize_text(line))
-            + "</tspan>"
-        )
-    return (
-        f"<text {_attr('x', _fmt(x))} {_attr('y', _fmt(ys[0]))}{base} {head}>"
-        + "".join(spans)
-        + "</text>"
-    )
 
 
 def _oriented_image_tag(
@@ -919,13 +849,13 @@ def _oriented_image_tag(
     cy = el.rect.y + el.rect.h / 2
     e = cx - a * cx - c * cy
     f = cy - b * cx - d * cy
-    matrix = "matrix(" + " ".join(_fmt(v) for v in (a, b, c, d, e, f)) + ")"
+    matrix = f"matrix({' '.join(_fmt(v) for v in (a, b, c, d, e, f))})"
     tag = _image_tag(
         image_local_rect(el), data, ext, transform=matrix, stretched=el.stretched
     )
     if not clip_id:
         return tag
-    return "<g " + _attr("clip-path", "url(#" + clip_id + ")") + ">" + tag + "</g>"
+    return f"<g {_attr('clip-path', _url(clip_id))}>{tag}</g>"
 
 
 def _image_tag(
@@ -938,41 +868,12 @@ def _image_tag(
     stretched: bool = False,
 ) -> str:
     b64 = base64.b64encode(data).decode("ascii")
-    href = f"data:{_mime(ext)};base64,{b64}"
-    clip = " " + _attr("clip-path", "url(#" + clip_id + ")") if clip_id else ""
-    turn = " " + _attr("transform", transform) if transform else ""
-    # 既定では画素の縦横比を保って余白が出るので、比を変えた画像だけ箱いっぱいに描かせる
-    fill = " " + _attr("preserveAspectRatio", "none") if stretched else ""
-    return (
-        "<image "
-        + _attr("x", _fmt(rect.x))
-        + " "
-        + _attr("y", _fmt(rect.y))
-        + " "
-        + _attr("width", _fmt(rect.w))
-        + " "
-        + _attr("height", _fmt(rect.h))
-        + " "
-        + _attr("xlink:href", href)
-        + fill
-        + clip
-        + turn
-        + "/>"
+    attrs = _attrs(
+        *_box_attrs(rect),
+        ("xlink:href", f"data:{_mime(ext)};base64,{b64}"),
+        # 既定では画素の縦横比を保って余白が出るので、比を変えた画像だけ箱いっぱいに描かせる
+        ("preserveAspectRatio", "none" if stretched else None),
+        ("clip-path", _url(clip_id) if clip_id else None),
+        ("transform", transform),
     )
-
-
-# PDF 書き出し (`pdf_layout.py`) が SVG と同じ置き方をするための公開名。原稿が `_` 付きの名前で
-# 指しているので、関数そのものは改名せず別名を足す。
-with_margin = _with_margin
-intersects_export = _intersects_export
-cover_box = _cover_box
-backed_colors = _backed_colors
-cover_sampler = _cover_sampler
-mergeable_fill = _mergeable_fill
-fullwidth_punct_anchor = _fullwidth_punct_anchor
-local_copy = _local_copy
-unrotate = _unrotate
-unstretch = _unstretch
-turn_box = _turn_box
-line_ys = _line_ys
-identity_image = _identity_image
+    return f"<image {attrs}/>"

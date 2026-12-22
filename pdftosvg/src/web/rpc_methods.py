@@ -55,12 +55,10 @@ from web.commands import (
     EditTextCommand,
     MoveCommand,
     PasteCopyCommand,
-    ReflowCommand,
     ReplaceTextCommand,
     RestoreCommand,
     RevertDictMatchCommand,
     ScaleCommand,
-    TextEdit,
     TransferCommand,
     UpdateBorderCommand,
     UpdateCoverCommand,
@@ -68,6 +66,7 @@ from web.commands import (
     fit_move,
     pinned_axes,
 )
+from web.reflow import ReflowCommand, can_reflow, fit_width
 
 _log = logging.getLogger("pdftosvg")
 
@@ -750,22 +749,8 @@ def _apply_plans(s: WebSession, plans) -> dict:
     warnings = 0
     s.undo.beginMacro()
     for rep in plans:
-        s.undo.push(
-            ReplaceTextCommand(
-                rep.element,
-                rep.target,
-                DictMatch(source=rep.source, target=rep.target),
-                new_bbox=rep.new_bbox,
-                wrap_align=rep.align,
-                baseline_y=rep.baseline_y,
-                extras=rep.extras,
-                line_pitch=rep.line_pitch,
-                first_baseline=rep.first_baseline,
-                line_count=rep.line_count,
-            )
-        )
-        if rep.extras:  # 折返しヘッダの 2 行目以降を描画から除外
-            s.undo.push(DeleteCommand(rep.extras))
+        match = DictMatch(source=rep.source, target=rep.target)
+        s.undo.push(ReplaceTextCommand(rep.element, match, rep.extras, rep.layout))
         if rep.warning:  # 置換語が元の枠 (幅・高さ) を超える恐れ
             warnings += 1
             _log.warning(
@@ -948,7 +933,7 @@ def _rpc_selectRegion(s: WebSession, args: dict) -> dict:
     return {
         "elIds": [e.id for e in els],
         "bbox": _rect_payload(_union_bbox(els)),
-        "reflow": not _move_blocked(pg) and dict_apply.can_reflow(els),
+        "reflow": not _move_blocked(pg) and can_reflow(els),
     }
 
 
@@ -1058,23 +1043,8 @@ def _rpc_scaleElements(s: WebSession, args: dict) -> dict:
         "sx": sx,
         "sy": sy,
         "bbox": _rect_payload(_union_bbox(els)),
-        "reflow": dict_apply.can_reflow(els),
+        "reflow": can_reflow(els),
     }
-
-
-def _fit_reflow(u: Rect, pg: Page, x0: float, x1: float, least: float) -> Rect:
-    """引き直した横の範囲をページ内に収め、`least` より狭くしない。
-
-    狭すぎるときは、引いていない側の辺を動かさない。もとからはみ出している端は押し戻さない。
-    """
-    x0 = max(min(0.0, u.x), x0)
-    x1 = min(max(pg.width_pt, u.x1), x1)
-    if x1 - x0 < least:
-        if abs(x0 - u.x) > abs(x1 - u.x1):
-            x0 = x1 - least
-        else:
-            x1 = x0 + least
-    return Rect(x0, u.y, x1 - x0, u.h)
 
 
 def _rpc_reflowText(s: WebSession, args: dict) -> dict:
@@ -1091,11 +1061,10 @@ def _rpc_reflowText(s: WebSession, args: dict) -> dict:
     if not ids or any(i not in live for i in ids):
         raise ValueError("対象の要素が見つかりません。")
     els = [live[i] for i in ids]
-    if not dict_apply.can_reflow(els):
+    if not can_reflow(els):
         raise ValueError("この選択は行を分け直せません。")
-    least = max(text_style.draw_size(e) * e.stretch_x for e in els)
-    box = _fit_reflow(_union_bbox(els), pg, x0, x1, least)
-    cmd = ReflowCommand(pg, els, box.x, box.x1)
+    x0, x1 = fit_width(els, _union_bbox(els), pg.width_pt, x0, x1)
+    cmd = ReflowCommand(pg, els, x0, x1)
     s.undo.push(cmd)
     _drop_cut(s, pg)
     head = cmd.head
@@ -1172,7 +1141,7 @@ def _paste_cut(s: WebSession, clip: _Clipboard, dst: Page) -> dict:
         "elIds": [e.id for e in els],
         "cleared": True,
         "bbox": _rect_payload(_union_bbox(els)),
-        "reflow": dict_apply.can_reflow(els),
+        "reflow": can_reflow(els),
     }
 
 
@@ -1192,7 +1161,7 @@ def _paste_copy(s: WebSession, clip: _Clipboard, dst: Page, file_id: int) -> dic
         "elIds": [c.id for c in clones],
         "cleared": False,
         "bbox": _rect_payload(_union_bbox(clones)),
-        "reflow": dict_apply.can_reflow(clones),
+        "reflow": can_reflow(clones),
     }
 
 
@@ -1606,32 +1575,28 @@ def _edited_style(el: TextElement, ch: dict) -> ManualStyle:
     return ManualStyle(family, size, weight)
 
 
-def _text_edit(el: TextElement, ch: dict) -> TextEdit:
-    """要素 1 つの編集後の値。置換文字の `font_size` などの元の値は書き換えない
-    (辞書の照合が見るため)。上書きの文言を変えるときだけ大きさを計算し直す。"""
+def _text_edit(el: TextElement, ch: dict) -> dict:
+    """要素 1 つへ書く項目 (項目名 -> 値)。置換文字の `font_size` などの元の値は書き換えない
+    (辞書の照合が見るため)。「文字追加」の文言を変えるときだけ、大きさを計算し直す。"""
     style: Optional[ManualStyle] = _edited_style(el, ch)
     if text_style.is_raw_text(el) and style == ManualStyle():
         style = None  # 元の文字は、手の値が何も無ければ「直していない」に戻す
-    new = dataclasses.replace(
-        TextEdit.of(el), manual_style=style, cover_box=_edited_box(el, ch)
-    )
+    new = {"manual_style": style, "cover_box": _edited_box(el, ch)}
     text = ch.get("text", el.text)
     if not text and not el.manual_cover:
         raise ValueError(_EMPTY_TEXT)
-    has_box = ch.get("coverBox", text_style.has_cover_box(el))
-    _check_visible(text, has_box)
+    _check_visible(text, ch.get("coverBox", text_style.has_cover_box(el)))
     if "text" not in ch:
         return new
+    new["text"] = text
     if text_style.is_raw_text(el):
-        return dataclasses.replace(new, text=text)
+        return new
     source = el.dict_match.source if el.dict_match is not None else ""
-    match = DictMatch(source=source, target=text)
-    if not el.manual_cover:
-        return dataclasses.replace(new, text=text, dict_match=match)
-    size = _cover_font_size(el.bbox, text, el.rotation, el.stretch_x)
-    return dataclasses.replace(
-        new, text=text, original_text=text, dict_match=match, font_size=size
-    )
+    new["dict_match"] = DictMatch(source=source, target=text)
+    if el.manual_cover:
+        new["original_text"] = text
+        new["font_size"] = _cover_font_size(el.bbox, text, el.rotation, el.stretch_x)
+    return new
 
 
 def _edited_box(el: TextElement, ch: dict) -> Optional[bool]:
@@ -1657,9 +1622,7 @@ def _rpc_revertText(s: WebSession, args: dict) -> dict:
     s.undo.beginMacro()
     if text_style.is_joined_raw(el):
         s.undo.push(_unfold_command(pg, el))
-    old = dataclasses.replace(
-        TextEdit.of(el), text=el.original_text, manual_style=None, cover_box=None
-    )
+    old = {"text": el.original_text, "manual_style": None, "cover_box": None}
     s.undo.push(EditTextCommand(pg, [(el, old)]))
     s.undo.endMacro()
     return {}

@@ -179,8 +179,8 @@ def test_overflow_warning_is_the_same_after_scaling(kind, sx, sy):
 def test_wrap_does_not_join_lines_with_different_stretch():
     top = _el("raw")
     below = _el("raw", bbox=Rect(40, 72, 80, 12), origin_y=82)
-    assert dict_apply._is_wrap_follower(top, below)
-    assert not dict_apply._is_wrap_follower(top, replace(below, stretch_x=1.5))
+    assert dict_apply.is_wrap_follower(top, below)
+    assert not dict_apply.is_wrap_follower(top, replace(below, stretch_x=1.5))
 
 
 @pytest.mark.parametrize("orient", [(1, 0, 0, 1), (0, 1, -1, 0)])
