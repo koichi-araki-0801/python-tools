@@ -2799,6 +2799,7 @@ def test_number_inputs_match_neighbour_height(e2e_page, vector_pdf):
     page.click('[data-tool="move"]')
     _assert_same_ink(page, "#scale-w", "#scale-h")
     page.locator("#trim-stage svg [data-el]", has_text="Header A").first.click()
+    expect(page.locator("#te-size")).to_be_visible()  # 選択の応答を待つ
     _assert_same_height(page, "#te-size-mode", "#te-size")
     expect(page.locator('label[for="te-family"]')).to_have_text("フォント")
     page.click("#btn-next")
