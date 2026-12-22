@@ -135,7 +135,12 @@ function createRectOverlay(opts) {
         return;
       }
       var pg = ui.pageOf();
-      await ui.rpc(opts.updateRpc, { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elId: d.elId, rect: r });
+      try {
+        await ui.rpc(opts.updateRpc, { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elId: d.elId, rect: r });
+      } catch (e) {
+        await draw(host); // 動かした箱を元の位置へ戻してから、失敗を知らせる
+        throw e;
+      }
       await ui.afterEdit();
     });
   }

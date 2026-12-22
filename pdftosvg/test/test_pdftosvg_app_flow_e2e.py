@@ -133,6 +133,7 @@ def test_four_step_flow(e2e_page):
     # 辞書に語を足しただけで、その語に当たるページは「辞書に一致」に上がる(再適用の前でも)
     expect(page.locator("#nav-hint")).to_contain_text("辞書に一致 1 ページ")
     page.click("#btn-reapply")
+    expect(page.locator("#toast")).to_contain_text("再適用しました（1 件置換）")
     expect(page.locator("#nav-hint")).to_contain_text("置換 1 か所")
     expect(page.locator("#doc-master")).to_contain_text("売上高", timeout=15_000)
 
@@ -1654,13 +1655,15 @@ def test_error_toast_stays_until_closed(e2e_page):
     expect(toast).not_to_have_class(re.compile(r"\bon\b"))
 
 
-def test_info_toast_hides_after_its_duration(e2e_page):
+def test_failed_operation_is_reported(e2e_page):
+    """受け止める処理を書いていない操作の失敗も、画面の下に理由を出す。"""
     page = e2e_page
     page.goto(f"/?token={TOKEN}")
-    toast = page.locator("#toast")
-    page.evaluate("() => window.__toast('短い知らせ')")
-    expect(toast).to_have_class(re.compile(r"\bon\b"))
-    expect(toast).not_to_have_class(re.compile(r"\bon\b"), timeout=6000)
+    page.evaluate(
+        "() => { window.rpc = () => Promise.reject(new Error('保存できません')); }"
+    )
+    page.evaluate("() => document.getElementById('btn-dict-export').click()")
+    expect(page.locator("#toast.sticky")).to_contain_text("保存できません")
 
 
 def test_info_toast_replaces_sticky_error(e2e_page):

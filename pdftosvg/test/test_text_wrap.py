@@ -206,6 +206,7 @@ def test_single_line_word_with_newline_is_height_overflow():
         ("ーカタ", ["ーカタ"]),
         ("々々", ["々々"]),
         ("々カ", ["々", "カ"]),
+        ("가나", ["가", "나"]),  # 漢字でもカタカナでもない字はまとめない
     ],
 )
 def test_join_runs_splits_kanji_and_katakana(text, runs):

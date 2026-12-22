@@ -22,7 +22,7 @@ import time
 import uuid
 import zipfile
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import config
 from dictionary import apply as dict_apply
@@ -842,12 +842,17 @@ def _rpc_applyDelete(s: WebSession, args: dict) -> dict:
     els = [e for e in pg.elements if e.id in ids and not e.deleted]
     if els:
         s.undo.push(DeleteCommand(els))
-        clip = s.clipboard
-        # 切り取り待ちの要素を消したら、貼れないものが置き場に残らないようにする
-        if clip is not None and clip.kind == "cut" and clip.page is pg:
-            if any(i in ids for i in clip.ids):
-                s.clipboard = None
+        _drop_cut(s, pg, els)
     return {}
+
+
+def _drop_cut(s: WebSession, pg: Page, hidden: Sequence[Element]) -> None:
+    """切り取り待ちの要素が `hidden` にあれば、貼れないものが残らないよう置き場を空にする。"""
+    clip = s.clipboard
+    if clip is None or clip.kind != "cut" or clip.page is not pg:
+        return
+    if any(e.id in clip.ids for e in hidden):
+        s.clipboard = None
 
 
 def _rpc_restoreElements(s: WebSession, args: dict) -> dict:
@@ -891,6 +896,7 @@ def _rpc_deleteRegion(s: WebSession, args: dict) -> dict:
     ]
     if els:
         s.undo.push(DeleteCommand(els))
+        _drop_cut(s, pg, els)
     return {"deleted": len(els)}
 
 
@@ -1091,11 +1097,7 @@ def _rpc_reflowText(s: WebSession, args: dict) -> dict:
     box = _fit_reflow(_union_bbox(els), pg, x0, x1, least)
     cmd = ReflowCommand(pg, els, box.x, box.x1)
     s.undo.push(cmd)
-    clip = s.clipboard
-    if clip is not None and clip.kind == "cut" and clip.page is pg:
-        # 切り取り待ちの行をつないで隠したら、貼れないものが置き場に残らないようにする
-        if any(e.id in clip.ids for e in cmd.extras):
-            s.clipboard = None
+    _drop_cut(s, pg, cmd.extras)
     head = cmd.head
     return {"elIds": [head.id], "bbox": _rect_payload(head.bbox), "reflow": True}
 

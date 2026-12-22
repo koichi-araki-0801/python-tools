@@ -31,11 +31,16 @@
   window.__rpcReady = Promise.resolve();
 
   window.rpc = async function (method, args) {
-    var res = await fetch("/rpc", {
-      method: "POST",
-      headers: window.__authHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ method: method, args: args || {} }),
-    });
+    var res;
+    try {
+      res = await fetch("/rpc", {
+        method: "POST",
+        headers: window.__authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ method: method, args: args || {} }),
+      });
+    } catch (_e) {
+      throw new Error("アプリと通信できませんでした。アプリを起動し直してください。");
+    }
     var j = await res.json();
     if (j.ok) { return j.data; }
     throw new Error(j.error || "サーバとの通信に失敗しました");

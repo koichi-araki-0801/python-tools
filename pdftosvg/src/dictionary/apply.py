@@ -8,7 +8,6 @@ PDF には意味的な「表ヘッダ」が無いため、ヒューリスティ�
 
 from __future__ import annotations
 
-import re
 import unicodedata
 from dataclasses import dataclass, field, replace
 from typing import List, Optional, Sequence, Tuple
@@ -22,7 +21,7 @@ from model.elements import (
 )
 from model.fonts import estimate_text_width
 from model.text_style import is_hand_worded, is_raw_text
-from model.text_wrap import element_lines, layout_box, target_overflow
+from model.text_wrap import CJK_CHAR, element_lines, layout_box, target_overflow
 
 from dictionary.store import DictionaryStore
 
@@ -253,17 +252,13 @@ def _lookup_joined(
     return None
 
 
-# CJK (漢字・かな等) を含むかの判定。連結候補の区切り (無し/空白) を選ぶのに使う。
-_CJK = re.compile(r"[぀-ヿ㐀-䶿一-鿿豈-﫿ｦ-ﾟ]")
-
-
 def _join_for_candidate(parts: List[str]) -> str:
     """折返し各行を辞書 source 候補へ連結する (和文=区切り無し / 欧文=空白)。
 
     `_lookup_joined` は区切り無し・空白の双方を試すため、ここでどちらか一方の
     自然な連結を返せば再適用時に一致する。CJK を含めば区切り無し、無ければ空白。
     """
-    return "".join(parts) if _CJK.search("".join(parts)) else " ".join(parts)
+    return "".join(parts) if CJK_CHAR.search("".join(parts)) else " ".join(parts)
 
 
 def joined_candidate(

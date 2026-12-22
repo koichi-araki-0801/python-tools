@@ -1720,7 +1720,8 @@ def test_auto_push_does_not_raise_on_non_fast_forward(capsys):
     )
     post_commit.auto_push(runner=runner)  # 例外を送出しないことを確認
     err = capsys.readouterr().err
-    assert "force-with-lease" in err
+    assert "git pull --rebase" in err
+    assert "force" not in err  # 相手の変更を消す手順は案内しない
     assert all(c != ["git", "push", "--force"] for c in runner.calls)
     assert all("--force" not in c and "-f" not in c for c in runner.calls)
 

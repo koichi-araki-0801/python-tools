@@ -48,15 +48,17 @@ FIT_STEP = 0.05
 # (「外国債券 / インデックスファンド」の境目は語の境目)。ひらがな・中黒・句読点はどちらにも
 # 入れず、1 文字ずつ置いてその前後で折れるようにする。
 # ヶ・ヵ は「3ヶ月」のように漢字と続けて読むので漢字側に置く。
-_KANJI_CHAR = re.compile(r"[㐀-䶿一-鿿豈-﫿ヵヶ]")
+_KANJI = r"\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"  # 統合漢字と互換漢字
+_KANJI_CHAR = re.compile(f"[{_KANJI}ヵヶ]")
 _KANA_CHAR = re.compile(r"[ァ-ヴヷ-ヺｦ-ﾟ]")
 # 直前の字の連なりに付く記号 (繰り返し記号と長音)。先頭なら 々 は漢字、ほかはカタカナ。
 _FOLLOW_CHAR = frozenset("々ーヽヾｰ")
 
 _RunKind = Literal["kanji", "kana"]
 
-# 1 文字ずつ詰める文字。`dictionary/apply.py` の `_CJK` と同じ範囲に、半角カナ (`ｦ-ﾟ`) を足す。
-_CJK = re.compile(r"[぀-ヿ㐀-䶿一-鿿豈-﫿ｦ-ﾟ]")
+# 1 文字ずつ詰める文字: かな・カナ・漢字・半角カナ。見た目の似た別の字が混ざっても気付けないので、
+# 範囲の端は文字の番号で書く。
+CJK_CHAR = re.compile(f"[\\u3040-\\u30ff{_KANJI}\\uff66-\\uff9f]")
 
 
 def normalize_newlines(text: str) -> str:
@@ -78,7 +80,7 @@ def normalize_newlines(text: str) -> str:
 
 def _is_char_unit(ch: str) -> bool:
     """1 文字ずつ詰める文字か (CJK または東アジア全角・広幅)。"""
-    return bool(_CJK.match(ch)) or unicodedata.east_asian_width(ch) in ("W", "F")
+    return bool(CJK_CHAR.match(ch)) or unicodedata.east_asian_width(ch) in ("W", "F")
 
 
 def _bracket_end(para: str, start: int) -> int:

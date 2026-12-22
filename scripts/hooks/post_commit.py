@@ -96,8 +96,8 @@ def auto_push(*, runner: _Runner = _default_runner) -> None:
         for k in ("non-fast-forward", "rejected", "fetch first")
     ):
         print(
-            "[post-commit] リモートと分岐しています。amend 直後などツリーの一致を確認のうえ "
-            "`git push --force-with-lease` を手動で実行してください。",
+            "[post-commit] リモートと分岐しています。ほかの人が先に push しています。"
+            "`git pull --rebase` で取り込んでから、`git push` を実行してください。",
             file=sys.stderr,
         )
 

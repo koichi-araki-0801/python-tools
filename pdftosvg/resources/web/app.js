@@ -109,6 +109,11 @@ import {
     var ms = Math.min(TOAST_MAX_MS, TOAST_MIN_MS + TOAST_PER_CHAR_MS * String(msg).length);
     _toastTimer = setTimeout(function () { t.classList.remove("on"); }, ms);
   }
+  // 受け止める処理の無い失敗 (サーバの拒否・通信の切断) も、黙って終わらせず理由を出す。操作ごとに
+  // `catch` を書かなくても、ボタンの処理が投げた例外はすべてここへ来る。
+  window.addEventListener("unhandledrejection", function (e) {
+    toast(String((e.reason && e.reason.message) || e.reason || "操作に失敗しました"), "error");
+  });
   document.querySelector("#toast .toast-close").addEventListener("click", function () {
     clearTimeout(_toastTimer);
     document.getElementById("toast").classList.remove("on", "sticky");
@@ -1407,6 +1412,11 @@ import {
     });
   }
 
+  function reapplyMessage(head, r) {
+    var over = r.warnings ? "、うち " + r.warnings + " 件 枠を超過" : "";
+    return head + "（" + r.count + " 件置換" + over + "）";
+  }
+
   /** 辞書ペイン (追加・折返し連結・再適用・入出力) */
   function wireDictPane() {
     document.getElementById("dict-add").addEventListener("click", async function () {
@@ -1442,10 +1452,8 @@ import {
       if (!(await waitParsed(allParsed))) { return; }
       var r = await rpc("reapplyDict");
       await reloadState();
-      var msg = "辞書を再適用しました（" + r.count + " 件置換";
-      if (r.warnings) { msg += ", うち " + r.warnings + " 件 枠を超過"; }
-      setHint(msg + "）");
       render();
+      toast(reapplyMessage("辞書を再適用しました", r));
     });
     document.getElementById("btn-reapply-page").addEventListener("click", async function () {
       if (S.page >= S.TOTAL) { return; }
@@ -1453,10 +1461,8 @@ import {
       var r = await rpc("reapplyDictPage", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile });
       invalidate(pg.fileIndex, pg.pageInFile);  // 置換で SVG が変わるため当該ページを再生成
       await reloadState();
-      var msg = "このページに再適用しました（" + r.count + " 件置換";
-      if (r.warnings) { msg += ", うち " + r.warnings + " 件 枠を超過"; }
-      setHint(msg + "）");
       render();
+      toast(reapplyMessage("このページに再適用しました", r));
     });
     document.getElementById("btn-dict-export").addEventListener("click", async function () {
       var r = await rpc("dictJson");

@@ -241,13 +241,22 @@ def test_select_region_by_ids_only(tmp_path):
             _call(s, "selectRegion", **ids)
 
 
-def test_deleting_a_cut_element_clears_the_clipboard(tmp_path):
+@pytest.mark.parametrize("by_region", [False, True])
+def test_deleting_a_cut_element_clears_the_clipboard(tmp_path, by_region):
     a, b = _text("A", 10, 40), _text("B", 10, 80)
     s = _sess(tmp_path, a, b)
+
+    def delete(el):
+        box = {"x": el.bbox.x, "y": el.bbox.y, "w": el.bbox.w, "h": el.bbox.h}
+        if by_region:
+            _call(s, "deleteRegion", rect=box)
+        else:
+            _call(s, "applyDelete", elIds=[el.id])
+
     _call(s, "cutElements", elIds=[a.id])
-    _call(s, "applyDelete", elIds=[b.id])
+    delete(b)
     assert s.clipboard is not None
-    _call(s, "applyDelete", elIds=[a.id])
+    delete(a)
     assert s.clipboard is None
 
 
