@@ -37,13 +37,15 @@ title: PdfToSvg 仕様一覧（画面項目 / 入出力 / RPC・HTTP / テスト
 | 14.3 | 3. 削除・枠線 | 使い方 | `.howto` | 右パネル下部の箇条書き。表示中のページがスキャン画像かどうかで文言を切り替える |
 | 14.4 | 3. 削除・枠線 | ページ送り | `#prev-page-3` / `#next-page-3` | 右パネル下部。「前のページ」「次のページ」は通しページで ±1（端で無効）。一致の有無は見ない |
 | 14.5 | 3. 削除・枠線 | ページレール | `#pagenav-3` | 絞り込みの既定は「すべてのページ」（もう一方は「編集したページだけ」）。各行の右端に「削除 a ・ 枠線 b ・ 上書き c」（0 の項目は省略）。見出しに「全 N ページ　編集したページ n」。スキャンページも行に出す（上書きの対象になるため）。行が 1 つも出ないときは「この絞り込みに該当するページはありません」（手順 2 と共通の文言） |
-| 14.6 | 3. 削除・枠線 | 移動の選択枠 | `.move-box` | 「移動」ツールで囲んだ範囲に完全に入った要素の外接矩形。中をドラッグで移動（プレビューはクライアントだけ、離して確定）、矢印キーで 1pt・Shift+矢印で 10pt。外の空白クリック・Esc で解除。0 件なら「範囲に完全に入る要素がありません」 |
+| 14.6 | 3. 削除・枠線 | 移動の選択枠 | `.move-box` | 「移動」ツールで囲んだ範囲に、描かれた大きさかモデルの箱が完全に入った要素の、描かれた大きさの外接矩形。中をドラッグで移動（プレビューはクライアントだけ、離して確定）、矢印キーで 1pt・Shift+矢印で 10pt。外の空白クリック・Esc で解除。0 件なら「範囲に完全に入る要素がありません」 |
+| 14.6.1 | 3. 削除・枠線 | 拡大縮小のつまみ | `.move-box .h` | 選択枠の四隅の外側。対角を基準に拡大縮小し、縦横比を保つ。Shift の間は縦横を別々に。線の太さは変えない。ページの端と、長い辺 4pt で止まる。離して確定、Esc で取り消し |
+| 14.6.2 | 3. 削除・枠線 | 拡大縮小の数値 | `#scale-w` / `#scale-h` / `#scale-lock` | 今の大きさに対する幅・高さの %（10〜1000）。Enter か欄を離れると当たり、100 へ戻る。基準は選択枠の左上。「縦横比を保つ」（既定で入）の間は 2 つの欄が連動。ページに収めるため丸めたときは当たった大きさをトーストで出す |
 | 14.7 | 3. 削除・枠線 | 移動ボタンの無効化 | `.float-tools [data-tool="move"]` | `state` の `moveBlocked` が真のページ（背景画像・透明な OCR 文字層）では `disabled`。ツールチップ「スキャンした画像のページでは、文字や線を動かせません」 |
 | 14.8 | 3. 削除・枠線 | 文字の編集の欄 | `#textedit-opts` | 「文字の編集」を選んでいる間だけ、右パネルの「このページの編集」の上に出る。ページの置換した文字（複製を含む）・上書きをクリックで選ぶと値が入り、緑の枠（`.te-box`）が付く。選ぶまでは押せない。対象外の文字をクリックすると「辞書で置換した文字か上書きを選んでください」。右パネルは収まらないときだけ縦にスクロール |
 | 14.9 | 3. 削除・枠線 | 文言 | `#te-text`（`textarea`） | 200 文字まで。Enter で改行、Ctrl+Enter で「この箇所に適用」。置換した文字は空にできない（上書きは空で矩形だけ） |
-| 14.10 | 3. 削除・枠線 | 書体 | `#te-family` | 先頭「元のまま」、続いて BIZ UDPゴシック / Noto Serif JP / MS ゴシック / MS Pゴシック / MS 明朝 / MS P明朝 / メイリオ / 游ゴシック / 游明朝 |
+| 14.10 | 3. 削除・枠線 | フォント | `#te-family` | 見出し「フォント」。先頭「元のフォント（既定）」、続いて BIZ UDPゴシック / Noto Serif JP / MS ゴシック / MS Pゴシック / MS 明朝 / MS P明朝 / メイリオ / 游ゴシック / 游明朝 |
 | 14.11 | 3. 削除・枠線 | 大きさ | `#te-size-mode` + `#te-size` | 「自動 / 指定」と数値（4〜72・0.5 刻み）+「pt」。「自動」のときは数値を押せない。自動から「指定」へ切り替えたときの初期値は表示中の大きさ |
-| 14.12 | 3. 削除・枠線 | 太字 | `#te-bold`（「B」のアイコンのチェック） | 太字の無い書体（MS ゴシック・MS Pゴシック・MS 明朝・MS P明朝・游明朝）では外れて押せない。「元のまま」では元の書体で決まる。押せないときもチェックは描く太さを映す |
+| 14.12 | 3. 削除・枠線 | 太字 | `#te-bold`（「B」のアイコンのチェック） | 太字の無い書体（MS ゴシック・MS Pゴシック・MS 明朝・MS P明朝・游明朝）では外れて押せない。「元のフォント」では元の書体で決まる。押せないときもチェックは描く太さを映す |
 | 14.13 | 3. 削除・枠線 | 適用 | `#te-apply-one` / `#te-apply-page` | 「この箇所に適用」「このページの同じ語すべてに適用」（同じ語が 2 つ以上のときだけ押せる）。欄で変えた項目だけを当て、Ctrl+Z 1 回で戻る。手順 3 の件数・手順 4 のまとめには数えない |
 | 15 | 3. 削除・枠線 | 枠線色 | `#border-color` | カラーピッカー。枠線を選んでいる間は選択中の枠線の色を変える |
 | 16 | 3. 削除・枠線 | 枠線幅 | `#border-width` | 0.5〜20 pt。枠線を選んでいる間は選択中の枠線の太さを変える |
@@ -109,11 +111,12 @@ title: PdfToSvg 仕様一覧（画面項目 / 入出力 / RPC・HTTP / テスト
 | 17.1 | RPC | `addCover` | 手動の上書きを 1 つ追加（引数 `fileIndex, pageInFile, rect, text`。不可視かつ置換済み扱いの `TextElement` を作り Undo へ push）。文字の向き（`rotation`）は矩形と重なりの面積が最大の文字要素から継ぎ、重なる文字が無ければ横書き。`rect` の検査は `_parse_rect_arg`（ページ内を要求） |
 | 17.2 | RPC | `coverList` | 指定ページの手動の上書き一覧を取得（引数 `fileIndex, pageInFile`。返り値 `{covers: [{elId, rect, text}]}`） |
 | 17.3 | RPC | `updateCover` | 手動の上書きの矩形/置換語を変更（引数 `fileIndex, pageInFile, elId` + 任意で `rect, text`。`UpdateCoverCommand` で Undo へ push）。`rect` の検査は `addCover` と同じ `_parse_rect_arg` |
-| 17.3.1 | RPC | `textFontChoices` | 「文字の編集」の書体の選択肢（引数なし。返り値 `{fonts: [{family, label, bold}]}`。先頭は「元のまま」で `family: null`。`bold` は太字を選べるか） |
-| 17.3.2 | RPC | `editableText` | 編集欄に出す今の値（引数 `fileIndex, pageInFile, elId`。返り値 `{elId, text, family, size, bold, origBold, origBoldAllowed, sameCount}`。null は「元のまま」「自動」）。置換した文字・上書きでなければ拒否 |
-| 17.3.3 | RPC | `editText` | 置換した文字・上書きの文言・書体・大きさ・太字を変える（引数 `fileIndex, pageInFile, elId, scope, changes`。`scope` は `"one"` / `"page"`（このページの同じ語すべて）、`changes` は変える項目だけの `{text?, family?, size?, bold?}` で null は「元のまま」「自動」へ戻す。`EditTextCommand` 1 本で Undo へ push し、`{count}` を返す）。大きさは 4〜72、太字の無い書体への `bold: true`・置換した文字を空にする指定は拒否 |
-| 17.4 | RPC | `selectRegion` | 矩形に完全に入る live 要素を返す（読み取りのみ。引数 `fileIndex, pageInFile, rect`。返り値 `{elIds, bbox}`、0 件なら `bbox` は null）。`rect` はページ外へはみ出してよい |
+| 17.3.1 | RPC | `textFontChoices` | 「文字の編集」の書体の選択肢（引数なし。返り値 `{fonts: [{family, label, bold}]}`。先頭は「元のフォント（既定）」で `family: null`。`bold` は太字を選べるか） |
+| 17.3.2 | RPC | `editableText` | 編集欄に出す今の値（引数 `fileIndex, pageInFile, elId`。返り値 `{elId, text, family, size, bold, origBold, origBoldAllowed, sameCount}`。null は「元のフォント」「自動」）。置換した文字・上書きでなければ拒否 |
+| 17.3.3 | RPC | `editText` | 置換した文字・上書きの文言・書体・大きさ・太字を変える（引数 `fileIndex, pageInFile, elId, scope, changes`。`scope` は `"one"` / `"page"`（このページの同じ語すべて）、`changes` は変える項目だけの `{text?, family?, size?, bold?}` で null は「元のフォント」「自動」へ戻す。`EditTextCommand` 1 本で Undo へ push し、`{count}` を返す）。大きさは 4〜72、太字の無い書体への `bold: true`・置換した文字を空にする指定は拒否 |
+| 17.4 | RPC | `selectRegion` | 矩形に完全に入る live 要素を返す（読み取りのみ。引数 `fileIndex, pageInFile, rect, drawnIds?`。`drawnIds` は画面に描かれた大きさで範囲に入った要素の id で、箱が入らなくても選ぶ。返り値 `{elIds, bbox}`、0 件なら `bbox` は null）。`rect` はページ外へはみ出してよい |
 | 17.5 | RPC | `moveElements` | 選んだ要素を平行移動（引数 `fileIndex, pageInFile, elIds, dx, dy`。`MoveCommand` で Undo へ push）。id がそのページの live 要素か・移動量が有限の数かを検査し、ページ外へ出ない量に丸めて実際の量 `{dx, dy}` を返す。`moveBlocked` のページでは拒否 |
+| 17.5.1 | RPC | `scaleElements` | 選んだ要素を点 (`ox`, `oy`) を基準に拡大縮小（引数 `fileIndex, pageInFile, elIds, ox, oy, sx, sy`。`ScaleCommand` で Undo へ push）。ページに収まり小さくなりすぎない比へ丸め、`{sx, sy, bbox}`（実際の比と動いた後の箱の和）を返す。変化が無ければ `{sx: 1, sy: 1}` で何も積まない。0 以下・有限でない比、`moveBlocked` のページは拒否 |
 | 17.6 | RPC | `copyElements / cutElements / clearClipboard` | 選んだ要素を置き場（セッションに 1 件）へ入れる / 空にする（引数は `moveElements` から `dx, dy` を除いたもの。`moveElements` と同じ検査）。コピーはその時点の写しを持ち、切り取りは要素を動かさず貼るまで元のページに残す。`state` の `clipboard` に種類・位置・id を載せる。同じ PDF の中だけで、ファイルを外すと消える |
 | 17.7 | RPC | `pasteElements` | 置き場の要素を指定ページへ貼る（引数 `fileIndex, pageInFile`。`TransferCommand` / `PasteCopyCommand` で 1 回の Undo）。切り取りは別ページへ移して置き場を空にし、同じページでは何もせず置き場だけ空にする。コピーは別ページへは同座標、同じページへは右下へ 10pt ずらし、ページの中へ寄せる（何回でも貼れる）。別の PDF・`moveBlocked` のページ・要素数の上限では拒否 |
 | 18 | RPC | `undo / redo` | 操作の取消 / やり直し（触ったページを `pages` で返す。表示中でないページの操作なら画面はページを移さず知らせるだけ） |
@@ -210,5 +213,8 @@ title: PdfToSvg 仕様一覧（画面項目 / 入出力 / RPC・HTTP / テスト
 | 82 | `test_pdftosvg_app_flow_e2e.py::test_pdf_export_all_pages_uses_default_name` ほか、`test_pdftosvg_state_js.py::test_pdf_jobs_groups_by_file_keeping_order` ほか | 画面で PDF を選んで書き出すこと（全ページを既定の名前で、入力欄の名前、ページを指定、表示中のページのみ、2 本の元ファイルの ZIP、途中の失敗で書きかけを捨てる、SVG へ戻すと従来どおり、グレーモードでは形式の切り替えが出ずに SVG で書き、通常モードへ戻ると PDF の選択が残る）（E2E）と、`pdfJobs` が元ファイルごとに順を保ってまとめ、図の `clip` を保つこと、`exportFormat` がグレーモードで SVG を返し選んだ形式を書き換えないこと（実ブラウザ単体） | SVG / PDF の切り替えが画面で成立する | 未 |
 | 83 | `test_text_style.py` | 「文字の編集」の描く値（手の値が無ければ元の値）、文言だけ直しても手で編集した印になること、編集の対象、書体の表、行の間隔の伸縮、太字を選べるか、太字の無い手の書体で描く太さを抑えること、手で固定した大きさでは連結置換を縮めないこと | 手の値が描く値に正しく反映される | 未 |
 | 84 | `test_text_edit_export.py` | 手の書体・太さ・大きさで SVG を書き出すこと、1 行の語で固定した大きさが幅を超えると `textLength` で詰めること、手の値の無い要素の出力が変わらないこと、PDF の命令の座標が SVG と一致し手の書体を先に試すこと、太字の無い書体では SVG も PDF も細字のこと | 画面・SVG・PDF で同じ書体・大きさ・位置になる | 未 |
-| 85 | `test_text_edit_rpc.py` | `textFontChoices` / `editableText` / `editText` の値と検査（未置換・太字の無い書体・大きさの範囲・空の文言の拒否）、太字の無い書体へ替えても太さを書かず「元のまま」で元の太字に戻ること、Undo、まとめて当てるのは変えた項目だけ、再適用・「戻す」・上書きの枠の変更・貼り付けとの組み合わせ | 手の編集が意図どおり残る・戻る | 未 |
+| 85 | `test_text_edit_rpc.py` | `textFontChoices` / `editableText` / `editText` の値と検査（未置換・太字の無い書体・大きさの範囲・空の文言の拒否）、太字の無い書体へ替えても太さを書かず「元のフォント」で元の太字に戻ること、Undo、まとめて当てるのは変えた項目だけ、再適用・「戻す」・上書きの枠の変更・貼り付けとの組み合わせ | 手の編集が意図どおり残る・戻る | 未 |
 | 86 | `test_pdftosvg_text_edit_e2e.py` | 実 Edge で、置換した文字を選んで書体と大きさを変えると表示に出ること、未置換の文字で案内が出ること、太字の無い書体で太字が押せないこと、「指定」で数値が空なら大きさを変えないこと、Ctrl+Z で戻ること、削除の選択にならないこと（E2E） | 手順 3 で置換した文字を手で直せる | 未 |
+| 87 | `test_scale_command.py` | `ScaleCommand` / `scaleElements`: 型ごとの座標と太さ、罫線の塗り矩形の太さ、字の大きさ・行間・伸び率、どの描き方でも描く位置が拡大縮小した点になり行分けが変わらないこと、「戻す」・Undo・複製、ページと下限での丸め、不正な値の拒否 | 拡大縮小が Undo 可能で、ほかの機能と整合する | 未 |
+| 88 | `test_export_stretch.py` | 横に伸ばした文字の SVG の行列と PDF の命令の一致、`transform` が 1 つにまとまること、幅がちょうど箱と等しい語の行分けと警告が拡大の前後で同じこと、比を変えた画像だけ `preserveAspectRatio="none"` になること | 伸ばした文字と画像が SVG と PDF で同じに見える | 未 |
+| 89 | `test_pdftosvg_scale_js.py` | つまみの計算（対角の固定・縦横比・反転しない・高さ 0）と、ページに収める丸めがサーバと同じ表で一致すること | つまんでいる間の見た目と確定後がそろう | 未 |

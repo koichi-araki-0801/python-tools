@@ -289,8 +289,9 @@ def main():
                 # ---- ステップ3: 移動 (範囲で囲んで文字と線を選んだ直後の選択枠) ----
                 # 見出し 2 行と横線がすっぽり入り、下の塗り矩形は入らない範囲を囲む。範囲削除・枠線より
                 # 先に撮る (取り消した枠線が「このページの編集」に削除として写り込むため)。
-                stage = page.locator("#trim-stage svg").bounding_box()
+                # 帯が 2 段になる幅ではページが帯の下へ下がるので、ツールを選んだあとで位置を測る。
                 page.click('[data-tool="move"]')
+                stage = page.locator("#trim-stage svg").bounding_box()
                 page.mouse.move(
                     stage["x"] + stage["width"] * 0.1,
                     stage["y"] + stage["height"] * 0.1,
