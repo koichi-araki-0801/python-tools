@@ -1272,7 +1272,7 @@ _MEASURE_FLOAT_TOOLS_JS = """() => {
     }
     let maxTop = -Infinity, minBottom = Infinity;
     for (const c of ft.children) {
-        if (!shown(c)) { continue; }
+        if (!shown(c) || c.id === "scale-opts") { continue; }  // 移動の % の欄だけは 2 段目に出る
         const r = c.getBoundingClientRect();
         maxTop = Math.max(maxTop, r.top);
         minBottom = Math.min(minBottom, r.bottom);
@@ -2592,3 +2592,190 @@ def test_number_inputs_match_neighbour_height(e2e_page, vector_pdf):
     radius = "(e) => getComputedStyle(e).borderTopLeftRadius"
     assert page.locator("#exp-file").evaluate(radius) == "8px"
     assert page.locator("#exp-spec").evaluate(radius) == "8px"
+
+
+# ── 移動ツールの拡大縮小 ──
+
+
+def _drawn(page, text):
+    return page.locator("#trim-stage svg [data-el]", has_text=text).first.bounding_box()
+
+
+def _drag_corner(page, corner, dx, dy, *, shift=False, release=True):
+    """選択枠の角のつまみを (dx, dy) px 動かす。"""
+    h = page.locator(f'#trim-stage .move-box .h[data-corner="{corner}"]').bounding_box()
+    x, y = h["x"] + h["width"] / 2, h["y"] + h["height"] / 2
+    if shift:
+        page.keyboard.down("Shift")
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + dx, y + dy, steps=5)
+    if release:
+        page.mouse.up()
+    if shift:
+        page.keyboard.up("Shift")
+
+
+def _wait_drawn_width(page, text, old, ratio):
+    """描き直しが済み (プレビューの印が外れ)、`text` の描画幅が old の ratio 倍になるまで待つ。"""
+    page.wait_for_function(
+        """([text, want]) => {
+            var n = Array.from(document.querySelectorAll('#trim-stage svg [data-el]'))
+                .find(function (t) { return t.textContent.indexOf(text) >= 0; });
+            return n && !document.querySelector('#trim-stage.scaling')
+                && Math.abs(n.getBoundingClientRect().width - want) < 3;
+        }""",
+        arg=[text, old * ratio],
+        timeout=10_000,
+    )
+
+
+def test_scale_by_corner_and_undo(e2e_page, vector_pdf):
+    page = e2e_page
+    _goto_step3(page, vector_pdf)
+    _select_header_with_move_tool(page)
+    a = _drawn(page, "Header A")
+    _drag_corner(page, "se", a["width"] * 0.5, a["height"] * 0.5)
+    _wait_drawn_width(page, "Header A", a["width"], 1.5)
+    b = _drawn(page, "Header A")
+    assert (b["x"], b["y"]) == pytest.approx((a["x"], a["y"]), abs=2)
+    assert b["height"] == pytest.approx(a["height"] * 1.5, abs=3)
+    expect(page.locator("#trim-stage .move-box")).to_have_count(1)
+    page.keyboard.press("Control+z")
+    _wait_drawn_width(page, "Header A", a["width"], 1)
+
+
+@pytest.mark.parametrize("dx,dy", [(0, 30), (30, 0)])
+def test_free_scale_preview_matches_the_result(e2e_page, dx, dy):
+    """Shift で縦だけ・横だけ伸ばした置換文字は、離す前の見た目のまま確定する。"""
+    page = e2e_page
+    _replace_and_goto_step3(page, FIXTURE, "Sample body text", "銘柄")
+    # 数 px の文字では字幅が画素単位に丸められ、伸ばす前後で比べられないので大きく表示する
+    for _ in range(6):
+        page.click('[data-screen="3"] [data-zoomact="in"]')
+    page.locator(
+        "#trim-stage svg [data-el]", has_text="銘柄"
+    ).scroll_into_view_if_needed()
+    a = _pick_glyphs(page, "銘柄")
+    _drag_corner(page, "se", dx, dy, shift=True, release=False)
+    preview = _drawn(page, "銘柄")
+    page.mouse.up()
+    page.wait_for_function("() => !document.querySelector('#trim-stage.scaling')")
+    page.wait_for_function(
+        "() => !!window.__state.moveSel && !!window.__state.moveSel.bbox"
+    )
+    done = _drawn(page, "銘柄")
+    for k in ("x", "y", "width", "height"):
+        assert done[k] == pytest.approx(preview[k], abs=2), k
+    grown, kept = ("height", "width") if dy else ("width", "height")
+    assert done[grown] > a[grown] + 20
+    assert done[kept] == pytest.approx(a[kept], abs=2)
+
+
+def test_scale_by_percent(e2e_page, vector_pdf):
+    page = e2e_page
+    _goto_step3(page, vector_pdf)
+    page.click('[data-tool="move"]')
+    expect(page.locator("#scale-w")).to_be_disabled()
+    page.click('[data-tool="move"]')
+    _select_header_with_move_tool(page)
+    a = _drawn(page, "Header A")
+    page.fill("#scale-w", "150")
+    expect(page.locator("#scale-h")).to_have_value("150")  # 縦横比を保つ
+    page.keyboard.press("Enter")
+    _wait_drawn_width(page, "Header A", a["width"], 1.5)
+    expect(page.locator("#scale-w")).to_have_value("100")
+    # 比を保たなければ片方だけ変わる
+    page.uncheck("#scale-lock")
+    page.fill("#scale-w", "50")
+    expect(page.locator("#scale-h")).to_have_value("100")
+    page.keyboard.press("Enter")
+    _wait_drawn_width(page, "Header A", a["width"], 0.75)
+    assert _drawn(page, "Header A")["height"] == pytest.approx(a["height"] * 1.5, abs=3)
+
+
+def test_scale_beyond_the_page_tells_the_actual_size(e2e_page, vector_pdf):
+    page = e2e_page
+    _goto_step3(page, vector_pdf)
+    _select_header_with_move_tool(page)
+    page.fill("#scale-w", "1000")
+    page.keyboard.press("Enter")
+    expect(page.locator("#toast")).to_contain_text("ページに収まる大きさ")
+
+
+def test_escape_during_scale_restores_the_view(e2e_page, vector_pdf):
+    page = e2e_page
+    _goto_step3(page, vector_pdf)
+    _select_header_with_move_tool(page)
+    a = _drawn(page, "Header A")
+    _drag_corner(page, "se", 40, 20, release=False)
+    assert _drawn(page, "Header A")["width"] > a["width"] + 10
+    page.keyboard.press("Escape")
+    page.mouse.up()
+    expect(page.locator("#trim-stage .move-box")).to_have_count(0)
+    assert _drawn(page, "Header A") == pytest.approx(a)
+
+
+def test_move_toolbar_fits_at_1280(e2e_page, vector_pdf):
+    page = e2e_page
+    old = page.viewport_size
+    page.set_viewport_size({"width": 1280, "height": 720})
+    try:
+        _goto_step3(page, vector_pdf)
+        page.click('[data-tool="move"]')
+        ed = page.locator('[data-screen="3"] .editor').bounding_box()
+        ids = ["#btn-cut", "#btn-paste", "#btn-deletesel", "#scale-w", "#scale-lock"]
+        for s in ids:
+            b = page.locator(s).bounding_box()
+            assert b["x"] >= ed["x"] and b["x"] + b["width"] <= ed["x"] + ed["width"], s
+        # 帯が 2 段になっても、ページの上端は帯の下にある
+        bar = page.locator('[data-screen="3"] .float-tools').bounding_box()
+        svg = page.locator("#trim-stage svg").bounding_box()
+        assert svg["y"] >= bar["y"] + bar["height"]
+    finally:
+        page.set_viewport_size(old)
+
+
+_ALL_BOXES_JS = """() => Object.fromEntries(
+    Array.from(document.querySelectorAll('#trim-stage svg [data-el]')).map(function (n) {
+        var r = n.getBoundingClientRect();
+        return [n.getAttribute('data-el'), [r.x, r.y, r.width, r.height]];
+    }))"""
+
+
+@pytest.mark.parametrize("shift", [False, True])
+def test_scale_preview_matches_for_every_kind(e2e_page, tmp_path, shift):
+    """線・罫線の塗り矩形・枠・曲線・画像・縦向きの文字を一緒に伸ばしても、見た目のまま確定する。"""
+    doc = pymupdf.open()
+    pg = doc.new_page(width=300, height=200)
+    pg.draw_line((60, 70), (120, 70), width=1)
+    pg.draw_rect((60, 80, 120, 80.6), color=None, fill=(0, 0, 0))
+    pg.draw_rect((60, 90, 90, 100), color=(1, 0, 0), width=2)
+    pg.draw_bezier((100, 90), (105, 85), (115, 105), (120, 100), width=1)
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 8, 4))
+    pix.clear_with(120)
+    pg.insert_image((60, 104, 80, 114), pixmap=pix)
+    pg.insert_text((112, 128), "Side", fontsize=9, rotate=90)
+    pdf = tmp_path / "kinds.pdf"
+    doc.save(pdf)
+    doc.close()
+    page = e2e_page
+    _goto_step3(page, pdf)
+    before = page.evaluate(_ALL_BOXES_JS)
+    assert len(before) == 6
+    page.click('[data-tool="move"]')
+    page.mouse.move(*_page_to_client(page, 50, 62))
+    page.mouse.down()
+    page.mouse.move(*_page_to_client(page, 130, 140), steps=5)
+    page.mouse.up()
+    expect(page.locator("#trim-stage .move-box")).to_have_count(1)
+    assert len(page.evaluate("() => window.__state.moveSel.elIds")) == 6
+    before = page.evaluate(_ALL_BOXES_JS)
+    _drag_corner(page, "se", 60, 20, shift=shift, release=False)
+    preview = page.evaluate(_ALL_BOXES_JS)
+    page.mouse.up()
+    page.wait_for_function("() => !document.querySelector('#trim-stage.scaling')")
+    done = page.evaluate(_ALL_BOXES_JS)
+    assert done != before
+    for k, box in preview.items():
+        assert done[k] == pytest.approx(box, abs=1.5), k

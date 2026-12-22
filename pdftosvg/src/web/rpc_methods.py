@@ -970,7 +970,7 @@ def _clamp_scale(
 def _rpc_scaleElements(s: WebSession, args: dict) -> dict:
     """選んだ要素を点 (ox, oy) を基準に拡大縮小する (Undo 可)。
 
-    ページの外へ出る分と小さくなりすぎる分は丸め、実際の比を返す。
+    ページの外へ出る分と小さくなりすぎる分は丸め、実際の比と、動いた後の箱の和を返す。
     """
     pg = s.page(_int_arg(args["fileIndex"]), _int_arg(args["pageInFile"]))
     if _move_blocked(pg):
@@ -989,7 +989,7 @@ def _rpc_scaleElements(s: WebSession, args: dict) -> dict:
     if sx == 1.0 and sy == 1.0:
         return {"sx": 1, "sy": 1}
     s.undo.push(ScaleCommand(pg, els, ox, oy, sx, sy))
-    return {"sx": sx, "sy": sy}
+    return {"sx": sx, "sy": sy, "bbox": _rect_payload(_union_bbox(els))}
 
 
 _PASTE_OFFSET_PT = 10.0  # 同じページへコピーを貼るときの右下へのずらし

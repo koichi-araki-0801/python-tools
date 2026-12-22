@@ -22,7 +22,7 @@ import { initCover, drawCoverOverlay, installCoverDrag, commitCoverText, clearCo
 import { initTextEdit, wireTextEditPick, clearTextEditSel, drawTextEditBox } from "./text-edit.js";
 import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, clearBorderSel } from "./border.js";
 import {
-  initMove, drawMoveOverlay, installMoveDrag, selectInRegion, clearMoveSel, handleMoveKey,
+  initMove, drawMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, clearMoveSel, handleMoveKey,
   cutSel, copySel, pasteHere, dropClipboard, paintCutMarks, handleClipKey,
 } from "./move.js";
 
@@ -632,7 +632,7 @@ import {
 
   // ── 10. 編集ペイン (手順3): このページの編集 (削除・枠線・上書き) と使い方 ──
   var HOWTO = {
-    normal: ["要素をクリックして「削除」。", "「範囲削除」はドラッグ範囲をまとめて削除。", "「枠線」「上書き」はドラッグで置きます。", "置いた後も動かせます。", "「移動」は範囲で囲んだ要素をドラッグか矢印キーで動かします。"],
+    normal: ["要素をクリックして「削除」。", "「範囲削除」はドラッグ範囲をまとめて削除。", "「枠線」「上書き」はドラッグで置きます。", "置いた後も動かせます。", "「移動」は範囲で囲んだ要素をドラッグか矢印キーで動かします。", "選択枠の四隅のつまみで拡大縮小します。Shift を押すと縦横を別々に伸ばせます。"],
     scanned: ["画像の文字は辞書で置き換えられません。", "「上書き」を選び、置く所をドラッグします。", "上のボックスに置換語を入れます。", "画像の上に矩形と語が乗ります。", "置いた上書きは後から動かせます。"],
   };
   function howtoHTML() {
@@ -1136,6 +1136,8 @@ import {
       if (co) { co.hidden = S.tool !== "cover"; }
       var mo = document.getElementById("move-opts");
       if (mo) { mo.hidden = S.tool !== "move"; }
+      var so = document.getElementById("scale-opts");
+      if (so) { so.hidden = S.tool !== "move"; }
       var teo = document.getElementById("textedit-opts");
       if (teo) { teo.hidden = S.tool !== "textedit"; }
       syncDeleteButton();
@@ -1206,6 +1208,8 @@ import {
     installCoverDrag(document.getElementById("trim-stage"));
     installBorderDrag(document.getElementById("trim-stage"));
     installMoveDrag();
+    installScaleDrag();
+    wireScaleOpts();
     installFigDrag(document.getElementById("fig-stage"));
     wireLoadUi();
     wireZoom();

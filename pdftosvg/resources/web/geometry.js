@@ -87,6 +87,46 @@ export function resizeFromPointer(svgEl, drag, clientX, clientY) {
   return resizeByCorner(drag.orig, drag.corner, p);
 }
 
+// 区間 lo〜hi を点 o のまわりに s 倍しても 0〜size に収まる最大の s (1 以上)。もとから
+// はみ出している端は数えない。
+function axisCap(lo, hi, o, size) {
+  var cap = Infinity;
+  if (hi > o && hi <= size) { cap = Math.min(cap, (size - o) / (hi - o)); }
+  if (lo < o && lo >= 0) { cap = Math.min(cap, o / (o - lo)); }
+  return Math.max(cap, 1);
+}
+
+function axisFloor(len) { return len > 0 ? Math.min(1, MIN_SIZE_PT / len) : 1; }
+
+/** 箱 `limit` を点 (ox, oy) のまわりに拡大縮小する比を、ページに収まり小さくなりすぎない値へ
+ *  丸める。サーバの `_clamp_scale` と同じ式 (プレビューと確定後をそろえるため)。縦横が同じ比なら
+ *  きつい方に合わせて同じ比のまま、別々なら軸ごとに丸める。 */
+export function scaleLimit(limit, ox, oy, sx, sy, pageSize) {
+  var capX = axisCap(limit.x, limit.x + limit.w, ox, pageSize.w);
+  var capY = axisCap(limit.y, limit.y + limit.h, oy, pageSize.h);
+  if (sx === sy) {
+    var len = Math.max(limit.w, limit.h);
+    var s = len > 0 ? Math.max(axisFloor(len), Math.min(capX, capY, sx)) : 1;
+    return { sx: s, sy: s };
+  }
+  return {
+    sx: limit.w > 0 ? Math.max(axisFloor(limit.w), Math.min(capX, sx)) : 1,
+    sy: limit.h > 0 ? Math.max(axisFloor(limit.h), Math.min(capY, sy)) : 1,
+  };
+}
+
+/** 選択枠 `frame` の角 `corner` を点 `p` へ引いたときの基準点 (対角) と比。`free` が偽なら縦横
+ *  同じ比 (よく伸びた方に合わせる)。対角を越えて引いても反転はしない。 */
+export function scaleFromCorner(frame, limit, corner, p, free, pageSize) {
+  var east = corner.indexOf("e") >= 0, south = corner.indexOf("s") >= 0;
+  var ox = east ? frame.x : frame.x + frame.w, oy = south ? frame.y : frame.y + frame.h;
+  var sx = frame.w > 0 ? Math.max(0, east ? p.x - ox : ox - p.x) / frame.w : null;
+  var sy = frame.h > 0 ? Math.max(0, south ? p.y - oy : oy - p.y) / frame.h : null;
+  if (!free) { sx = sy = sx === null && sy === null ? 1 : Math.max(sx || 0, sy || 0); }
+  var r = scaleLimit(limit, ox, oy, sx === null ? 1 : sx, sy === null ? 1 : sy, pageSize);
+  return { ox: ox, oy: oy, sx: r.sx, sy: r.sy };
+}
+
 // 角ハンドル 4 つのマークアップ。伸縮の当たり判定は `.h` の `data-corner` で拾う。
 export var CORNER_HANDLES_HTML =
   '<span class="h nw" data-corner="nw"></span><span class="h ne" data-corner="ne"></span>' +

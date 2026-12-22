@@ -1,12 +1,15 @@
 // =============================================================================
-// move.js — 手順 3「移動」ツール (範囲で選んだ要素をドラッグ・矢印キーで動かす)
+// move.js — 手順 3「移動」ツール (範囲で選んだ要素を動かす・拡大縮小する)
 // =============================================================================
 // 何もない所からのドラッグ (ラバーバンドは `app.js` の範囲削除と共有) で `selectRegion` を引き、
 // 範囲に完全に入った要素の外接矩形に選択枠を出す。選択枠の中をドラッグする間は、選んだ要素の
 // SVG ノード (`data-el`) に `transform` を付けて見た目だけ動かし、サーバは呼ばない。指を離した
 // 1 回だけ `moveElements` を送り、`afterEdit` の再描画でサーバの結果に置き換える。モデルを正と
 // する流儀は `rect-overlay.js` と同じだが、選ぶ対象が「置いた矩形 1 つ」ではなく「要素の集まり」で
-// 一覧 RPC も角ハンドルも持たないので、`createRectOverlay` には載せず別に持つ。
+// 一覧 RPC も持たないので、`createRectOverlay` には載せず別に持つ。
+//
+// 拡大縮小は、選択枠の四隅のつまみ (対角が基準) か、上の帯の % の欄 (左上が基準) で行う。
+// つまみのドラッグも移動と同じく、離した 1 回だけ `scaleElements` を送る。
 //
 // 選択 (`S.moveSel`) はどのページで選んだかを `selKey` で覚え、表示ページが変わったら捨てる。
 // ページ送りの経路 (レール・ページ移動・前後ボタン) は `S.page` を書き換えて `render()` を呼ぶ
@@ -19,12 +22,16 @@
 // 切り取り・コピー・貼り付けの置き場はサーバに 1 つだけあり、画面は `state` の `clipboard` の
 // 写し (`S.clipboard`) で貼り付けボタンの可否と切り取り待ちの印を決める。印はページの SVG の
 // ノードに付けるクラスなので、SVG を描き直すたびに `paintCutMarks` で付け直す。
-import { clientToPage, pageSizeOf, placeRect, JITTER_EPS_PT } from "./geometry.js";
+import {
+  clientToPage, pageSizeOf, placeRect, scaleFromCorner, CORNER_HANDLES_HTML, JITTER_EPS_PT,
+} from "./geometry.js";
+import { previewScale, restoreNodes, snapshotNodes } from "./scale-preview.js";
 import { S, pkey } from "./state.js";
 
 var MOVE_STEP_PT = 1;        // 矢印キー 1 回の移動量 (pt)
 var MOVE_STEP_SHIFT_PT = 10; // Shift+矢印キー 1 回の移動量 (pt)
 var NO_ELEMENTS_MSG = "範囲に完全に入る要素がありません";
+var SCALING_CLASS = "scaling"; // つまみを掴んでから描き直しが済むまで `ui.host` に付ける印
 var CUT_MARK_CLASS = "cut-pending"; // 切り取り待ちの要素の SVG ノードに付けるクラス
 
 // 置き場へ入れる 2 種類 → RPC の名前と、失敗したときの既定の文言
@@ -44,6 +51,7 @@ var ARROW_DIRS = Object.freeze({
 let ui = null;     // { rpc, afterEdit, toast, host } を app.js が注入する
 let selKey = null; // `S.moveSel` を選んだページのキー (`pkey()`)
 let drag = null;   // 選択枠のドラッグ中の状態 { origin, nodes, box, delta }
+let scaling = null; // つまみのドラッグ中の状態 { corner, off, nodes, box, svgEl, m }
 // 矢印キーの移動を 1 本ずつ順に送るための待ち行列。押しっぱなしで RPC が重なると、前の移動の
 // 結果 (ずらした選択枠) を待たずに次を送り、選択枠と実際の位置が食い違う。
 let keyQueue = Promise.resolve();
@@ -79,19 +87,30 @@ function clearMoveSel() {
   // ドラッグ中 (Esc など) に解くときは、付けたプレビューの transform を先に戻す。戻さないと
   // 続く mouseup は `drag` が無いので何もせず、要素は次の再描画までずれて見えたままになる
   if (drag) { resetPreview(drag); }
+  if (scaling) { endScalePreview(scaling); }
   S.moveSel = null;
   selKey = null;
   drag = null;
+  scaling = null;
   if (ui) { ui.host.querySelectorAll(".move-box").forEach(function (b) { b.remove(); }); }
   syncClipButtons();
 }
 
-/** 「切り取り」「コピー」は移動の選択があるときだけ、「貼り付け」は置き場があるときだけ押せる */
+/** 「切り取り」「コピー」と % の欄は移動の選択があるときだけ、「貼り付け」は置き場があるときだけ使える */
 function syncClipButtons() {
   var noSel = !currentSel();
   [["btn-cut", noSel], ["btn-copy", noSel], ["btn-paste", !S.clipboard]].forEach(function (pair) {
     var b = document.getElementById(pair[0]);
     if (b) { b.disabled = pair[1]; }
+  });
+  document.querySelectorAll("#scale-opts input").forEach(function (i) { i.disabled = noSel; });
+  if (noSel) { resetPercent(); }
+}
+
+/** % の欄を 100 へ戻す (欄は今の大きさに対する比なので、当て終えたら 100 が今の大きさになる) */
+function resetPercent() {
+  ["scale-w", "scale-h"].forEach(function (id) {
+    var i = document.getElementById(id); if (i) { i.value = "100"; }
   });
 }
 
@@ -101,6 +120,7 @@ function isMoveActive() { return S.phase === 3 && S.tool === "move"; }
 function drawMoveOverlay() {
   var host = ui.host;
   host.querySelectorAll(".move-box").forEach(function (b) { b.remove(); });
+  host.classList.remove(SCALING_CLASS);
   if (!isMoveActive()) { S.moveSel = null; syncClipButtons(); return; }
   var sel = currentSel();
   var svgEl = host.querySelector("svg");
@@ -111,12 +131,19 @@ function drawMoveOverlay() {
   if (!sel.bbox) { clearMoveSel(); return; }
   var box = document.createElement("div");
   box.className = "move-box";
+  box.innerHTML = CORNER_HANDLES_HTML;
   placeRect(box, sel.bbox, svgEl, host);
   box.addEventListener("mousedown", function (e) {
     e.stopPropagation(); e.preventDefault();
     startDrag(e, box, svgEl);
   });
   box.addEventListener("click", function (e) { e.stopPropagation(); });
+  box.querySelectorAll(".h").forEach(function (h) {
+    h.addEventListener("mousedown", function (e) {
+      e.stopPropagation(); e.preventDefault();
+      startScale(e, h.dataset.corner, box, svgEl);
+    });
+  });
   host.appendChild(box);
 }
 
@@ -214,6 +241,106 @@ async function commitMove(dx, dy) {
   }
   await ui.afterEdit();
   return true;
+}
+
+/** つまみの mousedown。つまみは枠の外にあるので、掴んだ点と枠の角の差 (`off`) を覚えて差し引く
+ *  (引かないと、掴んだ瞬間に差の分だけ大きさが跳ぶ) */
+function startScale(e, corner, box, svgEl) {
+  var sel = currentSel(); if (!sel) { return; }
+  var r = box.getBoundingClientRect();
+  var off = {
+    x: e.clientX - (corner.indexOf("e") >= 0 ? r.right : r.left),
+    y: e.clientY - (corner.indexOf("s") >= 0 ? r.bottom : r.top),
+  };
+  scaling = { corner: corner, off: off, nodes: snapshotNodes(svgEl, sel.elIds), box: box, svgEl: svgEl, m: null };
+  ui.host.classList.add(SCALING_CLASS);
+}
+
+function endScalePreview(d) {
+  restoreNodes(d.nodes);
+  ui.host.classList.remove(SCALING_CLASS);
+}
+
+/** 選択枠を `m` で写した矩形 */
+function scaledFrame(r, m) {
+  return { x: m.ox + (r.x - m.ox) * m.sx, y: m.oy + (r.y - m.oy) * m.sy, w: r.w * m.sx, h: r.h * m.sy };
+}
+
+/** `scaleElements` を送って再描画する。当たった比を返す (失敗・変化なしは `null`) */
+async function commitScale(m) {
+  var sel = currentSel(); if (!sel) { return null; }
+  var pg = S.PAGES[S.page];
+  var res;
+  try {
+    res = await ui.rpc("scaleElements", {
+      fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elIds: sel.elIds, ox: m.ox, oy: m.oy, sx: m.sx, sy: m.sy,
+    });
+  } catch (err) {
+    ui.toast(String((err && err.message) || "拡大縮小できませんでした"), "error");
+    clearMoveSel();
+    return null;
+  }
+  if (res.sx === 1 && res.sy === 1) { return res; }
+  if (S.moveSel === sel) { sel.limit = res.bbox; }
+  await ui.afterEdit();
+  return res;
+}
+
+/** つまみのドラッグ。起動時に一度だけ張る */
+function installScaleDrag() {
+  window.addEventListener("mousemove", function (e) {
+    if (!scaling || !S.moveSel) { return; }
+    var d = scaling, sel = S.moveSel;
+    var p = clientToPage(d.svgEl, e.clientX - d.off.x, e.clientY - d.off.y);
+    d.m = scaleFromCorner(sel.bbox, sel.limit, d.corner, p, e.shiftKey, pageSizeOf(d.svgEl));
+    S.dragMoved = true;
+    previewScale(d.nodes, d.m);
+    placeRect(d.box, scaledFrame(sel.bbox, d.m), d.svgEl, ui.host);
+  });
+  window.addEventListener("mouseup", async function () {
+    var d = scaling; if (!d) { return; }
+    scaling = null;
+    var sel = S.moveSel, to = d.m && sel ? scaledFrame(sel.bbox, d.m) : null;
+    // 手ブレ程度の動きは移動と同じくクリック扱い (`JITTER_EPS_PT`)
+    var still = !to || (Math.abs(to.w - sel.bbox.w) < JITTER_EPS_PT && Math.abs(to.h - sel.bbox.h) < JITTER_EPS_PT);
+    var res = still ? null : await commitScale(d.m);
+    if (!res || (res.sx === 1 && res.sy === 1)) {
+      endScalePreview(d);
+      drawMoveOverlay();
+    }
+  });
+}
+
+/** % の欄の値を当てる。基準は選択枠の左上。ページに収めるため丸められたら、当たった大きさを知らせる */
+async function applyPercent() {
+  var sel = currentSel(); if (!sel || !sel.bbox || drag || scaling) { return; }
+  var ratio = ["scale-w", "scale-h"].map(function (id) {
+    var i = document.getElementById(id), v = parseFloat(i.value);
+    return isNaN(v) ? 1 : Math.max(+i.min, Math.min(+i.max, v)) / 100;
+  });
+  resetPercent();
+  if (ratio[0] === 1 && ratio[1] === 1) { return; }
+  var res = await commitScale({ ox: sel.bbox.x, oy: sel.bbox.y, sx: ratio[0], sy: ratio[1] });
+  if (!res) { return; }
+  if (Math.abs(res.sx - ratio[0]) < 0.005 && Math.abs(res.sy - ratio[1]) < 0.005) { return; }
+  var pct = [res.sx, res.sy].map(function (v) { return Math.round(v * 100); });
+  var grew = ratio[0] > res.sx || ratio[1] > res.sy;
+  ui.toast((grew ? "ページに収まる大きさ" : "小さくできる限度") + "（幅 " + pct[0] + "%・高さ " + pct[1] + "%）にしました");
+}
+
+/** % の欄と「縦横比を保つ」。起動時に一度だけ張る */
+function wireScaleOpts() {
+  var w = document.getElementById("scale-w"), h = document.getElementById("scale-h");
+  var lock = document.getElementById("scale-lock");
+  [[w, h], [h, w]].forEach(function (pair) {
+    var self = pair[0], other = pair[1];
+    self.addEventListener("input", function () { if (lock.checked) { other.value = self.value; } });
+    self.addEventListener("change", function () {
+      keyQueue = keyQueue.catch(function () {}).then(applyPercent);
+    });
+    // Enter で確定したら欄を離れる (続く Ctrl+Z や矢印キーが、欄でなく選んだ要素に効くように)
+    self.addEventListener("keydown", function (e) { if (e.key === "Enter") { self.blur(); } });
+  });
 }
 
 /** 選択枠のドラッグ。起動時に一度だけ張る (多重登録防止) */
@@ -350,7 +477,7 @@ function handleMoveKey(e) {
   if (!d) { return false; }
   // ドラッグ中の矢印キーは握り潰す。送ると再描画が入り、続く mouseup が古いノードと古い
   // 外接矩形を前提にもう 1 回移動を送ってしまう
-  if (drag) { return true; }
+  if (drag || scaling) { return true; }
   // 前の 1 回が失敗しても後続を止めない (catch で鎖をつなぎ直してから足す)
   keyQueue = keyQueue.catch(function () {}).then(function () { return commitMove(d.dx, d.dy); });
   return true;
@@ -358,6 +485,6 @@ function handleMoveKey(e) {
 
 export {
   MOVE_STEP_PT, MOVE_STEP_SHIFT_PT, clampDelta, arrowDelta,
-  initMove, drawMoveOverlay, installMoveDrag, selectInRegion, clearMoveSel, handleMoveKey,
+  initMove, drawMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, clearMoveSel, handleMoveKey,
   cutSel, copySel, pasteHere, dropClipboard, paintCutMarks, handleClipKey,
 };
