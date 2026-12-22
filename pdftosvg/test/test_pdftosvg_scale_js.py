@@ -6,7 +6,7 @@
 import pytest
 
 from .pdftosvg_js_harness import js
-from .test_scale_command import SCALE_LIMIT_CASES
+from .test_rpc_move import SCALE_LIMIT_CASES
 
 pytestmark = pytest.mark.browser
 

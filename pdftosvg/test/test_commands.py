@@ -1,47 +1,77 @@
-"""編集の操作すべてに共通する約束: 取り消しで丸ごと元に戻り、やり直しで同じ結果になる。"""
+"""編集の操作 (`web/commands.py`)・Undo の履歴・図形の座標の計算 (`geometry_ops`)。
+
+どの操作にも共通する約束 (取り消しで丸ごと元に戻り、やり直しで同じ結果になる) は、先頭の
+`_OPERATIONS` の表で確かめる。操作を増やしたら表に行を足す。
+"""
 
 import copy
+import re
 
 import pytest
-from dictionary.store import DictionaryStore
-from model.document import Document, Page
-from model.elements import LineElement, Rect, RectElement, TextElement
-from web import rpc_methods
-from web.rpc_common import WebSession
+from export import svg_exporter
+from model import text_wrap
+from model.document import Page
+from model.elements import (
+    DictMatch,
+    DictRevertInfo,
+    ImageElement,
+    LineElement,
+    ManualStyle,
+    PathElement,
+    Rect,
+    RectElement,
+)
+from model.geometry_ops import AxisMap, map_path_d
+from web.commands import (
+    MoveCommand,
+    ReplaceTextCommand,
+    RevertDictMatchCommand,
+    ScaleCommand,
+    TransferCommand,
+    UpdateCoverCommand,
+    clone_for_paste,
+    fit_move,
+)
 from web.undo_stack import UndoStack
 
-
-def _text(text, y, **kw):
-    box = Rect(40, y - 9, 80, 12)
-    return TextElement(bbox=box, text=text, origin_x=40, origin_y=y, font_size=10, **kw)
-
-
-@pytest.fixture
-def s(tmp_path):
-    """2 ページの文書。1 ページ目に、折り返した 2 行・1 行の語・線・枠線・追加した文字がある。"""
-    session = WebSession(DictionaryStore(tmp_path / "d.json"), UndoStack())
-    session.store.add("外国債券投資信託", "Funds", joined=True)
-    session.store.add("合計", "Total")
-    box = Rect(40, 200, 60, 30)
-    els = [
-        _text("外国債券", 100),
-        _text("投資信託", 112),
-        _text("合計", 150),
-        LineElement(bbox=Rect(40, 170, 80, 0), x0=40, y0=170, x1=120, y1=170),
-        RectElement(bbox=box, rect=box, manual_border=True),
-    ]
-    pages = [Page(i, 300, 300, elements=els if i == 0 else []) for i in range(2)]
-    session.docs = [Document(source_path="a.pdf", pages=pages, file_id=1)]
-    _call(session, "addCover", rect=_BOX, text="追加した文字")
-    session.undo.clear()
-    return session
-
+from .builders import call, open_session, text
+from .test_export_stretch import _KINDS, _el
 
 _BOX = {"x": 150, "y": 200, "w": 60, "h": 30}
 
 
-def _call(s, method, page=0, **args):
-    return rpc_methods.dispatch(s, method, {"fileIndex": 0, "pageInFile": page, **args})
+def _path():
+    return PathElement(bbox=Rect(0, 0, 10, 0), d="M0,0 L10,0 Z", stroke_width=2)
+
+
+def _image():
+    box = Rect(20, 20, 10, 10)
+    return ImageElement(bbox=box, rect=box, clip_d="M20,20 L30,30 Z")
+
+
+# ---- 取り消しとやり直し ----
+
+
+@pytest.fixture
+def s(tmp_path):
+    """2 ページの文書。1 ページ目の要素は、番号の順に
+    0-1: 折り返した 2 行、2: 1 行の語、3: 線、4: 枠線、5: 図形、6: 画像、7: 追加した文字。"""
+    box = Rect(40, 200, 60, 30)
+    els = [
+        text("外国債券", 40, 100, size=10, w=80),
+        text("投資信託", 40, 112, size=10, w=80),
+        text("合計", 40, 150, size=10, w=80),
+        LineElement(bbox=Rect(40, 170, 80, 0), x0=40, y0=170, x1=120, y1=170),
+        RectElement(bbox=box, rect=box, manual_border=True),
+        _path(),
+        _image(),
+    ]
+    s = open_session(tmp_path, Page(0, 300, 300, elements=els), Page(1, 300, 300))
+    s.store.add("外国債券投資信託", "Funds", joined=True)
+    s.store.add("合計", "Total")
+    call(s, "addCover", rect=_BOX, text="追加した文字")
+    s.undo.clear()
+    return s
 
 
 def _ids(s, *index):
@@ -50,34 +80,34 @@ def _ids(s, *index):
 
 # 前もって行う操作 (元に戻す対象の外)
 def _replaced(s):
-    _call(s, "reapplyDictPage")
+    call(s, "reapplyDictPage")
 
 
 def _edited(s):
-    _call(
-        s,
-        "editText",
-        elId=_ids(s, 2)[0],
-        scope="one",
-        changes={"text": "計", "size": 8},
-    )
+    changes = {"text": "計", "size": 8}
+    call(s, "editText", elId=_ids(s, 2)[0], scope="one", changes=changes)
+
+
+def _edited_and_replaced(s):
+    _edited(s)
+    _replaced(s)
 
 
 def _joined(s):
-    _call(s, "reflowText", elIds=_ids(s, 0, 1), x0=40, x1=200)
+    call(s, "reflowText", elIds=_ids(s, 0, 1), x0=40, x1=200)
 
 
 def _deleted(s):
-    _call(s, "applyDelete", elIds=_ids(s, 2, 3))
+    call(s, "applyDelete", elIds=_ids(s, 2, 3))
 
 
 def _copied(s):
-    _call(s, "copyElements", elIds=_ids(s, 0, 3))
+    call(s, "copyElements", elIds=_ids(s, 0, 3))
 
 
 def _cut_replaced(s):
     _replaced(s)
-    _call(s, "cutElements", elIds=_ids(s, 0, 3))
+    call(s, "cutElements", elIds=_ids(s, 0, 3))
 
 
 _TEXT_CHANGES = {"text": "直した", "family": "Meiryo", "size": 14, "bold": True}
@@ -96,13 +126,13 @@ _OPERATIONS = {
     "edit cover": (
         None,
         "editText",
-        lambda s: {"elId": _ids(s, 5)[0], "scope": "one", "changes": _TEXT_CHANGES},
+        lambda s: {"elId": _ids(s, 7)[0], "scope": "one", "changes": _TEXT_CHANGES},
     ),
     "revert text": (_edited, "revertText", lambda s: {"elId": _ids(s, 2)[0]}),
     "move": (
         None,
         "moveElements",
-        lambda s: {"elIds": _ids(s, 0, 3), "dx": 5, "dy": 9},
+        lambda s: {"elIds": _ids(s, 0, 3, 5, 6), "dx": 5, "dy": 9},
     ),
     "move replaced": (
         _replaced,
@@ -110,9 +140,15 @@ _OPERATIONS = {
         lambda s: {"elIds": _ids(s, 0), "dx": 5, "dy": 9},
     ),
     "scale": (
-        _replaced,
+        _edited_and_replaced,
         "scaleElements",
-        lambda s: {"elIds": _ids(s, 0, 3, 4), "ox": 40, "oy": 40, "sx": 1.5, "sy": 1.2},
+        lambda s: {
+            "elIds": _ids(s, 0, 2, 3, 4, 5, 6, 7),
+            "ox": 0,
+            "oy": 0,
+            "sx": 1.4,
+            "sy": 1.2,
+        },
     ),
     "join lines": (
         None,
@@ -123,12 +159,12 @@ _OPERATIONS = {
     "move cover": (
         None,
         "updateCover",
-        lambda s: {"elId": _ids(s, 5)[0], "rect": {**_BOX, "x": 100, "h": 50}},
+        lambda s: {"elId": _ids(s, 7)[0], "rect": {**_BOX, "x": 100, "h": 50}},
     ),
     "reword cover": (
         None,
         "updateCover",
-        lambda s: {"elId": _ids(s, 5)[0], "text": "変えた"},
+        lambda s: {"elId": _ids(s, 7)[0], "text": "変えた"},
     ),
     "border": (
         None,
@@ -152,12 +188,12 @@ def test_undo_restores_everything_and_redo_repeats(s, prepare, method, args):
     if prepare is not None:
         prepare(s)
     before = state()
-    _call(s, method, **args(s))
+    call(s, method, **args(s))
     after = state()
     assert after != before
-    _call(s, "undo")
+    call(s, "undo")
     assert state() == before
-    _call(s, "redo")
+    call(s, "redo")
     assert state() == after
 
 
@@ -166,9 +202,447 @@ def test_undo_hides_an_added_element(s, method):
     """追加の取り消しは、要素をリストに残したまま隠す (やり直しで同じ id のまま出す)。"""
     page = s.docs[0].pages[0]
     before = page.live_elements()
-    _call(s, method, rect=_BOX)
+    call(s, method, rect=_BOX)
     el_id = page.live_elements()[-1].id
-    _call(s, "undo")
+    call(s, "undo")
     assert page.live_elements() == before
-    _call(s, "redo")
+    call(s, "redo")
     assert page.live_elements()[-1].id == el_id
+
+
+# ---- Undo の履歴 ----
+
+
+class _Cmd:
+    """実行を `log` に残すだけの操作 (+ = redo、- = undo)。"""
+
+    def __init__(self, name, log=None, pages=()):
+        self.name = name
+        self.log = [] if log is None else log
+        self.pages = pages
+
+    def redo(self):
+        self.log.append("+" + self.name)
+
+    def undo(self):
+        self.log.append("-" + self.name)
+
+
+def test_push_runs_the_command_and_undo_redo_return_it():
+    st, log = UndoStack(), []
+    assert st.undo() is None and st.redo() is None
+    c = _Cmd("a", log)
+    st.push(c)
+    assert log == ["+a"] and st.canUndo() and not st.canRedo()
+    assert st.undo() is c and st.undo() is None
+    assert log == ["+a", "-a"] and not st.canUndo() and st.canRedo()
+    assert st.redo() is c and st.redo() is None
+    assert log == ["+a", "-a", "+a"]
+
+
+def test_macro_collapses_to_single_step():
+    st, log = UndoStack(), []
+    st.beginMacro()
+    for name in "abc":
+        st.push(_Cmd(name, log))
+    st.endMacro()
+    assert log == ["+a", "+b", "+c"]
+    st.undo()  # 1 回で、逆の順に全部戻る
+    assert log[-3:] == ["-c", "-b", "-a"]
+    assert not st.canUndo() and st.canRedo()
+    st.redo()
+    assert log[-3:] == ["+a", "+b", "+c"]
+
+
+def test_empty_macro_not_pushed():
+    st = UndoStack()
+    st.beginMacro()
+    st.endMacro()
+    assert not st.canUndo()
+
+
+def test_new_push_truncates_redo_branch():
+    st, log = UndoStack(), []
+    st.push(_Cmd("a", log))
+    st.push(_Cmd("b", log))
+    st.undo()
+    assert st.canRedo()
+    st.push(_Cmd("c", log))  # b のやり直しは捨てる
+    assert not st.canRedo()
+    st.undo()
+    st.undo()
+    assert log[-2:] == ["-c", "-a"]
+
+
+def test_macro_pages_concatenate_without_duplicates():
+    p, q, r = object(), object(), object()
+    st = UndoStack()
+    st.beginMacro()
+    for pages in ((p, q), (q, r), ()):
+        st.push(_Cmd("a", pages=pages))
+    st.endMacro()
+    assert st.undo().pages == (p, q, r)
+
+
+# ---- 辞書の置換と「戻す」 ----
+
+
+def _wrapped_pair(x=50, z=(0, 0)):
+    """折り返した 2 行 (商品 / 名称) を「Product」へ置換し、2 行目を隠した状態。"""
+    top = text("商品", x, 40, w=20, z=z[0])
+    bottom = text("名称", x, 52, w=20, z=z[1])
+    ReplaceTextCommand(
+        top,
+        DictMatch(source="商品名称", target="Product"),
+        extras=[bottom],
+        layout=dict(
+            bbox=Rect(x, 28, 20, 24),
+            wrap_align="left",
+            origin_y=52.0,
+            line_pitch=12.0,
+            wrap_first_baseline=40.0,
+            wrap_line_count=2,
+        ),
+    ).redo()
+    bottom.deleted = True
+    return top, bottom
+
+
+def _wrap_info(el):
+    return el.line_pitch, el.wrap_first_baseline, el.wrap_line_count
+
+
+def test_replace_command_keeps_what_is_needed_to_revert():
+    top, bottom = _wrapped_pair()
+    assert top.dict_revert == DictRevertInfo(
+        text="商品",
+        bbox=Rect(50, 28, 20, 12),
+        wrap_align=None,
+        origin_y=40,
+        extra_ids=[bottom.id],
+        original_text="商品",
+    )
+
+
+def test_revert_undo_keeps_an_extra_that_was_not_deleted():
+    """戻す前から見えていた後続行は、戻しを取り消しても隠さない。"""
+    top, bottom = _wrapped_pair()
+    bottom.deleted = False
+    top.dict_revert.original_text = None  # 控えに無ければ、元の文言の項目には触らない
+    top.original_text = "控えに無い"
+    cmd = RevertDictMatchCommand(top, [bottom])
+    cmd.redo()
+    assert not bottom.deleted and top.original_text == "控えに無い"
+    cmd.undo()
+    assert not bottom.deleted
+
+
+def test_chained_replace_reverts_to_the_first_text():
+    """A→B→C と置換が続いても、1 回の「戻す」で最初の原文と隠した行へ戻る。
+
+    2 回目の置換で控えを上書きすると、戻し先が途中の訳語になり、原文に戻れなくなる。
+    """
+    top, bottom = _wrapped_pair()
+    ReplaceTextCommand(top, DictMatch(source="Product", target="製品")).redo()
+    assert top.dict_revert.text == "商品"
+    assert top.dict_revert.extra_ids == [bottom.id]
+    assert _wrap_info(top) == (12, 40, 2)
+
+    RevertDictMatchCommand(top, [bottom]).redo()
+    assert (top.text, top.dict_match, top.dict_revert) == ("商品", None, None)
+    assert (top.bbox, top.origin_y) == (Rect(50, 28, 20, 12), 40)
+    assert _wrap_info(top) == (None, None, None)
+    assert not bottom.deleted
+
+
+# ---- 移動 ----
+
+
+def _page(*els):
+    return Page(0, 500, 500, elements=list(els))
+
+
+def test_move_translates_each_kind():
+    t = text("a", 10, 20, w=20)
+    ln = LineElement(bbox=Rect(0, 0, 10, 10), x0=0, y0=0, x1=10, y1=10)
+    rc = RectElement(bbox=Rect(1, 2, 3, 4), rect=Rect(1, 2, 3, 4))
+    pa, im = _path(), _image()
+    els = [t, ln, rc, pa, im]
+    MoveCommand(_page(*els), els, 5, 7).redo()
+    assert (t.origin_x, t.origin_y, t.bbox) == (15, 27, Rect(15, 15, 20, 12))
+    assert (ln.x0, ln.y0, ln.x1, ln.y1) == (5, 7, 15, 17)
+    assert rc.rect == rc.bbox == Rect(6, 9, 3, 4)
+    assert pa.d == "M5,7 L15,7 Z" and pa.bbox == Rect(5, 7, 10, 0)
+    assert im.rect == Rect(25, 27, 10, 10) and im.clip_d == "M25,27 L35,37 Z"
+
+
+def test_move_raises_z_keeping_order():
+    a, b, top = (text(name, 0, 10, z=z) for name, z in (("a", 3), ("b", 1), ("c", 10)))
+    MoveCommand(_page(a, b, top), [a, b], 1, 1).redo()
+    assert (b.z, a.z) == (11, 12)
+
+
+def test_move_then_revert_stays_at_moved_place():
+    top, bottom = _wrapped_pair()
+    MoveCommand(_page(top, bottom), [top], 5, 7).redo()
+    RevertDictMatchCommand(top, [bottom]).redo()
+    assert (top.bbox, top.origin_y) == (Rect(55, 35, 20, 12), 47)
+    assert bottom.bbox == Rect(55, 47, 20, 12)
+    assert (bottom.origin_x, bottom.origin_y) == (55, 59)
+    assert top.wrap_first_baseline is None
+
+
+def test_move_rejects_unknown_path_command():
+    """動かせない図形が 1 つでもあれば、ほかの要素も動かさない。"""
+    ok = text("a", 10, 20)
+    bad = PathElement(bbox=Rect(0, 0, 2, 2), d="M0 0a1 1 0 0 1 2 2")
+    with pytest.raises(ValueError):
+        MoveCommand(_page(ok, bad), [ok, bad], 5, 7)
+    assert ok.origin_x == 10 and bad.d == "M0 0a1 1 0 0 1 2 2"
+
+
+# ---- ページをまたぐ貼り付け ----
+
+
+def test_transfer_carries_wrap_followers_and_revert_box():
+    top, bottom = _wrapped_pair()
+    src, dst = _page(top, bottom), _page()
+    TransferCommand(src, dst, [top], 5, 7).redo()
+    assert src.elements == [] and dst.elements == [top, bottom]
+    assert (top.bbox, top.origin_y) == (Rect(55, 35, 20, 24), 59)
+    assert top.dict_revert.bbox == Rect(55, 35, 20, 12)
+    assert (bottom.bbox, bottom.origin_x) == (Rect(55, 47, 20, 12), 55)
+
+
+def test_transfer_puts_elements_on_top_in_their_order():
+    a, b = text("a", 10, 20, z=3), text("b", 30, 20, z=5)
+    top, bottom = _wrapped_pair(60, z=(4, 6))
+    src, dst = _page(a, top, bottom, b), _page(text("x", 0, 10, z=7))
+    TransferCommand(src, dst, [b, top], 0, 0).redo()
+    assert src.elements == [a]
+    # 親の直後にその後続行が来る (z の小さい親から順)
+    assert (top.z, bottom.z, b.z) == (8, 9, 10)
+
+
+def test_clone_for_paste_new_ids_and_no_revert():
+    t, _bottom = _wrapped_pair()
+    [c] = clone_for_paste([t], 10, 10, top_z=5)
+    assert c.id != t.id and c.dict_revert is None and t.dict_revert is not None
+    assert (c.text, c.original_text, c.dict_match) == ("Product", "商品", t.dict_match)
+    assert (c.origin_x, c.origin_y, c.z) == (60, 62, 6)
+    assert (t.origin_x, t.origin_y) == (50, 52)
+
+
+def test_clone_for_paste_keeps_manual_cover():
+    match = DictMatch(source="", target="上書き")
+    t = text("上書き", 10, 20, manual_cover=True, invisible=True, dict_match=match)
+    [c] = clone_for_paste([t], 0, 0, top_z=0)
+    assert c.manual_cover and c.invisible and c.dict_match == match
+    assert c is not t and c.dict_match is not match
+
+
+@pytest.mark.parametrize(
+    "box,offset,want",
+    [
+        (Rect(90, 0, 20, 10), (0, 0), (-10, 0)),  # はみ出した分を押し戻す
+        (Rect(0, 0, 10, 10), (10, 10), (10, 10)),
+        (Rect(20, 30, 300, 400), (0, 0), (-20, -30)),  # ページより大きければ左上へ
+    ],
+)
+def test_fit_move(box, offset, want):
+    assert fit_move(box, Page(0, 100, 100), *offset) == want
+
+
+# ---- 拡大縮小 ----
+
+
+def _scale(page, els, ox, oy, sx, sy):
+    ScaleCommand(page, els, ox, oy, sx, sy).redo()
+
+
+def _near(r, x, y, w, h):
+    assert (r.x, r.y, r.w, r.h) == pytest.approx((x, y, w, h))
+
+
+def test_scale_each_kind_keeps_line_widths():
+    ln = LineElement(
+        bbox=Rect(10, 10, 20, 0), x0=10, y0=10, x1=30, y1=10, width=1.5, z=1
+    )
+    rc = RectElement(bbox=Rect(10, 10, 20, 10), rect=Rect(10, 10, 20, 10))
+    pa, im = _path(), _image()
+    above = text("上", 0, 10, z=5)
+    _scale(_page(ln, rc, pa, im, above), [ln, rc, pa, im], 10, 10, 2, 3)
+    assert (ln.x0, ln.y0, ln.x1, ln.y1, ln.width) == (10, 10, 50, 10, 1.5)
+    assert ln.z == 1  # 移動と違い、前後の順は変えない
+    _near(rc.rect, 10, 10, 40, 30)
+    _near(rc.bbox, 10, 10, 40, 30)
+    assert rc.stroke_width == 1.0
+    assert pa.d == "M-10,-20 L10,-20 Z" and pa.stroke_width == 2
+    _near(im.rect, 30, 40, 20, 30)
+    assert im.clip_d == "M30,40 L50,70 Z" and im.stretched
+
+
+@pytest.mark.parametrize(
+    "rect,size",
+    [
+        (Rect(10, 20, 100, 0.5), (200, 0.5)),  # 横罫
+        (Rect(10, 20, 0.5, 100), (0.5, 200)),  # 縦罫
+        (Rect(10, 20, 3, 3), (6, 6)),  # QR のセル
+        (Rect(10, 20, 100, 5), (200, 10)),  # 帯
+    ],
+)
+def test_thin_filled_rect_keeps_its_thickness(rect, size):
+    """塗りだけの細い矩形は罫線なので、線と同じく太さを変えず中心だけ動かす。"""
+    rc = RectElement(bbox=rect, rect=rect, stroke=None, fill="#000000")
+    _scale(_page(rc), [rc], 10, 10, 2, 2)
+    cx, cy = rect.x + rect.w / 2, rect.y + rect.h / 2
+    assert rc.rect.x + rc.rect.w / 2 == pytest.approx(10 + (cx - 10) * 2)
+    assert rc.rect.y + rc.rect.h / 2 == pytest.approx(10 + (cy - 10) * 2)
+    assert (rc.rect.w, rc.rect.h) == pytest.approx(size)
+    assert rc.bbox == rc.rect
+
+
+def _fills(boxes):
+    return [RectElement(bbox=r, rect=r, stroke=None, fill="#000000") for r in boxes]
+
+
+def test_packed_thin_rects_scale_as_one_picture():
+    """バーコードや帯を積んだ塗りは罫線ではないので、幅と間隔を同じ比で伸ばす。"""
+    bars = _fills(Rect(x, 10, 1, 30) for x in (10, 12, 14, 16, 18))
+    _scale(_page(*bars), bars, 10, 10, 3, 1)
+    assert [b.rect.x for b in bars] == pytest.approx([10, 16, 22, 28, 34])
+    assert [b.rect.w for b in bars] == pytest.approx([3] * 5)
+
+
+def test_table_rules_keep_their_thickness():
+    """行の間隔をあけて並ぶ罫線と、端をつないだ短い罫線は、並んでいても罫線のまま。"""
+    rows = [Rect(10, y, 100, 0.5) for y in (10, 18, 26, 34, 42)]
+    joined = [Rect(x, 60, 20, 0.5) for x in (10, 30, 50, 70, 90)]
+    els = _fills(rows + joined)
+    _scale(_page(*els), els, 0, 0, 2, 3)
+    assert [e.rect.h for e in els] == pytest.approx([0.5] * 10)
+    assert els[0].rect.w == pytest.approx(200)
+
+
+def test_scaling_back_restores_the_plain_drawing():
+    t = _el("short")
+    before = svg_exporter._text_to_svg(t)
+    page = _page(t)
+    for sx, sy in ((3, 7), (0.1, 0.3), (1 / 3 / 0.1, 1 / 7 / 0.3)):
+        _scale(page, [t], 0, 0, sx, sy)
+    assert t.stretch_x == 1.0
+    assert svg_exporter._text_to_svg(t) == before
+
+
+def test_uniform_scale_does_not_stretch():
+    t, im = _el("wrap", manual_style=ManualStyle(size=9.0)), _image()
+    _scale(_page(t, im), [t, im], 0, 0, 1.5, 1.5)
+    assert t.stretch_x == 1.0 and not im.stretched
+    assert t.font_size == pytest.approx(15)
+    assert t.line_pitch == pytest.approx(18)
+    assert t.manual_style.size == pytest.approx(13.5)
+    assert (t.origin_x, t.origin_y) == pytest.approx((60, 111))
+    assert t.wrap_first_baseline == pytest.approx(75)
+
+
+def test_free_scale_keeps_the_ratio_in_stretch():
+    t = _el("short")
+    _scale(_page(t), [t], 0, 0, 3, 2)
+    assert t.font_size == pytest.approx(20) and t.stretch_x == pytest.approx(1.5)
+    [c] = clone_for_paste([t], 0, 0, 0)
+    assert (c.font_size, c.stretch_x, c.bbox) == (t.font_size, t.stretch_x, t.bbox)
+    r = _el("short", rotation=90)  # 縦に進む文字は、画面の横が字の縦
+    _scale(_page(r), [r], 0, 0, 3, 2)
+    assert r.font_size == pytest.approx(30) and r.stretch_x == pytest.approx(2 / 3)
+
+
+def _drawn_xy(el):
+    """SVG に書いた x / y へ行列を当てた、実際に描かれる位置 (横書き)。"""
+    svg = svg_exporter._text_to_svg(el)
+    x, y = (float(re.search(rf' {a}="([^"]+)"', svg).group(1)) for a in "xy")
+    m = re.search(r"matrix\(([^)]*)\)", svg)
+    if m:
+        k, _, _, _, e, _ = map(float, m.group(1).split())
+        x = x * k + e
+    return x, y
+
+
+def _drawn_length(el):
+    """`textLength` で幅を決めた文字の、行列を当てた後の幅。幅を決めていなければ None。"""
+    svg = svg_exporter._text_to_svg(el)
+    m = re.search(r'textLength="([^"]+)"', svg)
+    k = re.search(r"matrix\((\S+)", svg)
+    return m and float(m.group(1)) * (float(k.group(1)) if k else 1)
+
+
+@pytest.mark.parametrize("kind", _KINDS)
+@pytest.mark.parametrize("sx,sy", [(2, 2), (3, 1), (1, 2.5), (0.7, 0.9)])
+def test_drawn_text_follows_the_scaled_point(kind, sx, sy):
+    """どの描き方でも、描く位置は元の位置を拡大縮小した点になり、行分けは変わらない。"""
+    el = _el(kind)
+    x, y = _drawn_xy(el)
+    rows = text_wrap.element_lines(el)
+    length = _drawn_length(el)
+    _scale(_page(el), [el], 20, 30, sx, sy)
+    assert _drawn_xy(el) == pytest.approx(
+        (20 + (x - 20) * sx, 30 + (y - 30) * sy), abs=0.01
+    )
+    assert text_wrap.element_lines(el) == rows
+    if length is None:
+        assert _drawn_length(el) is None
+    else:
+        assert _drawn_length(el) == pytest.approx(length * sx, abs=0.01)
+
+
+def test_revert_after_scale_restores_the_scaled_original():
+    top, bottom = _wrapped_pair()
+    _scale(_page(top, bottom), [top], 0, 0, 2, 3)
+    RevertDictMatchCommand(top, [bottom]).redo()
+    assert top.text == "商品" and not bottom.deleted
+    _near(top.bbox, 100, 84, 40, 36)
+    _near(bottom.bbox, 100, 120, 40, 36)
+    assert (top.origin_y, bottom.origin_y) == pytest.approx((120, 156))
+    assert top.stretch_x == bottom.stretch_x == pytest.approx(2 / 3)
+    assert top.font_size == bottom.font_size == pytest.approx(36)
+
+
+def test_redrawing_a_cover_drops_the_stretch():
+    t = _el("cover")
+    _scale(_page(t), [t], 0, 0, 3, 1)
+    cmd = UpdateCoverCommand(t, Rect(0, 0, 50, 20), None, 14.0)
+    cmd.redo()
+    assert t.stretch_x == 1.0
+    cmd.undo()
+    assert t.stretch_x == pytest.approx(3)
+
+
+# ---- 図形の座標 ----
+
+
+@pytest.mark.parametrize(
+    "d,axis_map,want",
+    [
+        (
+            "M0,0 L10,0 C1,2 3,4 5,6 Z",
+            AxisMap(tx=1, ty=2),
+            "M1,2 L11,2 C2,4 4,6 6,8 Z",
+        ),
+        ("M0,0H5V7", AxisMap(tx=1, ty=2), "M1,2H6V9"),
+        ("M0,0H10V20H0Z", AxisMap(tx=1.5, ty=-2), "M1.5,-2H11.5V18H1.5Z"),
+        ("M1,1 L2,2", AxisMap(tx=-1, ty=-1), "M0,0 L1,1"),
+        (
+            "M10,10 L20,10 H30 V40 Z",
+            AxisMap.scale_about(10, 10, 2, 3),
+            "M10,10 L30,10 H50 V100 Z",
+        ),
+    ],
+    ids="curve hv rect zero scale".split(),
+)
+def test_map_path_d(d, axis_map, want):
+    assert map_path_d(d, axis_map) == want
+
+
+@pytest.mark.parametrize("d", ["M0,0 l1,1", "M0 0a1 1 0 0 1 2 2", "M0 0A1 1 0 0 1 2 2"])
+def test_map_path_d_rejects_relative_or_arc(d):
+    with pytest.raises(ValueError):
+        map_path_d(d, AxisMap(tx=1, ty=1))

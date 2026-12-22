@@ -5,11 +5,10 @@ import re
 import pymupdf
 import pytest
 from dictionary import apply as dict_apply
-from dictionary.store import DictionaryStore
 from engine import pdf_engine
 from export import pdf_layout, svg_exporter
 from model import text_style, text_wrap
-from model.document import Document, Page
+from model.document import Page
 from model.elements import (
     DictMatch,
     LineElement,
@@ -19,10 +18,10 @@ from model.elements import (
     RectElement,
     TextElement,
 )
-from web import rpc_common, rpc_methods
+from web import rpc_common
 from web.commands import clone_for_paste
-from web.rpc_common import WebSession
-from web.undo_stack import UndoStack
+
+from .builders import call, open_session
 
 _LINES = ("外国債券", "投資信託")
 
@@ -63,21 +62,17 @@ def _joined_word():
     )
 
 
-def _session(tmp_path, *els, words=()):
-    s = WebSession(DictionaryStore(tmp_path / "d.json"), UndoStack())
-    for source, target, joined in words:
-        s.store.add(source, target, joined=joined)
-    page = Page(index=0, width_pt=500, height_pt=500, elements=list(els))
-    s.docs.append(Document(source_path="a.pdf", pages=[page]))
+def _session(tmp_path, *els, joined_word=None):
+    """`els` を置いた 1 ページを開く。`joined_word` は行をつないで照合する語 (元, 訳)。"""
+    page = Page(0, 500, 500, elements=list(els))
+    s = open_session(tmp_path, page)
+    if joined_word is not None:
+        s.store.add(*joined_word, joined=True)
     return s, page
 
 
-def _call(s, method, **args):
-    return rpc_methods.dispatch(s, method, {"fileIndex": 0, "pageInFile": 0, **args})
-
-
 def _reflow(s, els, x0, x1):
-    return _call(s, "reflowText", elIds=[e.id for e in els], x0=x0, x1=x1)
+    return call(s, "reflowText", elIds=[e.id for e in els], x0=x0, x1=x1)
 
 
 def _svg_ys(page):
@@ -137,14 +132,14 @@ def test_pdf_and_svg_agree(tmp_path, x1):
 
 def test_dict_revert_returns_to_the_original_place(tmp_path):
     els = _pair()
-    s, _page = _session(tmp_path, *els, words=[("".join(_LINES), "合計" * 6, True)])
-    _call(s, "reapplyDictPage")
+    s, _page = _session(tmp_path, *els, joined_word=("".join(_LINES), "合計" * 6))
+    call(s, "reapplyDictPage")
     old = els[0].dict_revert.bbox
     _reflow(s, [els[0]], 40, 200)
-    _call(s, "revertDictMatch", elId=els[0].id)
+    call(s, "revertDictMatch", elId=els[0].id)
     assert (els[0].text, els[0].bbox, els[0].reflow) == (_LINES[0], old, False)
     assert not els[1].deleted
-    _call(s, "undo")
+    call(s, "undo")
     assert els[0].reflow and els[0].bbox.w == 160
 
 
@@ -155,17 +150,13 @@ def test_raw_lines_join_into_one_line(tmp_path):
     els = _pair()
     s, page = _session(tmp_path, *els)
     ids = [e.id for e in els]
-    assert _call(s, "selectRegion", drawnIds=ids)["reflow"] is True
+    assert call(s, "selectRegion", drawnIds=ids)["reflow"] is True
     res = _reflow(s, els, 40, 130)
     head = els[0]
     assert res["elIds"] == [head.id]
     assert text_wrap.element_lines(head) == ["外国債券投資信託"]
     assert _svg_ys(page) == [106.0]
     assert "textLength" not in svg_exporter.page_to_svg(page)
-    _call(s, "undo")
-    assert [e.text for e in page.live_elements()] == list(_LINES)
-    assert head.dict_revert is None and not head.reflow
-    _call(s, "redo")
     assert page.live_elements() == [head]
 
 
@@ -181,34 +172,34 @@ def test_joined_text_counts_as_an_edit_not_a_removal(tmp_path):
     els = _pair()
     s, _page = _session(tmp_path, *els)
     _reflow(s, els, 40, 130)
-    assert _call(s, "removedList")["removed"] == []
-    row = _call(s, "editedList")["edited"][0]
+    assert call(s, "removedList")["removed"] == []
+    row = call(s, "editedList")["edited"][0]
     assert (row["elId"], row["joined"]) == (els[0].id, True)
-    assert _call(s, "editableText", elId=els[0].id)["canRevert"] is True
+    assert call(s, "editableText", elId=els[0].id)["canRevert"] is True
 
 
 def test_revert_text_brings_the_lines_back_in_one_step(tmp_path):
     els = _pair()
     s, page = _session(tmp_path, *els)
-    _call(s, "editText", elId=els[0].id, scope="one", changes={"text": "国内債券"})
+    call(s, "editText", elId=els[0].id, scope="one", changes={"text": "国内債券"})
     _reflow(s, els, 40, 130)
     assert els[0].text == "国内債券投資信託"
     assert els[0].original_text == "外国債券投資信託"
-    _call(s, "revertText", elId=els[0].id)
+    call(s, "revertText", elId=els[0].id)
     assert [e.text for e in page.live_elements()] == list(_LINES)
     assert els[0].original_text == _LINES[0]
     assert not text_style.is_raw_edited(els[0])
-    _call(s, "undo")
+    call(s, "undo")
     assert els[0].text == "国内債券投資信託" and els[1].deleted
 
 
 def test_joined_text_is_still_replaced_and_reverted(tmp_path):
     els = _pair()
-    s, page = _session(tmp_path, *els, words=[("".join(_LINES), "Funds", True)])
+    s, page = _session(tmp_path, *els, joined_word=("".join(_LINES), "Funds"))
     _reflow(s, els, 40, 130)
-    assert _call(s, "reapplyDictPage")["count"] == 1
+    assert call(s, "reapplyDictPage")["count"] == 1
     assert els[0].text == "Funds"
-    _call(s, "revertDictMatch", elId=els[0].id)
+    call(s, "revertDictMatch", elId=els[0].id)
     assert [e.text for e in page.live_elements()] == list(_LINES)
     assert els[0].original_text == _LINES[0]
 
@@ -216,7 +207,7 @@ def test_joined_text_is_still_replaced_and_reverted(tmp_path):
 def test_dictionary_does_not_fold_more_lines_into_a_joined_text(tmp_path):
     els = [*_pair(), _raw("運用報告", 124.0)]
     word = "".join(_LINES) + "運用報告"
-    s, _page = _session(tmp_path, *els, words=[(word, "Report", True)])
+    s, _page = _session(tmp_path, *els, joined_word=(word, "Report"))
     _reflow(s, els[:2], 40, 130)
     assert dict_apply.plan_replacements(s.page(0, 0), s.store) == []
 
@@ -263,7 +254,7 @@ def _with_rule(els):
 def test_other_selections_are_refused(tmp_path, els):
     s, _page = _session(tmp_path, *els)
     ids = [e.id for e in els]
-    assert _call(s, "selectRegion", drawnIds=ids)["reflow"] is False
+    assert call(s, "selectRegion", drawnIds=ids)["reflow"] is False
     with pytest.raises(ValueError):
         _reflow(s, els, 40, 200)
     assert not s.undo.canUndo()
@@ -308,7 +299,7 @@ def test_rule_between_the_lines_blocks_joining(tmp_path, rule, joins):
     els = _pair()
     s, _page = _session(tmp_path, *els, *rules)
     ids = [e.id for e in els]
-    assert _call(s, "selectRegion", drawnIds=ids)["reflow"] is joins
+    assert call(s, "selectRegion", drawnIds=ids)["reflow"] is joins
     if joins:
         assert _reflow(s, els, 40, 130)["joined"] == 2
     else:
@@ -330,38 +321,36 @@ def test_joined_text_is_not_joined_again(tmp_path):
     s, _page = _session(tmp_path, *els)
     _reflow(s, els[:2], 40, 80)
     ids = [els[0].id, els[2].id]
-    assert _call(s, "selectRegion", drawnIds=ids)["reflow"] is False
+    assert call(s, "selectRegion", drawnIds=ids)["reflow"] is False
 
 
 def test_move_scale_copy_and_transfer(tmp_path):
     els = _pair()
     s, page = _session(tmp_path, *els)
-    dst = Page(index=1, width_pt=500, height_pt=500)
+    dst = Page(1, 500, 500)
     s.docs[0].pages.append(dst)
     _reflow(s, els, 40, 130)
     head = els[0]
-    _call(s, "moveElements", elIds=[head.id], dx=10, dy=20)
+    call(s, "moveElements", elIds=[head.id], dx=10, dy=20)
     assert _svg_ys(page) == [126.0]
-    res = _call(s, "scaleElements", elIds=[head.id], ox=50, oy=111, sx=2, sy=2)
+    res = call(s, "scaleElements", elIds=[head.id], ox=50, oy=111, sx=2, sy=2)
     assert res["reflow"] is True and head.font_size == 20
     assert len(text_wrap.element_lines(head)) == 1
-    _call(s, "copyElements", elIds=[head.id])
-    assert _call(s, "pasteElements")["reflow"] is True
+    call(s, "copyElements", elIds=[head.id])
+    assert call(s, "pasteElements")["reflow"] is True
     clone = page.live_elements()[-1]
     assert clone.reflow and clone.dict_revert is None
     assert not text_style.is_raw_edited(clone)
-    _call(s, "cutElements", elIds=[head.id])
-    rpc_methods.dispatch(s, "pasteElements", {"fileIndex": 0, "pageInFile": 1})
-    rpc_methods.dispatch(
-        s, "revertText", {"fileIndex": 0, "pageInFile": 1, "elId": head.id}
-    )
+    call(s, "cutElements", elIds=[head.id])
+    call(s, "pasteElements", page=1)
+    call(s, "revertText", page=1, elId=head.id)
     assert [e.text for e in dst.live_elements()] == list(_LINES)
 
 
 def test_joining_drops_a_cut_that_holds_a_hidden_line(tmp_path):
     els = _pair()
     s, _page = _session(tmp_path, *els)
-    _call(s, "cutElements", elIds=[els[1].id])
+    call(s, "cutElements", elIds=[els[1].id])
     _reflow(s, els, 40, 130)
     assert s.clipboard is None
 
@@ -390,12 +379,12 @@ def test_locked_page_and_missing_element_are_refused(tmp_path):
     el = _joined_word()
     s, page = _session(tmp_path, el)
     with pytest.raises(ValueError):
-        _call(s, "reflowText", elIds=[-1], x0=40, x1=100)
+        call(s, "reflowText", elIds=[-1], x0=40, x1=100)
     page.elements.append(_raw("透明な文字", 300.0, invisible=True))
     assert rpc_common.is_move_blocked(page)
     with pytest.raises(ValueError):
         _reflow(s, [el], 40, 100)
-    assert _call(s, "selectRegion", drawnIds=[el.id])["reflow"] is False
+    assert call(s, "selectRegion", drawnIds=[el.id])["reflow"] is False
 
 
 def test_fixed_size_is_kept(tmp_path):
