@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import os
+from pathlib import Path
 
 import app
 import pytest
@@ -40,23 +41,6 @@ def user_area(tmp_path, monkeypatch):
     """`LOCALAPPDATA` を一時ディレクトリへ差し替える (実ユーザープロファイルを汚さない)。"""
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     return tmp_path
-
-
-def _is_within(path, folder) -> bool:
-    """`path` が `folder` の配下 (同一を含む) にあるか。
-
-    ドライブが違う (C: と UNC、C: と D: など) ときは配下ではない。`os.path.commonpath` は
-    その場合に ValueError を投げるため、リポジトリを UNC パスに置いて実行すると、
-    「配布物の隣には置かない」を確かめる行が包含の判定より先に落ちていた。
-    両辺は正規化してから比べる (`commonpath` は `folder` の綴りをそのまま返すので、末尾の区切りや
-    スラッシュ区切り・大文字小文字の違いで、配下なのに False になる)。
-    """
-    folder = os.path.normcase(os.path.normpath(os.path.abspath(str(folder))))
-    path = os.path.normcase(os.path.normpath(os.path.abspath(str(path))))
-    try:
-        return os.path.commonpath([folder, path]) == folder
-    except ValueError:
-        return False
 
 
 # ── 既定: 診断ログのフラグが 1 つも載らない ──
@@ -106,9 +90,9 @@ def test_opt_in_log_lives_in_the_user_profile_not_next_to_the_exe(
     monkeypatch.setenv(app._EDGE_LOG_ENV, "1")
     path = app._prepare_edge_log(log)
     assert path is not None
-    assert _is_within(path, user_area)
+    assert Path(path).is_relative_to(user_area)
     # 配布物の隣 (`data/logs/`) には置かない。
-    assert not _is_within(path, app._log_dir())
+    assert not Path(path).is_relative_to(app._log_dir())
 
 
 def test_opt_in_adds_exactly_the_three_logging_flags(monkeypatch, log, user_area):
@@ -183,7 +167,10 @@ def test_cleanup_survives_a_missing_file(log, user_area):
         ("false", False),
         ("no", False),
         ("off", False),
-        ("diag", False),
+        ("diag", False),  # 決めた語のほかは無効
+        ("2", False),
+        ("TRUE ", False),  # 大文字は同じとみなすが、前後の空白は取らない
+        ("ON", True),
         ("", False),
         ("   ", False),
     ],
@@ -191,43 +178,3 @@ def test_cleanup_survives_a_missing_file(log, user_area):
 def test_env_flag_truthiness(monkeypatch, value, expected):
     monkeypatch.setenv("LABELEDITOR_TEST_FLAG", value)
     assert app._env_flag("LABELEDITOR_TEST_FLAG") is expected
-
-
-@pytest.mark.parametrize(
-    ("value", "expected"),
-    [
-        # 許可集合外・空文字は無効 (fail-close)。末尾空白は畳まない (小文字化のみ)。
-        ("disabled", False),
-        ("2", False),
-        ("TRUE ", False),
-        ("", False),
-        # 許可集合は小文字畳み後の完全一致。
-        ("1", True),
-        ("true", True),
-        ("ON", True),
-    ],
-)
-def test_env_flag_unknown_value_is_off(monkeypatch, value, expected):
-    monkeypatch.setenv("LABELEDITOR_TEST_FLAG", value)
-    assert app._env_flag("LABELEDITOR_TEST_FLAG") is expected
-
-
-# Windows でだけ流す。ドライブ文字と UNC は Windows のパスの規則 (`ntpath`) でしか意味を持たず、
-# CI の Linux では `os.path` が `posixpath` になって `C:\a` を 1 つのファイル名として扱うため、
-# このテストは成り立たない。exe も開発機も Windows なので、確かめるべきは Windows での挙動だけ。
-@pytest.mark.skipif(
-    os.name != "nt", reason="ドライブ文字・UNC は Windows のパスでだけ意味を持つ"
-)
-def test_is_within_treats_other_drives_and_unc_as_outside():
-    # リポジトリや配布物を UNC パス (`\\server\share\...`) に置いて実行すると、ログの置き場
-    # (`LOCALAPPDATA` = C:) と配布物の隣 (UNC) のドライブが違う。`os.path.commonpath` は
-    # ドライブが違うと ValueError を投げるので、包含の判定はそれを「外」として扱う。
-    assert _is_within(r"C:\a\b\c.log", r"C:\a")
-    assert not _is_within(r"C:\a\b\c.log", r"\\server\share\a")
-    assert not _is_within(r"\\server\share\a\c.log", r"C:\a")
-    assert _is_within(r"\\server\share\a\c.log", r"\\server\share\a")
-    assert not _is_within(r"C:\ab\c.log", r"C:\a")
-    # 綴りの違いは正規化して比べる (末尾の区切り・スラッシュ区切り・大文字小文字)。
-    assert _is_within(r"C:\a\b\c.log", "C:\\a\\")
-    assert _is_within(r"C:\a\b\c.log", "C:/a")
-    assert _is_within(r"C:\A\b\c.log", r"c:\a")

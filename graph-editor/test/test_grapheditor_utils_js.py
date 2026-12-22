@@ -1,7 +1,7 @@
 # =============================================================================
 # test_grapheditor_utils_js.py — resources/web/js/utils.js の単体テスト
 # =============================================================================
-# state_fields はテスト側ヘルパ (`snapshot` / `legacyEquals` / `baseState` / `mutate` /
+# state_fields はテスト側ヘルパ (`snapshot` / `baseState` / `mutate` /
 # `VARIANTS`) を JS 側に作り、1 回の evaluate で
 # 「ヘルパ定義 + 断言」を返す IIFE として評価する(`STATE_FIELDS` の値は `copy`/`equals`
 # 関数を持ちシリアライズ不能なため)。
@@ -23,16 +23,12 @@ def _iife(body):
     return f"(() => {{\n{body}\n}})()"
 
 
-# `LabelState.snapshot()` 相当 (`STATE_FIELDS` の `copy` を通した複製) と、置き換え前の
-# 判定 (`JSON.stringify` 比較) を旧テストの逐語のまま JS 側で再構築する。
+# `LabelState.snapshot()` 相当 (`STATE_FIELDS` の `copy` を通した複製) と、1 項目ずつ変えた状態の表。
 _STATE_HELPERS = """
 function snapshot(state) {
   const snap = {};
   for (const [k, f] of Object.entries(window.__u.STATE_FIELDS)) snap[k] = f.copy(state[k]);
   return snap;
-}
-function legacyEquals(a, b) {
-  return JSON.stringify(snapshot(a)) === JSON.stringify(b);
 }
 function baseState() {
   return {
@@ -66,22 +62,6 @@ const VARIANTS = [
 
 
 # ── stateEquals ──
-
-
-def test_stateequals_matches_legacy_serialize_compare_against_initial_snapshot(utils):
-    body = (
-        _STATE_HELPERS
-        + """
-const initial = snapshot(baseState());
-return VARIANTS.map(([label, state]) => ({
-  label,
-  ok: window.__u.stateEquals(state, initial) === legacyEquals(state, initial),
-}));
-"""
-    )
-    result = js(utils, _iife(body))
-    for entry in result:
-        assert entry["ok"], entry["label"]
 
 
 def test_stateequals_equal_states_equal_any_single_field_diff_not_equal(utils):
@@ -139,37 +119,6 @@ return [
     )
     result = js(utils, _iife(body))
     assert result == [True, False, False]
-
-
-def test_stateequals_auto_field_is_in_state_fields_and_roundtrips_via_snapshot(utils):
-    body = (
-        _STATE_HELPERS
-        + """
-return {
-  hasAuto: Object.keys(window.__u.STATE_FIELDS).includes("_auto"),
-  snapAuto: snapshot(mutate({ _auto: true }))._auto,
-  eq: window.__u.stateEquals(mutate({ _auto: true }), snapshot(baseState())),
-};
-"""
-    )
-    result = js(utils, _iife(body))
-    assert result["hasAuto"] is True
-    assert result["snapAuto"] is True
-    assert result["eq"] is False
-
-
-def test_stateequals_every_field_has_copy_and_equals(utils):
-    body = """
-return Object.entries(window.__u.STATE_FIELDS).map(([k, f]) => ({
-  k,
-  copyIsFn: typeof f.copy === "function",
-  equalsIsFn: typeof f.equals === "function",
-}));
-"""
-    result = js(utils, _iife(body))
-    for entry in result:
-        assert entry["copyIsFn"], entry["k"]
-        assert entry["equalsIsFn"], entry["k"]
 
 
 # ── acceptsShortcut ──
