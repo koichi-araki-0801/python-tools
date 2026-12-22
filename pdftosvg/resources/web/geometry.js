@@ -99,31 +99,28 @@ function axisCap(lo, hi, o, size) {
 function axisFloor(len) { return len > 0 ? Math.min(1, MIN_SIZE_PT / len) : 1; }
 
 /** 箱 `limit` を点 (ox, oy) のまわりに拡大縮小する比を、ページに収まり小さくなりすぎない値へ
- *  丸める。サーバの `_clamp_scale` と同じ式 (プレビューと確定後をそろえるため)。縦横が同じ比なら
- *  きつい方に合わせて同じ比のまま、別々なら軸ごとに丸める。 */
+ *  軸ごとに丸める。サーバの `_clamp_scale` の、縦横が別々の比のときと同じ式 (プレビューと確定後を
+ *  そろえるため)。同じ比のまま丸める方は % の欄だけが使うので、ここには持たない (つまみで使うと、
+ *  縦横の比がたまたま揃った瞬間に大きさが跳ぶ)。 */
 export function scaleLimit(limit, ox, oy, sx, sy, pageSize) {
   var capX = axisCap(limit.x, limit.x + limit.w, ox, pageSize.w);
   var capY = axisCap(limit.y, limit.y + limit.h, oy, pageSize.h);
-  if (sx === sy) {
-    var len = Math.max(limit.w, limit.h);
-    var s = len > 0 ? Math.max(axisFloor(len), Math.min(capX, capY, sx)) : 1;
-    return { sx: s, sy: s };
-  }
   return {
     sx: limit.w > 0 ? Math.max(axisFloor(limit.w), Math.min(capX, sx)) : 1,
     sy: limit.h > 0 ? Math.max(axisFloor(limit.h), Math.min(capY, sy)) : 1,
   };
 }
 
-/** 選択枠 `frame` の角 `corner` を点 `p` へ引いたときの基準点 (対角) と比。`free` が偽なら縦横
- *  同じ比 (よく伸びた方に合わせる)。対角を越えて引いても反転はしない。 */
-export function scaleFromCorner(frame, limit, corner, p, free, pageSize) {
-  var east = corner.indexOf("e") >= 0, south = corner.indexOf("s") >= 0;
-  var ox = east ? frame.x : frame.x + frame.w, oy = south ? frame.y : frame.y + frame.h;
-  var sx = frame.w > 0 ? Math.max(0, east ? p.x - ox : ox - p.x) / frame.w : null;
-  var sy = frame.h > 0 ? Math.max(0, south ? p.y - oy : oy - p.y) / frame.h : null;
-  if (!free) { sx = sy = sx === null && sy === null ? 1 : Math.max(sx || 0, sy || 0); }
-  var r = scaleLimit(limit, ox, oy, sx === null ? 1 : sx, sy === null ? 1 : sy, pageSize);
+/** 選択枠 `frame` のつまみ `handle` を点 `p` へ引いたときの基準点と比。角 ("nw" など) は縦横を
+ *  別々に、辺 ("n" / "s" / "e" / "w") はその向きだけを変え、反対の角・反対の辺を動かさない。
+ *  基準を越えて引いても反転はしない。 */
+export function scaleFromHandle(frame, limit, handle, p, pageSize) {
+  var east = handle.indexOf("e") >= 0, west = handle.indexOf("w") >= 0;
+  var south = handle.indexOf("s") >= 0, north = handle.indexOf("n") >= 0;
+  var ox = west ? frame.x + frame.w : frame.x, oy = north ? frame.y + frame.h : frame.y;
+  var sx = (east || west) && frame.w > 0 ? Math.max(0, east ? p.x - ox : ox - p.x) / frame.w : 1;
+  var sy = (south || north) && frame.h > 0 ? Math.max(0, south ? p.y - oy : oy - p.y) / frame.h : 1;
+  var r = scaleLimit(limit, ox, oy, sx, sy, pageSize);
   return { ox: ox, oy: oy, sx: r.sx, sy: r.sy };
 }
 
@@ -131,6 +128,10 @@ export function scaleFromCorner(frame, limit, corner, p, free, pageSize) {
 export var CORNER_HANDLES_HTML =
   '<span class="h nw" data-corner="nw"></span><span class="h ne" data-corner="ne"></span>' +
   '<span class="h sw" data-corner="sw"></span><span class="h se" data-corner="se"></span>';
+// 辺の中央のつまみ 4 つ。移動ツールの選択枠だけが角と合わせて使う。
+export var EDGE_HANDLES_HTML =
+  '<span class="h n" data-corner="n"></span><span class="h s" data-corner="s"></span>' +
+  '<span class="h w" data-corner="w"></span><span class="h e" data-corner="e"></span>';
 
 /** 2 つの矩形 {x,y,w,h} の IoU (重なり面積 / 合併面積)。重ならなければ 0 */
 export function rectIoU(a, b) {

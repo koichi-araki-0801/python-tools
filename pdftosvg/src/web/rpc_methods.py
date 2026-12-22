@@ -67,6 +67,7 @@ from web.commands import (
     UpdateCoverCommand,
     clone_for_paste,
     fit_move,
+    pinned_axes,
 )
 
 _log = logging.getLogger("pdftosvg")
@@ -1042,7 +1043,9 @@ def _rpc_scaleElements(s: WebSession, args: dict) -> dict:
     if not ids or any(i not in live for i in ids):
         raise ValueError("対象の要素が見つかりません。")
     els = [live[i] for i in ids]
-    sx, sy = _clamp_scale(_union_bbox(els), pg, ox, oy, sx, sy)
+    u = _union_bbox(els)
+    pin_x, pin_y = pinned_axes(els, u)
+    sx, sy = _clamp_scale(u, pg, ox, oy, 1.0 if pin_x else sx, 1.0 if pin_y else sy)
     if sx == 1.0 and sy == 1.0:
         return {"sx": 1, "sy": 1}
     s.undo.push(ScaleCommand(pg, els, ox, oy, sx, sy))

@@ -523,6 +523,24 @@ def _is_packed(spans: list, i: int) -> bool:
     return False
 
 
+def pinned_axes(els: Sequence[Element], u: Rect) -> Tuple[bool, bool]:
+    """罫線だけを選んだときの、伸ばせない軸 (横, 縦)。`u` は選んだ要素の箱の和。
+
+    罫線は太さを変えずに中心だけを写すので、太さの向きへ伸ばすと位置だけがずれる。離れた罫線の
+    組は間隔が伸びるので当てない。画面の `scale-preview.js` の `pinnedAxes` と同じ条件に保つ。
+    """
+    if min(u.w, u.h) > _RULE_MAX_THICKNESS:
+        return False, False
+    rules = _rule_ids(els)
+    if any(e.id not in rules for e in els):
+        return False, False
+    vertical = {e.rect.w < e.rect.h for e in els}
+    return (
+        vertical == {True} and u.w <= _RULE_MAX_THICKNESS,
+        vertical == {False} and u.h <= _RULE_MAX_THICKNESS,
+    )
+
+
 def _plan_rule(changes: List[_Change], el: RectElement, m: AxisMap, done: set) -> None:
     done.add(el.id)
     _add(changes, el, "bbox", _map_rule(el, el.bbox, m))

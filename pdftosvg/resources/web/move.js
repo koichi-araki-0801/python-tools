@@ -9,7 +9,7 @@
 // する流儀は `rect-overlay.js` と同じだが、選ぶ対象が「置いた矩形 1 つ」ではなく「要素の集まり」で
 // 一覧 RPC も持たないので、`createRectOverlay` には載せず別に持つ。
 //
-// 拡大縮小は、選択枠の四隅のつまみ (対角が基準) か、右のパネルの % の欄 (左上が基準) で行う。
+// 拡大縮小は、選択枠の四隅と辺のつまみ (反対の角・辺が基準) か、右のパネルの % の欄 (左上が基準) で行う。
 // つまみのドラッグも移動と同じく、離した 1 回だけ `scaleElements` を送る。
 //
 // 選択 (`S.moveSel`) はどのページで選んだかを `selKey` で覚え、表示ページが変わったら捨てる。
@@ -24,9 +24,9 @@
 // 写し (`S.clipboard`) で貼り付けボタンの可否と切り取り待ちの印を決める。印はページの SVG の
 // ノードに付けるクラスなので、SVG を描き直すたびに `paintCutMarks` で付け直す。
 import {
-  clientToPage, pageSizeOf, placeRect, scaleFromCorner, CORNER_HANDLES_HTML, JITTER_EPS_PT,
+  clientToPage, pageSizeOf, placeRect, scaleFromHandle, CORNER_HANDLES_HTML, EDGE_HANDLES_HTML, JITTER_EPS_PT,
 } from "./geometry.js";
-import { previewScale, restoreNodes, snapshotNodes } from "./scale-preview.js";
+import { pinnedAxes, previewScale, restoreNodes, snapshotNodes } from "./scale-preview.js";
 import { S, pkey, svgKey } from "./state.js";
 
 var MOVE_STEP_PT = 1;        // 矢印キー 1 回の移動量 (pt)
@@ -37,6 +37,7 @@ var BLOCKED_CLICK_MSG = "画像の中の文字は選択できません。「文�
 // 描かれた広さがページのこの割合以上の要素は、クリックでは選ばず空白とみなす。ページ全体を覆う
 // 背景を選んでしまうと、枠がページ全面に出て、空白のクリックで選択を解けなくなるため
 var CLICK_MAX_AREA_RATIO = 0.5;
+var HANDLE_PX = 12; // つまみの外寸 (`styles.css` の `.move-box .h`)
 var SCALING_CLASS = "scaling"; // つまみを掴んでから描き直しが済むまで `ui.host` に付ける印 (見た目は変えない。E2E が確定を待つのに使う)
 var CUT_MARK_CLASS = "cut-pending"; // 切り取り待ちの要素の SVG ノードに付けるクラス
 
@@ -130,7 +131,9 @@ function syncClipButtons() {
     var b = document.getElementById(pair[0]);
     if (b) { b.disabled = pair[1]; }
   });
-  document.querySelectorAll("#scale-opts input").forEach(function (i) { i.disabled = noSel; });
+  var pinned = (currentSel() || {}).pinned || {};
+  document.getElementById("scale-w").disabled = noSel || !!pinned.x;
+  document.getElementById("scale-h").disabled = noSel || !!pinned.y;
   if (noSel) { resetPercent(); }
   var hint = document.getElementById("pick-hint");
   if (hint) { hint.hidden = !!currentSel(); }
@@ -155,6 +158,7 @@ function drawMoveOverlay() {
   if (!isMoveActive()) { S.moveSel = null; syncClipButtons(); return; }
   var sel = currentSel();
   var svgEl = host.querySelector("svg");
+  if (sel && svgEl) { sel.pinned = pinnedAxes(snapshotNodes(svgEl, sel.elIds), sel.limit); }
   syncClipButtons();
   if (!sel || !svgEl) { return; }
   // 枠は描き直すたびに SVG のノードから測る (貼り付けた直後の選択はまだ `bbox` を持たない)
@@ -163,8 +167,9 @@ function drawMoveOverlay() {
   var box = document.createElement("div");
   box.className = "move-box";
   box.classList.toggle("fixed", isBlockedPage());
-  if (!isBlockedPage()) { box.innerHTML = CORNER_HANDLES_HTML; }
-  placeRect(box, sel.bbox, svgEl, host);
+  if (!isBlockedPage()) { addHandles(box, sel.pinned); }
+  host.appendChild(box);
+  placeBox(box, sel.bbox, svgEl);
   box.addEventListener("mousedown", function (e) {
     e.stopPropagation(); e.preventDefault();
     startDrag(e, box, svgEl);
@@ -176,7 +181,21 @@ function drawMoveOverlay() {
       startScale(e, h.dataset.corner, box, svgEl);
     });
   });
-  host.appendChild(box);
+}
+
+/** 選択枠につまみを付ける。伸ばせない軸があれば、伸ばせる向きの辺のつまみだけにする */
+function addHandles(box, pinned) {
+  box.innerHTML = (pinned.x || pinned.y ? "" : CORNER_HANDLES_HTML) + EDGE_HANDLES_HTML;
+  if (pinned.x) { box.querySelectorAll(".h.e, .h.w").forEach(function (h) { h.remove(); }); }
+  if (pinned.y) { box.querySelectorAll(".h.n, .h.s").forEach(function (h) { h.remove(); }); }
+}
+
+/** 選択枠を置く。辺がつまみより短い間は、辺のつまみを角のつまみの外へ逃がす印を付ける */
+function placeBox(box, rect, svgEl) {
+  placeRect(box, rect, svgEl, ui.host);
+  var r = box.getBoundingClientRect();
+  box.classList.toggle("narrow", r.width < HANDLE_PX);
+  box.classList.toggle("short", r.height < HANDLE_PX);
 }
 
 /** `elIds` の SVG ノードを合わせた外接矩形 (ページ座標)。ノードが 1 つも無ければ `null` */
@@ -339,17 +358,17 @@ async function commitMove(dx, dy) {
   return true;
 }
 
-/** つまみの mousedown。つまみは枠の外にあるので、掴んだ点と枠の角の差 (`off`) を覚えて差し引く
+/** つまみの mousedown。つまみは枠の外にあるので、掴んだ点と枠の角・辺の差 (`off`) を覚えて差し引く
  *  (引かないと、掴んだ瞬間に差の分だけ大きさが跳ぶ) */
-function startScale(e, corner, box, svgEl) {
+function startScale(e, handle, box, svgEl) {
   var sel = currentSel(); if (!sel) { return; }
   resetPercent();
   var r = box.getBoundingClientRect();
   var off = {
-    x: e.clientX - (corner.indexOf("e") >= 0 ? r.right : r.left),
-    y: e.clientY - (corner.indexOf("s") >= 0 ? r.bottom : r.top),
+    x: e.clientX - (handle.indexOf("e") >= 0 ? r.right : r.left),
+    y: e.clientY - (handle.indexOf("s") >= 0 ? r.bottom : r.top),
   };
-  scaling = { corner: corner, off: off, nodes: snapshotNodes(svgEl, sel.elIds), box: box, svgEl: svgEl, m: null };
+  scaling = { handle: handle, off: off, nodes: snapshotNodes(svgEl, sel.elIds), box: box, svgEl: svgEl, m: null };
   ui.host.classList.add(SCALING_CLASS);
 }
 
@@ -389,10 +408,10 @@ function installScaleDrag() {
     if (!scaling || !S.moveSel) { return; }
     var d = scaling, sel = S.moveSel;
     var p = clientToPage(d.svgEl, e.clientX - d.off.x, e.clientY - d.off.y);
-    d.m = scaleFromCorner(sel.bbox, sel.limit, d.corner, p, e.shiftKey, pageSizeOf(d.svgEl));
+    d.m = scaleFromHandle(sel.bbox, sel.limit, d.handle, p, pageSizeOf(d.svgEl));
     S.dragMoved = true;
     previewScale(d.nodes, d.m);
-    placeRect(d.box, scaledFrame(sel.bbox, d.m), d.svgEl, ui.host);
+    placeBox(d.box, scaledFrame(sel.bbox, d.m), d.svgEl);
   });
   window.addEventListener("mouseup", async function () {
     var d = scaling; if (!d) { return; }
@@ -425,7 +444,7 @@ async function applyPercent() {
   ui.toast((grew ? "ページに収まる大きさ" : "小さくできる限度") + "（幅 " + pct[0] + "%・高さ " + pct[1] + "%）にしました");
 }
 
-/** % の欄と「縦横比を保つ」。起動時に一度だけ張る。確定は Enter か、欄のまとまりを離れたとき。
+/** % の欄。起動時に一度だけ張る。確定は Enter か、欄のまとまりを離れたとき。
  *  `change` は矢印キーで増減するたびに飛ぶので使わない。幅から高さへ移る間も確定しない
  *  (確定すると描き直しがフォーカスを外し、高さを続けて入れられない) */
 function wireScaleOpts() {
@@ -434,14 +453,8 @@ function wireScaleOpts() {
     if (opts.contains(e.relatedTarget)) { return; }
     keyQueue = keyQueue.catch(function () {}).then(applyPercent);
   });
-  var w = document.getElementById("scale-w"), h = document.getElementById("scale-h");
-  var lock = document.getElementById("scale-lock");
-  [[w, h], [h, w]].forEach(function (pair) {
-    var self = pair[0], other = pair[1];
-    self.addEventListener("input", function () { if (lock.checked) { other.value = self.value; } });
-    // Enter で確定したら欄を離れる (続く Ctrl+Z や矢印キーが、欄でなく選んだ要素に効くように)
-    self.addEventListener("keydown", function (e) { if (e.key === "Enter") { self.blur(); } });
-  });
+  // Enter で確定したら欄を離れる (続く Ctrl+Z や矢印キーが、欄でなく選んだ要素に効くように)
+  opts.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.target.blur(); } });
 }
 
 /** 選択枠のドラッグ。起動時に一度だけ張る (多重登録防止) */

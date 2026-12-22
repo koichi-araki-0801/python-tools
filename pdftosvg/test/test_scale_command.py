@@ -304,6 +304,44 @@ def test_scale_is_limited_to_the_page(tmp_path, box, origin, want, got):
     assert el.bbox.w == pytest.approx(box[2] * got[0])
 
 
+def _fill(x, y, w, h):
+    r = Rect(x, y, w, h)
+    return RectElement(bbox=r, rect=r, stroke=None, fill="#000000")
+
+
+@pytest.mark.parametrize(
+    "rule,across,along",
+    [
+        (_fill(20, 10, 0.5, 40), (61, 1), (1, 2)),  # 縦罫
+        (_fill(20, 10, 40, 0.5), (1, 21), (2, 1)),  # 横罫
+    ],
+)
+def test_single_rule_does_not_shift_across_its_thickness(tmp_path, rule, across, along):
+    """罫線は太さを変えないので、太さの向きに伸ばしても位置がずれず、Undo も積まれない。"""
+    s = _session(tmp_path, rule)
+    before = rule.rect
+    assert _call(s, [rule], 20, 10, *across) == {"sx": 1, "sy": 1}
+    assert rule.rect == before and not s.undo.canUndo()
+    r = _call(s, [rule], 20, 10, *(a * b for a, b in zip(across, along)))
+    assert (r["sx"], r["sy"]) == pytest.approx(along)
+    assert (rule.rect.x, rule.rect.y) == (before.x, before.y)
+
+
+def test_thin_elements_other_than_a_single_rule_scale_both_ways(tmp_path):
+    """細い枠・細い画像と、離れた罫線の組は、細い向きにも伸びる。"""
+    r = Rect(20, 10, 1.5, 40)
+    framed = RectElement(bbox=r, rect=r, stroke="#000000", fill=None)
+    image = ImageElement(bbox=r, rect=r)
+    for el in (framed, image):
+        s = _session(tmp_path, el)
+        assert _call(s, [el], 20, 10, 3, 1)["sx"] == 3
+        assert el.bbox.w == pytest.approx(4.5)
+    pair = [_fill(20, 10, 0.5, 40), _fill(60, 10, 0.5, 40)]
+    s = _session(tmp_path, *pair)
+    assert _call(s, pair, 20, 10, 2, 1)["sx"] == 2
+    assert pair[1].rect.x == pytest.approx(100.25)
+
+
 def test_scale_that_changes_nothing_is_not_undoable(tmp_path):
     el = _box(20, 10, 180, 20)
     s = _session(tmp_path, el, w=200.0, h=100.0)

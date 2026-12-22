@@ -2866,19 +2866,15 @@ def _drawn(page, text):
     return page.locator("#trim-stage svg [data-el]", has_text=text).first.bounding_box()
 
 
-def _drag_corner(page, corner, dx, dy, *, shift=False, release=True):
-    """選択枠の角のつまみを (dx, dy) px 動かす。"""
-    h = page.locator(f'#trim-stage .move-box .h[data-corner="{corner}"]').bounding_box()
+def _drag_handle(page, handle, dx, dy, *, release=True):
+    """選択枠の角か辺のつまみを (dx, dy) px 動かす。"""
+    h = page.locator(f'#trim-stage .move-box .h[data-corner="{handle}"]').bounding_box()
     x, y = h["x"] + h["width"] / 2, h["y"] + h["height"] / 2
-    if shift:
-        page.keyboard.down("Shift")
     page.mouse.move(x, y)
     page.mouse.down()
     page.mouse.move(x + dx, y + dy, steps=5)
     if release:
         page.mouse.up()
-    if shift:
-        page.keyboard.up("Shift")
 
 
 def _wait_drawn_width(page, text, old, ratio):
@@ -2900,7 +2896,7 @@ def test_scale_by_corner_and_undo(e2e_page, vector_pdf):
     _goto_step3(page, vector_pdf)
     _select_header_with_move_tool(page)
     a = _drawn(page, "Header A")
-    _drag_corner(page, "se", a["width"] * 0.5, a["height"] * 0.5)
+    _drag_handle(page, "se", a["width"] * 0.5, a["height"] * 0.5)
     _wait_drawn_width(page, "Header A", a["width"], 1.5)
     b = _drawn(page, "Header A")
     assert (b["x"], b["y"]) == pytest.approx((a["x"], a["y"]), abs=2)
@@ -2910,9 +2906,10 @@ def test_scale_by_corner_and_undo(e2e_page, vector_pdf):
     _wait_drawn_width(page, "Header A", a["width"], 1)
 
 
-@pytest.mark.parametrize("dx,dy", [(0, 30), (30, 0)])
-def test_free_scale_preview_matches_the_result(e2e_page, dx, dy):
-    """Shift で縦だけ・横だけ伸ばした置換文字は、離す前の見た目のまま確定する。"""
+@pytest.mark.parametrize("handle,dx,dy", [("s", 25, 30), ("e", 30, 25), ("se", 0, 30)])
+def test_free_scale_preview_matches_the_result(e2e_page, handle, dx, dy):
+    """縦だけ・横だけ伸ばした置換文字は、離す前の見た目のまま確定する。辺のつまみは、
+    斜めに引いてもその向きだけを変える。"""
     page = e2e_page
     _replace_and_goto_step3(page, FIXTURE, "Sample body text", "銘柄")
     # 数 px の文字では字幅が画素単位に丸められ、伸ばす前後で比べられないので大きく表示する
@@ -2922,7 +2919,7 @@ def test_free_scale_preview_matches_the_result(e2e_page, dx, dy):
         "#trim-stage svg [data-el]", has_text="銘柄"
     ).scroll_into_view_if_needed()
     a = _pick_glyphs(page, "銘柄")
-    _drag_corner(page, "se", dx, dy, shift=True, release=False)
+    _drag_handle(page, handle, dx, dy, release=False)
     preview = _drawn(page, "銘柄")
     page.mouse.up()
     page.wait_for_function("() => !document.querySelector('#trim-stage.scaling')")
@@ -2932,9 +2929,105 @@ def test_free_scale_preview_matches_the_result(e2e_page, dx, dy):
     done = _drawn(page, "銘柄")
     for k in ("x", "y", "width", "height"):
         assert done[k] == pytest.approx(preview[k], abs=2), k
-    grown, kept = ("height", "width") if dy else ("width", "height")
+    grown, kept = ("width", "height") if handle == "e" else ("height", "width")
     assert done[grown] > a[grown] + 20
     assert done[kept] == pytest.approx(a[kept], abs=2)
+
+
+def test_shrinking_by_corner_stops_each_axis_on_its_own(e2e_page, vector_pdf):
+    """角で縮めると、高さが下限で止まったあとも幅は縮む。"""
+    page = e2e_page
+    _goto_step3(page, vector_pdf)
+    _select_header_with_move_tool(page)
+    a = _drawn(page, "Header A")
+    limit = page.evaluate("() => window.__state.moveSel.limit")
+    _drag_handle(page, "se", -a["width"] * 0.9, -a["height"] * 0.9)
+    _wait_drawn_width(page, "Header A", a["width"], 0.1)
+    b = _drawn(page, "Header A")
+    assert b["height"] == pytest.approx(a["height"] * 4 / limit["h"], abs=2)
+
+
+def _handles(page):
+    """出ているつまみの名前 → 画面の矩形。"""
+    return page.evaluate("""() => Object.fromEntries(
+        Array.from(document.querySelectorAll('#trim-stage .move-box .h')).map((h) => {
+            const r = h.getBoundingClientRect();
+            return [h.dataset.corner, [r.left, r.top, r.right, r.bottom]];
+        }))""")
+
+
+def _overlapping(boxes):
+    names = sorted(boxes)
+    return [
+        (m, n)
+        for i, m in enumerate(names)
+        for n in names[i + 1 :]
+        if min(boxes[m][2], boxes[n][2]) - max(boxes[m][0], boxes[n][0]) > 0.5
+        and min(boxes[m][3], boxes[n][3]) - max(boxes[m][1], boxes[n][1]) > 0.5
+    ]
+
+
+def test_handles_of_a_small_shape_do_not_overlap(e2e_page, tmp_path):
+    """枠がつまみより小さくても 8 つのつまみは重ならず、横だけ伸ばせる。"""
+    doc = pymupdf.open()
+    pg = doc.new_page(width=600, height=800)
+    pg.draw_rect((100, 100, 110, 110), color=None, fill=(1, 0, 0))
+    pdf = tmp_path / "small.pdf"
+    doc.save(pdf)
+    doc.close()
+    page = e2e_page
+    _goto_step3(page, pdf)
+    page.click('[data-tool="move"]')
+    shape = page.locator("#trim-stage svg rect[data-el]")
+    a = shape.bounding_box()
+    page.mouse.click(a["x"] + a["width"] / 2, a["y"] + a["height"] / 2)
+    expect(page.locator("#trim-stage .move-box")).to_have_count(1)
+    boxes = _handles(page)
+    assert sorted(boxes) == ["e", "n", "ne", "nw", "s", "se", "sw", "w"]
+    assert _overlapping(boxes) == []
+    _drag_handle(page, "e", 40, 0, release=False)
+    assert _overlapping(_handles(page)) == []  # 引いている間に枠が広がっても重ならない
+    page.mouse.up()
+    page.wait_for_function("() => !document.querySelector('#trim-stage.scaling')")
+    b = shape.bounding_box()
+    assert b["width"] == pytest.approx(a["width"] + 40, abs=3)
+    assert b["height"] == pytest.approx(a["height"], abs=2)
+
+
+def test_single_line_and_rule_scale_only_along_their_length(e2e_page, tmp_path):
+    """線・罫線 1 本は、長さの向きのつまみと % の欄だけが使える。"""
+    doc = pymupdf.open()
+    pg = doc.new_page(width=300, height=200)
+    pg.draw_line((40, 50), (140, 50), width=1)
+    pg.draw_rect((200, 40, 200.5, 120), color=None, fill=(0, 0, 0))
+    pdf = tmp_path / "rules.pdf"
+    doc.save(pdf)
+    doc.close()
+    page = e2e_page
+    _goto_step3(page, pdf)
+    page.click('[data-tool="move"]')
+    for rect, handles, on, off in (
+        ((30, 40, 150, 60), ["e", "w"], "#scale-w", "#scale-h"),
+        ((190, 30, 210, 130), ["n", "s"], "#scale-h", "#scale-w"),
+    ):
+        page.mouse.move(*_page_to_client(page, *rect[:2]))
+        page.mouse.down()
+        page.mouse.move(*_page_to_client(page, *rect[2:]), steps=5)
+        page.mouse.up()
+        page.wait_for_function(
+            "(want) => Array.from(document.querySelectorAll('#trim-stage .move-box .h'))"
+            ".map((h) => h.dataset.corner).sort().join() === want",
+            arg=",".join(handles),
+        )
+        expect(page.locator(on)).to_be_enabled()
+        expect(page.locator(off)).to_be_disabled()
+    before = page.evaluate("() => window.__state.moveSel.limit")
+    _drag_handle(page, "s", 30, 40)
+    page.wait_for_function(
+        "(h) => window.__state.moveSel.limit.h > h + 5", arg=before["h"]
+    )
+    after = page.evaluate("() => window.__state.moveSel.limit")
+    assert (after["x"], after["w"]) == pytest.approx((before["x"], before["w"]))
 
 
 def test_scale_by_percent(e2e_page, vector_pdf):
@@ -2945,13 +3038,12 @@ def test_scale_by_percent(e2e_page, vector_pdf):
     page.click('[data-tool="move"]')
     _select_header_with_move_tool(page)
     a = _drawn(page, "Header A")
+    page.fill("#scale-h", "150")
     page.fill("#scale-w", "150")
-    expect(page.locator("#scale-h")).to_have_value("150")  # 縦横比を保つ
     page.keyboard.press("Enter")
     _wait_drawn_width(page, "Header A", a["width"], 1.5)
     expect(page.locator("#scale-w")).to_have_value("100")
-    # 比を保たなければ片方だけ変わる
-    page.uncheck("#scale-lock")
+    # 片方の欄だけを変えると、その向きだけ変わる
     page.fill("#scale-w", "50")
     expect(page.locator("#scale-h")).to_have_value("100")
     page.keyboard.press("Enter")
@@ -2993,7 +3085,6 @@ def test_percent_waits_until_leaving_both_fields(e2e_page, vector_pdf):
     _goto_step3(page, vector_pdf)
     _select_header_with_move_tool(page)
     size = _font_size(page, "Header A")
-    page.uncheck("#scale-lock")
     page.click("#scale-w")
     page.keyboard.press("ArrowUp")
     page.keyboard.press("ArrowUp")
@@ -3019,6 +3110,7 @@ def test_scale_beyond_the_page_tells_the_actual_size(e2e_page, vector_pdf):
     _select_header_with_move_tool(page)
     limit = page.evaluate("() => window.__state.moveSel.limit")
     frame = page.evaluate("() => window.__state.moveSel.bbox")
+    page.fill("#scale-h", "1000")
     page.fill("#scale-w", "1000")
     page.keyboard.press("Enter")
     caps = (
@@ -3036,7 +3128,7 @@ def test_escape_during_scale_restores_the_view(e2e_page, vector_pdf):
     _goto_step3(page, vector_pdf)
     _select_header_with_move_tool(page)
     a = _drawn(page, "Header A")
-    _drag_corner(page, "se", 40, 20, release=False)
+    _drag_handle(page, "se", 40, 20, release=False)
     assert _drawn(page, "Header A")["width"] > a["width"] + 10
     page.keyboard.press("Escape")
     page.mouse.up()
@@ -3078,7 +3170,7 @@ def test_tool_inputs_live_in_the_right_panel(e2e_page, resize):
         "crop": ["crop-all"],
         "border": ["border-color", "border-width"],
         "cover": ["cover-text", "cover-box"],
-        "move": ["scale-w", "scale-h", "scale-lock"],
+        "move": ["scale-w", "scale-h"],
     }
     for tool in _TOOLS:
         page.click(f'[data-tool="{tool}"]')
@@ -3197,8 +3289,8 @@ _ALL_BOXES_JS = """() => Object.fromEntries(
     }))"""
 
 
-@pytest.mark.parametrize("shift", [False, True])
-def test_scale_preview_matches_for_every_kind(e2e_page, tmp_path, shift):
+@pytest.mark.parametrize("handle", ["se", "e", "s"])
+def test_scale_preview_matches_for_every_kind(e2e_page, tmp_path, handle):
     """線・罫線の塗り矩形・枠・曲線・画像・縦向きの文字を一緒に伸ばしても、見た目のまま確定する。"""
     doc = pymupdf.open()
     pg = doc.new_page(width=300, height=200)
@@ -3227,7 +3319,15 @@ def test_scale_preview_matches_for_every_kind(e2e_page, tmp_path, shift):
     expect(page.locator("#trim-stage .move-box")).to_have_count(1)
     assert len(page.evaluate("() => window.__state.moveSel.elIds")) == 11
     before = page.evaluate(_ALL_BOXES_JS)
-    _drag_corner(page, "se", 60, 20, shift=shift, release=False)
+    _drag_handle(page, handle, 60, 20, release=False)
+    # 線の太さは箱の大きさに出ないので、曲線は属性で見る (画面の px で元の太さのまま)
+    curve = page.evaluate("""() => {
+        const svg = document.querySelector('#trim-stage svg');
+        const n = svg.querySelector('path[data-el]');
+        return [n.getAttribute('vector-effect'), +n.getAttribute('stroke-width')
+            * svg.viewBox.baseVal.width / svg.getBoundingClientRect().width];
+    }""")
+    assert curve == ["non-scaling-stroke", pytest.approx(1)]
     preview = page.evaluate(_ALL_BOXES_JS)
     page.mouse.up()
     page.wait_for_function("() => !document.querySelector('#trim-stage.scaling')")

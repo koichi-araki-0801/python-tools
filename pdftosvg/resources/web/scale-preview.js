@@ -3,8 +3,8 @@
 // =============================================================================
 // サーバの `ScaleCommand` と同じ見た目にするのが役目。文字と画像は行列を元の変換の外側に
 // 掛ければ足りるが、線と矩形に行列を掛けると線の太さまで伸びるので、座標の属性を書き換える。
-// 罫線とみなす細い塗り矩形は太さを変えずに中心だけ動かす。パスは行列を掛け、線の太さを比で割り戻す
-// (縦横を別々に伸ばす間は近似。確定後はサーバの描き直しで正しい太さになる)。
+// 罫線とみなす細い塗り矩形は太さを変えずに中心だけ動かす。パスは行列を掛け、線の太さが
+// 一緒に伸びないよう `non-scaling-stroke` にする。
 
 // 罫線とみなす塗り矩形の条件。サーバの `commands.py` の `_RULE_*` と同じ値
 var RULE_MAX_THICKNESS = 2;
@@ -13,7 +13,7 @@ var RULE_PACK_RANGE = 10;
 var RULE_PACK_COUNT = 3;
 var RULE_SCAN_MAX = 200;
 
-var SAVED_ATTRS = ["transform", "x", "y", "width", "height", "x1", "y1", "x2", "y2", "stroke-width"];
+var SAVED_ATTRS = ["transform", "x", "y", "width", "height", "x1", "y1", "x2", "y2", "stroke-width", "stroke-dasharray", "vector-effect"];
 
 function num(n, attr) { return parseFloat(n.getAttribute(attr)); }
 
@@ -68,6 +68,33 @@ export function snapshotNodes(svgEl, elIds) {
   return out;
 }
 
+/** 伸ばせない軸。長さの無い軸と、罫線だけを選んだときの太さの向き (太さを変えないので、
+ *  引くと位置だけがずれる)。サーバの `commands.py` の `pinned_axes` と同じ条件 */
+export function pinnedAxes(nodes, limit) {
+  function rulesOnly(vertical) {
+    return nodes.length > 0 && nodes.every(function (n) {
+      return n.rule && (num(n.el, "width") < num(n.el, "height")) === vertical;
+    });
+  }
+  return {
+    x: !limit.w || (limit.w <= RULE_MAX_THICKNESS && rulesOnly(true)),
+    y: !limit.h || (limit.h <= RULE_MAX_THICKNESS && rulesOnly(false)),
+  };
+}
+
+/** パスの線の太さを、行列で伸びないようにする。この指定の間は値が画面の px で読まれるので、
+ *  pt の値を今の表示倍率で写す */
+function keepStroke(el) {
+  var svgEl = el.ownerSVGElement;
+  var k = svgEl.getBoundingClientRect().width / svgEl.viewBox.baseVal.width;
+  el.setAttribute("vector-effect", "non-scaling-stroke");
+  el.setAttribute("stroke-width", num(el, "stroke-width") * k);
+  var dash = el.getAttribute("stroke-dasharray");
+  if (dash && dash !== "none") {
+    el.setAttribute("stroke-dasharray", dash.split(/[\s,]+/).map(function (v) { return parseFloat(v) * k; }).join(" "));
+  }
+}
+
 /** 控えた属性へ戻す */
 export function restoreNodes(nodes) {
   nodes.forEach(function (n) {
@@ -98,9 +125,7 @@ export function previewScale(nodes, m) {
       el.setAttribute("height", nh);
       return;
     }
-    if (tag === "path" && n.attrs["stroke-width"] !== null) {
-      el.setAttribute("stroke-width", num(el, "stroke-width") / Math.sqrt(m.sx * m.sy));
-    }
+    if (tag === "path" && n.attrs["stroke-width"] !== null) { keepStroke(el); }
     var t = "matrix(" + [m.sx, 0, 0, m.sy, m.ox * (1 - m.sx), m.oy * (1 - m.sy)].join(" ") + ")";
     el.setAttribute("transform", n.attrs.transform ? t + " " + n.attrs.transform : t);
   });
