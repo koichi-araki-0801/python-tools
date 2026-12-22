@@ -308,20 +308,18 @@ def main():
                 page.keyboard.press("Escape")  # 選択を解く
                 page.click('[data-tool="move"]')  # 押下中のタブを再度押して無選択へ戻る
 
-                # ---- ステップ3: 文字の編集 (置換した文字を選び、右パネルの欄に値が入った状態) ----
+                # ---- ステップ3: 移動・編集で文字を直す (置換した文字を選び、右パネルの欄に値が入った状態) ----
                 # 値は変えずに撮る (書き出しの画面に編集の結果を写さないため)。範囲削除・枠線より先に撮る
                 # (取り消した枠線が「このページの編集」に削除として写り込むため)。
-                page.click('[data-tool="textedit"]')
+                page.click('[data-tool="move"]')
                 page.locator(
                     "#trim-stage svg [data-el]", has_text="見出し"
                 ).first.click()
-                page.wait_for_selector(".te-box", timeout=5000)
+                page.wait_for_selector("#te-text", timeout=5000)
                 time.sleep(0.5)
                 _shot(page, "step3e_textedit.png")
                 page.keyboard.press("Escape")  # 選択を解く
-                page.click(
-                    '[data-tool="textedit"]'
-                )  # 押下中のタブを再度押して無選択へ戻る
+                page.click('[data-tool="move"]')  # 押下中のタブを再度押して無選択へ戻る
 
                 # ---- ステップ3: 範囲削除 (ドラッグ中のラバーバンド) ----
                 # 先に範囲削除を撮る (枠線を先に撮って Ctrl+Z すると、取り消した枠線が
