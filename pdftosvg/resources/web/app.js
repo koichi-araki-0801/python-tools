@@ -18,7 +18,7 @@ import { fileIcon, xIcon, ckMark } from "./icons.js";
 import { initRail, buildRail } from "./rail.js";
 import { initPageJump, buildPageJump } from "./page-jump.js";
 import { initFigure, buildFigRail, buildFigSelist, drawFigOverlay, installFigDrag } from "./figure.js";
-import { initCover, drawCoverOverlay, installCoverDrag, commitCoverText, commitCoverBox, clearCoverSel } from "./cover.js";
+import { initCover, drawCoverOverlay, installCoverDrag, commitCoverText, commitCoverBox, syncCoverBox, clearCoverSel } from "./cover.js";
 import { initTextEdit, syncTextForm, hasPendingText } from "./text-edit.js";
 import { initBorder, drawBorderOverlay, installBorderDrag, commitBorderStyle, clearBorderSel } from "./border.js";
 import {
@@ -696,7 +696,7 @@ import {
     })).concat(covers.map(function (c) {
       return '<div class="edit-row" data-kind="cover"><span class="k">文字追加</span><span class="rlabel">' + (c.text ? "「" + esc(c.text) + "」" : "（四角のみ）") + '</span><button class="row-btn" data-del="' + c.elId + '">削除</button></div>';
     })).concat(edited.map(function (t) {
-      return '<div class="edit-row" data-kind="edited"><span class="k">文字修正</span><span class="rlabel">' + esc(t.original) + " → " + esc(t.text) + '</span><button class="row-btn" data-revert="' + t.elId + '">戻す</button></div>';
+      return '<div class="edit-row" data-kind="edited"><span class="k">文字修正</span><span class="rlabel">' + (t.original === t.text ? "「" + esc(t.text) + "」（書式）" : esc(t.original) + " → " + esc(t.text)) + '</span><button class="row-btn" data-revert="' + t.elId + '">戻す</button></div>';
     })).join("");
     el.innerHTML = '<div class="field-label">このページの編集</div>' +
       (rows ? '<div class="change-list">' + rows + "</div>" : '<div class="edit-empty">このページに編集はありません</div>') +
@@ -711,7 +711,9 @@ import {
     });
     el.querySelectorAll("[data-revert]").forEach(function (b) {
       b.addEventListener("click", async function () {
-        await rpc("revertText", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elId: +b.dataset.revert });
+        try {
+          await rpc("revertText", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elId: +b.dataset.revert });
+        } catch (e) { toast(String((e && e.message) || e), "error"); }
         await afterEdit();
       });
     });
@@ -831,7 +833,7 @@ import {
         if (d.mode === "border") {
           await rpc("addBorder", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, rect: rect, color: S.borderColor, width: S.borderWidth });
         } else if (d.mode === "cover") {
-          await rpc("addCover", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, rect: rect, text: S.coverText, coverBox: S.coverBox });
+          await rpc("addCover", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, rect: rect, text: S.coverText, coverBox: S.coverBox || !S.coverText });
         } else {
           var del = await rpc("deleteRegion", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, rect: rect, textOnly: !S.cropAll });
           noText = !S.cropAll && del && del.deleted === 0;
@@ -1406,7 +1408,7 @@ import {
     // 紛れ込む)。確定 (`change`/Enter) は `cover.js` の `commitCoverText` へ渡し、
     // 選択の有無での書き分けもそちら 1 箇所に持たせる。
     var coverInput = document.getElementById("cover-text");
-    coverInput.addEventListener("input", function () { if (S.coverSel === null) { S.coverText = this.value;  }});
+    coverInput.addEventListener("input", function () { if (S.coverSel === null) { S.coverText = this.value; } syncCoverBox(); });
     coverInput.addEventListener("change", function () { commitCoverText(this.value); });
     // Enter は改行 (複数行の置換語)。確定は Ctrl+Enter (blur → change)。
     coverInput.addEventListener("keydown", function (e) { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); this.blur(); } });
@@ -1856,6 +1858,7 @@ import {
       rpc: rpc, afterEdit: afterEdit, toast: toast, host: document.getElementById("trim-stage"), hasPendingText: hasPendingText,
       onSelection: function () { syncDeleteButton(); syncTextForm(); },
     });
+    syncCoverBox();
     initTextEdit({
       rpc: rpc, afterEdit: afterEdit, pageOf: function () { return S.PAGES[S.page]; }, toast: toast,
       selectedIds: selectedIds, textIds: editableTextIds, isActive: isMoveActive,

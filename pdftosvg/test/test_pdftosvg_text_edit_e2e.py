@@ -169,6 +169,59 @@ def test_blank_click_keeps_unapplied_input(e2e_page):
     expect(page.locator("#textedit-opts")).to_be_hidden()
 
 
+def test_emptying_the_text_does_not_tick_the_box(e2e_page):
+    page = e2e_page
+    _goto_step3_replaced(page)
+    page.click('[data-tool="move"]')
+    _pick(page, _UNREPLACED)
+    expect(page.locator("#te-text")).to_have_value(_UNREPLACED)
+    page.fill("#te-text", "")
+    expect(page.locator("#te-box")).to_be_disabled()
+    page.fill("#te-text", "別の文字")
+    expect(page.locator("#te-box")).to_be_enabled()
+    expect(page.locator("#te-box")).not_to_be_checked()
+
+
+def test_escape_cancels_a_waiting_click(e2e_page):
+    """矢印キーの移動を待っているクリックも、Esc で取り消せる。"""
+    page = e2e_page
+    _goto_step3_replaced(page)
+    page.click('[data-tool="move"]')
+    _pick(page, _UNREPLACED)
+    expect(page.locator("#te-text")).to_have_value(_UNREPLACED)
+    # 矢印キー 3 回・別の文字のクリック・Esc を、応答を待たずに続けて送る
+    page.evaluate(
+        """() => {
+            const key = (k) => window.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
+            key("ArrowRight"); key("ArrowRight"); key("ArrowRight");
+            const t = [...document.querySelectorAll("#trim-stage svg text[data-el]")]
+                .find((n) => n.textContent.includes("Total"));
+            const r = t.getBoundingClientRect();
+            t.dispatchEvent(new MouseEvent("click", { bubbles: true,
+                clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 }));
+            key("Escape");
+        }"""
+    )
+    page.wait_for_timeout(1500)
+    expect(page.locator("#trim-stage .move-box")).to_have_count(0)
+    expect(page.locator("#textedit-opts")).to_be_hidden()
+
+
+def test_empty_placed_text_always_has_a_box(e2e_page):
+    page = e2e_page
+    _goto_step3_replaced(page)
+    page.click('[data-tool="cover"]')
+    box = page.locator("#cover-box")
+    expect(box).to_be_checked()
+    expect(box).to_be_disabled()
+    page.fill("#cover-text", "注記")
+    page.uncheck("#cover-box")
+    page.fill("#cover-text", "")
+    expect(box).to_be_checked()
+    page.fill("#cover-text", "注記")
+    expect(box).not_to_be_checked()  # 空欄にする前の値へ戻る
+
+
 def test_background_box_toggle(e2e_page):
     page = e2e_page
     _goto_step3_replaced(page)

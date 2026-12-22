@@ -212,17 +212,19 @@ function drawnIdsInRect(svgEl, rect) {
 async function requestSel(args) {
   var pg = S.PAGES[S.page];
   var key = pkey(), seq = ++selSeq;
+  var sent = wantedIds;
   var res;
   try {
     res = await ui.rpc("selectRegion", Object.assign({ fileIndex: pg.fileIndex, pageInFile: pg.pageInFile }, args));
   } catch (err) {
+    if (wantedIds === sent) { wantedIds = null; }
     ui.toast(String((err && err.message) || "選択できませんでした"), "error");
     return true;
   }
   // 取得中にページかツールが変わったか、別の選択を始めていたら捨てる
   if (seq !== selSeq || key !== pkey() || !isMoveActive()) { return true; }
   if (!res.elIds.length) { clearMoveSel(); return false; }
-  wantedIds = null;
+  if (wantedIds === sent) { wantedIds = null; } // 待つ間に次を予約していたら、その分は残す
   S.moveSel = { elIds: res.elIds, bbox: null, limit: res.bbox };
   selKey = key;
   drawMoveOverlay();
@@ -271,9 +273,10 @@ function pickElement(id, additive) {
 /** id の並びを選択にする。矢印キーの残りが新しい選択に当たらないよう、同じ待ち行列に載せる */
 function reselect(ids) {
   if (!ids.length || !isMoveActive()) { return; }
-  var key = pkey();
+  // 番号は予約した時点で採る。待っている間に選択を解いたり、別の選択を始めたりしたら引かない
+  var key = pkey(), seq = ++selSeq;
   keyQueue = keyQueue.catch(function () {}).then(function () {
-    if (key === pkey() && isMoveActive()) { return requestSel({ drawnIds: ids }); }
+    if (seq === selSeq && key === pkey() && isMoveActive()) { return requestSel({ drawnIds: ids }); }
   });
 }
 
@@ -560,7 +563,7 @@ function handleClipKey(key) {
  *  ので、Esc で選択を外しても次のページで貼れるようにする)。どちらも無ければ扱わない */
 function escapeMove() {
   var handled = false;
-  if (currentSel()) { clearMoveSel(); handled = true; }
+  if (currentSel() || wantedIds) { clearMoveSel(); handled = true; }
   if (S.clipboard && S.clipboard.kind === "cut") { dropClipboard(); handled = true; }
   return handled;
 }

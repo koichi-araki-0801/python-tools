@@ -8,6 +8,7 @@ import { createRectOverlay } from "./rect-overlay.js";
 import { S } from "./state.js";
 
 let ui = null;      // { rpc, afterEdit, pageOf } を app.js が注入する
+let coverBoxOn = true; // 「背景を四角で隠す」の値 (空欄で入って見せている間も、元の値を覚えておく)
 let overlay = null; // createRectOverlay の返り値
 
 function initCover(deps) {
@@ -31,7 +32,15 @@ function initCover(deps) {
 function syncTextInput(item) {
   var input = document.getElementById("cover-text"); if (!input) { return; }
   input.value = item ? item.text : S.coverText;
-  document.getElementById("cover-box").checked = item ? item.coverBox : S.coverBox;
+  coverBoxOn = item ? item.coverBox : S.coverBox;
+  syncCoverBox();
+}
+
+/** 文字が空欄の間は四角を外せない (何も見えないものになる)。チェックは入って見せ、押せなくする */
+function syncCoverBox() {
+  var box = document.getElementById("cover-box"), empty = !document.getElementById("cover-text").value;
+  box.checked = empty || coverBoxOn;
+  box.disabled = empty;
 }
 
 function drawCoverOverlay(host) { return overlay.draw(host); }
@@ -48,12 +57,17 @@ async function commitCoverText(text) {
   var res = await ui.rpc("coverList", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile });
   var cur = (res.covers || []).find(function (c) { return c.elId === S.coverSel; });
   if (!cur || cur.text === text) { return; }
-  await ui.rpc("updateCover", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elId: S.coverSel, text: text });
+  try {
+    await ui.rpc("updateCover", { fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elId: S.coverSel, text: text });
+  } catch (e) {
+    ui.toast(String((e && e.message) || e), "error"); // 四角の無い文字は空欄にできない。欄は描き直しで戻る
+  }
   await ui.afterEdit();
 }
 
 /** 「背景を四角で隠す」の確定。文字と同じく、選んでいればその要素だけを、未選択なら次に置く値を変える */
 async function commitCoverBox(on) {
+  coverBoxOn = on;
   if (S.coverSel === null) { S.coverBox = on; return; }
   var pg = ui.pageOf();
   try {
@@ -66,4 +80,4 @@ async function commitCoverBox(on) {
   await ui.afterEdit();
 }
 
-export { initCover, drawCoverOverlay, installCoverDrag, commitCoverText, commitCoverBox, clearCoverSel };
+export { initCover, drawCoverOverlay, installCoverDrag, commitCoverText, commitCoverBox, syncCoverBox, clearCoverSel };

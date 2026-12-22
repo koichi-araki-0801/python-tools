@@ -11,7 +11,7 @@ import re
 import pytest
 from dictionary.store import DictionaryStore
 from model.document import Document, Page, RasterBackground
-from model.elements import DictMatch, LineElement, Rect, TextElement
+from model.elements import DictMatch, ImageElement, LineElement, Rect, TextElement
 from web import rpc_methods
 from web.rpc_methods import WebSession
 
@@ -235,10 +235,10 @@ def test_state_marks_scanned_pages_as_not_replaceable(session):
 
 
 def test_page_svg_and_export_svg_report_cover_fallback(session):
-    """下に画像が無い不可視・置換済み文字は白で隠し、その件数を応答に載せる。"""
+    """下の画像が読めない不可視・置換済み文字は白で隠し、その件数を応答に載せる。"""
     pg = session.docs[0].pages[0]
-    # `_make_doc` のページ 0 は `ImageElement` も `background` も持たないベクターページなので、
-    # 採色元が無く必ず fallback になる (採れて偶然白になる場合との取り違えを防ぐ前提)。
+    area = Rect(0, 50, 80, 40)
+    pg.elements.append(ImageElement(bbox=area, rect=area, img_bytes=b"broken"))
     pg.elements.append(
         TextElement(
             bbox=Rect(10, 60, 40, 12),

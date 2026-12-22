@@ -80,7 +80,9 @@ def is_raw_text(el: TextElement) -> bool:
 
 def is_raw_edited(el: TextElement) -> bool:
     """手で直した元の文字か (一覧・件数・「元の文字に戻す」の対象)。"""
-    return is_raw_text(el) and is_hand_edited(el)
+    if not is_raw_text(el):
+        return False
+    return el.text != el.original_text or is_hand_edited(el) or el.cover_box is not None
 
 
 def is_hand_worded(el: TextElement) -> bool:
@@ -88,9 +90,9 @@ def is_hand_worded(el: TextElement) -> bool:
 
     書体や太さだけを変えた元の文字は外さない (辞書の候補から黙って消えないように)。
     """
-    if not is_hand_edited(el):
-        return False
-    return not is_raw_text(el) or el.text != el.original_text
+    if is_raw_text(el):
+        return el.text != el.original_text
+    return is_hand_edited(el)
 
 
 def is_edit_target(el: TextElement) -> bool:

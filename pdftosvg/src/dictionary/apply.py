@@ -382,6 +382,8 @@ def _apply_replacement(rep: _Replacement) -> None:
         line_pitch=rep.element.line_pitch,
         wrap_first_baseline=rep.element.wrap_first_baseline,
         wrap_line_count=rep.element.wrap_line_count,
+        manual_style=rep.element.manual_style,
+        cover_box=rep.element.cover_box,
     )
     rep.element.text = rep.target
     rep.element.dict_match = DictMatch(source=rep.source, target=rep.target)

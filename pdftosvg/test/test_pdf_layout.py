@@ -332,11 +332,15 @@ def test_cover_fallback_counted_like_svg():
         invisible=True,
         dict_match=DictMatch("zz", "ab"),
     )
-    svg_report = svg_exporter.ExportReport()
-    svg_exporter.page_to_svg(_page(el), report=svg_report)
-    report = svg_exporter.ExportReport()
-    pdf_layout.page_to_pdf_spec(_page(el), report=report)
-    assert report.cover_fallback == svg_report.cover_fallback == 1
+    # 下に画像があるのに読めないときだけ数える (何も無い所は紙の白で正しい)
+    area = Rect(0, 60, 80, 60)
+    broken = ImageElement(bbox=area, rect=area, img_bytes=b"broken")
+    for els, want in (((broken, el), 1), ((el,), 0)):
+        svg_report = svg_exporter.ExportReport()
+        svg_exporter.page_to_svg(_page(*els), report=svg_report)
+        report = svg_exporter.ExportReport()
+        pdf_layout.page_to_pdf_spec(_page(*els), report=report)
+        assert report.cover_fallback == svg_report.cover_fallback == want
     pdf_layout.page_to_pdf_spec(_page(el))  # report を渡さなくてもよい
 
 

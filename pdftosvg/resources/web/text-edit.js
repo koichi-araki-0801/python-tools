@@ -5,8 +5,8 @@
 // (`editableText`) を映す。欄で変えた項目だけを「触れた項目」に集め、適用ボタンでその項目だけを
 // `editText` の `changes` に載せる (「同じ文字に適用」で、別の箇所で先に決めた値を巻き込まないため)。
 //
-// 欄は「値を取った要素の id」(`formId`) を自分で覚え、適用はその id へ送る。選択が変わったら、応答を
-// 待たずに打ちかけの値を捨てて欄を押せなくする。選択の id を送る形だと、欄が A の値のまま B を
+// 欄は「値を取った要素の id」(`formId`) を自分で覚え、適用はその id へ送る。選択が変わったら、値の
+// 応答を待たずに打ちかけの値を捨てて欄を押せなくする。選択の id を送る形だと、欄が A の値のまま B を
 // 選んだ瞬間に適用を押したとき、A に打った値が B に書かれる。
 var ui = null;        // { rpc, afterEdit, pageOf, toast, selectedIds, textIds, isActive } を app.js が注入する
 var formId = null;    // 欄に値を映している要素の id
@@ -56,9 +56,7 @@ function syncDependents() {
   var mode = document.getElementById("te-size-mode").value;
   document.getElementById("te-size").disabled = mode !== "fixed";
   // 文字が空欄なら四角だけが見えるものなので、外せない (何も見えないものが残る)
-  var box = document.getElementById("te-box"), empty = !document.getElementById("te-text").value;
-  if (empty) { box.checked = true; }
-  box.disabled = boxLocked || empty;
+  document.getElementById("te-box").disabled = boxLocked || !document.getElementById("te-text").value;
 }
 
 /** `editableText` の応答を欄へ映す。太字は手の値が無ければ元の太さ (`origBold`) を出す */
@@ -74,6 +72,11 @@ function fillForm(v, target) {
   document.getElementById("te-box").checked = v.coverBox;
   setFormEnabled(true);
   syncDependents();
+  fillActions(v);
+}
+
+/** 欄の値によらないボタン (まとめて適用・元の文字に戻す) を合わせる */
+function fillActions(v) {
   var page = document.getElementById("te-apply-page");
   page.disabled = v.sameCount < 2;
   page.textContent = v.sameCount < 2 ? "このページの同じ文字に適用" : "このページの同じ文字 " + v.sameCount + " か所に適用";
@@ -133,7 +136,7 @@ function syncTextForm(remounted) {
     formId = id;
     formKey = curKey();
     loadValues(id);
-  } else if (remounted && !hasPendingText()) {
+  } else if (remounted) {
     loadValues(id); // Undo や再適用で値が変わっても、欄が古いまま残らないように取り直す
   }
 }
@@ -151,9 +154,9 @@ async function loadValues(id) {
     ui.toast(String((e && e.message) || e), "error");
     return;
   }
-  // 応答が届く前に選び直したか、欄を変え始めていたら上書きしない
-  if (seq !== fetchSeq || hasPendingText()) { return; }
-  fillForm(v, targetOf(id));
+  if (seq !== fetchSeq) { return; } // 応答が届く前に選び直した
+  // 欄を変え始めていたら、打ちかけの値は上書きしない
+  if (hasPendingText()) { fillActions(v); } else { fillForm(v, targetOf(id)); }
 }
 
 /** 触れた項目だけを `changes` に組む */

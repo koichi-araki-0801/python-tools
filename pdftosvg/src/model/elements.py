@@ -179,6 +179,9 @@ class DictRevertInfo:
     line_pitch: Optional[float] = None
     wrap_first_baseline: Optional[float] = None
     wrap_line_count: Optional[int] = None
+    # 置換する前から手で決めていた書体・太さと背景の四角 (元の文字も直せるため)。
+    manual_style: Optional["ManualStyle"] = None
+    cover_box: Optional[bool] = None
 
 
 @dataclass

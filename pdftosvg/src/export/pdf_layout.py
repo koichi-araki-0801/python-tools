@@ -121,7 +121,7 @@ def page_to_pdf_spec(
         ops.append(ImageOp(bg.rect, image_fn(bg.png_bytes, "png")[0], 0, None))
 
     live = page.live_elements()
-    sampler = svg.cover_sampler(live, image_fn, bg)
+    sampler = svg.cover_sampler(live, image_fn, bg, color_fn)
     run: List[RectElement] = []
 
     def flush() -> None:

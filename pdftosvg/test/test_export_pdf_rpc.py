@@ -16,8 +16,10 @@ import pymupdf
 import pytest
 from dictionary.store import DictionaryStore
 from engine import pdf_engine
+from export import cover as cover_colors
 from model.document import Document, Page
-from model.elements import DictMatch, LineElement, Rect, TextElement
+from model.elements import DictMatch, ImageElement, LineElement, Rect, TextElement
+from PIL import Image
 from web import rpc_methods
 from web.rpc_methods import WebSession, _pdf_file_name
 
@@ -194,7 +196,8 @@ def test_clip_page_uses_clip_size(session):
     assert (r.width, r.height) == pytest.approx((62, 52))
 
 
-def test_cover_fallback_count(session):
+def test_cover_fallback_count(session, monkeypatch):
+    monkeypatch.setattr(cover_colors, "MAX_COVER_IMAGE_PIXELS", 0)  # 色を採らせない
     cover = TextElement(
         bbox=Rect(10, 10, 30, 12),
         text="",
@@ -202,7 +205,11 @@ def test_cover_fallback_count(session):
         invisible=True,
         dict_match=DictMatch("zz", ""),
     )
-    session.docs[0].pages[1].elements.append(cover)
+    area = Rect(0, 0, 60, 40)
+    buf = io.BytesIO()
+    Image.new("RGB", (2, 2), "#336699").save(buf, "PNG")
+    image = ImageElement(bbox=area, rect=area, img_bytes=buf.getvalue())
+    session.docs[0].pages[1].elements += [image, cover]
     job = _begin(session)
     assert _add(session, job, 0, _items(0, 1))["coverFallback"] == 1
 

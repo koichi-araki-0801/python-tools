@@ -9,7 +9,7 @@ from export import pdf_layout, svg_exporter
 from export.pdf_layout import page_to_pdf_spec
 from export.svg_exporter import page_to_svg
 from model.document import Page
-from model.elements import ManualStyle, Rect
+from model.elements import ManualStyle, PathElement, Rect, RectElement
 from model.pdf_ops import RectOp, TextOp
 from web import rpc_methods
 from web.undo_stack import UndoStack
@@ -263,3 +263,121 @@ def test_copy_keeps_the_edit_and_can_be_reverted(tmp_path):
     _call(s, "revertText", elId=c.id)
     assert (c.text, c.cover_box, a.text) == ("A", None, "あ")
     assert c.bbox != Rect(a.bbox.x, a.bbox.y, a.bbox.w, a.bbox.h)
+
+
+# ---- 四角の色 ----
+
+
+def _boxed(tmp_path, under, color, **kw):
+    """`under` の上の文字に四角を付け、(四角の色, 文字の色, 白へ倒した件数) を返す。"""
+    el = _text("Head", 20, 40, color=color, z=5, **kw)
+    s = _sess(tmp_path, *under, el)
+    _edit(s, el, coverBox=True)
+    page, report = s.docs[0].pages[0], svg_exporter.ExportReport()
+    svg = page_to_svg(page, report=report)
+    m = re.search(r'<g><rect [^>]*fill="([^"]+)"/><text [^>]*fill="([^"]+)"', svg)
+    ops = page_to_pdf_spec(page).ops
+    rect, text = ops[-2], ops[-1]
+    assert isinstance(rect, RectOp) and isinstance(text, TextOp)
+    for got, want in ((rect.fill, m.group(1)), (text.color, m.group(2))):
+        assert got[:3] == pytest.approx(
+            [int(want[i : i + 2], 16) / 255 for i in (1, 3, 5)], abs=0.01
+        )
+    return m.group(1), m.group(2), report.cover_fallback
+
+
+def _fill(rect, color, z=1):
+    return RectElement(bbox=rect, rect=rect, stroke=None, fill=color, z=z)
+
+
+def test_box_takes_the_fill_under_the_text(tmp_path):
+    """色つきの帯の上の白い文字は、帯の色の四角になる (白地に白で消えない)。"""
+    band = _fill(Rect(0, 0, 200, 60), "#003366")
+    assert _boxed(tmp_path, [band], "#ffffff") == ("#003366", "#ffffff", 0)
+
+
+def test_box_ignores_fills_that_are_not_below(tmp_path):
+    above = _fill(Rect(0, 0, 200, 60), "#003366", z=9)
+    aside = _fill(Rect(150, 100, 20, 20), "#ff0000")
+    # 三角形の塗りは、箱の中でも形の外なら下に無い
+    tri = PathElement(
+        bbox=Rect(0, 0, 200, 200),
+        d="M200,0 L200,200 L190,200 Z",
+        stroke=None,
+        fill="#00ff00",
+        z=1,
+    )
+    el = _text("Head", 20, 40, z=5)
+    s = _sess(tmp_path, above, aside, tri, el)
+    _edit(s, el, coverBox=True)
+    assert 'fill="#ffffff"/><text' in _svg(s)
+
+
+def test_white_paper_is_not_reported_as_a_failure(tmp_path):
+    assert _boxed(tmp_path, [], "#000000") == ("#ffffff", "#000000", 0)
+
+
+def test_unreadable_text_color_is_replaced(tmp_path):
+    """下に何も無い所の白い文字は、四角と同じ色で消えないように黒へ倒す。"""
+    assert _boxed(tmp_path, [], "#ffffff") == ("#ffffff", "#000000", 0)
+
+
+def test_box_color_follows_grayscale(tmp_path):
+    band = _fill(Rect(0, 0, 200, 60), "#003366")
+    el = _text("Head", 20, 40, color="#ffffff", z=5)
+    s = _sess(tmp_path, band, el)
+    _edit(s, el, coverBox=True)
+    svg = page_to_svg(s.docs[0].pages[0], grayscale=True)
+    fills = re.findall(r'<rect [^>]*fill="([^"]+)"', svg)
+    assert len(fills) == 2 and fills[0] == fills[1]
+
+
+# ---- レビューで見つかった抜け ----
+
+
+def test_blocked_page_never_rewrites_raw_text(tmp_path):
+    raw = _text("合計", 10, 100)
+    s = _sess(tmp_path, raw)
+    placed = _placed(s, text="合計")
+    s.docs[0].pages[0].is_scanned = True
+    assert _call(s, "editableText", elId=placed.id)["sameCount"] == 1
+    assert _edit(s, placed, scope="page", bold=True)["count"] == 1
+    assert raw.manual_style is None
+    with pytest.raises(ValueError):
+        _edit(s, raw, bold=True)
+    assert _call(s, "selectRegion", drawnIds=[raw.id, placed.id])["elIds"] == [
+        placed.id
+    ]
+
+
+def test_dictionary_revert_keeps_the_style_set_before(tmp_path):
+    el = _text("Total", 10, 40)
+    s = _sess(tmp_path, el)
+    s.store.add("Total", "合計")
+    _edit(s, el, bold=True, coverBox=True)
+    _call(s, "reapplyDict")
+    _edit(s, el, family="Meiryo")
+    _call(s, "revertDictMatch", elId=el.id)
+    assert (el.text, el.manual_style, el.cover_box) == (
+        "Total",
+        ManualStyle(weight=700),
+        True,
+    )
+
+
+def test_undoing_every_change_by_hand_leaves_no_edit(tmp_path):
+    el = _text("Total", 10, 40)
+    s = _sess(tmp_path, el)
+    _edit(s, el, coverBox=True)
+    _edit(s, el, coverBox=False)
+    _edit(s, el, text="X")
+    _edit(s, el, text="Total")
+    assert _call(s, "editedList")["edited"] == [] and el.manual_style is None
+
+
+def test_page_scope_skips_boxes_that_cannot_be_removed(tmp_path):
+    ocr = _replaced("Security", "銘柄", 10, 80, invisible=True)
+    s = _sess(tmp_path, ocr)
+    a = _placed(s, text="銘柄")
+    assert _edit(s, a, scope="page", coverBox=False)["count"] == 1
+    assert a.cover_box is False and ocr.cover_box is None

@@ -592,14 +592,20 @@ def _editable_ids(pg: Page) -> List[int]:
     動かせないページ (`_move_blocked`) では、見えている字の多くが画像なので、置換した文字と
     手で置いた文字だけにする。
     """
+    can_edit = _edit_filter(pg)
+    return [e.id for e in pg.elements if can_edit(e)]
+
+
+def _edit_filter(pg: Page) -> Callable[[Element], bool]:
+    """このページで直せる文字かを答える関数 (欄・まとめての適用・選択が同じ条件を使う)。"""
     blocked = _move_blocked(pg)
-    return [
-        e.id
-        for e in pg.elements
-        if isinstance(e, TextElement)
-        and text_style.is_edit_target(e)
-        and not (blocked and text_style.is_raw_text(e))
-    ]
+
+    def can_edit(e: Element) -> bool:
+        if not isinstance(e, TextElement) or not text_style.is_edit_target(e):
+            return False
+        return not (blocked and text_style.is_raw_text(e))
+
+    return can_edit
 
 
 def _rpc_planPage(s: WebSession, args: dict) -> dict:
@@ -934,6 +940,9 @@ def _rpc_selectRegion(s: WebSession, args: dict) -> dict:
         for e in pg.live_elements()
         if e.id in drawn or (rect is not None and _bbox_inside(e.bbox, rect))
     ]
+    if _move_blocked(pg):  # 見えている字が画像のページでは、直せる文字だけを選ばせる
+        can_edit = _edit_filter(pg)
+        els = [e for e in els if can_edit(e)]
     return {"elIds": [e.id for e in els], "bbox": _rect_payload(_union_bbox(els))}
 
 
@@ -1445,7 +1454,7 @@ _NOT_REVERTABLE = "元の文字に戻せるのは、直した元の文字だけ�
 
 def _edit_target(pg: Page, el_id) -> TextElement:
     el = _find_text_element(pg, _int_arg(el_id))
-    if el is None or not text_style.is_edit_target(el):
+    if el is None or not _edit_filter(pg)(el):
         raise ValueError(_NOT_EDITABLE)
     return el
 
@@ -1454,13 +1463,8 @@ def _same_word(pg: Page, el: TextElement) -> List[TextElement]:
     """`el` と文言が同じ編集対象 (自分を含む、ページの並び順)。空の上書きは自分だけ。"""
     if not el.text:
         return [el]
-    return [
-        e
-        for e in pg.elements
-        if isinstance(e, TextElement)
-        and text_style.is_edit_target(e)
-        and e.text == el.text
-    ]
+    can_edit = _edit_filter(pg)
+    return [e for e in pg.elements if can_edit(e) and e.text == el.text]
 
 
 def _rpc_textFontChoices(_s: WebSession, _args: dict) -> dict:
@@ -1550,10 +1554,11 @@ def _edited_style(el: TextElement, ch: dict) -> ManualStyle:
 def _text_edit(el: TextElement, ch: dict) -> TextEdit:
     """要素 1 つの編集後の値。置換文字の `font_size` などの元の値は書き換えない
     (辞書の照合が見るため)。上書きの文言を変えるときだけ大きさを計算し直す。"""
+    style: Optional[ManualStyle] = _edited_style(el, ch)
+    if text_style.is_raw_text(el) and style == ManualStyle():
+        style = None  # 元の文字は、手の値が何も無ければ「直していない」に戻す
     new = dataclasses.replace(
-        TextEdit.of(el),
-        manual_style=_edited_style(el, ch),
-        cover_box=_edited_box(el, ch),
+        TextEdit.of(el), manual_style=style, cover_box=_edited_box(el, ch)
     )
     text = ch.get("text", el.text)
     if not text and not el.manual_cover:
@@ -1609,7 +1614,15 @@ def _rpc_editText(s: WebSession, args: dict) -> dict:
     ch = _edit_changes(args.get("changes"))
     targets = [el] if scope == "one" else _same_word(pg, el)
     # 全要素の値を先に求める。1 つでも弾かれたら何も変えない。
-    edits = [(t, _text_edit(t, ch)) for t in targets]
+    edits = []
+    for t in targets:
+        part = ch
+        locked = t is not el and text_style.is_cover_box_locked(t)
+        if locked and ch.get("coverBox") is False:
+            # まとめての適用では、四角を外せない文字の四角だけを飛ばす
+            part = {k: v for k, v in ch.items() if k != "coverBox"}
+        if part:
+            edits.append((t, _text_edit(t, part)))
     s.undo.push(EditTextCommand(pg, edits))
     return {"count": len(edits)}
 

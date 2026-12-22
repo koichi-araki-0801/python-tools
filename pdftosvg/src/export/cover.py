@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from typing import List, Optional, Tuple
 
 from model.elements import UPRIGHT_ORIENT, Rect, local_box
-from PIL import Image, ImageChops, ImageStat
+from PIL import Image, ImageChops, ImageColor, ImageStat
 
 from export.grayscale import has_alpha_channel
 
@@ -42,6 +42,8 @@ class CoverColors:
     fallback: bool
 
 
+# 何も描かれていない所 (紙の白)。採れなかったのではないので `fallback` にしない。
+PAPER = CoverColors(_FALLBACK_BACKGROUND, _FALLBACK_FOREGROUND, False)
 _FALLBACK = CoverColors(_FALLBACK_BACKGROUND, _FALLBACK_FOREGROUND, True)
 
 
@@ -76,6 +78,23 @@ def decode_image(img_bytes: bytes, ext: str) -> Optional[Image.Image]:
 def _luma(r: int, g: int, b: int) -> int:
     # `grayscale._luma` と同じ固定小数点式 (ITU-R 601-2)。
     return (r * 19595 + g * 38470 + b * 7471 + 0x8000) >> 16
+
+
+def _rgb(color: str) -> Tuple[int, int, int]:
+    return ImageColor.getrgb(color)[:3]
+
+
+def on_fill(color: str) -> CoverColors:
+    """塗り `color` の上に置くときの色。文字は背景の輝度で黒か白にする。"""
+    rgb = _rgb(color)
+    fg = (0, 0, 0) if _luma(*rgb) >= 128 else (255, 255, 255)
+    return CoverColors(_hex(rgb), _hex(fg), False)
+
+
+def is_readable(color: str, background: str) -> bool:
+    """文字の色が背景に溶け込まないか。"""
+    pairs = zip(_rgb(color), _rgb(background))
+    return max(abs(a - b) for a, b in pairs) >= _MIN_CONTRAST
 
 
 def _hex(rgb: Tuple[int, int, int]) -> str:

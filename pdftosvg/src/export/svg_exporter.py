@@ -31,6 +31,7 @@ from model.elements import (
     sanitize_color,
     sanitize_text,
 )
+from model.geometry_ops import path_contains
 from model.text_style import (
     draw_family,
     draw_pitch,
@@ -245,7 +246,7 @@ def page_to_svg(
             lines.append(_image_tag(b.rect, data, ext))
 
     text_els: List[TextElement] = []
-    sampler = _cover_sampler(live, image_fn, page.background)
+    sampler = _cover_sampler(live, image_fn, page.background, color_fn)
     # 書き出し (annotate=False) では、z 順に途切れず続く同色の小さな塗り矩形が MERGE_MIN_RUN
     # 個以上あれば 1 本の <path> にまとめる (`_mergeable_fill`)。編集画面はセルごとに data-el が
     # 要るのでまとめない。
@@ -350,11 +351,12 @@ def _backed_colors(
     el: TextElement, sampler, color_fn: _ColorFn
 ) -> Tuple[cover.CoverColors, str]:
     """四角の色と文字の色。文字の色は、画像の上に描くもの (不可視) は下の色から採り、
-    見えていた文字は自分の色のままにする。"""
+    見えていた文字は自分の色のままにする (四角の色に溶け込むときだけ黒か白へ倒す)。"""
     colors = sampler(el)
-    if el.invisible:
+    own = None if el.invisible else color_fn(el.color)
+    if own is None or not cover.is_readable(own, colors.background):
         return colors, colors.foreground
-    return colors, color_fn(el.color) or colors.foreground
+    return colors, own
 
 
 def _cover_svg(el: TextElement, colors: cover.CoverColors, text_color: str) -> str:
@@ -412,17 +414,19 @@ def _cover_box(el: TextElement) -> Rect:
 
 
 def _cover_sampler(
-    live: List[Element], image_fn: _ImageFn, background: Optional[RasterBackground]
+    live: List[Element],
+    image_fn: _ImageFn,
+    background: Optional[RasterBackground],
+    color_fn: _ColorFn = sanitize_color,
 ) -> Callable[[TextElement], cover.CoverColors]:
-    """要素の bbox の下にある画像 (z 最大の `ImageElement` → スキャン背景の順) から採色する。
+    """要素の中心の下にあるもののうち、いちばん上の画像か塗りから採色する。無ければスキャン背景、
+    それも無ければ紙の白。塗りは書き出しの色 (`color_fn`) で採る。
 
     採る前に画像を `image_fn` へ通すのは、矩形の色を**書き出しに乗る画像**から採るためである
     (グレー書き出しで元のカラー画像から採ると、矩形は輝度変換だけ・画像は `tone_curve` も
     掛かるため、矩形だけが暗い当て板になる)。デコードは 1 回の書き出しの中で画像ごと 1 度。
     """
-    images = sorted(
-        (e for e in live if isinstance(e, ImageElement)), key=lambda e: -e.z
-    )
+    under: Optional[List[Element]] = None  # 上から順。四角を描く文字があるときだけ作る
     decoded: Dict[
         int, Optional[object]
     ] = {}  # 値は Pillow の Image (型は cover.py に閉じる)
@@ -433,8 +437,19 @@ def _cover_sampler(
         return decoded[key]
 
     def sample(el: TextElement) -> cover.CoverColors:
+        nonlocal under
+        if under is None:
+            painted = (
+                e for e in live if isinstance(e, ImageElement) or _opaque_fill(e)
+            )
+            under = sorted(painted, key=lambda e: -e.z)
         cx, cy = _center(el.bbox)
-        for img in images:
+        for img in under:
+            if not isinstance(img, ImageElement):
+                # 塗りは、文字より上にあるもの (手前の図形) を除く
+                if img.z < el.z and _fill_covers(img, cx, cy):
+                    return cover.on_fill(color_fn(img.fill))
+                continue
             r = img.rect
             if r.x <= cx <= r.x1 and r.y <= cy <= r.y1:
                 decoded_img = image_for(img.id, img.img_bytes, img.ext)
@@ -446,9 +461,26 @@ def _cover_sampler(
             return cover.sample_colors(
                 image_for(-1, bg.png_bytes, "png"), bg.rect, el.bbox
             )
-        return cover.sample_colors(None, el.bbox, el.bbox)
+        return cover.PAPER
 
     return sample
+
+
+def _opaque_fill(el) -> bool:
+    """不透明に塗る矩形か図形か。"""
+    if not isinstance(el, (RectElement, PathElement)) or el.fill is None:
+        return False
+    v = el.fill.strip()
+    return v not in ("none", "transparent", "currentColor") and not (
+        _TRANSLUCENT_HEX.match(v)
+    )
+
+
+def _fill_covers(el, x: float, y: float) -> bool:
+    r = el.bbox
+    if not (r.x <= x <= r.x1 and r.y <= y <= r.y1):
+        return False
+    return isinstance(el, RectElement) or path_contains(el.d, x, y)
 
 
 # 書き出しで 1 本の <path> へまとめる塗り矩形の並びの条件。狙いは 1 セルを 1 矩形で描いた QR で、

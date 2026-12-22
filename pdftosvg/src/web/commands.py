@@ -124,6 +124,8 @@ class ReplaceTextCommand:
             line_pitch=el.line_pitch,
             wrap_first_baseline=el.wrap_first_baseline,
             wrap_line_count=el.wrap_line_count,
+            manual_style=el.manual_style,
+            cover_box=el.cover_box,
         )
 
     def redo(self) -> None:
@@ -185,7 +187,7 @@ class RevertDictMatchCommand:
         # で、この要素自身が置換の一部として削除したとは限らない)。実測値を控え、
         # undo では強制 True ではなくここへ戻す。
         self.extra_was_deleted = [e.deleted for e in self.extras]
-        # 「戻す」は手で直した書体・大きさ・背景の四角も外す。undo で手の値ごと編集後へ戻す。
+        # 「戻す」は手で直した書体・大きさ・背景の四角も、置換する前の値へ戻す。undo で手の値ごと編集後へ戻す。
         self.cur_style = (el.manual_style, el.cover_box)
 
     def redo(self) -> None:
@@ -198,8 +200,8 @@ class RevertDictMatchCommand:
         self.el.wrap_line_count = self.info.wrap_line_count
         self.el.dict_match = None
         self.el.dict_revert = None
-        self.el.manual_style = None
-        self.el.cover_box = None
+        self.el.manual_style = self.info.manual_style
+        self.el.cover_box = self.info.cover_box
         for ex in self.extras:
             ex.deleted = False
 
