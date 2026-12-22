@@ -426,6 +426,7 @@ async function commitReflow(frame) {
   }
   if (S.moveSel === sel) { sel.elIds = res.elIds; sel.limit = res.bbox; sel.reflow = res.reflow; }
   await ui.afterEdit();
+  if (res.joined) { toast(res.joined + " 行を 1 つにつなぎました（Ctrl+Z で戻せます）"); }
   return true;
 }
 

@@ -16,8 +16,17 @@ from typing import List, Sequence, Tuple
 
 from dictionary.apply import is_wrap_follower, wrap_fields
 from model.document import Page
-from model.elements import Element, Rect, TextElement, revert_info_of
+from model.elements import (
+    Element,
+    LineElement,
+    PathElement,
+    Rect,
+    RectElement,
+    TextElement,
+    revert_info_of,
+)
 from model.fonts import estimate_text_width
+from model.geometry_ops import Point, path_outlines
 from model.text_style import draw_size, is_raw_text
 from model.text_wrap import element_lines
 
@@ -27,6 +36,12 @@ from web.commands import ChangeCommand
 # (`dictionary/apply.py` の `_LINE_GAP_RATIO`) より緩くし、行間の広い本文も通す。
 _PICKED_GAP_RATIO = 2.0
 
+# 行の間の罫線の見分け方。`_RATIO` のうち上の 2 つは、ベースラインからの距離 (字の大きさの倍数)。
+_UNDERLINE_RATIO = 0.2  # ここまでの横線は、上の行の下線
+_GLYPH_TOP_RATIO = 0.6  # ここから上が、下の行の字の外
+_RULE_COVER_RATIO = 0.5  # 文字の幅のこの割合以上に掛かる横線を罫線とみなす
+_RULE_MAX_PT = 3.0  # 罫線の太さの上限
+
 # 実際の幅 / 見積もりの幅の範囲。壊れた箱の幅で行分けが崩れないように抑える。
 _ADVANCE_RATIO_MIN = 0.5
 _ADVANCE_RATIO_MAX = 1.5
@@ -35,11 +50,11 @@ _ADVANCE_RATIO_MAX = 1.5
 # ── 分け直せる選択か ──
 
 
-def can_reflow(els: Sequence[Element]) -> bool:
+def can_reflow(page: Page, els: Sequence[Element]) -> bool:
     """左右の辺で行を分け直せる選択か。"""
     if len(els) == 1:
         return _is_wrapped_text(els[0])
-    return _is_picked_run(els)
+    return _is_picked_run(page, els)
 
 
 def _is_wrapped_text(el: Element) -> bool:
@@ -55,13 +70,21 @@ def _is_wrapped_text(el: Element) -> bool:
     return el.reflow or len(element_lines(el)) > 1
 
 
-def _is_picked_run(els: Sequence[Element]) -> bool:
-    """上から下へ 1 列に並ぶ元の文字だけで、1 つの文の続き行とみなせるか。"""
+def _is_picked_run(page: Page, els: Sequence[Element]) -> bool:
+    """上から下へ 1 列に並ぶ元の文字だけで、1 つの文の続き行とみなせるか。
+
+    行の間に横の罫線があれば、表の別の行なのでつながない。
+    """
     if len(els) < 2 or not all(_is_plain_line(e) for e in els):
         return False
     run = sorted(els, key=lambda e: e.origin_y)
+    area = Rect.around([e.bbox for e in run])
+    near = [e for e in page.live_elements() if e.bbox.touches(area)]
+    rules = [edge for e in near for edge in _horizontal_edges(e)]
     return all(
-        _look(a) == _look(b) and is_wrap_follower(a, b, _PICKED_GAP_RATIO)
+        _look(a) == _look(b)
+        and is_wrap_follower(a, b, _PICKED_GAP_RATIO)
+        and not any(_is_between(edge, a, b) for edge in rules)
         for a, b in zip(run, run[1:])
     )
 
@@ -79,6 +102,53 @@ def _look(el: TextElement) -> tuple:
     """つなぐ行どうしで揃っているべき見た目。元の書体名は含めない (表に無い書体は、同じ 1 つの
     書体でも、和文の行と英数字だけの行で別の名前に置き換わる)。"""
     return el.weight, el.italic, el.color, el.manual_style, el.cover_box
+
+
+def _horizontal_edges(el: Element) -> List[Rect]:
+    """要素が描く横線。斜めの線・縦線・枠の無い背景の塗りには無い。
+
+    表の罫線は、線・細く塗った四角・枠線・それらを 1 つにまとめたパスのどれでも描かれる。
+    """
+    if isinstance(el, LineElement):
+        return [el.bbox] if _is_flat(el.bbox) else []
+    if not isinstance(el, (RectElement, PathElement)):
+        return []
+    outlines = path_outlines(el.d) if isinstance(el, PathElement) else [_corners(el)]
+    if el.stroke and el.stroke != "none":
+        sides = [pair for line in outlines for pair in zip(line, line[1:])]
+    else:
+        sides = outlines  # 塗りだけなら、図形ごと細いものが罫線
+    return [box for box in map(_box_of, sides) if _is_flat(box)]
+
+
+def _is_flat(box: Rect) -> bool:
+    return box.h <= _RULE_MAX_PT < box.w
+
+
+def _box_of(points: Sequence[Point]) -> Rect:
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    return Rect.from_xyxy(min(xs), min(ys), max(xs), max(ys))
+
+
+def _corners(el: RectElement) -> List[Point]:
+    r = el.rect
+    return [(r.x, r.y), (r.x1, r.y), (r.x1, r.y1), (r.x, r.y1), (r.x, r.y)]
+
+
+def _is_between(edge: Rect, above: TextElement, below: TextElement) -> bool:
+    """横線 `edge` が、上下に並ぶ 2 行の間を仕切っているか。
+
+    ABCDEFG      <- above (下線はすぐ下に付くので、仕切りに数えない)
+    _______      <- edge
+    HIJKLMN      <- below
+    """
+    top = above.origin_y + above.font_size * _UNDERLINE_RATIO
+    bottom = below.origin_y - below.font_size * _GLYPH_TOP_RATIO
+    if not top < edge.y + edge.h / 2 < bottom:
+        return False
+    text = Rect.around([above.bbox, below.bbox])
+    covered = min(text.x1, edge.x1) - max(text.x, edge.x)
+    return covered >= text.w * _RULE_COVER_RATIO
 
 
 # ── 新しい幅 ──
@@ -114,7 +184,7 @@ class ReflowCommand(ChangeCommand):
     def __init__(
         self, page: Page, els: Sequence[TextElement], x0: float, x1: float
     ) -> Tuple[float, float]:
-        if not can_reflow(els):
+        if not can_reflow(page, els):
             raise ValueError("この選択は行を分け直せません。")
         super().__init__(page)
         run = sorted(els, key=lambda e: e.origin_y)

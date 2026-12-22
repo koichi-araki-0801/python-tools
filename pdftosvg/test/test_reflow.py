@@ -10,7 +10,15 @@ from engine import pdf_engine
 from export import pdf_layout, svg_exporter
 from model import text_style, text_wrap
 from model.document import Document, Page
-from model.elements import DictMatch, ManualStyle, Rect, RectElement, TextElement
+from model.elements import (
+    DictMatch,
+    LineElement,
+    ManualStyle,
+    PathElement,
+    Rect,
+    RectElement,
+    TextElement,
+)
 from web import rpc_common, rpc_methods
 from web.rpc_common import WebSession
 from web.undo_stack import UndoStack
@@ -236,7 +244,7 @@ def _with_rule(els):
 @pytest.mark.parametrize(
     "els",
     [
-        _with_rule(_pair()),
+        _with_rule(_pair()),  # 罫線も一緒に選んだ
         [_raw(_LINES[0], 100.0), _raw(_LINES[1], 112.0, weight=700)],
         [_raw(_LINES[0], 100.0), _raw(_LINES[1], 112.0, color="#ff0000")],
         [_raw(_LINES[0], 100.0), _raw("ABC", 100.0, x=80.0), _raw(_LINES[1], 112.0)],
@@ -258,6 +266,47 @@ def test_other_selections_are_refused(tmp_path, els):
     with pytest.raises(ValueError):
         _reflow(s, els, 40, 200)
     assert not s.undo.canUndo()
+
+
+@pytest.mark.parametrize(
+    "rule,joins",
+    [
+        (dict(kind="line", y=104), False),
+        (dict(kind="bar", y=104), False),  # 細い四角で描いた罫線
+        (dict(kind="frame", y=104), False),  # 下の行を囲む枠の上の辺
+        (dict(kind="path", y=104), False),  # 1 つのパスにまとまった罫線
+        (dict(kind="fill", y=104), True),  # 枠の無い背景の塗り
+        (dict(kind="line", y=101.5), True),  # 上の行の下線
+        (dict(kind="line", y=130), True),  # 2 行の外
+        (dict(kind="line", y=104, w=15), True),  # 文字の幅の半分に届かない
+        (dict(kind="line", y=104, x=300), True),  # 別の列
+    ],
+    ids="line bar frame path fill underline outside short column".split(),
+)
+def test_rule_between_the_lines_blocks_joining(tmp_path, rule, joins):
+    """表の別々の行を、罫線をまたいでつながない (選んだのは文字だけ)。"""
+    y, x, w = rule["y"], rule.get("x", 40), rule.get("w", 40)
+    if rule["kind"] == "line":
+        el = LineElement(bbox=Rect(x, y, w, 0), x0=x, y0=y, x1=x + w, y1=y)
+    elif rule["kind"] == "path":
+        el = PathElement(
+            bbox=Rect(x, 90, w, 30),
+            d=f"M{x},90 H{x + w} M{x},{y} H{x + w} M{x},120 H{x + w}",
+        )
+    else:
+        box = Rect(x, y, w, 0.5 if rule["kind"] == "bar" else 14)
+        framed = rule["kind"] == "frame"
+        color = dict(stroke="#000000" if framed else None, fill="#cccccc")
+        el = RectElement(bbox=box, rect=box, **color)
+    els = _pair()
+    s, _page = _session(tmp_path, *els, el)
+    ids = [e.id for e in els]
+    assert _call(s, "selectRegion", drawnIds=ids)["reflow"] is joins
+    if joins:
+        assert _reflow(s, els, 40, 130)["joined"] == 2
+    else:
+        with pytest.raises(ValueError):
+            _reflow(s, els, 40, 130)
 
 
 def test_font_name_difference_does_not_block_joining(tmp_path):

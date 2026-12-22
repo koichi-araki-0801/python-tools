@@ -3506,6 +3506,7 @@ def test_side_handle_joins_two_lines_and_splits_them_again(e2e_page, tmp_path):
     assert one["height"] == pytest.approx(a["height"], abs=3)
     mid = (a["y"] + b["y"] + b["height"]) / 2
     assert one["y"] + one["height"] / 2 == pytest.approx(mid, abs=3)
+    expect(page.locator("#toast")).to_contain_text("2 行を 1 つにつなぎました")
     # 離しても枠は引いた幅のまま
     after = page.locator("#trim-stage .move-box").bounding_box()
     assert after["width"] == pytest.approx(frame["width"], abs=3)

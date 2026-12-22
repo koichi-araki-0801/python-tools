@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import List, Tuple
 
 from .elements import Rect
+
+Point = Tuple[float, float]
 
 _CMD_RE = re.compile(r"([A-Za-z])([^A-Za-z]*)")
 _NUM_RE = re.compile(r"-?\d+(?:\.\d+)?")
@@ -42,43 +45,50 @@ class AxisMap:
         return Rect(self.x(r.x), self.y(r.y), r.w * self.sx, r.h * self.sy)
 
 
-def path_contains(d: str, x: float, y: float) -> bool:
-    """点 (x, y) が path の塗りの中にあるか (nonzero)。曲線は端点を結ぶ直線で近似する。
+def path_outlines(d: str) -> List[List[Point]]:
+    """path の `d` を、ひと続きの線ごとの点の並びに分ける。曲線は端点だけにする。
 
-    `map_path_d` と同じく絶対座標の M/L/C/H/V/Z だけを扱い、ほかがあれば偽を返す。
+    `map_path_d` と同じく絶対座標の M/L/C/H/V/Z だけを扱い、ほかがあれば空を返す。
+    例: "M0,0 H10 V5 Z M2,2 L4,2" -> [[(0,0), (10,0), (10,5), (0,0)], [(2,2), (4,2)]]
     """
-    winding = 0
-    start = cur = (0.0, 0.0)
+    outlines: List[List[Point]] = [[(0.0, 0.0)]]
+    for cmd, args in _CMD_RE.findall(d):
+        v = [float(n) for n in _NUM_RE.findall(args)]
+        line = outlines[-1]
+        if cmd == "Z":
+            line.append(line[0])
+            outlines.append([line[0]])  # M を挟まずに続くときは、始点から描き始める
+        elif cmd == "H":
+            line.extend((n, line[-1][1]) for n in v)
+        elif cmd == "V":
+            line.extend((line[-1][0], n) for n in v)
+        elif cmd in _XY_CMDS:
+            points = list(zip(v[::2], v[1::2]))
+            if cmd == "M":
+                outlines.append(points)
+            else:
+                line.extend(points[2::3] if cmd == "C" else points)
+        else:
+            return []
+    return [line for line in outlines if len(line) > 1]
 
-    def edge(a, b) -> int:
+
+def path_contains(d: str, x: float, y: float) -> bool:
+    """点 (x, y) が path の塗りの中にあるか (nonzero)。曲線は端点を結ぶ直線で近似する。"""
+
+    def edge(a: Point, b: Point) -> int:
         if (a[1] <= y) == (b[1] <= y):
             return 0
         cross = a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1])
-        return 0 if cross <= x else (1 if b[1] > a[1] else -1)
+        if cross <= x:
+            return 0
+        return 1 if b[1] > a[1] else -1
 
-    for cmd, args in _CMD_RE.findall(d):
-        v = [float(n) for n in _NUM_RE.findall(args)]
-        if cmd == "Z":
-            points = [start]
-        elif cmd == "H":
-            points = [(n, cur[1]) for n in v]
-        elif cmd == "V":
-            points = [(cur[0], n) for n in v]
-        elif cmd in _XY_CMDS:
-            points = list(zip(v[::2], v[1::2]))
-            points = points[2::3] if cmd == "C" else points
-        else:
-            return False
-        for i, p in enumerate(points):
-            if cmd == "M" and i == 0:
-                winding += edge(
-                    cur, start
-                )  # 開いた図形も、塗りでは閉じたものとして扱う
-                start = p
-            else:
-                winding += edge(cur, p)
-            cur = p
-    return winding + edge(cur, start) != 0
+    winding = 0
+    for line in path_outlines(d):
+        # 開いた図形も、塗りでは閉じたものとして扱う (終点から始点へ戻る)
+        winding += sum(edge(a, b) for a, b in zip(line, [*line[1:], line[0]]))
+    return winding != 0
 
 
 def map_path_d(d: str, m: AxisMap) -> str:

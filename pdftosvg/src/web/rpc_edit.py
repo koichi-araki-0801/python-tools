@@ -153,7 +153,7 @@ def _rpc_selectRegion(s: WebSession, args: dict) -> dict:
     return {
         "elIds": [e.id for e in els],
         "bbox": _rect_payload(_union_bbox(els)),
-        "reflow": not is_move_blocked(pg) and can_reflow(els),
+        "reflow": not is_move_blocked(pg) and can_reflow(pg, els),
     }
 
 
@@ -263,14 +263,15 @@ def _rpc_scaleElements(s: WebSession, args: dict) -> dict:
         "sx": sx,
         "sy": sy,
         "bbox": _rect_payload(_union_bbox(els)),
-        "reflow": can_reflow(els),
+        "reflow": can_reflow(pg, els),
     }
 
 
 def _rpc_reflowText(s: WebSession, args: dict) -> dict:
     """折り返した文字の箱を横 x0〜x1 に引き直し、行を分け直す (Undo 可)。
 
-    元の文字の行を 2 つ以上選んでいれば 1 つにつなぐ。残った要素の id と新しい箱を返す。
+    元の文字の行を 2 つ以上選んでいれば 1 つにつなぐ。残った要素の id と新しい箱、つないだ行の数
+    (つながなければ 0) を返す。
     """
     pg = s.page(int_arg(args["fileIndex"]), int_arg(args["pageInFile"]))
     if is_move_blocked(pg):
@@ -281,14 +282,19 @@ def _rpc_reflowText(s: WebSession, args: dict) -> dict:
     if not ids or any(i not in live for i in ids):
         raise ValueError("対象の要素が見つかりません。")
     els = [live[i] for i in ids]
-    if not can_reflow(els):
+    if not can_reflow(pg, els):
         raise ValueError("この選択は行を分け直せません。")
     x0, x1 = fit_width(els, _union_bbox(els), pg.width_pt, x0, x1)
     cmd = ReflowCommand(pg, els, x0, x1)
     s.undo.push(cmd)
     _drop_cut(s, pg)
     head = cmd.head
-    return {"elIds": [head.id], "bbox": _rect_payload(head.bbox), "reflow": True}
+    return {
+        "elIds": [head.id],
+        "bbox": _rect_payload(head.bbox),
+        "reflow": True,
+        "joined": len(els) if cmd.extras else 0,
+    }
 
 
 _PASTE_OFFSET_PT = 10.0  # 同じページへコピーを貼るときの右下へのずらし
@@ -346,7 +352,7 @@ def _paste_cut(s: WebSession, clip: Clipboard, dst: Page) -> dict:
         "elIds": [e.id for e in els],
         "cleared": True,
         "bbox": _rect_payload(_union_bbox(els)),
-        "reflow": can_reflow(els),
+        "reflow": can_reflow(dst, els),
     }
 
 
@@ -366,7 +372,7 @@ def _paste_copy(s: WebSession, clip: Clipboard, dst: Page, file_id: int) -> dict
         "elIds": [c.id for c in clones],
         "cleared": False,
         "bbox": _rect_payload(_union_bbox(clones)),
-        "reflow": can_reflow(clones),
+        "reflow": can_reflow(dst, clones),
     }
 
 

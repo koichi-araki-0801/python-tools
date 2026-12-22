@@ -100,7 +100,7 @@ title: PdfToSvg 仕様一覧（画面項目 / 入出力 / RPC・HTTP / テスト
 | 5 | HTTP | `POST /ping` | ハートビート |
 | 6 | RPC | `state` | ファイル一覧・ページ一覧・総ページ数と、ページごとの件数の列を返す。`matches2: [[置換済み, 未置換], ...]`、`edits3: [[削除, 枠線, 文字追加, 文字修正], ...]`、`scanned: bool[]`（ページ単位の純スキャン判定。文字要素を持たないページ）と `scannedPages`（その件数）、`moveBlocked: bool[]`（移動できないページ。背景画像または透明な OCR 文字層を持つ）、`unreadableText`（ToUnicode の無いフォントの文字を戻しきれず、化けた文字が残っているページの数。0 でなければ画面がトーストで知らせる）。ページごとの確認状態は返さない |
 | 6.1 | RPC | `figureCandidates` | スチュワードシップ図の候補矩形を取得。引数 `fileIndex`, `pageInFile`。返り値 `{rects: [{x, y, w, h}]}`（0 または 1 件）。検出の想定外例外はページ単位で握って候補なしにする |
-| 7 | RPC | `pageSvg` | ページSVG取得（annotate 付き）。引数に `grayscale: bool = false`, `clip: {x,y,w,h}`（省略時 null）を追加。`clip` の検査は `_parse_rect_arg`（ページ内を要求） |
+| 7 | RPC | `pageSvg` | ページSVG取得（annotate 付き）。引数に `grayscale: bool = false`, `clip: {x,y,w,h}`（省略時 null）を追加。`clip` の検査は `parse_rect_arg`（ページ内を要求） |
 | 8 | RPC | `planPage` | 置換予定の算出。確認一覧の行を出現順に返し、各行に `state`（applied/pending）と `warning`（`"width_overflow"` / `"height_overflow"` / null）を含める |
 | 9 | RPC | `removedList` | 削除要素一覧 |
 | 10 | RPC | `dictList / dictAdd / dictDelete` | 辞書 参照 / 追加 / 削除 |
@@ -110,10 +110,10 @@ title: PdfToSvg 仕様一覧（画面項目 / 入出力 / RPC・HTTP / テスト
 | 14 | RPC | `applyDictMatch` | 指定要素 1 件だけ辞書を当てる（1 マクロ） |
 | 15 | RPC | `dictJson / dictImportJson` | 辞書JSONの文字列受け渡し（ファイル保存/読込はブラウザ側） |
 | 16 | RPC | `setSuggestJoin` | クリック取り込み連結フラグ更新 |
-| 17 | RPC | `applyDelete / deleteRegion / restoreElements / addBorder / borderList / updateBorder` | 削除 / 範囲削除 / 削除一覧の行ごとの戻し / 枠線の追加・一覧・変更（いずれも Undo へ push）。`deleteRegion` は `textOnly`（省略時 true）が true なら文字（`TextElement`）だけを消し、`{deleted: n}` を返す（0 件なら Undo へ積まない）。矩形を取る `deleteRegion`/`addBorder`/`updateBorder` は `_parse_rect_arg` の 1 本で検査し（数値 4 つの有限性・正の寸法は常に要求）、範囲削除だけはページ外の矩形も許す（`inside_page=False`。矩形自体は成果物に残らず、重なる要素を選ぶだけのため）。枠線はページ内を要求する。太さの範囲検査は `_border_width` を `addBorder` と `updateBorder` が共有する。一覧・変更の対象は `manual_border` の印が付いた未削除の枠線だけ |
-| 17.1 | RPC | `addCover` | 手動の上書きを 1 つ追加（引数 `fileIndex, pageInFile, rect, text`。不可視かつ置換済み扱いの `TextElement` を作り Undo へ push）。文字の向き（`rotation`）は矩形と重なりの面積が最大の文字要素から継ぎ、重なる文字が無ければ横書き。`rect` の検査は `_parse_rect_arg`（ページ内を要求） |
+| 17 | RPC | `applyDelete / deleteRegion / restoreElements / addBorder / borderList / updateBorder` | 削除 / 範囲削除 / 削除一覧の行ごとの戻し / 枠線の追加・一覧・変更（いずれも Undo へ push）。`deleteRegion` は `textOnly`（省略時 true）が true なら文字（`TextElement`）だけを消し、`{deleted: n}` を返す（0 件なら Undo へ積まない）。矩形を取る `deleteRegion`/`addBorder`/`updateBorder` は `parse_rect_arg` の 1 本で検査し（数値 4 つの有限性・正の寸法は常に要求）、範囲削除だけはページ外の矩形も許す（`inside_page=False`。矩形自体は成果物に残らず、重なる要素を選ぶだけのため）。枠線はページ内を要求する。太さの範囲検査は `_border_width` を `addBorder` と `updateBorder` が共有する。一覧・変更の対象は `manual_border` の印が付いた未削除の枠線だけ |
+| 17.1 | RPC | `addCover` | 手動の上書きを 1 つ追加（引数 `fileIndex, pageInFile, rect, text`。不可視かつ置換済み扱いの `TextElement` を作り Undo へ push）。文字の向き（`rotation`）は矩形と重なりの面積が最大の文字要素から継ぎ、重なる文字が無ければ横書き。`rect` の検査は `parse_rect_arg`（ページ内を要求） |
 | 17.2 | RPC | `coverList` | 指定ページの手動の上書き一覧を取得（引数 `fileIndex, pageInFile`。返り値 `{covers: [{elId, rect, text, coverBox}]}`） |
-| 17.3 | RPC | `updateCover` | 手動の上書きの矩形/置換語を変更（引数 `fileIndex, pageInFile, elId` + 任意で `rect, text`。`UpdateCoverCommand` で Undo へ push）。`rect` の検査は `addCover` と同じ `_parse_rect_arg` |
+| 17.3 | RPC | `updateCover` | 手動の上書きの矩形/置換語を変更（引数 `fileIndex, pageInFile, elId` + 任意で `rect, text`。`UpdateCoverCommand` で Undo へ push）。`rect` の検査は `addCover` と同じ `parse_rect_arg` |
 | 17.3.1 | RPC | `textFontChoices` | 文字の欄の書体の選択肢（引数なし。返り値 `{fonts: [{family, label, bold}]}`。先頭は「元のフォント（既定）」で `family: null`。`bold` は太字を選べるか） |
 | 17.3.2 | RPC | `editableText` | 編集欄に出す今の値（引数 `fileIndex, pageInFile, elId`。返り値 `{elId, text, family, size, bold, origBold, origBoldAllowed, sameCount, coverBox, coverBoxLocked, canRevert}`。null は「元のフォント」「自動」）。消した文字と、置換していない透明な OCR 文字は拒否 |
 | 17.3.3 | RPC | `editText` | 文字の文言・書体・大きさ・太字・背景の四角を変える（引数 `fileIndex, pageInFile, elId, scope, changes`。`scope` は `"one"` / `"page"`（このページの同じ語すべて）、`changes` は変える項目だけの `{text?, family?, size?, bold?, coverBox?}` で null は「元のフォント」「自動」へ戻す。`EditTextCommand` 1 本で Undo へ push し、`{count}` を返す）。大きさは 4〜72、太字の無い書体への `bold: true`・追加した文字以外を空にする指定・文字も四角も無くなる指定・画像の字の上に描く置換から四角を外す指定は拒否 |
@@ -163,7 +163,7 @@ title: PdfToSvg 仕様一覧（画面項目 / 入出力 / RPC・HTTP / テスト
 | 26 | `test_ocr_layer.py::test_degraded_seqno_index_leaves_text_visible` | seqno索引が候補数上限で照合を諦めた（`degraded`）ページで、文字に不可視判定を与えないこと | 索引degrade時も文字が可視のまま抽出される | 未 |
 | 27 | `test_pdftosvg_geometry_js.py::test_resizebycorner_*` ほか、`test_pdftosvg_app_flow_e2e.py::test_gray_figure_flow` | 角ハンドルの伸縮計算`resizeByCorner`（掴んだ角の移動・反対角の固定・反対辺を越えた入替・`MIN_SIZE_PT`未満へのクランプ）とハンドルのマークアップ`CORNER_HANDLES_HTML`の単体、手順4での伸縮操作が実際に矩形の幅・高さへ反映されること（E2E） | 伸縮計算が正しく、画面上の伸縮にも反映される | 未 |
 | 28 | `test_pdftosvg_geometry_js.py::test_rectfromdrag_*` | ドラッグの2点からページ内の矩形を作る`rectFromDrag`（ページ外へのはみ出しをページ内へ収める・引く向きの正規化・`MIN_SIZE_PT`未満の誤クリック拒否・収めた結果が`MIN_SIZE_PT`未満になる場合も拒否） | 手順3・4が共有する矩形確定ロジックが正しい | 未 |
-| 29 | `test_web_rpc.py::test_rect_arg_rejects_non_finite_values` ほか | 矩形検査の一本化`_parse_rect_arg`（非有限値は`deleteRegion`/`addBorder`のどちらからでも拒否、範囲削除はページ外の矩形も許容、枠線は同じ矩形をページ外として拒否） | 矩形検査がRPC全体で揃っている | 未 |
+| 29 | `test_web_rpc.py::test_rect_arg_rejects_non_finite_values` ほか | 矩形検査の一本化`parse_rect_arg`（非有限値は`deleteRegion`/`addBorder`のどちらからでも拒否、範囲削除はページ外の矩形も許容、枠線は同じ矩形をページ外として拒否） | 矩形検査がRPC全体で揃っている | 未 |
 | 30 | `test_resource_limits.py::test_raster_and_gray_pixel_caps_stay_equal` | `pdf_engine`（PyMuPDF の import 隔離のため複製）と`grayscale`が持つラスタ化の画素上限`MAX_RASTER_PIXELS`/`MAX_GRAY_IMAGE_PIXELS`の等値 | 対で保守する定数がずれていない | 未 |
 | 31 | `test_pdftosvg_app_flow_e2e.py::test_manual_cover_drag_past_the_page_edge_still_places_a_cover` | ページの端をまたいでドラッグしても上書きが置かれること（`rectFromDrag`のページ内クランプが効く）（E2E） | ページ外へ引いても上書きが成立する | 未 |
 | 32 | `test_pdftosvg_app_flow_e2e.py::test_manual_cover_delete_button_removes_cover_selected_with_cover_tool` ほか、`test_pdftosvg_state_js.py::test_transition_resetphaseui_*` ほか | 上書きツールのまま選んだ上書きを削除ボタンで消せること、ツール切替で要素の選択が解けること、手順を戻っても表示中のページが保たれツール・選択が既定へ戻ること（戻るボタンの4→3・3→2、ステップバーの4→3。2ページのPDFを使う）（E2E）と、`resetPhaseUi`の単体 | 手順を行き来したあとも上書きを削除でき、見ていたページへ戻れる | 未 |
@@ -227,3 +227,4 @@ title: PdfToSvg 仕様一覧（画面項目 / 入出力 / RPC・HTTP / テスト
 | 90 | `test_raw_text_edit.py` | 元の文字の書き直しと「元へ戻す」・Undo・複製、件数と一覧、書体だけなら左右の端が動かず辞書の候補に残ること、折返しの 1 行だけ直しても候補が消えないこと、背景の四角の付け外し（SVG と PDF で同じ）と外せない場合、`selectRegion` の id だけの指定、切り取り待ちの要素を消したときの置き場 | 元の文字を直しても、辞書・件数・書き出しと食い違わない | 未 |
 | 91 | `test_pdftosvg_app_flow_e2e.py::test_svg_export_uses_the_typed_name` ほか、`test_web_rpc.py::test_export_svg_uses_the_given_name`、`test_zip_entries.py` | SVG のファイル名を決めたときの 1 個・複数（ZIP と中身）・グレーモード・ZIP が分かれたときの名前、ページ指定の打ち直しとページの移動で名前が残ること、元が 2 つなら欄が出ないこと、使えない文字と空の扱い（E2E と単体） | 決めた名前で保存され、変えなければ従来と同じ名前になる | 未 |
 | 92 | `test_reflow.py`、`test_pdftosvg_app_flow_e2e.py::test_side_handle_joins_two_lines_and_splits_them_again` ほか | 左右の辺での行の分け直し: 1 行になる・行が増える・字の大きさが変わらない、元の行をつなぐ条件、「戻す」・Undo・複製・別ページ・辞書との組み合わせ、罫線を含む選択は今までどおり伸びること、引いている間は枠だけが動くこと（単体と E2E） | 折り返した文字を、字を伸ばさずに 1 行へ直せる | 未 |
+| 93 | `test_commands.py` | 編集の操作を表で回し、取り消しで要素が丸ごと元に戻ること、やり直しで同じ結果になること | 取り消しとやり直しが正しい | 未 |
