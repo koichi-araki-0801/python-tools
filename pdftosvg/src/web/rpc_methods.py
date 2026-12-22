@@ -60,6 +60,7 @@ from web.commands import (
     ReplaceTextCommand,
     RestoreCommand,
     RevertDictMatchCommand,
+    ScaleCommand,
     TextEdit,
     TransferCommand,
     UpdateBorderCommand,
@@ -284,7 +285,7 @@ def _page_fingerprint(page: Page) -> int:
 
     `dictionary/apply.py` の照合が見る値だけを入れる: 対象の絞り込み (`_text_elements` の
     deleted / manual_cover)、折返しの判定 (`_is_wrap_follower` の bbox / origin_y /
-    font_size)、行の中の並び (origin_x)、照合する文字 (text)、置換済みか (dict_match)、
+    font_size / stretch_x)、行の中の並び (origin_x)、照合する文字 (text)、置換済みか (dict_match)、
     文字の向き (rotation。向きのある文字は折返し連結から外れる)、手で編集したか
     (manual_style。手で編集した要素は置換し直さない)。
     照合が新しい値を見るようになったら、ここにも足すこと (足し忘れると覚えた古い件数が返る)。
@@ -304,6 +305,7 @@ def _page_fingerprint(page: Page) -> int:
                 e.origin_x,
                 e.origin_y,
                 e.font_size,
+                e.stretch_x,
                 e.rotation,
                 e.manual_style is None,
             )
@@ -887,14 +889,14 @@ def _rpc_selectRegion(s: WebSession, args: dict) -> dict:
     return {"elIds": [e.id for e in els], "bbox": _rect_payload(_union_bbox(els))}
 
 
-def _num_arg(value) -> float:
-    """移動量を有限の数値にする。bool と非数は日本語の ``ValueError``。"""
+def _num_arg(value, what: str = "移動量") -> float:
+    """``what`` の値を有限の数値にする。bool と非数は日本語の ``ValueError``。"""
     if (
         isinstance(value, bool)
         or not isinstance(value, (int, float))
         or not math.isfinite(value)
     ):
-        raise ValueError(f"移動量の指定が正しくありません: {value!r}")
+        raise ValueError(f"{what}の指定が正しくありません: {value!r}")
     return float(value)
 
 
@@ -923,6 +925,71 @@ def _rpc_moveElements(s: WebSession, args: dict) -> dict:
         return {"dx": 0, "dy": 0}
     s.undo.push(MoveCommand(pg, els, dx, dy))
     return {"dx": dx, "dy": dy}
+
+
+# 拡大縮小したあとの長い辺の下限 (pt)。画面の `geometry.js` の `MIN_SIZE_PT` と同じ値に保つ。
+_SCALE_MIN_PT = 4.0
+
+
+def _axis_cap(lo: float, hi: float, o: float, size: float) -> float:
+    """区間 lo〜hi を点 o のまわりに s 倍しても 0〜size に収まる最大の s (1 以上)。
+
+    端 e は o + (e - o) * s へ動く。もとからはみ出している端は数えない (押し戻さない)。
+    """
+    cap = math.inf
+    if hi > o and hi <= size:
+        cap = min(cap, (size - o) / (hi - o))
+    if lo < o and lo >= 0:
+        cap = min(cap, o / (o - lo))
+    return max(cap, 1.0)
+
+
+def _axis_floor(length: float) -> float:
+    return min(1.0, _SCALE_MIN_PT / length) if length > 0 else 1.0
+
+
+def _clamp_scale(
+    u: Rect, pg: Page, ox: float, oy: float, sx: float, sy: float
+) -> Tuple[float, float]:
+    """箱 u がページに収まり、小さくなりすぎない比へ丸める。
+
+    縦横が同じ比なら、きつい方に合わせて同じ比のまま丸める。別々なら軸ごとに丸め、
+    長さの無い軸 (水平線の縦など) は 1 にする。画面の `scaleLimit` と同じ式に保つ。
+    """
+    cap_x = _axis_cap(u.x, u.x1, ox, pg.width_pt)
+    cap_y = _axis_cap(u.y, u.y1, oy, pg.height_pt)
+    if sx == sy:
+        s = max(_axis_floor(max(u.w, u.h)), min(cap_x, cap_y, sx))
+        return (s, s) if max(u.w, u.h) > 0 else (1.0, 1.0)
+    return (
+        max(_axis_floor(u.w), min(cap_x, sx)) if u.w > 0 else 1.0,
+        max(_axis_floor(u.h), min(cap_y, sy)) if u.h > 0 else 1.0,
+    )
+
+
+def _rpc_scaleElements(s: WebSession, args: dict) -> dict:
+    """選んだ要素を点 (ox, oy) を基準に拡大縮小する (Undo 可)。
+
+    ページの外へ出る分と小さくなりすぎる分は丸め、実際の比を返す。
+    """
+    pg = s.page(_int_arg(args["fileIndex"]), _int_arg(args["pageInFile"]))
+    if _move_blocked(pg):
+        raise ValueError("スキャンした画像のページでは、文字や線を動かせません。")
+    ox, oy, sx, sy = (
+        _num_arg(args.get(k), "拡大縮小") for k in ("ox", "oy", "sx", "sy")
+    )
+    if sx <= 0 or sy <= 0:
+        raise ValueError("拡大縮小の比は 0 より大きい数値で指定してください。")
+    ids = _id_set_arg(args)
+    live = {e.id: e for e in pg.live_elements()}
+    if not ids or any(i not in live for i in ids):
+        raise ValueError("対象の要素が見つかりません。")
+    els = [live[i] for i in ids]
+    sx, sy = _clamp_scale(_union_bbox(els), pg, ox, oy, sx, sy)
+    if sx == 1.0 and sy == 1.0:
+        return {"sx": 1, "sy": 1}
+    s.undo.push(ScaleCommand(pg, els, ox, oy, sx, sy))
+    return {"sx": sx, "sy": sy}
 
 
 _PASTE_OFFSET_PT = 10.0  # 同じページへコピーを貼るときの右下へのずらし
@@ -1826,6 +1893,7 @@ _HANDLERS: Dict[str, Callable[[WebSession, dict], dict]] = {
     "deleteRegion": _rpc_deleteRegion,
     "selectRegion": _rpc_selectRegion,
     "moveElements": _rpc_moveElements,
+    "scaleElements": _rpc_scaleElements,
     "copyElements": _rpc_copyElements,
     "cutElements": _rpc_cutElements,
     "pasteElements": _rpc_pasteElements,

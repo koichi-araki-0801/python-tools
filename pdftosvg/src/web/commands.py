@@ -26,7 +26,7 @@ from model.elements import (
     TextElement,
     cover_origin,
 )
-from model.geometry_ops import translate_path_d
+from model.geometry_ops import AxisMap, map_path_d
 
 
 class DeleteCommand:
@@ -360,37 +360,28 @@ class UpdateBorderCommand:
         self.el.stroke_width = self.old_width
 
 
-def _shift_rect(r: Rect, dx: float, dy: float) -> Rect:
-    return Rect(r.x + dx, r.y + dy, r.w, r.h)
-
-
 _Change = Tuple[object, str, object, object]  # (対象, 属性名, 元の値, 新しい値)
 
 
-def _plan_translate(
-    picked: Sequence[Element],
-    by_id: dict,
-    dx: float,
-    dy: float,
-) -> List[_Change]:
-    """要素と、折返し置換の復元情報・削除済みの後続行を (dx, dy) 動かす変更表を作る。
+def _plan_map(picked: Sequence[Element], by_id: dict, m: AxisMap) -> List[_Change]:
+    """要素と、折返し置換の復元情報・削除済みの後続行を `m` で写す変更表を作る。
 
-    `MoveCommand` と `TransferCommand` / `clone_for_paste` が共有する。z は含めない
-    (動かし方が呼び出し元ごとに違うため)。Path / Image の座標列が動かせなければ
-    ValueError を投げる (何も書き換えない)。
+    移動 (`MoveCommand` / `TransferCommand` / `clone_for_paste`) と拡大縮小
+    (`ScaleCommand`) が共有する。z は含めない (動かし方が呼び出し元ごとに違うため)。
+    Path / Image の座標列が写せなければ ValueError を投げる (何も書き換えない)。
     """
     changes: List[_Change] = []
     done: set = set()
     for el in picked:
-        _plan_element(changes, el, dx, dy, done)
+        _plan_element(changes, el, m, done)
         info = el.dict_revert if isinstance(el, TextElement) else None
         if info is None:
             continue
-        _plan_revert(changes, info, dx, dy)
+        _plan_revert(changes, info, m)
         for ex_id in info.extra_ids:
             ex = by_id.get(ex_id)
             if ex is not None:
-                _plan_element(changes, ex, dx, dy, done)
+                _plan_element(changes, ex, m, done)
     return changes
 
 
@@ -398,40 +389,87 @@ def _add(changes: List[_Change], obj, attr: str, new) -> None:
     changes.append((obj, attr, getattr(obj, attr), new))
 
 
-def _plan_revert(
-    changes: List[_Change], info: DictRevertInfo, dx: float, dy: float
-) -> None:
-    _add(changes, info, "bbox", _shift_rect(info.bbox, dx, dy))
-    _add(changes, info, "origin_y", info.origin_y + dy)
+def _plan_revert(changes: List[_Change], info: DictRevertInfo, m: AxisMap) -> None:
+    """折返し置換の「戻す」先。後続行を持つのは横書きだけなので、行間は縦の比で写す。"""
+    _add(changes, info, "bbox", m.rect(info.bbox))
+    _add(changes, info, "origin_y", m.y(info.origin_y))
     if info.wrap_first_baseline is not None:
-        _add(changes, info, "wrap_first_baseline", info.wrap_first_baseline + dy)
+        _add(changes, info, "wrap_first_baseline", m.y(info.wrap_first_baseline))
+    if info.line_pitch is not None:
+        _add(changes, info, "line_pitch", info.line_pitch * m.sy)
 
 
-def _plan_element(
-    changes: List[_Change], el: Element, dx: float, dy: float, done: set
-) -> None:
+def _plan_element(changes: List[_Change], el: Element, m: AxisMap, done: set) -> None:
     if el.id in done:
         return
     done.add(el.id)
-    _add(changes, el, "bbox", _shift_rect(el.bbox, dx, dy))
+    if isinstance(el, RectElement):
+        _add(changes, el, "bbox", _map_rect_element(el, el.bbox, m))
+        _add(changes, el, "rect", _map_rect_element(el, el.rect, m))
+        return
+    _add(changes, el, "bbox", m.rect(el.bbox))
     if isinstance(el, TextElement):
-        _add(changes, el, "origin_x", el.origin_x + dx)
-        _add(changes, el, "origin_y", el.origin_y + dy)
-        if el.wrap_first_baseline is not None:
-            _add(changes, el, "wrap_first_baseline", el.wrap_first_baseline + dy)
+        _plan_text(changes, el, m)
     elif isinstance(el, LineElement):
-        _add(changes, el, "x0", el.x0 + dx)
-        _add(changes, el, "y0", el.y0 + dy)
-        _add(changes, el, "x1", el.x1 + dx)
-        _add(changes, el, "y1", el.y1 + dy)
-    elif isinstance(el, RectElement):
-        _add(changes, el, "rect", _shift_rect(el.rect, dx, dy))
+        _add(changes, el, "x0", m.x(el.x0))
+        _add(changes, el, "y0", m.y(el.y0))
+        _add(changes, el, "x1", m.x(el.x1))
+        _add(changes, el, "y1", m.y(el.y1))
     elif isinstance(el, PathElement):
-        _add(changes, el, "d", translate_path_d(el.d, dx, dy))
+        _add(changes, el, "d", map_path_d(el.d, m))
     elif isinstance(el, ImageElement):
-        _add(changes, el, "rect", _shift_rect(el.rect, dx, dy))
+        _add(changes, el, "rect", m.rect(el.rect))
         if el.clip_d:
-            _add(changes, el, "clip_d", translate_path_d(el.clip_d, dx, dy))
+            _add(changes, el, "clip_d", map_path_d(el.clip_d, m))
+        if m.sx != m.sy:
+            _add(changes, el, "stretched", True)
+
+
+def _plan_text(changes: List[_Change], el: TextElement, m: AxisMap) -> None:
+    """文字の位置と大きさ。字の大きさ・行間は文字の縦の比で写し、残った横の比を伸び率に持つ。
+
+    90/270 の向きの文字は、画面の横が文字の縦になる。
+    """
+    _add(changes, el, "origin_x", m.x(el.origin_x))
+    _add(changes, el, "origin_y", m.y(el.origin_y))
+    if el.wrap_first_baseline is not None:
+        _add(changes, el, "wrap_first_baseline", m.y(el.wrap_first_baseline))
+    along, across = (m.sy, m.sx) if el.rotation in (90, 270) else (m.sx, m.sy)
+    if along != across:
+        _add(changes, el, "stretch_x", el.stretch_x * along / across)
+    if across == 1.0:
+        return
+    _add(changes, el, "font_size", el.font_size * across)
+    if el.line_pitch is not None:
+        _add(changes, el, "line_pitch", el.line_pitch * across)
+    ms = el.manual_style
+    if ms is not None and ms.size is not None:
+        new = dataclasses.replace(ms, size=ms.size * across)
+        _add(changes, el, "manual_style", new)
+
+
+# 罫線を細い塗り矩形で描く PDF がある。短辺がこの太さ (pt) 以下で、長辺が短辺のこの倍率以上の
+# 塗りだけの矩形は罫線とみなし、線と同じく拡大縮小で太さを変えない (QR のセルは正方形なので
+# 当たらない)。画面のプレビュー (`move.js` の `isThinFill`) と同じ条件に保つ。
+RULE_MAX_THICKNESS = 2.0
+RULE_MIN_ASPECT = 4.0
+
+
+def _is_rule(el: RectElement) -> bool:
+    if el.stroke not in (None, "none") or el.fill is None:
+        return False
+    short, long = sorted((el.rect.w, el.rect.h))
+    return short <= RULE_MAX_THICKNESS and long >= short * RULE_MIN_ASPECT
+
+
+def _map_rect_element(el: RectElement, r: Rect, m: AxisMap) -> Rect:
+    """矩形を写す。罫線とみなす矩形は、太さを変えずに中心だけを動かす。"""
+    out = m.rect(r)
+    if not _is_rule(el):
+        return out
+    if el.rect.w < el.rect.h:
+        return Rect(out.x + (out.w - r.w) / 2, out.y, r.w, out.h)
+    return Rect(out.x, out.y + (out.h - r.h) / 2, out.w, r.h)
 
 
 def _apply(changes: List[_Change]) -> None:
@@ -459,10 +497,37 @@ class MoveCommand:
         self.pages = (page,)
         picked = sorted(elements, key=lambda e: e.z)
         by_id = {e.id: e for e in page.elements}
-        self._changes: List[_Change] = _plan_translate(picked, by_id, dx, dy)
+        self._changes: List[_Change] = _plan_map(picked, by_id, AxisMap(tx=dx, ty=dy))
         top = max((e.z for e in page.elements), default=0)
         for i, el in enumerate(picked, start=1):
             _add(self._changes, el, "z", top + i)
+
+    def redo(self) -> None:
+        _apply(self._changes)
+
+    def undo(self) -> None:
+        _unapply(self._changes)
+
+
+class ScaleCommand:
+    """選んだ要素を、点 (ox, oy) を動かさずに横 sx 倍・縦 sy 倍にする。
+
+    移動と同じく座標と字の大きさそのものを書き換える。線の太さと重なり順は変えない。
+    """
+
+    def __init__(
+        self,
+        page: Page,
+        elements: List[Element],
+        ox: float,
+        oy: float,
+        sx: float,
+        sy: float,
+    ):
+        self.label = "拡大縮小"
+        self.pages = (page,)
+        by_id = {e.id: e for e in page.elements}
+        self._changes = _plan_map(elements, by_id, AxisMap.scale_about(ox, oy, sx, sy))
 
     def redo(self) -> None:
         _apply(self._changes)
@@ -488,7 +553,7 @@ class TransferCommand:
         self._dst = dst
         picked = sorted(elements, key=lambda e: e.z)
         by_id = {e.id: e for e in src.elements}
-        self._changes: List[_Change] = _plan_translate(picked, by_id, dx, dy)
+        self._changes: List[_Change] = _plan_map(picked, by_id, AxisMap(tx=dx, ty=dy))
         # 移す集合 = 選んだ要素 + その後続行 (変更表に出た要素のうち重複を除いた順)
         moved: List[Element] = list(picked)
         for ex in (
@@ -570,7 +635,7 @@ def clone_for_paste(
         if isinstance(clone, TextElement):
             clone.dict_revert = None
         clones.append(clone)
-    _apply(_plan_translate(clones, {}, dx, dy))
+    _apply(_plan_map(clones, {}, AxisMap(tx=dx, ty=dy)))
     for i, clone in enumerate(clones, start=1):
         clone.z = top_z + i
     return clones

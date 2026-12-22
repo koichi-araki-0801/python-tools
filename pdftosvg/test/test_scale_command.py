@@ -1,0 +1,286 @@
+"""`ScaleCommand` と `scaleElements`: 選んだ要素を座標ごと拡大縮小する (Undo 可)。"""
+
+import copy
+import math
+import re
+
+import pytest
+from dictionary.store import DictionaryStore
+from export import svg_exporter
+from model import text_wrap
+from model.document import Document, Page
+from model.elements import (
+    DictMatch,
+    ImageElement,
+    LineElement,
+    ManualStyle,
+    PathElement,
+    Rect,
+    RectElement,
+)
+from model.geometry_ops import scale_path_d
+from web import rpc_methods
+from web.commands import (
+    ReplaceTextCommand,
+    RevertDictMatchCommand,
+    ScaleCommand,
+    UpdateCoverCommand,
+    clone_for_paste,
+)
+from web.rpc_methods import WebSession
+from web.undo_stack import UndoStack
+
+from .test_export_stretch import _KINDS, _el
+
+
+def _page(*els, w=500.0, h=500.0):
+    return Page(index=0, width_pt=w, height_pt=h, elements=list(els))
+
+
+def _scale(page, els, ox, oy, sx, sy):
+    cmd = ScaleCommand(page, els, ox, oy, sx, sy)
+    cmd.redo()
+    return cmd
+
+
+def _near(r, x, y, w, h):
+    assert (r.x, r.y, r.w, r.h) == pytest.approx((x, y, w, h))
+
+
+def test_scale_path_d():
+    assert scale_path_d("M10,10 L20,10 H30 V40 Z", 10, 10, 2, 3) == (
+        "M10,10 L30,10 H50 V100 Z"
+    )
+    with pytest.raises(ValueError):
+        scale_path_d("M0,0 l1,1", 0, 0, 2, 2)
+
+
+def test_scale_each_kind_keeps_line_widths():
+    ln = LineElement(bbox=Rect(10, 10, 20, 0), x0=10, y0=10, x1=30, y1=10, width=1.5)
+    rc = RectElement(bbox=Rect(10, 10, 20, 10), rect=Rect(10, 10, 20, 10))
+    pa = PathElement(bbox=Rect(10, 10, 10, 10), d="M10,10 L20,20 Z", stroke_width=2)
+    im = ImageElement(
+        bbox=Rect(20, 20, 10, 10), rect=Rect(20, 20, 10, 10), clip_d="M20,20 L30,30 Z"
+    )
+    _scale(_page(ln, rc, pa, im), [ln, rc, pa, im], 10, 10, 2, 3)
+    assert (ln.x0, ln.y0, ln.x1, ln.y1, ln.width) == (10, 10, 50, 10, 1.5)
+    _near(rc.rect, 10, 10, 40, 30)
+    _near(rc.bbox, 10, 10, 40, 30)
+    assert rc.stroke_width == 1.0
+    assert pa.d == "M10,10 L30,40 Z" and pa.stroke_width == 2
+    _near(im.rect, 30, 40, 20, 30)
+    assert im.clip_d == "M30,40 L50,70 Z" and im.stretched
+
+
+def test_uniform_scale_does_not_mark_image_stretched():
+    im = ImageElement(bbox=Rect(0, 0, 10, 10), rect=Rect(0, 0, 10, 10))
+    _scale(_page(im), [im], 0, 0, 2, 2)
+    assert not im.stretched
+
+
+def test_scale_keeps_z():
+    a, b = _el("raw", z=1), _el("raw", z=5)
+    _scale(_page(a, b), [a], 0, 0, 2, 2)
+    assert (a.z, b.z) == (1, 5)
+
+
+@pytest.mark.parametrize(
+    "rect,size",
+    [
+        (Rect(10, 20, 100, 0.5), (200, 0.5)),  # 横罫
+        (Rect(10, 20, 0.5, 100), (0.5, 200)),  # 縦罫
+        (Rect(10, 20, 3, 3), (6, 6)),  # QR のセル
+        (Rect(10, 20, 100, 5), (200, 10)),  # 帯
+    ],
+)
+def test_thin_filled_rect_keeps_its_thickness(rect, size):
+    """塗りだけの細い矩形は罫線なので、線と同じく太さを変えず中心だけ動かす。"""
+    rc = RectElement(bbox=rect, rect=rect, stroke=None, fill="#000000")
+    _scale(_page(rc), [rc], 10, 10, 2, 2)
+    cx, cy = rect.x + rect.w / 2, rect.y + rect.h / 2
+    assert rc.rect.x + rc.rect.w / 2 == pytest.approx(10 + (cx - 10) * 2)
+    assert rc.rect.y + rc.rect.h / 2 == pytest.approx(10 + (cy - 10) * 2)
+    assert (rc.rect.w, rc.rect.h) == pytest.approx(size)
+    assert rc.bbox == rc.rect
+
+
+def test_uniform_scale_scales_every_text_size():
+    t = _el("wrap", manual_style=ManualStyle(size=9.0))
+    _scale(_page(t), [t], 0, 0, 1.5, 1.5)
+    assert t.stretch_x == 1.0
+    assert t.font_size == pytest.approx(15)
+    assert t.line_pitch == pytest.approx(18)
+    assert t.manual_style.size == pytest.approx(13.5)
+    assert (t.origin_x, t.origin_y) == pytest.approx((60, 111))
+    assert t.wrap_first_baseline == pytest.approx(75)
+
+
+def test_free_scale_keeps_the_ratio_in_stretch():
+    t = _el("short")
+    _scale(_page(t), [t], 0, 0, 3, 2)
+    assert t.font_size == pytest.approx(20) and t.stretch_x == pytest.approx(1.5)
+    r = _el("short", rotation=90)  # 縦に進む文字は、画面の横が字の縦
+    _scale(_page(r), [r], 0, 0, 3, 2)
+    assert r.font_size == pytest.approx(30) and r.stretch_x == pytest.approx(2 / 3)
+
+
+def _drawn_xy(el):
+    """SVG に書いた x / y へ行列を当てた、実際に描かれる位置 (横書き)。"""
+    svg = svg_exporter._text_to_svg(el)
+    x, y = (float(re.search(rf' {a}="([^"]+)"', svg).group(1)) for a in "xy")
+    m = re.search(r"matrix\(([^)]*)\)", svg)
+    if m:
+        k, _, _, _, e, _ = map(float, m.group(1).split())
+        x = x * k + e
+    return x, y
+
+
+@pytest.mark.parametrize("kind", _KINDS)
+@pytest.mark.parametrize("sx,sy", [(2, 2), (3, 1), (1, 2.5), (0.7, 0.9)])
+def test_drawn_text_follows_the_scaled_point(kind, sx, sy):
+    """どの描き方でも、描く位置は元の位置を拡大縮小した点になり、行分けは変わらない。"""
+    el = _el(kind)
+    x, y = _drawn_xy(el)
+    rows = text_wrap.element_lines(el)
+    _scale(_page(el), [el], 20, 30, sx, sy)
+    assert _drawn_xy(el) == pytest.approx(
+        (20 + (x - 20) * sx, 30 + (y - 30) * sy), abs=0.01
+    )
+    assert text_wrap.element_lines(el) == rows
+
+
+def _replaced_pair():
+    a, b = _el("raw", dict_match=None), _el("raw", dict_match=None)
+    b.bbox, b.origin_y = Rect(40, 72, 80, 12), 82
+    page = _page(a, b)
+    ReplaceTextCommand(
+        a,
+        "訳語",
+        DictMatch("Abc Abc", "訳語"),
+        extras=[b],
+        new_bbox=Rect(40, 60, 80, 24),
+        wrap_align="left",
+        baseline_y=82,
+    ).redo()
+    return page, a, b
+
+
+def test_revert_after_scale_restores_the_scaled_original():
+    page, a, b = _replaced_pair()
+    _scale(page, [a], 0, 0, 2, 3)
+    RevertDictMatchCommand(a, [b]).redo()
+    assert a.text == "Abc" and not b.deleted
+    _near(a.bbox, 80, 180, 160, 36)
+    _near(b.bbox, 80, 216, 160, 36)
+    assert (a.origin_y, b.origin_y) == pytest.approx((210, 246))
+    assert a.stretch_x == b.stretch_x == pytest.approx(2 / 3)
+    assert a.font_size == b.font_size == pytest.approx(30)
+
+
+def test_undo_restores_everything():
+    page, a, _b = _replaced_pair()
+    im = ImageElement(bbox=Rect(0, 0, 9, 9), rect=Rect(0, 0, 9, 9))
+    cover = _el("cover", manual_style=ManualStyle(size=8.0))
+    page.elements += [im, cover]
+    before = copy.deepcopy(page.elements)
+    stack = UndoStack()
+    stack.push(ScaleCommand(page, [a, im, cover], 5, 5, 2, 3))
+    assert page.elements != before
+    stack.undo()
+    assert page.elements == before
+
+
+def test_clone_keeps_the_scaled_size():
+    t = _el("short")
+    _scale(_page(t), [t], 0, 0, 3, 2)
+    [c] = clone_for_paste([t], 0, 0, 0)
+    assert (c.font_size, c.stretch_x, c.bbox) == (t.font_size, t.stretch_x, t.bbox)
+
+
+def test_redrawing_a_cover_drops_the_stretch():
+    t = _el("cover")
+    _scale(_page(t), [t], 0, 0, 3, 1)
+    cmd = UpdateCoverCommand(t, Rect(0, 0, 50, 20), None, 14.0)
+    cmd.redo()
+    assert t.stretch_x == 1.0
+    cmd.undo()
+    assert t.stretch_x == pytest.approx(3)
+
+
+# ---- RPC ----
+
+
+def _session(tmp_path, *els, **kw):
+    s = WebSession(DictionaryStore(tmp_path / "d.json"), UndoStack())
+    s.docs = [Document(source_path="a.pdf", pages=[_page(*els, **kw)])]
+    return s
+
+
+def _call(s, els, ox, oy, sx, sy):
+    args = dict(fileIndex=0, pageInFile=0, ox=ox, oy=oy, sx=sx, sy=sy)
+    args["elIds"] = [e.id for e in els]
+    return rpc_methods.dispatch(s, "scaleElements", args)
+
+
+def _box(x, y, w, h):
+    return RectElement(bbox=Rect(x, y, w, h), rect=Rect(x, y, w, h))
+
+
+# (箱, 基準点, 比) -> 200 x 100 のページで実際に当たる比。JS の `scaleLimit` と同じ表
+SCALE_LIMIT_CASES = [
+    ((20, 10, 40, 20), (20, 10), (2, 2), (2, 2)),
+    ((20, 10, 40, 20), (20, 10), (9, 9), (4.5, 4.5)),  # 同じ比は、きつい方で揃える
+    ((20, 10, 40, 20), (20, 10), (9, 2), (4.5, 2)),  # 別々なら軸ごと
+    ((20, 10, 40, 20), (60, 30), (9, 9), (1.5, 1.5)),  # 右下が基準: 左と上の端
+    ((20, 10, 40, 20), (20, 10), (0.01, 0.01), (0.1, 0.1)),  # 長い辺が 4pt
+    ((20, 10, 40, 20), (20, 10), (0.01, 0.01001), (0.1, 0.2)),
+    ((20, 10, 40, 0), (20, 10), (3, 3), (3, 3)),  # 水平線
+    ((20, 10, 40, 0), (20, 10), (3, 0.5), (3, 1)),
+    ((20, 10, 3, 2), (20, 10), (0.5, 0.5), (1, 1)),  # もう小さい
+    (
+        (-10, 10, 40, 20),
+        (30, 30),
+        (1.2, 1.2),
+        (1.2, 1.2),
+    ),  # もとからはみ出した左は数えない
+    ((20, 10, 40, 20), (30, 15), (9, 9), (3, 3)),  # 基準点が箱の中: 左と上で止まる
+    ((20, 10, 40, 20), (10, 5), (9, 9), (3.8, 3.8)),  # 基準点が箱の外
+]
+
+
+@pytest.mark.parametrize("box,origin,want,got", SCALE_LIMIT_CASES)
+def test_scale_is_limited_to_the_page(tmp_path, box, origin, want, got):
+    el = _box(*box)
+    s = _session(tmp_path, el, w=200.0, h=100.0)
+    r = _call(s, [el], *origin, *want)
+    assert (r["sx"], r["sy"]) == pytest.approx(got)
+    assert el.bbox.w == pytest.approx(box[2] * got[0])
+
+
+def test_scale_that_changes_nothing_is_not_undoable(tmp_path):
+    el = _box(20, 10, 180, 20)
+    s = _session(tmp_path, el, w=200.0, h=100.0)
+    assert _call(s, [el], 20, 10, 2, 2) == {"sx": 1, "sy": 1}
+    assert not s.undo.canUndo()
+
+
+@pytest.mark.parametrize("bad", [0, -1, math.nan, math.inf, "2", None, True])
+def test_scale_rejects_bad_ratio(tmp_path, bad):
+    el = _box(20, 10, 40, 20)
+    s = _session(tmp_path, el)
+    with pytest.raises(ValueError):
+        _call(s, [el], 20, 10, bad, 1)
+    with pytest.raises(ValueError):
+        _call(s, [el], 20, 10, 1, bad)
+
+
+def test_scale_rejects_unknown_elements_and_blocked_page(tmp_path):
+    el = _box(20, 10, 40, 20)
+    s = _session(tmp_path, el)
+    with pytest.raises(ValueError):
+        _call(s, [], 20, 10, 2, 2)
+    with pytest.raises(ValueError):
+        _call(s, [_box(0, 0, 1, 1)], 20, 10, 2, 2)
+    s.docs[0].pages[0].is_scanned = True
+    with pytest.raises(ValueError, match="スキャン"):
+        _call(s, [el], 20, 10, 2, 2)

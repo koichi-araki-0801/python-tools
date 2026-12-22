@@ -69,6 +69,10 @@ def test_cached_state_equals_fresh_after_each_edit(session):
         ("undo", {}),
         ("moveElements", {**page0, "elIds": [beta], "dx": 0, "dy": 30}),
         (
+            "scaleElements",
+            {**page0, "elIds": [beta], "ox": 40, "oy": 90, "sx": 2, "sy": 1.5},
+        ),
+        (
             "addCover",
             {**page0, "rect": {"x": 150, "y": 100, "w": 60, "h": 12}, "text": "Alpha"},
         ),
@@ -90,6 +94,15 @@ def test_fingerprint_changes_with_origin_x(session):
     before = rpc_methods._page_fingerprint(page)
     el = next(e for e in page.elements if getattr(e, "text", None) == "Alpha")
     el.origin_x += 5
+    assert rpc_methods._page_fingerprint(page) != before
+
+
+def test_fingerprint_changes_with_stretch(session):
+    """折返しの束ね方は `stretch_x` も見るので、`stretch_x` だけが変わっても数え直す。"""
+    page = session.docs[0].pages[0]
+    before = rpc_methods._page_fingerprint(page)
+    el = next(e for e in page.elements if getattr(e, "text", None) == "Alpha")
+    el.stretch_x = 1.5
     assert rpc_methods._page_fingerprint(page) != before
 
 
