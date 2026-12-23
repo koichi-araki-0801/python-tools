@@ -1679,7 +1679,7 @@ def test_select_all_on_a_scanned_page_without_editable_text_explains(
     goto_step3(page, ocr_layer_pdf)
     page.click('[data-tool="move"]')
     page.keyboard.press("Control+a")
-    expect(page.locator("#toast")).to_contain_text("範囲で選択できません")
+    expect(page.locator("#toast")).to_contain_text("「文字追加」で直してください")
 
 
 def test_ocr_page_selects_only_editable_text(e2e_page, ocr_layer_pdf):

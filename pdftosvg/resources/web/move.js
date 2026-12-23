@@ -303,7 +303,7 @@ function selectAll() {
     return !isBackdrop(r, page) && (!isBlockedPage() || texts.indexOf(id) >= 0);
   });
   if (ids.length) { reselect(ids); }
-  else if (isBlockedPage()) { toast(BLOCKED_REGION_MSG); }
+  else if (isBlockedPage()) { toast(BLOCKED_CLICK_MSG); }
 }
 
 /** 画面の点の下にある、クリックで選ぶ要素の id (上から順に見る)。無ければ `null`。
