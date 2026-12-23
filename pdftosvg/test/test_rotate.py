@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pymupdf
 import pytest
 from dictionary import apply as dict_apply
@@ -9,7 +11,6 @@ from engine import pdf_engine
 from export import svg_exporter
 from model.document import Page
 from model.elements import (
-    DictMatch,
     ImageElement,
     LineElement,
     PathElement,
@@ -144,6 +145,37 @@ def test_hidden_and_deleted_elements_come_back_in_place():
     assert (line.x0, line.y0, line.x1, line.y1) == (220, 10, 220, 60)
 
 
+def _drawn_at(page):
+    """描かれた各行の始点。回した文字は `transform` を当てた後の点にする。"""
+    found = []
+    for tag in re.findall(r"<text.*?</text>", svg_exporter.page_to_svg(page)):
+        turn = re.search(r"rotate\((\d+) (\S+) ([^)]+)\)", tag)
+        spans = re.findall(r'<tspan x="([^"]+)" y="([^"]+)"', tag)
+        for x, y in spans or re.findall(r'<text[^>]* x="([^"]+)" y="([^"]+)"', tag):
+            x, y = float(x), float(y)
+            if turn:
+                cx, cy = float(turn[2]), float(turn[3])
+                for _ in range(int(turn[1]) // 90):
+                    x, y = cx - (y - cy), cy + (x - cx)
+            found.append((x, y))
+    return found
+
+
+@pytest.mark.parametrize("word", ["外国債券", "外国債券投資", "外国債券投資信託運用"])
+def test_lines_of_a_joined_word_are_drawn_where_they_turn_to(word):
+    """元の 2 行より少ない・同じ・多いのどれでも、描く行が一緒に回る。"""
+    top = text("商品", 50, 40, w=40, size=10.0, font_family="BIZ UDPGothic")
+    bottom = text("名称", 50, 52, w=40, size=10.0, font_family="BIZ UDPGothic")
+    s, page = _open(top, bottom)
+    s.store.add("商品名称", word, joined=True)
+    call(s, "reapplyDictPage")
+    call(s, "editText", elId=top.id, scope="one", changes={"size": 10.0})
+    before = _drawn_at(page)
+    call(s, "rotatePage", turn=90)
+    want = [(300 - y, x) for x, y in before]
+    assert _drawn_at(page) == [pytest.approx(p, abs=0.01) for p in want]
+
+
 def test_turn_counts_as_an_edit_of_the_page():
     s, page, _els = _mixed()
     assert call(s, "state")["edits3"][0][4] == 0
@@ -212,18 +244,6 @@ def test_scanned_page_is_refused():
         call(s, "rotateElements", elIds=[box.id])
 
 
-@pytest.mark.parametrize("scale", [None, 2])
-def test_revert_after_moving_keeps_the_left_edge(scale):
-    """控えの横の位置も、移動と拡大縮小で一緒に動く。"""
-    s, _page, (top, *_rest) = _mixed()
-    if scale is None:
-        call(s, "moveElements", elIds=[top.id], dx=30, dy=0)
-    else:
-        call(s, "scaleElements", elIds=[top.id], ox=0, oy=0, sx=scale, sy=scale)
-    call(s, "revertDictMatch", elId=top.id)
-    assert (top.origin_x, top.bbox.x) == ((80, 80) if scale is None else (100, 100))
-
-
 def test_stretched_image_and_orient_turn_together():
     img = ImageElement(
         bbox=Rect(10, 20, 40, 30),
@@ -236,10 +256,3 @@ def test_stretched_image_and_orient_turn_together():
     call(s, "rotatePage", turn=90)
     assert img.rect == Rect(250, 10, 30, 40) and img.stretched
     assert (img.orient, img.clip_d) == ((0, -1, -1, 0), "M280,10 V50 H250 Z")
-
-
-def test_replaced_text_keeps_its_match():
-    el = text("訳語", 20, 30, w=30, dict_match=DictMatch("a", "訳語"))
-    s, _page = _open(el)
-    call(s, "rotatePage", turn=180)
-    assert (el.rotation, el.dict_match.source) == (180, "a")

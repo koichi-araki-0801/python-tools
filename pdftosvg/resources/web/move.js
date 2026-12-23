@@ -43,7 +43,7 @@ var BLOCKED_CLICK_MSG = "画像の中の文字は選択できません。「文�
 // 背景を選んでしまうと、枠がページ全面に出て、空白のクリックで選択を解けなくなるため
 var BACKDROP_AREA_RATIO = 0.5;
 var TOO_LONG_MSG = "回すとページに収まりません。先に縮めるか、右の欄のボタンでページごと回してください。";
-var TURN_MARK_PX = 36; // 回すマークが枠の外に要る幅 (`styles.css` の `.move-box .turn`)
+var TURN_MARK_PX = 56; // 回すマークが枠の外に要る幅 (`styles.css` の `.move-box .turn`)
 var HANDLE_PX = 12; // つまみの外寸 (`styles.css` の `.move-box .h`)
 var SCALING_CLASS = "scaling"; // つまみを掴んでから描き直しが済むまで `ui.host` に付ける印 (見た目は変えない。E2E が確定を待つのに使う)
 var CUT_MARK_CLASS = "cut-pending"; // 切り取り待ちの要素の SVG ノードに付けるクラス
@@ -222,6 +222,7 @@ function addTurnMark(box) {
   b.type = "button"; b.className = "turn"; b.title = "右へ 90 度回す"; b.textContent = "↻";
   b.addEventListener("mousedown", function (e) { e.stopPropagation(); e.preventDefault(); });
   b.addEventListener("click", function () {
+    resetPercent(); // 確定していない % は捨てる (残すと、回したあとに欄から当たってしまう)
     // 矢印キーの残りと順に送る
     keyQueue = keyQueue.catch(function () {}).then(commitTurn);
   });
@@ -239,7 +240,8 @@ async function commitTurn() {
 }
 
 /** 選択枠を置く。辺がつまみより短い間は、辺のつまみを角のつまみの外へ逃がす印を付ける。回すマークは、
- *  紙の端では外に出すと切れて押せないので、上端では右横へ、右端では真上へ寄せる印を付ける */
+ *  紙の端では外に出すと切れて押せないので、上端では右横、右端では真上、右上の角では真下へ移す
+ *  印を付ける */
 function placeBox(box, rect, svgEl) {
   placeRect(box, rect, svgEl, ui.host);
   var r = box.getBoundingClientRect();
@@ -248,6 +250,7 @@ function placeBox(box, rect, svgEl) {
   var page = svgEl.getBoundingClientRect();
   box.classList.toggle("at-top", r.top - page.top < TURN_MARK_PX);
   box.classList.toggle("at-right", page.right - r.right < TURN_MARK_PX);
+  box.classList.toggle("at-bottom", page.bottom - r.bottom < TURN_MARK_PX);
 }
 
 /** `elIds` の SVG ノードを合わせた外接矩形 (ページ座標)。ノードが 1 つも無ければ `null` */

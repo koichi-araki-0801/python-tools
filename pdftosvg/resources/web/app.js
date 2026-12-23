@@ -1168,25 +1168,18 @@ import {
   // Undo / Redo のトーストの文言 (「ページ n の操作を」に続ける)
   var UNDO_DONE_MSG = Object.freeze({ undo: "取り消しました", redo: "やり直しました" });
 
-  /** 要素の位置が変わる操作を送り、描き直す。移動の選択は解いてから、同じ要素を選び直す
-   *  (解かないと、選択枠が動く前の場所に残る)。待つ間にページを移っていたら選び直さない。 */
-  async function rpcKeepingSelection(method, args) {
-    var key = pkey(), ids = pendingIds();
+  /** Undo / Redo (`kind`: "undo" | "redo")。戻した操作が表示中のページ以外にも及んだとき
+   *  (別のページへの貼り付けなど) は、ページは移らずにどのページの操作かをトーストで知らせる。
+   *  番号は「ページへ移動」の欄と同じファイル内の番号。移動の選択は解く (要素が元の位置へ
+   *  戻っても選択枠は動いた先に残ってしまうため)、描き直したあとに同じ要素を選び直す。 */
+  async function undoRedo(kind) {
+    var cur = S.PAGES[S.page], key = pkey(), ids = pendingIds();
     clearMoveSel();
     if (ids.length) { reserve(ids); } // 描き直しを待つ間の Esc・Delete・続けての Ctrl+Z にも、同じ選択を使う
     var mark = selectionMark();
-    var res = await rpc(method, args);
+    var res = await rpc(kind);
     await afterEdit();
     if (key === pkey()) { reselect(ids, mark); }
-    return res;
-  }
-
-  /** Undo / Redo (`kind`: "undo" | "redo")。戻した操作が表示中のページ以外にも及んだとき
-   *  (別のページへの貼り付けなど) は、ページは移らずにどのページの操作かをトーストで知らせる。
-   *  番号は「ページへ移動」の欄と同じファイル内の番号。 */
-  async function undoRedo(kind) {
-    var cur = S.PAGES[S.page];
-    var res = await rpcKeepingSelection(kind);
     var other = (res.pages || []).filter(function (p) {
       return !cur || p.fileIndex !== cur.fileIndex || p.pageInFile !== cur.pageInFile;
     })[0];
@@ -1196,8 +1189,12 @@ import {
   /** 表示中のページを中身ごと、時計回りに `turn` 度回す。横倒しの行は起こすと辞書に当たることが
    *  あるので、置き換えていない言葉があれば知らせる (自動では置き換えない) */
   async function turnPage(turn) {
-    var g = S.page;
-    await rpcKeepingSelection("rotatePage", pageArgs(S.PAGES[g], { turn: turn }));
+    var g = S.page, ids = pendingIds(), mark = selectionMark();
+    await rpc("rotatePage", pageArgs(S.PAGES[g], { turn: turn }));
+    await afterEdit();
+    if (g !== S.page) { return; }
+    // 選択は解かずに引き直す。解くと、右の欄に打ちかけた文字が消える
+    reselect(ids, mark);
     var pending = S.matches2[g].pending;
     if (pending) { toast("まだ置き換えていない言葉が " + pending + " か所あります。手順 2 で確かめてください"); }
   }

@@ -811,16 +811,15 @@ def line_ys(el: TextElement, k: int) -> Tuple[List[float], bool]:
 
     幅を引き直した文字 (`reflow`) の k <= n は、1 行目と最終行のベースラインの真ん中を中心に並べる
     (k = n なら元の位置と同じ)。
-    p は記録した `line_pitch` (手で大きさを固定したらその比で伸縮した `draw_pitch`)。行情報の
-    無い要素 (記録より前に置換したもの) は下揃えにし、行間は描く大きさ × `LINE_PITCH_RATIO`
-    にする。1 行の語は 1 行目を今の位置 (bbox の縦中央) に置いて下へ、上書きは行の固まり (高さ k 行分) を bbox の縦中央に置く。
+    p は記録した `line_pitch` (手で大きさを固定したらその比で伸縮した `draw_pitch`)。行をまとめて
+    いない文字の行間は、描く大きさ × `LINE_PITCH_RATIO` にする。1 行の語は 1 行目を今の位置 (bbox の縦中央) に置いて下へ、上書きは行の固まり (高さ k 行分) を bbox の縦中央に置く。
     """
     pitch = draw_size(el) * LINE_PITCH_RATIO
     if el.wrap_align is not None:
         pitch = draw_pitch(el) or pitch
         # 元の 1 行目。決めた大きさで伸び縮みする `pitch` でなく、元の行の間隔で求める
-        n = el.wrap_line_count or 1
-        first = el.origin_y - (n - 1) * (el.line_pitch or 0.0)
+        n = el.wrap_line_count
+        first = el.origin_y - (n - 1) * el.line_pitch
         if k > n:
             return [first + i * pitch for i in range(k)], False
         if el.reflow:

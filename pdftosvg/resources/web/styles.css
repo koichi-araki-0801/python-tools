@@ -517,11 +517,13 @@ textarea.multiline {
 /* 辺がつまみより短いときは、角のつまみと重ならないよう 1 つ分外へ出す */
 .move-box.narrow .h.n { top: -28px; } .move-box.narrow .h.s { bottom: -28px; }
 .move-box.short .h.w { left: -28px; } .move-box.short .h.e { right: -28px; }
-/* 右へ 90 度回すマーク。右上のつまみの外に置き、紙の上端では右横へ、右端では真上へ寄せる (角では枠の中) */
+/* 右へ 90 度回すマーク。右上のつまみの外に置く。紙の端では、つまみと重ならない所 (上端は右横・右端は真上・右上の
+   角は真下) へ移し、紙いっぱいの枠では中に入れる */
 .move-box .turn { position: absolute; right: -36px; top: -36px; width: 20px; height: 20px; padding: 0; border: 1px solid var(--accent); border-radius: 50%; background: #fff; color: var(--accent); font-size: 16px; line-height: 18px; cursor: pointer; }
-.move-box.at-top .turn { top: 0; }
-.move-box.at-right .turn { right: 2px; }
-.move-box.at-top.at-right .turn { top: 2px; }
+.move-box.at-top .turn { top: 0; right: -56px; }
+.move-box.at-right .turn { top: -56px; right: 0; }
+.move-box.at-top.at-right .turn { top: auto; bottom: -56px; }
+.move-box.at-top.at-right.at-bottom .turn { bottom: auto; top: 2px; right: 2px; }
 .float-tools .segment button:disabled { opacity: .45; cursor: not-allowed; }
 
 /* ============================================================

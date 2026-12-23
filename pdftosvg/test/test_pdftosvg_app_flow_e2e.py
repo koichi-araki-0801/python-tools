@@ -1701,27 +1701,56 @@ def _view_box(page):
     return [float(v) for v in box[2:]]
 
 
-def test_page_turns_with_its_content(e2e_page, vector_pdf):
+def _wait_turn(page, turn):
+    page.wait_for_function("(t) => window.__state.edits3[0].turn === t", arg=turn)
+
+
+def test_page_turns_with_its_content_and_undo(e2e_page, vector_pdf):
     page = e2e_page
     goto_step3(page, vector_pdf)
     page.click('[data-tool="move"]')
     _by_text(page, "Header A").click()
     _wait_sel(page, 1)
-    page.click("#turn-left")
-    page.wait_for_function("() => window.__state.edits3[0].turn === 270")
+    page.fill("#te-text", "打ちかけ")
+    page.click("#turn-right")
+    _wait_turn(page, 90)
     assert _view_box(page) == [200, 300]
-    _wait_sel(page, 1)  # 選んでいたものは、回した後も選んだまま
+    page.wait_for_timeout(800)
+    _wait_sel(page, 1)  # 選んでいたものも、打ちかけの文字も、回した後に残る
+    expect(page.locator("#te-text")).to_have_value("打ちかけ")
+    page.locator("#te-text").blur()
+    page.keyboard.press("Control+z")
+    _wait_turn(page, 0)
+    assert _view_box(page) == [300, 200]
+
+
+def test_turned_page_can_be_put_back_from_the_list(e2e_page, vector_pdf):
+    page = e2e_page
+    goto_step3(page, vector_pdf)
+    page.click('[data-tool="move"]')
+    page.click("#turn-left")
+    _wait_turn(page, 270)
     row = page.locator('#trim-dyn [data-kind="turn"]')
     expect(row).to_contain_text("左へ 90°")
     expect(page.locator("#pagenav-3")).to_contain_text("向き")
-    row.locator("button").click()  # 「戻す」は元の向きにする
-    page.wait_for_function("() => window.__state.edits3[0].turn === 0")
-    assert _view_box(page) == [300, 200]
+    row.locator("button").click()
+    _wait_turn(page, 0)
     expect(row).to_have_count(0)
-    page.click("#turn-right")
-    page.wait_for_function("() => window.__state.edits3[0].turn === 90")
-    page.keyboard.press("Control+z")
-    page.wait_for_function("() => window.__state.edits3[0].turn === 0")
+
+
+def test_turn_mark_drops_an_unconfirmed_percent(e2e_page, vector_pdf):
+    """確定していない % は、枠やつまみを触ったときと同じく捨てる。"""
+    page = e2e_page
+    goto_step3(page, vector_pdf)
+    page.click('[data-tool="move"]')
+    _by_text(page, "Header A").click()
+    _wait_sel(page, 1)
+    before = page.evaluate("() => window.__state.moveSel.limit")
+    page.fill("#scale-w", "200")
+    page.click("#trim-stage .move-box .turn")
+    page.wait_for_timeout(1000)
+    after = page.evaluate("() => window.__state.moveSel.limit")
+    assert (after["w"], after["h"]) == pytest.approx((before["h"], before["w"]))
 
 
 def test_turning_a_page_tells_about_unreplaced_words(e2e_page, vector_pdf):
@@ -1764,19 +1793,31 @@ def test_turn_mark_turns_the_selection(e2e_page, vector_pdf, pick):
 
 @pytest.mark.parametrize(
     "rect",
-    [(100, 2, 200, 14), (240, 80, 298, 100), (200, 2, 298, 40)],
-    ids=["top", "right", "corner"],
+    [(100, 2, 200, 7), (292, 80, 297, 140), (288, 2, 297, 11), (5, 2, 297, 9)],
+    ids=["top", "right", "corner", "wide"],
 )
 def test_turn_mark_can_be_pressed_at_the_page_edge(e2e_page, vector_pdf, rect):
-    """紙の端では、右上の外に出すと切れて押せない。"""
+    """紙の端では、右上の外に出すと切れて押せない。つまみや枠にも重ねない。"""
     page = e2e_page
     goto_step3(page, vector_pdf)
     page.click('[data-tool="border"]')
     drag_region(page, *rect)
     page.click('[data-tool="move"]')
     _outline(page, rect)
+    overlaps = page.evaluate("""() => {
+        const box = document.querySelector("#trim-stage .move-box");
+        const m = box.querySelector(".turn").getBoundingClientRect();
+        return [box, ...box.querySelectorAll(".h")].filter((n) => {
+            const r = n.getBoundingClientRect();
+            return r.left < m.right && m.left < r.right && r.top < m.bottom && m.top < r.bottom;
+        }).map((n) => n.className);
+    }""")
+    assert overlaps == []
     before = page.evaluate("() => window.__state.moveSel.limit")
     page.click("#trim-stage .move-box .turn")  # 切れていれば、ここで押せずに失敗する
+    if rect[2] - rect[0] > 200:
+        expect(page.locator("#toast")).to_contain_text("回すとページに収まりません")
+        return
     page.wait_for_function(
         "(h) => Math.abs(window.__state.moveSel.limit.w - h) < 0.01", arg=before["h"]
     )

@@ -398,7 +398,7 @@ def test_move_then_revert_stays_at_moved_place():
     top, bottom = _wrapped_pair()
     MoveCommand(_page(top, bottom), [top], 5, 7).redo()
     RevertDictMatchCommand(top, [bottom]).redo()
-    assert (top.bbox, top.origin_y) == (Rect(55, 35, 20, 12), 47)
+    assert (top.bbox, top.origin_x, top.origin_y) == (Rect(55, 35, 20, 12), 55, 47)
     assert bottom.bbox == Rect(55, 47, 20, 12)
     assert (bottom.origin_x, bottom.origin_y) == (55, 59)
     assert top.wrap_line_count is None
@@ -607,12 +607,14 @@ def test_drawn_text_follows_the_scaled_point(kind, sx, sy):
 
 def test_revert_after_scale_restores_the_scaled_original():
     top, bottom = _wrapped_pair()
+    left = top.origin_x
     _scale(_page(top, bottom), [top], 0, 0, 2, 3)
     RevertDictMatchCommand(top, [bottom]).redo()
     assert top.text == "商品" and not bottom.deleted
     _near(top.bbox, 100, 84, 40, 36)
     _near(bottom.bbox, 100, 120, 40, 36)
     assert (top.origin_y, bottom.origin_y) == pytest.approx((120, 156))
+    assert top.origin_x == bottom.origin_x == pytest.approx(left * 2)
     assert top.stretch_x == bottom.stretch_x == pytest.approx(2 / 3)
     assert top.font_size == bottom.font_size == pytest.approx(36)
 

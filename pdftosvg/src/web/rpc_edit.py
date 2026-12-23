@@ -322,9 +322,11 @@ def _rpc_rotatePage(s: WebSession, args: dict) -> dict:
         raise ValueError(f"回す角度の指定が正しくありません: {turn!r}")
     pg = _movable_page(s, args)
     s.undo.beginMacro()
-    for _ in range(int(turn) // 90):
-        s.undo.push(RotatePageCommand(pg))
-    s.undo.endMacro()
+    try:
+        for _ in range(int(turn) // 90):
+            s.undo.push(RotatePageCommand(pg))
+    finally:  # 回せない図形で止まっても、まとめを閉じないと後の操作が積まれない
+        s.undo.endMacro()
     return {"turn": pg.turn}
 
 
