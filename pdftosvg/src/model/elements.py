@@ -203,16 +203,13 @@ class DictRevertInfo:
     manual_style: Optional["ManualStyle"] = None
     cover_box: Optional[bool] = None
     reflow: bool = False
-    # None = 戻すときに触らない
-    original_text: Optional[str] = None
-    font_size: Optional[float] = None
+    original_text: Optional[str] = None  # None = 戻すときに触らない
 
     def values(self) -> dict:
         """要素へ書き戻す項目 (項目名 -> 値)。"""
         out = {name: getattr(self, name) for name in _REVERT_FIELDS}
-        for name in ("original_text", "font_size"):
-            if out[name] is None:
-                del out[name]
+        if self.original_text is None:
+            del out["original_text"]
         return out
 
 
@@ -285,6 +282,9 @@ class TextElement(Element):
     # 左右の辺で幅を引き直した印 (`wrap_align` を持つ要素だけ)。字を縮めずに行を分け、元の行数
     # より減った行は元の行の固まりの縦中央に置く。
     reflow: bool = False
+    # 分け直したときに描いていた字の大きさ。元の行数へ収めるために縮めていた語を、分け直した後も
+    # 同じ大きさで描くために使う。None = `font_size` のまま。
+    reflow_size: Optional[float] = None
     # 元の行の実際の幅 / 見積もりの幅。元の文字をつないだとき (`ReflowCommand`) に求め、
     # 行分けの幅の補正に使う (見積もりは字幅の詰まった書体で 1〜2 割大きい)。
     advance_ratio: float = 1.0

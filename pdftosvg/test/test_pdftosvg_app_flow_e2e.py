@@ -1576,6 +1576,46 @@ def test_keys_act_on_a_selection_that_is_still_loading(e2e_page, vector_pdf, key
     expect(drawn).to_have_count(total if left is None else left)
 
 
+def test_a_selection_abandoned_by_a_page_change_is_forgotten(
+    e2e_page, vector_two_page_pdf
+):
+    """応答の前にページを移ったら、戻ってきても選んだことにならず、Delete で消えない。"""
+    page = e2e_page
+    goto_step3(page, vector_two_page_pdf)
+    drawn = page.locator("#trim-stage svg [data-el]")
+    total = drawn.count()
+    page.click('[data-tool="move"]')
+    _slow_rpc(page, "selectRegion")
+    page.keyboard.press("Control+a")
+    page.click("#next-page-3")
+    page.wait_for_function("() => window.__state.page === 1")
+    page.wait_for_timeout(1000)
+    page.click("#prev-page-3")
+    page.wait_for_function("() => window.__state.page === 0")
+    expect(page.locator("#btn-deletesel")).to_be_disabled()
+    page.keyboard.press("Delete")
+    page.wait_for_timeout(500)
+    expect(drawn).to_have_count(total)
+
+
+def test_undo_twice_keeps_the_selection(e2e_page, vector_pdf):
+    page = e2e_page
+    goto_step3(page, vector_pdf)
+    page.click('[data-tool="move"]')
+    _by_text(page, "Header A").click()
+    _wait_sel(page, 1)
+    for _ in range(2):
+        page.keyboard.press("ArrowRight")
+    page.wait_for_function("() => window.__state.moveSel.limit.x >= 51.5")
+    page.wait_for_timeout(300)
+    _slow_rpc(page, "state")
+    page.keyboard.press("Control+z")
+    page.keyboard.press("Control+z")
+    page.wait_for_timeout(2500)
+    _wait_sel(page, 1)
+    expect(page.locator("#trim-stage .move-box")).to_have_count(1)
+
+
 @pytest.mark.parametrize("action", ["apply", "undo"])
 def test_a_new_selection_survives_a_redraw(e2e_page, vector_pdf, action):
     """「適用」や Ctrl+Z の描き直しを待つ間に選んだ文字を、前の選択へ戻さない。"""

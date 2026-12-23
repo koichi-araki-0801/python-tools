@@ -122,6 +122,13 @@ def _rpc_deleteRegion(s: WebSession, args: dict) -> dict:
     return {"deleted": len(els)}
 
 
+def _movable_page(s: WebSession, args: dict) -> Page:
+    pg = s.page(int_arg(args["fileIndex"]), int_arg(args["pageInFile"]))
+    if is_move_blocked(pg):
+        raise ValueError("スキャンした画像のページでは、文字や線を動かせません。")
+    return pg
+
+
 def _selected_elements(pg: Page, args: dict) -> List[Element]:
     """画面で選んだ要素 (`elIds`)。1 つも無いか、消えた要素が混ざっていれば `ValueError`。"""
     ids = id_set_arg(args)
@@ -188,9 +195,7 @@ def _clamp_move(u: Rect, pg: Page, dx: float, dy: float) -> Tuple[float, float]:
 
 def _rpc_moveElements(s: WebSession, args: dict) -> dict:
     """選んだ要素を平行移動する (Undo 可)。ページ外へ出る分は丸め、実際の量を返す。"""
-    pg = s.page(int_arg(args["fileIndex"]), int_arg(args["pageInFile"]))
-    if is_move_blocked(pg):
-        raise ValueError("スキャンした画像のページでは、文字や線を動かせません。")
+    pg = _movable_page(s, args)
     dx = _num_arg(args.get("dx"))
     dy = _num_arg(args.get("dy"))
     els = _selected_elements(pg, args)
@@ -246,9 +251,7 @@ def _rpc_scaleElements(s: WebSession, args: dict) -> dict:
 
     ページの外へ出る分と小さくなりすぎる分は丸め、実際の比と、動いた後の箱の和を返す。
     """
-    pg = s.page(int_arg(args["fileIndex"]), int_arg(args["pageInFile"]))
-    if is_move_blocked(pg):
-        raise ValueError("スキャンした画像のページでは、文字や線を動かせません。")
+    pg = _movable_page(s, args)
     ox, oy, sx, sy = (
         _num_arg(args.get(k), "拡大縮小") for k in ("ox", "oy", "sx", "sy")
     )
@@ -275,9 +278,7 @@ def _rpc_reflowText(s: WebSession, args: dict) -> dict:
     元の文字の行を 2 つ以上選んでいれば 1 つにつなぐ。残った要素の id と新しい箱、つないだ行の数
     (つながなければ 0) を返す。
     """
-    pg = s.page(int_arg(args["fileIndex"]), int_arg(args["pageInFile"]))
-    if is_move_blocked(pg):
-        raise ValueError("スキャンした画像のページでは、文字や線を動かせません。")
+    pg = _movable_page(s, args)
     x0, x1 = (_num_arg(args.get(k), "幅") for k in ("x0", "x1"))
     els = _selected_elements(pg, args)
     if not can_reflow(pg, els):
@@ -300,18 +301,12 @@ _PASTE_OFFSET_PT = 10.0  # 同じページへコピーを貼るときの右下�
 
 def _set_clipboard(s: WebSession, kind: str, args: dict) -> dict:
     """copy / cut 共通。検証は `moveElements` と同じ (動かせないページ → 対象の生存)。"""
-    fi = int_arg(args["fileIndex"])
-    pg = s.page(fi, int_arg(args["pageInFile"]))
-    if is_move_blocked(pg):
-        raise ValueError("スキャンした画像のページでは、文字や線を動かせません。")
-    ids = id_set_arg(args)
-    live = {e.id: e for e in pg.live_elements()}
-    if not ids or any(i not in live for i in ids):
-        raise ValueError("対象の要素が見つかりません。")
-    els = sorted((live[i] for i in ids), key=lambda e: e.z)
+    pg = _movable_page(s, args)
+    els = sorted(_selected_elements(pg, args), key=lambda e: e.z)
     # copy はこの時点の写しを持つ (あとで元を編集しても貼る中身は変わらない)。
     snapshot = [copy.deepcopy(e) for e in els] if kind == "copy" else []
-    s.clipboard = Clipboard(kind, s.docs[fi].file_id, pg, [e.id for e in els], snapshot)
+    file_id = s.docs[args["fileIndex"]].file_id
+    s.clipboard = Clipboard(kind, file_id, pg, [e.id for e in els], snapshot)
     return {}
 
 

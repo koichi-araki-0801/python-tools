@@ -65,6 +65,7 @@ let selKey = null; // `S.moveSel` を選んだページのキー (`pkey()`)
 let drag = null;   // 選択枠のドラッグ中の状態 { origin, nodes, box, delta }
 // 送ったが応答待ちの選択の id。続けて Ctrl+クリックしたとき、先のクリックの分を落とさないために使う
 let wantedIds = null;
+let wantedKey = null; // `wantedIds` を選んだページのキー
 let selSeq = 0;    // 選択を引く RPC の通し番号 (古い応答を捨てる)
 let scaling = null; // つまみのドラッグ中の状態 { handle, off, nodes, box, svgEl, m, reflow }
 // 矢印キーの移動を 1 本ずつ順に送るための待ち行列。押しっぱなしで RPC が重なると、前の移動の
@@ -113,7 +114,13 @@ function isBlockedPage() { return !!S.moveBlocked[S.page]; }
 function selectedIds() { var s = currentSel(); return s ? s.elIds.slice() : []; }
 
 /** 選ぼうとしている要素の id。応答を待っている選択があればそれ、無ければ今の選択 */
-function pendingIds() { return wantedIds || selectedIds(); }
+function pendingIds() {
+  if (wantedKey !== pkey()) { wantedIds = null; } // 別のページで選びかけたもの
+  return wantedIds || selectedIds();
+}
+
+/** 応答を待つ間のキーやクリックが見る、選びかけの id を覚える */
+function reserve(ids) { wantedIds = ids; wantedKey = pkey(); }
 
 /** 今のページの選択。別のページで選んだものなら捨てて `null` を返す */
 function currentSel() {
@@ -260,7 +267,10 @@ async function requestSel(args) {
     return true;
   }
   // 取得中にページかツールが変わったか、別の選択を始めていたら捨てる
-  if (seq !== selSeq || key !== pkey() || !isMoveActive()) { return true; }
+  if (seq !== selSeq || key !== pkey() || !isMoveActive()) {
+    if (wantedIds === sent) { wantedIds = null; }
+    return true;
+  }
   if (!res.elIds.length) { clearMoveSel(); return false; }
   if (wantedIds === sent) { wantedIds = null; } // 待つ間に次を予約していたら、その分は残す
   S.moveSel = { elIds: res.elIds, bbox: null, limit: res.bbox, reflow: res.reflow };
@@ -275,7 +285,7 @@ async function selectInRegion(rect, additive) {
   if (isBlockedPage()) { toast(BLOCKED_REGION_MSG); return; }
   var ids = drawnIdsInRect(ui.host.querySelector("svg"), rect);
   if (additive) { ids = ids.concat(pendingIds()); }
-  if (ids.length) { wantedIds = ids; }
+  if (ids.length) { reserve(ids); }
   if (!(await requestSel({ rect: rect, drawnIds: ids }))) { toast(NO_ELEMENTS_MSG); }
 }
 
@@ -292,7 +302,7 @@ function selectAll() {
   var ids = drawnIds(svgEl, function (r, id) {
     return !isBackdrop(r, page) && (!isBlockedPage() || texts.indexOf(id) >= 0);
   });
-  if (ids.length) { wantedIds = ids; reselect(ids); }
+  if (ids.length) { reserve(ids); reselect(ids); }
   else if (isBlockedPage()) { toast(BLOCKED_REGION_MSG); }
 }
 
@@ -322,7 +332,7 @@ function pickElement(id, additive) {
     ids = base.indexOf(id) < 0 ? base.concat(id) : base.filter(function (x) { return x !== id; });
   }
   if (!ids.length) { clearMoveSel(); return; }
-  wantedIds = ids;
+  reserve(ids);
   reselect(ids);
 }
 

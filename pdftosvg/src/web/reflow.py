@@ -201,7 +201,7 @@ class ReflowCommand(ChangeCommand):
         fields = _join_fields(run) if self.extras else {}
         if not self.extras and fixed_size(self.head) is None:
             # 元の行数へ収めるために縮めていた語は、今の大きさのまま行を分ける
-            fields["font_size"] = element_layout(self.head)[1]
+            fields["reflow_size"] = element_layout(self.head)[1]
         box = fields.get("bbox", self.head.bbox)
         fields.update(bbox=Rect(x0, box.y, x1 - x0, box.h), reflow=True)
         self._set(self.head, **fields)

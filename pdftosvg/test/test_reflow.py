@@ -226,12 +226,13 @@ def test_dictionary_does_not_fold_more_lines_into_a_joined_text():
         (("10", "% p.a."), "10% p.a."),
         (("$", "100"), "$100"),
         (("△", "1,234"), "△1,234"),
+        (("±", "5"), "±5"),
         (("inter-", "national"), "inter-national"),
         (("A -", "B"), "A - B"),
         (("ｶﾌﾞ", "ｼｷ"), "ｶﾌﾞｼｷ"),
     ],
 )
-def test_join_puts_a_space_only_between_latin_words(tops, want):
+def test_joined_lines_get_a_space_only_where_it_is_needed(tops, want):
     els = [_raw(t, 100.0 + 12 * i, w=60.0) for i, t in enumerate(tops)]
     s, _page = _session(*els)
     _reflow(s, els, 40, 300)
@@ -271,20 +272,56 @@ def test_fixing_a_word_keeps_the_lines_and_another_font_is_measured_again():
     assert "textLength" not in svg_exporter.page_to_svg(page)
 
 
-def test_a_shrunk_word_keeps_its_size():
-    """元の行数へ収めるために縮めた語は、分け直しても、拡大してから戻しても大きさが合う。"""
+def _reflowed_shrunk_word():
+    """元の行数へ収めるために縮んだ語を、ほぼ同じ幅で分け直したもの。(session, 要素, 縮んだ大きさ)"""
     els = _pair()
     s, _page = _session(*els, joined_word=("".join(_LINES), "外国債券投資信託報告"))
     call(s, "reapplyDictPage")
-    head = els[0]
-    size = text_wrap.element_layout(head)[1]
+    size = text_wrap.element_layout(els[0])[1]
     assert size < 10
-    _reflow(s, [head], 40, 82)
-    assert text_wrap.element_layout(head)[1] == size
-    call(s, "scaleElements", elIds=[head.id], ox=40, oy=91, sx=2, sy=2)
-    assert text_wrap.element_layout(head)[1] == pytest.approx(size * 2)
-    call(s, "revertDictMatch", elId=head.id)
+    _reflow(s, [els[0]], 40, 82)
+    return s, els, size
+
+
+def test_a_shrunk_word_keeps_its_size():
+    _s, els, size = _reflowed_shrunk_word()
+    assert text_wrap.element_layout(els[0])[1] == size
+
+
+def test_a_shrunk_word_can_be_scaled_and_then_reverted():
+    s, els, size = _reflowed_shrunk_word()
+    call(s, "scaleElements", elIds=[els[0].id], ox=40, oy=91, sx=2, sy=2)
+    assert text_wrap.element_layout(els[0])[1] == pytest.approx(size * 2)
+    call(s, "revertDictMatch", elId=els[0].id)
     assert [e.font_size for e in els] == pytest.approx([20, 20])
+
+
+def test_a_shrunk_word_set_back_to_its_size_has_the_original_pitch():
+    s, els, _size = _reflowed_shrunk_word()
+    call(s, "editText", elId=els[0].id, scope="one", changes={"size": 10.0})
+    assert text_style.draw_pitch(els[0]) == 12
+
+
+def test_a_size_set_by_hand_survives_scaling_and_reverting():
+    els = _pair()
+    s, _page = _session(*els, joined_word=("".join(_LINES), "合計"))
+    for e in els:
+        call(s, "editText", elId=e.id, scope="one", changes={"size": 12.0})
+    _reflow(s, els, 40, 200)
+    call(s, "scaleElements", elIds=[els[0].id], ox=40, oy=91, sx=2, sy=2)
+    call(s, "reapplyDictPage")
+    call(s, "revertDictMatch", elId=els[0].id)
+    assert [text_style.draw_size(e) for e in els] == [24, 24]
+
+
+def test_a_pasted_copy_is_picked_as_a_joined_word():
+    els = _pair()
+    s, page = _session(*els)
+    _reflow(s, els, 40, 130)
+    call(s, "copyElements", elIds=[els[0].id])
+    call(s, "pasteElements")
+    clone = page.live_elements()[-1]
+    assert dict_apply.joined_candidate(page, clone, True) == ("".join(_LINES), True)
 
 
 def test_nothing_is_recorded_when_the_width_does_not_change():

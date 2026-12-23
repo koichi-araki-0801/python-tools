@@ -78,7 +78,7 @@ def normalize_newlines(text: str) -> str:
     return "\n".join(out)
 
 
-def _is_char_unit(ch: str) -> bool:
+def is_char_unit(ch: str) -> bool:
     """1 文字ずつ詰める文字か (CJK または東アジア全角・広幅)。"""
     return bool(CJK_CHAR.match(ch)) or unicodedata.east_asian_width(ch) in ("W", "F")
 
@@ -111,7 +111,7 @@ def _tokenize(para: str) -> List[str]:
     while i < len(para):
         ch = para[i]
         end = -1
-        if ch in _BRACKET_PAIRS and (not word or _is_char_unit(ch)):
+        if ch in _BRACKET_PAIRS and (not word or is_char_unit(ch)):
             end = _bracket_end(para, i)
         # 空白を含む括弧書きは折れる余地を残すため、まとめない。
         if end > i and not any(c.isspace() for c in para[i:end]):
@@ -122,7 +122,7 @@ def _tokenize(para: str) -> List[str]:
             i = end + 1
             continue
         i += 1
-        if _is_char_unit(ch) or ch.isspace():
+        if is_char_unit(ch) or ch.isspace():
             if word:
                 tokens.append(word)
                 word = ""
@@ -240,7 +240,7 @@ class _Wrapper:
         for tok in tokens:
             if tok.isspace():
                 self._put_space(tok)
-            elif len(tok) == 1 and _is_char_unit(tok):
+            elif len(tok) == 1 and is_char_unit(tok):
                 self._put_char(tok)
             else:
                 self._put_word(tok)

@@ -9,7 +9,6 @@ PDF には意味的な「表ヘッダ」が無いため、ヒューリスティ�
 from __future__ import annotations
 
 import re
-import unicodedata
 from dataclasses import dataclass, replace
 from typing import List, Optional, Sequence, Tuple
 
@@ -19,8 +18,8 @@ from model.elements import (
     Rect,
     TextElement,
 )
-from model.text_style import is_hand_worded, is_joined_raw
-from model.text_wrap import CJK_CHAR, element_overflow, layout_box, target_overflow
+from model.text_style import is_hand_worded, is_joined_raw, is_raw_text
+from model.text_wrap import element_overflow, is_char_unit, layout_box, target_overflow
 
 from dictionary.store import DictionaryStore
 
@@ -232,7 +231,7 @@ def detect_headers(page: Page) -> None:
 
 # 行の境目で空白をはさまない文字 (和文のほか)
 _NO_SPACE_BEFORE = tuple(")]},.:;!?%")
-_NO_SPACE_AFTER = tuple("([{$¥€£△▲")
+_NO_SPACE_AFTER = tuple("([{$¥€£±△▲▼")
 _WORD_HYPHEN = re.compile(r"[A-Za-z0-9]-$")
 
 
@@ -249,15 +248,11 @@ def join_lines(parts: Sequence[str]) -> str:
 
 
 def _needs_space(left: str, right: str) -> bool:
-    if not left or not right or any(_is_wide(c) for c in (left[-1], right[0])):
+    if not left or not right or any(is_char_unit(c) for c in (left[-1], right[0])):
         return False
     if left.endswith(_NO_SPACE_AFTER) or _WORD_HYPHEN.search(left):
         return False
     return not right.startswith(_NO_SPACE_BEFORE)
-
-
-def _is_wide(c: str) -> bool:
-    return unicodedata.east_asian_width(c) in "WF" or bool(CJK_CHAR.match(c))
 
 
 def _lookup_joined(
@@ -293,7 +288,8 @@ def joined_candidate(
     for group in _wrap_groups(texts):
         if any(t is element for t in group):
             if len(group) < 2:
-                return element.text.strip(), is_joined_raw(element)
+                # 貼り付けたコピーは控えを持たないので、控えの有無では見分けない
+                return element.text.strip(), element.reflow and is_raw_text(element)
             return join_lines([t.text for t in group]), True
     return element.text.strip(), False
 

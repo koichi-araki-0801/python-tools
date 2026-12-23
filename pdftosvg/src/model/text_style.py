@@ -43,6 +43,8 @@ def fixed_size(el: TextElement) -> Optional[float]:
 
 def draw_size(el: TextElement) -> float:
     size = fixed_size(el)
+    if size is None and el.reflow:
+        size = el.reflow_size
     return size if size is not None else el.font_size
 
 

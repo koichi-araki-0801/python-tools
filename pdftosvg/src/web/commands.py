@@ -277,14 +277,18 @@ def _plan_text(changes: List[_Change], el: TextElement, m: AxisMap) -> None:
     if across == 1.0:
         return
     _add(changes, el, "font_size", el.font_size * across)
-    if el.dict_revert is not None and el.dict_revert.font_size is not None:
-        _add(changes, el.dict_revert, "font_size", el.dict_revert.font_size * across)
+    if el.reflow_size is not None:
+        _add(changes, el, "reflow_size", el.reflow_size * across)
     if el.line_pitch is not None:
         _add(changes, el, "line_pitch", el.line_pitch * across)
-    ms = el.manual_style
-    if ms is not None and ms.size is not None:
-        new = dataclasses.replace(ms, size=ms.size * across)
-        _add(changes, el, "manual_style", new)
+    for owner in (
+        el,
+        el.dict_revert,
+    ):  # 「戻す」で書き戻す控えの大きさも、同じ比で変える
+        ms = owner.manual_style if owner is not None else None
+        if ms is not None and ms.size is not None:
+            new = dataclasses.replace(ms, size=ms.size * across)
+            _add(changes, owner, "manual_style", new)
 
 
 # 罫線を細い塗り矩形で描く PDF がある。短辺がこの太さ (pt) 以下で、長辺が短辺のこの倍率以上の
