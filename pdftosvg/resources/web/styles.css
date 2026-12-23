@@ -474,11 +474,10 @@ textarea.multiline {
 .textedit-opts .te-bold svg { width: 16px; height: 16px; }
 .textedit-opts .btn { justify-content: center; }
 .tool-move #trim-stage svg [data-el] { cursor: pointer; }
-/* 手順 3 の右パネルは、道具の欄を出して収まらないときだけ縦にスクロールする。欄を出している間は「このページの編集」と
-   「使い方」を縮めずに続ける。余りがあれば伸ばすので、「使い方」はパネルの下端から動かない。`#trim-dyn` は縮めるための
-   min-height:0 をインラインで持つので、ここだけ !important で上書きする */
+/* 手順 3 の右パネルは、収まらないときだけ全体を縦にスクロールする。「このページの編集」を縮めて収めると、低い画面で
+   一覧がつぶれ、「使い方」が一覧のボタンに重なって押せなくなる。余りがあれば伸ばすので、「使い方」はパネルの下端に付く */
 [data-screen="3"] .panel-body { overflow-y: auto; }
-.tool-opts:not([hidden]) ~ #trim-dyn { min-height: auto !important; flex: 1 0 auto !important; }
+#trim-dyn { display: flex; flex-direction: column; flex: 1 0 auto; gap: 10px; }
 .cover-rubber { position: absolute; border: 1.5px dashed var(--good); background: oklch(0.62 0.12 150 / 0.08); pointer-events: none; border-radius: 2px; }
 .cover-box { position: absolute; border: 2px solid var(--good); background: transparent; cursor: move; border-radius: 3px; box-sizing: border-box; }
 .cover-box.sel { box-shadow: 0 0 0 3px oklch(0.62 0.12 150 / 0.25); }
