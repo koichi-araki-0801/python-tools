@@ -305,7 +305,7 @@ def _set_clipboard(s: WebSession, kind: str, args: dict) -> dict:
     els = sorted(_selected_elements(pg, args), key=lambda e: e.z)
     # copy はこの時点の写しを持つ (あとで元を編集しても貼る中身は変わらない)。
     snapshot = [copy.deepcopy(e) for e in els] if kind == "copy" else []
-    file_id = s.docs[args["fileIndex"]].file_id
+    file_id = s.docs[int_arg(args["fileIndex"])].file_id
     s.clipboard = Clipboard(kind, file_id, pg, [e.id for e in els], snapshot)
     return {}
 

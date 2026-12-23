@@ -25,7 +25,7 @@ import {
 } from "./rect-overlay.js";
 import { initTextEdit, syncTextForm, hasPendingText } from "./text-edit.js";
 import {
-  initMove, drawMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, selectAll, clickSelect, reselect, selectionMark, selectedIds, pendingIds,
+  initMove, drawMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, selectAll, clickSelect, reselect, reserve, selectionMark, selectedIds, pendingIds,
   editableTextIds, isMoveActive, resetPercent, clearMoveSel, handleMoveKey,
   cutSel, copySel, pasteHere, dropClipboard, paintCutMarks, handleClipKey,
 } from "./move.js";
@@ -1166,7 +1166,8 @@ import {
   async function undoRedo(kind) {
     var cur = S.PAGES[S.page];
     var ids = pendingIds();
-    if (ids.length) { clearMoveSel(); } // 続けて押したとき、先の 1 回の選び直しを取り消さない
+    clearMoveSel();
+    if (ids.length) { reserve(ids); } // 描き直しを待つ間の Esc・Delete・続けての Ctrl+Z にも、同じ選択を使う
     var mark = selectionMark();
     var res = await rpc(kind);
     await afterEdit();

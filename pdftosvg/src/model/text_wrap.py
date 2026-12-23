@@ -58,7 +58,7 @@ _RunKind = Literal["kanji", "kana"]
 
 # 1 文字ずつ詰める文字: かな・カナ・漢字・半角カナ。見た目の似た別の字が混ざっても気付けないので、
 # 範囲の端は文字の番号で書く。
-CJK_CHAR = re.compile(f"[\\u3040-\\u30ff{_KANJI}\\uff66-\\uff9f]")
+_CJK_CHAR = re.compile(f"[\\u3040-\\u30ff{_KANJI}\\uff66-\\uff9f]")
 
 
 def normalize_newlines(text: str) -> str:
@@ -80,7 +80,7 @@ def normalize_newlines(text: str) -> str:
 
 def is_char_unit(ch: str) -> bool:
     """1 文字ずつ詰める文字か (CJK または東アジア全角・広幅)。"""
-    return bool(CJK_CHAR.match(ch)) or unicodedata.east_asian_width(ch) in ("W", "F")
+    return bool(_CJK_CHAR.match(ch)) or unicodedata.east_asian_width(ch) in ("W", "F")
 
 
 def _bracket_end(para: str, start: int) -> int:

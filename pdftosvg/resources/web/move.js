@@ -115,7 +115,7 @@ function selectedIds() { var s = currentSel(); return s ? s.elIds.slice() : []; 
 
 /** 選ぼうとしている要素の id。応答を待っている選択があればそれ、無ければ今の選択 */
 function pendingIds() {
-  if (wantedKey !== pkey()) { wantedIds = null; } // 別のページで選びかけたもの
+  if (wantedKey !== pkey() || !isMoveActive()) { wantedIds = null; } // 別のページや手順で選びかけたもの
   return wantedIds || selectedIds();
 }
 
@@ -302,7 +302,7 @@ function selectAll() {
   var ids = drawnIds(svgEl, function (r, id) {
     return !isBackdrop(r, page) && (!isBlockedPage() || texts.indexOf(id) >= 0);
   });
-  if (ids.length) { reserve(ids); reselect(ids); }
+  if (ids.length) { reselect(ids); }
   else if (isBlockedPage()) { toast(BLOCKED_REGION_MSG); }
 }
 
@@ -332,7 +332,6 @@ function pickElement(id, additive) {
     ids = base.indexOf(id) < 0 ? base.concat(id) : base.filter(function (x) { return x !== id; });
   }
   if (!ids.length) { clearMoveSel(); return; }
-  reserve(ids);
   reselect(ids);
 }
 
@@ -343,6 +342,7 @@ function selectionMark() { return selSeq; }
  *  `mark` を渡すと、控えた後に利用者が選び直していたら何もしない */
 function reselect(ids, mark) {
   if (!ids.length || !isMoveActive() || (mark !== undefined && mark !== selSeq)) { return; }
+  reserve(ids);
   // 番号は予約した時点で採る。待っている間に選択を解いたり、別の選択を始めたりしたら引かない
   var key = pkey(), seq = ++selSeq;
   keyQueue = keyQueue.catch(function () {}).then(function () {
@@ -671,7 +671,7 @@ function handleMoveKey(e) {
 
 export {
   MOVE_STEP_PT, MOVE_STEP_SHIFT_PT, clampDelta, arrowDelta, straightDelta,
-  initMove, drawMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, selectAll, clickSelect, reselect, selectionMark, selectedIds, pendingIds,
+  initMove, drawMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, selectAll, clickSelect, reselect, reserve, selectionMark, selectedIds, pendingIds,
   editableTextIds, isMoveActive, resetPercent, clearMoveSel, handleMoveKey,
   cutSel, copySel, pasteHere, dropClipboard, paintCutMarks, handleClipKey,
 };

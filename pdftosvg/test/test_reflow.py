@@ -296,6 +296,13 @@ def test_a_shrunk_word_can_be_scaled_and_then_reverted():
     assert [e.font_size for e in els] == pytest.approx([20, 20])
 
 
+def test_joining_after_a_revert_uses_the_original_size():
+    s, els, _size = _reflowed_shrunk_word()
+    call(s, "revertDictMatch", elId=els[0].id)
+    _reflow(s, els, 40, 130)
+    assert text_wrap.element_layout(els[0])[1] == 10
+
+
 def test_a_shrunk_word_set_back_to_its_size_has_the_original_pitch():
     s, els, _size = _reflowed_shrunk_word()
     call(s, "editText", elId=els[0].id, scope="one", changes={"size": 10.0})

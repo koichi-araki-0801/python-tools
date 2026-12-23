@@ -203,6 +203,7 @@ class DictRevertInfo:
     manual_style: Optional["ManualStyle"] = None
     cover_box: Optional[bool] = None
     reflow: bool = False
+    reflow_size: Optional[float] = None
     original_text: Optional[str] = None  # None = 戻すときに触らない
 
     def values(self) -> dict:

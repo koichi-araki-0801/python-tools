@@ -277,15 +277,13 @@ def _plan_text(changes: List[_Change], el: TextElement, m: AxisMap) -> None:
     if across == 1.0:
         return
     _add(changes, el, "font_size", el.font_size * across)
-    if el.reflow_size is not None:
-        _add(changes, el, "reflow_size", el.reflow_size * across)
     if el.line_pitch is not None:
         _add(changes, el, "line_pitch", el.line_pitch * across)
-    for owner in (
-        el,
-        el.dict_revert,
-    ):  # 「戻す」で書き戻す控えの大きさも、同じ比で変える
-        ms = owner.manual_style if owner is not None else None
+    # 「戻す」で書き戻す控えの大きさも、同じ比で変える
+    for owner in filter(None, (el, el.dict_revert)):
+        if owner.reflow_size is not None:
+            _add(changes, owner, "reflow_size", owner.reflow_size * across)
+        ms = owner.manual_style
         if ms is not None and ms.size is not None:
             new = dataclasses.replace(ms, size=ms.size * across)
             _add(changes, owner, "manual_style", new)

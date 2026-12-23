@@ -251,7 +251,6 @@ def _page_fingerprint(page: Page) -> int:
                 e.stretch_x,
                 e.rotation,
                 e.reflow,
-                e.reflow_size,
                 text_style.is_hand_worded(e),
             )
             for e in page.elements

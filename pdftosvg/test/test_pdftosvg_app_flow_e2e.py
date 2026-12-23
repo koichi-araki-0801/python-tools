@@ -1589,7 +1589,12 @@ def test_a_selection_abandoned_by_a_page_change_is_forgotten(
     page.keyboard.press("Control+a")
     page.click("#next-page-3")
     page.wait_for_function("() => window.__state.page === 1")
-    page.wait_for_timeout(1000)
+    # 応答の前: 移った先で、前のページの選びかけに足さない
+    _by_text(page, "Value 123").click(modifiers=["Control"])
+    page.wait_for_timeout(1500)
+    want = int(_by_text(page, "Value 123").get_attribute("data-el"))
+    assert page.evaluate("() => window.__state.moveSel.elIds") == [want]
+    page.keyboard.press("Escape")
     page.click("#prev-page-3")
     page.wait_for_function("() => window.__state.page === 0")
     expect(page.locator("#btn-deletesel")).to_be_disabled()
@@ -1598,22 +1603,43 @@ def test_a_selection_abandoned_by_a_page_change_is_forgotten(
     expect(drawn).to_have_count(total)
 
 
-def test_undo_twice_keeps_the_selection(e2e_page, vector_pdf):
-    page = e2e_page
+def _move_header_twice(page, vector_pdf):
+    """ "Header A" を選んで右へ 2 回動かす。動かす前の箱の左端を返す。"""
     goto_step3(page, vector_pdf)
     page.click('[data-tool="move"]')
     _by_text(page, "Header A").click()
     _wait_sel(page, 1)
-    for _ in range(2):
-        page.keyboard.press("ArrowRight")
-    page.wait_for_function("() => window.__state.moveSel.limit.x >= 51.5")
+    x = page.evaluate("() => window.__state.moveSel.limit.x")
+    page.keyboard.press("ArrowRight")
+    page.keyboard.press("ArrowRight")
+    page.wait_for_function("(x) => window.__state.moveSel.limit.x > x + 1.9", arg=x)
     page.wait_for_timeout(300)
-    _slow_rpc(page, "state")
+    return x
+
+
+@pytest.mark.parametrize("slow, gap", [("state", 0), ("selectRegion", 300)])
+def test_undo_twice_keeps_the_selection_in_place(e2e_page, vector_pdf, slow, gap):
+    """1 回目の選び直しの途中で 2 回目を押しても、枠は最後の位置に付く。"""
+    page = e2e_page
+    x = _move_header_twice(page, vector_pdf)
+    _slow_rpc(page, slow)
     page.keyboard.press("Control+z")
+    page.wait_for_timeout(gap)
     page.keyboard.press("Control+z")
     page.wait_for_timeout(2500)
     _wait_sel(page, 1)
-    expect(page.locator("#trim-stage .move-box")).to_have_count(1)
+    assert page.evaluate("() => window.__state.moveSel.limit.x") == pytest.approx(x)
+
+
+def test_escape_during_an_undo_drops_the_selection(e2e_page, vector_pdf):
+    page = e2e_page
+    _move_header_twice(page, vector_pdf)
+    _slow_rpc(page, "state")
+    page.keyboard.press("Control+z")
+    page.wait_for_timeout(200)
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(1500)
+    expect(page.locator("#trim-stage .move-box")).to_have_count(0)
 
 
 @pytest.mark.parametrize("action", ["apply", "undo"])
