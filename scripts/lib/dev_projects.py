@@ -189,7 +189,7 @@ def projects_for_changes(paths: Iterable[str] | None) -> list[str]:
     return [name for name in every if name in targets]
 
 
-def _git(args: list[str]) -> subprocess.CompletedProcess:
+def run_git(args: list[str]) -> subprocess.CompletedProcess:
     return subprocess.run(
         ["git", *args],
         cwd=_ROOT,
@@ -200,7 +200,7 @@ def _git(args: list[str]) -> subprocess.CompletedProcess:
     )
 
 
-def diff_names(base: str, head: str, *, git=_git) -> list[str] | None:
+def diff_names(base: str, head: str, *, git=run_git) -> list[str] | None:
     """`base` から `head` までに変わったファイル (リポジトリ直下からの相対)。失敗したら `None`。
 
     pre-push と CI の判定が同じ差分を見るよう、git の呼び方はここ 1 か所に置く。

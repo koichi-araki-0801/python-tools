@@ -270,9 +270,14 @@ class Editor {
 
   // ── 6. Undo 履歴 (全ラベルのスナップショット) ──
 
-  pushHistory() {
+  /** 今の状態を history に積む (上限を超えたら古いものから捨てる) */
+  recordState() {
     this.history.push(this.labels.map((s) => s.snapshot()));
     if (this.history.length > CONFIG.historyLimit) { this.history.shift(); }
+  }
+
+  pushHistory() {
+    this.recordState();
     // 新規操作は redo の分岐履歴を破棄 (一般的な Undo/Redo の挙動)
     this.redoStack = [];
     this.updateToolbar();
@@ -282,20 +287,17 @@ class Editor {
     if (!this.history.length) { return; }
     // 復元前の現在状態を redo へ退避
     this.redoStack.push(this.labels.map((s) => s.snapshot()));
-    const snap = this.history.pop();
-    this.labels.forEach((s, i) => s.apply(snap[i]));
-    this.renderAllToDom();
-    this.markDirty({ overlay: true, inspector: true });
-    this.flushNow();
-    this.updateToolbar();
+    this.restoreState(this.history.pop());
   }
 
   redo() {
     if (!this.redoStack.length) { return; }
     // 復元前の現在状態を undo へ積み戻す (undo と対称)
-    this.history.push(this.labels.map((s) => s.snapshot()));
-    if (this.history.length > CONFIG.historyLimit) { this.history.shift(); }
-    const snap = this.redoStack.pop();
+    this.recordState();
+    this.restoreState(this.redoStack.pop());
+  }
+
+  restoreState(snap) {
     this.labels.forEach((s, i) => s.apply(snap[i]));
     this.renderAllToDom();
     this.markDirty({ overlay: true, inspector: true });

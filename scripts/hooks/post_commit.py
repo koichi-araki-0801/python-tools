@@ -118,20 +118,8 @@ def _run_best_effort_step(name: str, step: Callable[[], None]) -> None:
 
 
 def main() -> int:
-    # Windows既定コンソール (cp932 等) では Japanese メッセージが UnicodeEncodeError で
-    # 出力を落としうる。案内を確実に出すため UTF-8 へ固定する。
-    for stream in (sys.stdout, sys.stderr):
-        if hasattr(stream, "reconfigure"):
-            stream.reconfigure(encoding="utf-8", errors="replace")
-
-    # .venv が無い・古いまま検査やテストを走らせると、requirements と違う依存を見たまま通ってしまう。
-    reason = dev_venv.check(_ROOT)
-    if reason is not None:
-        print(f"[post-commit] {reason}", file=sys.stderr)
-        print(
-            f"[post-commit] {dev_venv.setup_hint('root')} auto-push は行いません。",
-            file=sys.stderr,
-        )
+    if not dev_venv.hook_ready("post-commit"):
+        print("[post-commit] auto-push は行いません。", file=sys.stderr)
         return 0
 
     _run_best_effort_step("auto-push", auto_push)

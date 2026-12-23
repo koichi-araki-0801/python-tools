@@ -217,6 +217,11 @@ class _PageElements:
         self.page = page
         self.budget = budget
         self.full = False
+        self._count = 0
+
+    def z(self, seqno: int) -> int:
+        """次に積む要素の重なり順。描かれた順 `seqno` が同じものは、積んだ順に重ねる。"""
+        return seqno * _Z_TIER + self._count
 
     def add(self, element: Element) -> bool:
         if self.full:
@@ -228,6 +233,7 @@ class _PageElements:
             self.page.truncated = True
             return False
         self.page.elements.append(element)
+        self._count += 1
         return True
 
 
@@ -337,6 +343,65 @@ def _scan_inputs(page: "pymupdf.Page") -> Tuple[int, float, float]:
     return text_chars, page_area, image_area
 
 
+class _TextReader:
+    """文字の塊を要素にして、ページへ積む。"""
+
+    def __init__(
+        self,
+        page: "pymupdf.Page",
+        traces: List[dict],
+        rot: "pymupdf.Matrix | None",
+        sink: _PageElements,
+    ) -> None:
+        self._rot = rot
+        self._sink = sink
+        self._index = _SeqnoIndex(
+            [(t["seqno"], Rect.from_xyxy(*t["bbox"])) for t in traces]
+        )
+        # 照合を諦めた索引は何にも当たらないので、不可視の集合も作らない
+        self._invisible = set() if self._index.degraded else _invisible_seqnos(traces)
+        self._last_seqno = 0
+        try:
+            self._repairs = _page_repairs(page, traces)
+        except Exception:  # noqa: BLE001 - 壊れたフォント名を集められなくてもページは出す
+            _log.warning(
+                "ページ %d: 読み取れない文字を探せなかった",
+                sink.page.index + 1,
+                exc_info=True,
+            )
+            self._repairs = {}
+            sink.page.unreadable_text = True
+
+    def add_block(self, block: dict) -> None:
+        for line in block.get("lines", []):
+            rotation = _text_rotation(line.get("dir", (1.0, 0.0)), self._rot)
+            for span in line.get("spans", []):
+                if self._sink.full:
+                    return
+                self._add_span(span, rotation)
+
+    def _add_span(self, span: dict, rotation: int) -> None:
+        if span.get("font") in self._repairs:
+            span, unreadable = _repair_span(span, self._repairs[span["font"]])
+            if unreadable:
+                self._sink.page.unreadable_text = True
+        # 照合できない文字は、直前の文字と同じ順に重ねる。不可視とはみなさない (本物の文字を
+        # 消さないため)。
+        matched = self._index.match(Rect.from_xyxy(*span["bbox"]), None)
+        seqno = matched if matched is not None else self._last_seqno
+        for part in _split_span(span):
+            el = _text_element(
+                part,
+                self._sink.z(seqno),
+                invisible=matched in self._invisible,
+                rot=self._rot,
+                rotation=rotation,
+            )
+            if el is not None:
+                self._last_seqno = seqno
+                self._sink.add(el)
+
+
 def _extract_page(
     page: "pymupdf.Page",
     index: int,
@@ -361,104 +426,46 @@ def _extract_page(
         p.background = _render_background(page, budget)
         return p
 
-    # z は PDF の実ペイント順 (コンテンツストリームの seqno) を復元して採番する。
-    # get_text は読み順・get_drawings はパス順で返すため、抽出順のままだと
-    # 「帯の塗り矩形が先・白文字が後」の前後関係が逆転し文字が矩形に隠れる。
-    # z = seqno * _Z_TIER + 連番 (連番は同一 seqno 内・全体の安定順序用)。
+    # 重なり順は、PDF が実際に描いた順 (seqno) から決める。get_text は読み順、get_drawings はパス順で
+    # 返すので、そのまま積むと「塗りが先・白い文字が後」が逆転し、文字が四角に隠れる。
     traces = page.get_texttrace()
-    text_seqnos = [(s["seqno"], Rect.from_xyxy(*s["bbox"])) for s in traces]
-    image_seqnos = [
-        (i, Rect.from_xyxy(*r))
-        for i, (kind, r) in enumerate(page.get_bboxlog())
-        if kind in ("fill-image", "fill-shade")
-    ]
-
-    # 候補は行バンド索引に載せる。span 1 個ごとに候補**全件**を線形走査すると、
-    # どちらも PDF 作成者が決める件数なので O(n^2) が素通りする (1 ページ 10 万 span で
-    # 約 1e10 回 = 事実上終わらず、その間ほかの操作もすべて待たされる)。索引は結果を変えず、当たらない候補を見ないだけである。
-    text_index = _SeqnoIndex(text_seqnos)
-    image_index = _SeqnoIndex(image_seqnos)
-    # 索引が照合を諦めたときは `match` が常に既定値を返し、不可視の判定は一度も使われない。
-    # 集合を作る作業ごと省く (上限に当たったら諦める、という索引側の規律に揃える)。
-    invisible_seqnos = set() if text_index.degraded else _invisible_seqnos(traces)
-
-    sink = _PageElements(p, elements)
-    seq = 0
-    prev_seqno = 0
-    # 描画は `extended=True` で 1 回だけ取る。clip / group も返るようになるが、
-    # `type in ("f","s","fs")` の内容は `get_drawings()` と一致する (実測)。
-    # 2 回呼ぶと 1 ページ数百件の走査が二重になるため、ここで 1 本にまとめる。
+    images = _SeqnoIndex(
+        [
+            (i, Rect.from_xyxy(*r))
+            for i, (kind, r) in enumerate(page.get_bboxlog())
+            if kind in ("fill-image", "fill-shade")
+        ]
+    )
+    # 文字・描画・画像・クリップは `/Rotate` を掛ける前の座標で返る。要素へ入れる座標だけを表示上へ
+    # 写し、seqno とクリップの照合は回転前の箱どうしで行う。
+    rot = page.rotation_matrix if page.rotation else None
+    # 描画は 2 回取ると走査が二重になるので、クリップも返る `extended=True` で 1 回だけ取る。
     drawings = page.get_drawings(extended=True)
     clip_index = _clip_index(drawings)
-    # PyMuPDF は文字・描画・画像・クリップを `/Rotate` を掛ける前の空間で返し、`page.rect`
-    # と背景のラスタだけが回転後になる。要素へ入れる座標だけを表示上へ写し、seqno・クリップの
-    # 照合は回転前の bbox どうしで行う (`get_texttrace` / `get_bboxlog` も回転前の空間)。
-    rot = page.rotation_matrix if page.rotation else None
-    # 文字ごとの位置が要るので rawdict で取る (span の前後の空白を外して箱を縮めるため。
-    # `_span_text_box` 参照)。
-    text_dict = page.get_text("rawdict")
-    try:
-        repairs = _page_repairs(page, traces)
-    except Exception:  # noqa: BLE001 - 壊れたフォント名を集められなくてもページは出す
-        _log.warning(
-            "ページ %d: 読み取れない文字を探せなかった", index + 1, exc_info=True
-        )
-        repairs = {}
-        p.unreadable_text = True
-    for block in text_dict.get("blocks", []):
+    sink = _PageElements(p, elements)
+    texts = _TextReader(page, traces, rot, sink)
+
+    # 文字ごとの位置が要るので rawdict で取る (`_span_text_box` が前後の空白を外す)。
+    for block in page.get_text("rawdict").get("blocks", []):
         if sink.full:
             break
-        if block.get("type") == 1:  # 画像ブロック
-            bbox = Rect.from_xyxy(*block["bbox"])
-            # 照合失敗時は -1 (背景扱い): 画像は下敷きであることが大半
-            seqno = image_index.match(bbox, -1)
-            img = _image_element(
-                block, seqno * _Z_TIER + seq, _clip_path_for(clip_index, bbox, rot), rot
-            )
-            if img is not None and sink.add(img):
-                seq += 1
-        else:  # テキストブロック
-            for line in block.get("lines", []):
-                if sink.full:
-                    break
-                rotation = _text_rotation(line.get("dir", (1.0, 0.0)), rot)
-                for span in line.get("spans", []):
-                    if sink.full:
-                        break
-                    if span.get("font") in repairs:
-                        span, unreadable = _repair_span(span, repairs[span["font"]])
-                        p.unreadable_text = p.unreadable_text or unreadable
-                    bbox = Rect.from_xyxy(*span["bbox"])
-                    # 照合失敗は `None`。z は直前の seqno へ倒すが、不可視の判定は
-                    # 照合できた span にだけ与える (失敗分を不可視にすると本物の文字が消える)。
-                    matched = text_index.match(bbox, None)
-                    seqno = matched if matched is not None else prev_seqno
-                    for part in _split_span(span):
-                        el = _text_element(
-                            part,
-                            seqno * _Z_TIER + seq,
-                            invisible=(
-                                matched is not None and matched in invisible_seqnos
-                            ),
-                            rot=rot,
-                            rotation=rotation,
-                        )
-                        if el is not None:
-                            prev_seqno = seqno
-                            if not sink.add(el):
-                                break
-                            seq += 1
+        if block.get("type") != 1:
+            texts.add_block(block)
+            continue
+        bbox = Rect.from_xyxy(*block["bbox"])
+        z = sink.z(images.match(bbox, -1))  # 照合できない画像は、下敷きとみなす
+        img = _image_element(block, z, _clip_path_for(clip_index, bbox, rot), rot)
+        if img is not None:
+            sink.add(img)
 
     for drawing in drawings:
         if sink.full:
             break
         if drawing.get("type") not in ("f", "s", "fs"):
             continue  # clip / group は要素ではない (クリップは画像へ紐づけ済み)
-        seqno = int(drawing.get("seqno") or 0)
-        for el in _drawing_elements(drawing, seqno * _Z_TIER + seq, rot):
-            if not sink.add(el):
-                break
-            seq += 1
+        z = sink.z(int(drawing.get("seqno") or 0))
+        for el in _drawing_elements(drawing, z, rot):
+            sink.add(el)
 
     return p
 

@@ -17,10 +17,41 @@ function rectsNearlyEqual(a, b) {
   );
 }
 
+/** ドラッグ `d` の矩形を、大きさを保ったまま画面の点 (x, y) まで動かしたもの。ページの中に収める */
+function movedRect(svgEl, d, x, y) {
+  var a = clientToPage(svgEl, d.origin.x, d.origin.y), b = clientToPage(svgEl, x, y);
+  var sz = pageSizeOf(svgEl), r = d.orig;
+  return {
+    x: Math.max(0, Math.min(r.x + (b.x - a.x), sz.w - r.w)),
+    y: Math.max(0, Math.min(r.y + (b.y - a.y), sz.h - r.h)),
+    w: r.w, h: r.h,
+  };
+}
+
+/** 一覧の 1 件 `item` の箱。箱を押すと移動、角のつまみを押すと伸縮のドラッグを始める */
+function createBox(opts, item) {
+  var box = document.createElement("div");
+  box.className = opts.boxClass + (item.elId === opts.getSel() ? " sel" : "");
+  box.dataset.elId = item.elId;
+  box.innerHTML = CORNER_HANDLES_HTML;
+  function startDrag(e, mode, corner) {
+    e.stopPropagation(); e.preventDefault();
+    opts.setDrag({
+      mode: mode, corner: corner, elId: item.elId, rect: copyRect(item.rect), orig: copyRect(item.rect),
+      origin: { x: e.clientX, y: e.clientY }, box: box, moved: false, item: item,
+    });
+  }
+  box.querySelectorAll(".h").forEach(function (h) {
+    h.addEventListener("mousedown", function (e) { startDrag(e, "resize", h.dataset.corner); });
+  });
+  box.addEventListener("mousedown", function (e) { startDrag(e, "move", null); });
+  box.addEventListener("click", function (e) { e.stopPropagation(); });
+  return box;
+}
+
 /** 1 種類の矩形オーバーレイを作る。返り値の `draw` / `installDrag` / `clearSel` を呼び出し側が使う。
  *  `opts` の必須キー:
- *  - `ui`: `{ rpc, afterEdit, pageOf, syncDeleteButton }`（`syncDeleteButton` は無くても動くが、
- *    渡さないと削除ボタンの押下可否が選択の変化に追従しない）。
+ *  - `ui`: `{ rpc, afterEdit, pageOf, syncDeleteButton }`。
  *  - `boxClass`: 箱要素へ付ける CSS クラス名 (`border-box` / `cover-box` 等)。
  *  - `isActive`: `() => boolean` — いまこのオーバーレイを描くべきか。false なら `draw()` は選択を
  *    解くだけで RPC を呼ばない。渡し忘れると `draw()` の中で TypeError になり、呼び出し側が
@@ -45,7 +76,7 @@ function createRectOverlay(opts) {
   function clearOverlaySel() {
     opts.setSel(null);
     opts.onSelect(null);
-    if (ui.syncDeleteButton) { ui.syncDeleteButton(); }
+    ui.syncDeleteButton();
   }
 
   /** `opts.isActive()` が真の間だけ、ページ上の矩形を箱で重ねる。呼ぶたびに描き直す */
@@ -53,7 +84,7 @@ function createRectOverlay(opts) {
     var seq = ++drawSeq;
     host.querySelectorAll("." + opts.boxClass).forEach(function (b) { b.remove(); });
     if (!opts.isActive()) { clearOverlaySel(); return; }
-    var svgEl = host.querySelector("svg"); if (!svgEl) { if (ui.syncDeleteButton) { ui.syncDeleteButton();  }return; }
+    var svgEl = host.querySelector("svg"); if (!svgEl) { ui.syncDeleteButton(); return; }
     var pg = ui.pageOf();
     var res = await ui.rpc(opts.listRpc, pageArgs(pg));
     if (seq !== drawSeq) { return; }                     // 取得中に新しい draw() が始まった (追い越された)
@@ -62,27 +93,13 @@ function createRectOverlay(opts) {
     var sel = opts.getSel();
     if (sel !== null && !items.some(function (c) { return c.elId === sel; })) { clearOverlaySel(); }
     items.forEach(function (c) {
-      var box = document.createElement("div");
-      box.className = opts.boxClass + (c.elId === opts.getSel() ? " sel" : "");
-      box.dataset.elId = c.elId;
-      box.innerHTML = CORNER_HANDLES_HTML;
+      var box = createBox(opts, c);
       placeRect(box, c.rect, svgEl, host);
-      box.querySelectorAll(".h").forEach(function (h) {
-        h.addEventListener("mousedown", function (e) {
-          e.stopPropagation(); e.preventDefault();
-          opts.setDrag({ mode: "resize", elId: c.elId, rect: copyRect(c.rect), orig: copyRect(c.rect), corner: h.dataset.corner, box: box, moved: false, item: c });
-        });
-      });
-      box.addEventListener("mousedown", function (e) {
-        e.stopPropagation(); e.preventDefault();
-        opts.setDrag({ mode: "move", elId: c.elId, rect: copyRect(c.rect), orig: copyRect(c.rect), origin: { x: e.clientX, y: e.clientY }, box: box, moved: false, item: c });
-      });
-      box.addEventListener("click", function (e) { e.stopPropagation(); });
       host.appendChild(box);
     });
     var cur = items.find(function (c) { return c.elId === opts.getSel(); });
     if (cur) { opts.onSelect(cur); }
-    if (ui.syncDeleteButton) { ui.syncDeleteButton(); }
+    ui.syncDeleteButton();
   }
 
   /** 移動・伸縮のドラッグ。起動時に一度だけ張る (多重登録防止) */
@@ -90,16 +107,9 @@ function createRectOverlay(opts) {
     window.addEventListener("mousemove", function (e) {
       var d = opts.getDrag(); if (!d) { return; }
       var svgEl = host.querySelector("svg"); if (!svgEl) { return; }
-      var sz = pageSizeOf(svgEl);
       d.moved = true;
       if (d.mode === "move") {
-        var a = clientToPage(svgEl, d.origin.x, d.origin.y);
-        var b = clientToPage(svgEl, e.clientX, e.clientY);
-        var moved = { x: d.orig.x + (b.x - a.x), y: d.orig.y + (b.y - a.y), w: d.orig.w, h: d.orig.h };
-        // 大きさを保ったままページ内へ収める
-        moved.x = Math.max(0, Math.min(moved.x, sz.w - moved.w));
-        moved.y = Math.max(0, Math.min(moved.y, sz.h - moved.h));
-        d.rect = moved;
+        d.rect = movedRect(svgEl, d, e.clientX, e.clientY);
       } else {
         d.rect = resizeFromPointer(svgEl, d, e.clientX, e.clientY);
       }
@@ -116,20 +126,16 @@ function createRectOverlay(opts) {
         // (矩形・見た目は据え置きのままなので再取得も不要)。
         host.querySelectorAll("." + opts.boxClass).forEach(function (b) { b.classList.toggle("sel", b.dataset.elId === String(d.elId)); });
         opts.onSelect(d.item);
-        if (ui.syncDeleteButton) { ui.syncDeleteButton(); }
+        ui.syncDeleteButton();
         return;
       }
-      var svgEl = host.querySelector("svg"); if (!svgEl) { if (ui.syncDeleteButton) { ui.syncDeleteButton();  }return; }
+      var svgEl = host.querySelector("svg"); if (!svgEl) { ui.syncDeleteButton(); return; }
       var sz = pageSizeOf(svgEl);
       var r = clampToPage(d.rect, sz.w, sz.h);
-      if (r.w < MIN_SIZE_PT || r.h < MIN_SIZE_PT) { await draw(host); return; }
-      if (rectsNearlyEqual(r, d.orig)) {
-        // `mousemove` は 1px のジッターでも `d.moved` を立てるため、結果の矩形が元と実質同じなら
-        // クリック扱いにして更新 RPC を送らない。送ると変化の無い 1 段が Undo スタックへ積まれ、
-        // 次の Ctrl+Z が「何も起きない」ように見える。
-        await draw(host);
-        return;
-      }
+      // `mousemove` は 1px のジッターでも `d.moved` を立てるため、結果の矩形が元と実質同じなら
+      // クリック扱いにして更新 RPC を送らない。送ると変化の無い 1 段が Undo スタックへ積まれ、
+      // 次の Ctrl+Z が「何も起きない」ように見える。
+      if (r.w < MIN_SIZE_PT || r.h < MIN_SIZE_PT || rectsNearlyEqual(r, d.orig)) { await draw(host); return; }
       var pg = ui.pageOf();
       try {
         await ui.rpc(opts.updateRpc, pageArgs(pg, { elId: d.elId, rect: r }));

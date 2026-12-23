@@ -11,7 +11,7 @@ import hashlib
 import re
 import unicodedata
 from dataclasses import dataclass, replace
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 from xml.sax.saxutils import escape, quoteattr
 
 from model import fonts
@@ -61,7 +61,7 @@ class ExportReport:
     cover_fallback: int = 0
 
 
-def with_margin(clip: Rect, page: Page) -> Rect:
+def _with_margin(clip: Rect, page: Page) -> Rect:
     """clip の四辺へ `CLIP_MARGIN` を足す。ページの外へは出さない。"""
     x = max(0.0, clip.x - CLIP_MARGIN)
     y = max(0.0, clip.y - CLIP_MARGIN)
@@ -172,6 +172,56 @@ def _url(element_id: str) -> str:
     return f"url(#{element_id})"
 
 
+def fill_runs(elements: Iterable[Element]) -> Iterator[List[Element]]:
+    """z 順の `elements` を、続いた同じ色の小さな塗り四角 (`_mergeable_fill`) ごとに区切る。
+
+    ほかの要素は 1 つずつにする。`MERGE_MIN_RUN` 個以上のまとまりは、SVG も PDF も 1 つの図形で書く。
+    """
+    run: List[Element] = []
+    for el in elements:
+        fill = _mergeable_fill(el)
+        if run and fill != run[0].fill:
+            yield run
+            run = []
+        if fill is None:
+            yield [el]
+        else:
+            run.append(el)
+    if run:
+        yield run
+
+
+def is_unreplaced_ocr(el: Element) -> bool:
+    """置き換えていない、透明な OCR の文字か (字は下の画像に見えている)。"""
+    return isinstance(el, TextElement) and el.invisible and el.dict_match is None
+
+
+def needs_backing(el: Element) -> bool:
+    """画像の上に描く文字か、四角を付けた文字か (色を下の画像や塗りから採る)。"""
+    return isinstance(el, TextElement) and (el.invisible or has_cover_box(el))
+
+
+def export_area(page: Page, clip: Optional[Rect]) -> Tuple[Rect, Rect]:
+    """書き出す要素を選ぶ矩形と、紙面にする矩形。`clip` があれば、紙面にだけ余白を足す。"""
+    if clip is None:
+        whole = page.export_rect()
+        return whole, whole
+    if clip.w <= 0 or clip.h <= 0:
+        raise ValueError(f"図の範囲の大きさが正しくありません: {clip!r}")
+    return clip, _with_margin(clip, page)
+
+
+def _drawn_svg(
+    el: Element, sampler, color_fn: _ColorFn, image_fn: _ImageFn, report
+) -> str:
+    """書き出しでの要素 1 個のタグ。描かないものは空文字列。"""
+    if is_unreplaced_ocr(el):
+        return ""
+    if needs_backing(el):
+        return _backed_text_svg(el, sampler, color_fn, report)
+    return _element_to_svg(el, color_fn, image_fn)
+
+
 def page_to_svg(
     page: Page,
     *,
@@ -185,7 +235,7 @@ def page_to_svg(
     annotate=True のとき各要素タグに ``data-el="<id>"`` を付与する (Web UI が
     要素をクリック選択・ハイライトするため)。デフォルト False は書き出し用で、z 順に
     ``MERGE_MIN_RUN`` 個以上続く同色の小さな塗り矩形を 1 本の ``<path>`` にまとめる
-    (``mergeable_fill``)。まとめない要素は編集画面と同じ直列化で出る。
+    (``_mergeable_fill``)。まとめない要素は編集画面と同じ直列化で出る。
 
     grayscale=True は色を出すすべての箇所 (塗り・線・文字・画像・スキャン背景) を
     ``export/grayscale.py`` で灰色にする。モデルは変更しない。変換関数を引数で
@@ -201,13 +251,9 @@ def page_to_svg(
     """
     color_fn: _ColorFn = to_gray_color if grayscale else sanitize_color
     image_fn: _ImageFn = to_gray_image if grayscale else identity_image
-    # 要素の取捨は clip そのもの、viewBox と `<clipPath>` は余白を足した矩形で行う。
-    select = clip if clip is not None else page.export_rect()
-    rect = with_margin(clip, page) if clip is not None else select
+    select, rect = export_area(page, clip)
     lines = _open_svg(rect)
     if clip is not None:
-        if clip.w <= 0 or clip.h <= 0:
-            raise ValueError(f"図の範囲の大きさが正しくありません: {clip!r}")
         lines.extend(_open_clip(rect))
 
     # 要素列はこの関数の中で変わらないので 1 度だけ確定させる (`live_elements` は呼ぶたびに
@@ -215,61 +261,28 @@ def page_to_svg(
     live = page.live_elements()
     lines.extend(_image_clip_defs(live, select))
 
-    # スキャン背景
-    if page.background is not None:
-        b = page.background
-        if intersects_export(b.rect, select):
-            data, ext = image_fn(b.png_bytes, "png")
-            lines.append(_image_tag(b.rect, data, ext))
+    if page.background and intersects_export(page.background.rect, select):
+        data, ext = image_fn(page.background.png_bytes, "png")
+        lines.append(_image_tag(page.background.rect, data, ext))
 
-    text_els: List[TextElement] = []
     sampler = cover_sampler(live, image_fn, page.background, color_fn)
-    # 書き出し (annotate=False) では、z 順に途切れず続く同色の小さな塗り矩形が MERGE_MIN_RUN
-    # 個以上あれば 1 本の <path> にまとめる (`mergeable_fill`)。編集画面はセルごとに data-el が
-    # 要るのでまとめない。
-    run: List[RectElement] = []
-
-    def flush() -> None:
-        if len(run) >= MERGE_MIN_RUN:
-            lines.append(_merged_rects_svg(run, color_fn))
-        else:
-            lines.extend(_element_to_svg(r, color_fn, image_fn) for r in run)
-        run.clear()
-
-    for el in live:
-        if not intersects_export(el.bbox, select):
+    drawn = [el for el in live if intersects_export(el.bbox, select)]
+    text_els: List[TextElement] = []  # 埋め込みフォントを集める文字
+    for group in [[el] for el in drawn] if annotate else fill_runs(drawn):
+        if len(group) >= MERGE_MIN_RUN:
+            lines.append(_merged_rects_svg(group, color_fn))
             continue
-        fill = None if annotate else mergeable_fill(el)
-        if fill is not None:
-            if run and run[0].fill != fill:
-                flush()
-            run.append(el)
-            continue
-        flush()
-        if isinstance(el, TextElement) and el.invisible:
-            if el.dict_match is None:
-                # 未置換の OCR 文字: 字面は画像にあるので書き出しでは描かない。編集画面では
-                # 透明で描き、クリック取り込みと確認一覧のマーカーの当たり判定を残す。
-                if not annotate:
-                    continue
+        for el in group:
+            if annotate and is_unreplaced_ocr(el):
+                # 編集画面では透明で描き、クリック取り込みと確認一覧のマーカーの当たり判定を残す
                 svg = _text_to_svg(el, color_fn, transparent=True)
-                emits_text = True
             else:
-                svg = _backed_text_svg(el, sampler, color_fn, report)
-                emits_text = bool(el.text)
-        elif isinstance(el, TextElement) and has_cover_box(el):
-            svg = _backed_text_svg(el, sampler, color_fn, report)
-            emits_text = True
-        else:
-            svg = _element_to_svg(el, color_fn, image_fn)
-            emits_text = isinstance(el, TextElement)
-        if svg:
-            if annotate:
-                svg = _with_data_el(svg, el.id)
-            lines.append(svg)
-            if emits_text:  # 埋め込みフォントの収集は実際に <text> を出した要素だけ
+                svg = _drawn_svg(el, sampler, color_fn, image_fn, report)
+            if not svg:
+                continue
+            lines.append(_with_data_el(svg, el.id) if annotate else svg)
+            if isinstance(el, TextElement):
                 text_els.append(el)
-    flush()
 
     # 同梱フォント (BIZ UD) を使う場合のみサブセット WOFF2 を埋め込む
     css = font_embed.font_face_css(text_els)
@@ -458,7 +471,7 @@ _MERGE_MAX_CELL = 5.0
 _TRANSLUCENT_HEX = re.compile(r"^#(?:[0-9a-fA-F]{4}|[0-9a-fA-F]{8})$")
 
 
-def mergeable_fill(el) -> Optional[str]:
+def _mergeable_fill(el) -> Optional[str]:
     """書き出しで隣の矩形と 1 本の ``<path>`` へまとめてよい塗り矩形なら、その塗り色を返す。
 
     1 セルずつ別の塗りで描かれた QR コードは、セルごとの ``<rect>`` だとブラウザ・Office が
@@ -602,11 +615,10 @@ def _text_to_svg(
     横に伸ばした文字 (``stretch_x != 1``) は、回転前の箱を狭めて組み (`unstretch`)、回転の内側で
     横だけ引き伸ばす。属性を 2 つ書くと XML として壊れるので、transform は 1 つにまとめる。
     """
-    if el.rotation == 0 and el.stretch_x == 1.0:
-        return _text_body_svg(
-            el, color_fn, fill=fill, transparent=transparent, edited=edited
-        )
     is_edited = edited if edited is not None else is_drawn_edited(el)
+    paint = color_fn(fill if fill is not None else el.color)
+    if el.rotation == 0 and el.stretch_x == 1.0:
+        return _text_body_svg(el, is_edited, paint, transparent)
     local, (cx, cy) = unrotate(el, is_edited)
     moves = []
     if el.rotation:
@@ -616,9 +628,7 @@ def _text_to_svg(
         # 先に丸めた比から平行移動を出す (別々に丸めると、x の大きい所で左端がずれる)
         k = round(el.stretch_x, 6)
         moves.append(f"matrix({k:g} 0 0 1 {fmt_num(x0 * (1 - k))} 0)")
-    svg = _text_body_svg(
-        local, color_fn, fill=fill, transparent=transparent, edited=is_edited
-    )
+    svg = _text_body_svg(local, is_edited, paint, transparent)
     return f"<text {_attr('transform', ' '.join(moves))} {svg[len('<text ') :]}"
 
 
@@ -731,15 +741,9 @@ def text_layout(el: TextElement, is_edited: bool) -> TextLayout:
 
 
 def _text_body_svg(
-    el: TextElement,
-    color_fn: _ColorFn = sanitize_color,
-    *,
-    fill: Optional[str] = None,
-    transparent: bool = False,
-    edited: Optional[bool] = None,
+    el: TextElement, is_edited: bool, paint: str, transparent: bool
 ) -> str:
-    """横書きの文字の `<text>`。2 行以上なら、行ごとの `<tspan>` を中に並べる。"""
-    is_edited = edited if edited is not None else is_drawn_edited(el)
+    """横書きの文字の `<text>`。2 行以上なら、行ごとの `<tspan>` を中に並べる。`paint` は文字の色。"""
     layout = text_layout(el, is_edited)
     weight = draw_weight(el)
     central = ("dominant-baseline", "central" if layout.central else None)
@@ -752,7 +756,7 @@ def _text_body_svg(
         # 代わりの書体でも崩れないよう、和文の補完と汎用名を後ろに並べる
         ("font-family", fonts.fallback_css(draw_family(el), el.text)),
         ("font-size", fmt_num(layout.size)),
-        ("fill", color_fn(fill if fill is not None else el.color)),
+        ("fill", paint),
         ("fill-opacity", 0 if transparent else None),
         ("font-weight", weight if weight != 400 else None),
         ("font-style", "italic" if el.italic else None),

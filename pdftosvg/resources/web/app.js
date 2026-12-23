@@ -691,33 +691,15 @@ import {
 
   function installCropDrag() {
     var host = document.getElementById("trim-stage");
-    host.addEventListener("mousedown", function (e) {
-      if (S.phase !== 3 || !RUBBER_CLASS[S.tool]) { return; }
-      if (e.target.closest(".cover-box, .border-box, .move-box")) { return; } // オーバーレイ上の移動・伸縮・選択は rect-overlay.js / move.js が扱う
-      if (!host.querySelector("svg")) { return; }
-      if (S.tool === "cover") { clearCoverSel(); } // 空白のクリックは選択を解く (新規追加のラバーバンドへ進む)
-      if (S.tool === "border") { clearBorderSel(); } // 枠線も同様
-      var additive = S.tool === "move" && (e.ctrlKey || e.shiftKey); // 選択に足す・外す
-      if (S.tool === "move") {
-        resetPercent(); // 確定していない % を、選び直す前の要素に当てない
-        // 選択枠の外を押したら選択を解く。適用していない入力があるときは残す
-        if (!additive && !hasPendingText()) { clearMoveSel(); }
-      }
-      blurTextEntry(); // 選択を解いたあとで外す (順序を入れ替えると確定 RPC が飛ぶ)
-      var rubber = document.createElement("div");
-      rubber.className = RUBBER_CLASS[S.tool];
-      host.appendChild(rubber);
-      S.cropDrag = { origin: { x: e.clientX, y: e.clientY }, rubber: rubber, mode: S.tool, additive: additive };
-      e.preventDefault();
-    });
+    host.addEventListener("mousedown", function (e) { startCropDrag(host, e); });
     window.addEventListener("mousemove", function (e) {
       if (!S.cropDrag) { return; }
       S.dragMoved = true;
-      var hb = host.getBoundingClientRect();
-      var x1 = Math.min(S.cropDrag.origin.x, e.clientX), y1 = Math.min(S.cropDrag.origin.y, e.clientY);
-      var x2 = Math.max(S.cropDrag.origin.x, e.clientX), y2 = Math.max(S.cropDrag.origin.y, e.clientY);
-      S.cropDrag.rubber.style.left = (x1 - hb.left) + "px"; S.cropDrag.rubber.style.top = (y1 - hb.top) + "px";
-      S.cropDrag.rubber.style.width = (x2 - x1) + "px"; S.cropDrag.rubber.style.height = (y2 - y1) + "px";
+      var hb = host.getBoundingClientRect(), from = S.cropDrag.origin, style = S.cropDrag.rubber.style;
+      style.left = (Math.min(from.x, e.clientX) - hb.left) + "px";
+      style.top = (Math.min(from.y, e.clientY) - hb.top) + "px";
+      style.width = Math.abs(e.clientX - from.x) + "px";
+      style.height = Math.abs(e.clientY - from.y) + "px";
     });
     window.addEventListener("mouseup", async function (e) {
       if (!S.cropDrag) { return; }
@@ -728,35 +710,55 @@ import {
         S.dragMoved = false;
         return;
       }
+      // どのツールにも、ページの中に収めた矩形を渡す
       var a = clientToPage(svgEl, d.origin.x, d.origin.y);
       var b = clientToPage(svgEl, e.clientX, e.clientY);
       var rect = rectFromDrag(a, b, pageSizeOf(svgEl));
       if (!rect) { return; }
-      // 移動は範囲で要素を選ぶだけ (編集ではないので afterEdit も通さない)
-      if (d.mode === "move") { await selectInRegion(rect, d.additive); return; }
-      var pg = S.PAGES[S.page];
-      // `rectFromDrag` は 3 ツールとも同じ「ページ内へクランプした矩形」を渡す。crop
-      // (範囲削除) はページ外の矩形でも要素との交差判定にしか使わないので無害、border は
-      // 矩形自体が SVG に残るのでページ内へ収まっている方が正しい (cover は元々ページ内が
-      // サーバ検証の前提)。
-      var noText = false;
-      try {
-        if (d.mode === "border") {
-          await rpc("addBorder", pageArgs(pg, { rect: rect, color: S.borderColor, width: S.borderWidth }));
-        } else if (d.mode === "cover") {
-          await rpc("addCover", pageArgs(pg, { rect: rect, text: S.coverText, coverBox: S.coverBox || !S.coverText }));
-        } else {
-          var del = await rpc("deleteRegion", pageArgs(pg, { rect: rect, textOnly: !S.cropAll }));
-          noText = !S.cropAll && del && del.deleted === 0;
-        }
-      } catch (err) {
-        toast(errText(err, "操作に失敗しました"), "error");
-        return;
-      }
-      await afterEdit();
-      // 既定 (文字だけ) で何も消えなかったときの案内。描き直しがヒントを書き換えるので後で出す
-      if (noText) { setHint("文字がありません（線や図形も消すときはチェックを入れてください）"); }
+      if (d.mode === "move") { await selectInRegion(rect, d.additive); return; } // 選ぶだけで、編集ではない
+      await applyRegion(d.mode, rect);
     });
+  }
+
+  function startCropDrag(host, e) {
+    if (S.phase !== 3 || !RUBBER_CLASS[S.tool]) { return; }
+    if (e.target.closest(".cover-box, .border-box, .move-box")) { return; } // オーバーレイ上の移動・伸縮・選択は rect-overlay.js / move.js が扱う
+    if (!host.querySelector("svg")) { return; }
+    if (S.tool === "cover") { clearCoverSel(); } // 空白のクリックは選択を解く (新規追加のラバーバンドへ進む)
+    if (S.tool === "border") { clearBorderSel(); } // 枠線も同様
+    var additive = S.tool === "move" && (e.ctrlKey || e.shiftKey); // 選択に足す・外す
+    if (S.tool === "move") {
+      resetPercent(); // 確定していない % を、選び直す前の要素に当てない
+      // 選択枠の外を押したら選択を解く。適用していない入力があるときは残す
+      if (!additive && !hasPendingText()) { clearMoveSel(); }
+    }
+    blurTextEntry(); // 選択を解いたあとで外す (順序を入れ替えると確定 RPC が飛ぶ)
+    var rubber = document.createElement("div");
+    rubber.className = RUBBER_CLASS[S.tool];
+    host.appendChild(rubber);
+    S.cropDrag = { origin: { x: e.clientX, y: e.clientY }, rubber: rubber, mode: S.tool, additive: additive };
+    e.preventDefault();
+  }
+
+  /** 囲んだ範囲 `rect` に、枠線・文字を置く (`mode` は "border" | "cover")。ほかのツールは範囲の中を消す */
+  async function applyRegion(mode, rect) {
+    var pg = S.PAGES[S.page], noText = false;
+    try {
+      if (mode === "border") {
+        await rpc("addBorder", pageArgs(pg, { rect: rect, color: S.borderColor, width: S.borderWidth }));
+      } else if (mode === "cover") {
+        await rpc("addCover", pageArgs(pg, { rect: rect, text: S.coverText, coverBox: S.coverBox || !S.coverText }));
+      } else {
+        var del = await rpc("deleteRegion", pageArgs(pg, { rect: rect, textOnly: !S.cropAll }));
+        noText = !S.cropAll && del && del.deleted === 0;
+      }
+    } catch (err) {
+      toast(errText(err, "操作に失敗しました"), "error");
+      return;
+    }
+    await afterEdit();
+    // 既定 (文字だけ) で何も消えなかったときの案内。描き直しがヒントを書き換えるので後で出す
+    if (noText) { setHint("文字がありません（線や図形も消すときはチェックを入れてください）"); }
   }
 
   /** 手順 3 の編集・Undo・Redo のあとの後始末。編集が成立しうる経路 (ツールのドラッグ・
@@ -1244,23 +1246,16 @@ import {
     await afterEdit();
   }
 
-  // 文字入力中の要素か。入力欄では Ctrl+Z が「打った文字を戻す」意味になるため、
-  // 文書側のショートカットはそちらへ譲る。
-  function isTextEntry(target) {
-    if (!target || !target.tagName) { return false; }
-    var tag = target.tagName.toLowerCase();
-    return tag === "input" || tag === "textarea" || !!target.isContentEditable;
-  }
-
-  // Delete と Ctrl+A を、文字の編集に使う欄か。チェックボックスと色の欄は含めない (切り替えた直後でも、
+  // キー操作を譲る欄 (文字を打つ欄と選択肢) か。チェックボックスと色の欄は含めない (切り替えた直後でも、
   // 選んだ要素に効くように)。
   function isTyping(target) {
-    return !!target.closest && target.closest("textarea, select, input[type=text], input[type=number], input:not([type])") !== null;
+    return !!target && !!target.closest &&
+      target.closest("textarea, select, input[type=text], input[type=number], input:not([type])") !== null;
   }
 
   /** 入力欄にフォーカスが残っていれば外す。キャンバスの操作 (ラバーバンドの開始・編集の成功) の
    *  あとに呼ぶ。入力欄にフォーカスがある間の Ctrl+Z は「ブラウザ標準の取り消しへ譲る」
-   *  (`isTextEntry` のガード) ため、外さないと「語を打つ → 範囲を引く → Ctrl+Z」で追加した文字が戻らず、
+   *  (`isTyping` のガード) ため、外さないと「語を打つ → 範囲を引く → Ctrl+Z」で追加した文字が戻らず、
    *  代わりに入力欄の語が消える。キャンバスの mousedown はテキスト選択を防ぐため
    *  `preventDefault()` しており、それだけではフォーカスが移らない。
    *  blur で `change` が発火し確定処理 (`commitCoverText` / `commitBorderStyle`) が走るが、
@@ -1269,51 +1264,34 @@ import {
    *  (選択中の要素があると確定 RPC → 再マウント → ドラッグ中の箱が消えるため)。 */
   function blurTextEntry() {
     var el = document.activeElement;
-    if (isTextEntry(el)) { el.blur(); }
+    if (isTyping(el)) { el.blur(); }
   }
 
-  /** キーボードのショートカット */
+  /** キーボードのショートカット。扱ったときだけ、ブラウザの標準の動きを止める */
   function wireShortcuts() {
-    // ショートカット。ページが 1 つも無い間は後処理が現在ページを前提にできないので撃たず、
-    // 入力欄でのキー操作はブラウザ標準の取り消しへ譲る。押さえた時だけ既定動作を止める。
-    window.addEventListener("keydown", function (e) {
-      if (!e.ctrlKey) { return; }
-      var key = e.key.toLowerCase();
-      if (key !== "z" && key !== "y") { return; }
-      if (isTextEntry(e.target)) { return; }
-      if (!S.TOTAL || !S.PAGES[S.page]) { return; }
-      e.preventDefault();
-      undoRedo(key === "z" ? "undo" : "redo");
-    });
-    // 移動ツールの Ctrl+X / Ctrl+C / Ctrl+V。入力欄と選択肢では奪わない。選択や置き場が無い
-    // ときもブラウザ標準のコピー・貼り付けに任せる (扱ったときだけ既定動作を止める)。
-    window.addEventListener("keydown", function (e) {
-      if (!e.ctrlKey || e.altKey || e.shiftKey) { return; }
-      if (isTextEntry(e.target) || (e.target && e.target.tagName === "SELECT")) { return; }
-      if (!S.TOTAL || !S.PAGES[S.page]) { return; }
-      if (handleClipKey(e.key.toLowerCase())) { e.preventDefault(); }
-    });
-    // 移動ツールの矢印キー (1pt / Shift で 10pt) と Esc (選択解除)。Ctrl+Z と同じく入力欄では
-    // 奪わない。選択肢 (`select`) も矢印キーで値を変えるので譲る。
-    window.addEventListener("keydown", function (e) {
-      if (isTextEntry(e.target) || (e.target && e.target.tagName === "SELECT")) { return; }
-      if (!S.TOTAL || !S.PAGES[S.page]) { return; }
-      if (handleMoveKey(e)) { e.preventDefault(); }
-    });
-    // Delete (手順 3 の「削除」と同じ) と Ctrl+A (「移動・編集」の全選択)。マウスで引いている間は効かせない:
-    // 引いている要素が消えると、離したときに無い要素を動かそうとして失敗する。
-    var pressing = false;
+    var pressing = false; // マウスのボタンを押している間か
     window.addEventListener("mousedown", function () { pressing = true; }, true);
     ["mouseup", "blur"].forEach(function (ev) { window.addEventListener(ev, function () { pressing = false; }, true); });
     window.addEventListener("keydown", function (e) {
-      if (isTyping(e.target) || e.altKey || e.shiftKey || e.metaKey) { return; }
-      if (e.ctrlKey && e.key.toLowerCase() === "a") {
-        e.preventDefault(); // 画面の文字が選ばれて青くなるのを防ぐ
-        if (!pressing) { selectAll(); }
-      } else if (e.key === "Delete" && !e.ctrlKey && !pressing && S.phase === 3) {
-        deleteSelected();
-      }
+      if (isTyping(e.target) || !S.PAGES[S.page]) { return; }
+      if (handleShortcut(e, pressing)) { e.preventDefault(); }
     });
+  }
+
+  function handleShortcut(e, pressing) {
+    var key = e.key.toLowerCase();
+    if (e.ctrlKey && (key === "z" || key === "y")) { undoRedo(key === "z" ? "undo" : "redo"); return true; }
+    if (e.ctrlKey && !e.altKey && !e.shiftKey) {
+      if (key !== "a") { return handleClipKey(key); } // Ctrl+X / C / V
+      if (!pressing) { selectAll(); }
+      return true; // 選ばないときも、画面の文字が選ばれて青くなるのは防ぐ
+    }
+    if (key === "delete" && !e.altKey && !e.shiftKey && S.phase === 3) {
+      // 引いている要素を消すと、離したときに無い要素を動かそうとして失敗する
+      if (!pressing) { deleteSelected(); }
+      return true;
+    }
+    return handleMoveKey(e); // 矢印キーと Esc
   }
 
   // ── ライフサイクル (サーバ常駐管理) ──

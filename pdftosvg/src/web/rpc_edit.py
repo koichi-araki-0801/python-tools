@@ -121,6 +121,15 @@ def _rpc_deleteRegion(s: WebSession, args: dict) -> dict:
     return {"deleted": len(els)}
 
 
+def _selected_elements(pg: Page, args: dict) -> List[Element]:
+    """画面で選んだ要素 (`elIds`)。1 つも無いか、消えた要素が混ざっていれば `ValueError`。"""
+    ids = id_set_arg(args)
+    live = {e.id: e for e in pg.live_elements()}
+    if not ids or any(i not in live for i in ids):
+        raise ValueError("対象の要素が見つかりません。")
+    return [live[i] for i in ids]
+
+
 def _union_bbox(els) -> Optional[Rect]:
     return Rect.around([e.bbox for e in els]) if els else None
 
@@ -183,11 +192,7 @@ def _rpc_moveElements(s: WebSession, args: dict) -> dict:
         raise ValueError("スキャンした画像のページでは、文字や線を動かせません。")
     dx = _num_arg(args.get("dx"))
     dy = _num_arg(args.get("dy"))
-    ids = id_set_arg(args)
-    live = {e.id: e for e in pg.live_elements()}
-    if not ids or any(i not in live for i in ids):
-        raise ValueError("対象の要素が見つかりません。")
-    els = [live[i] for i in ids]
+    els = _selected_elements(pg, args)
     dx, dy = _clamp_move(_union_bbox(els), pg, dx, dy)
     if dx == 0 and dy == 0:
         return {"dx": 0, "dy": 0}
@@ -248,11 +253,7 @@ def _rpc_scaleElements(s: WebSession, args: dict) -> dict:
     )
     if sx <= 0 or sy <= 0:
         raise ValueError("拡大縮小の比は 0 より大きい数値で指定してください。")
-    ids = id_set_arg(args)
-    live = {e.id: e for e in pg.live_elements()}
-    if not ids or any(i not in live for i in ids):
-        raise ValueError("対象の要素が見つかりません。")
-    els = [live[i] for i in ids]
+    els = _selected_elements(pg, args)
     u = _union_bbox(els)
     pin_x, pin_y = pinned_axes(els, u)
     sx, sy = _clamp_scale(u, pg, ox, oy, 1.0 if pin_x else sx, 1.0 if pin_y else sy)
@@ -277,11 +278,7 @@ def _rpc_reflowText(s: WebSession, args: dict) -> dict:
     if is_move_blocked(pg):
         raise ValueError("スキャンした画像のページでは、文字や線を動かせません。")
     x0, x1 = (_num_arg(args.get(k), "幅") for k in ("x0", "x1"))
-    ids = id_set_arg(args)
-    live = {e.id: e for e in pg.live_elements()}
-    if not ids or any(i not in live for i in ids):
-        raise ValueError("対象の要素が見つかりません。")
-    els = [live[i] for i in ids]
+    els = _selected_elements(pg, args)
     if not can_reflow(pg, els):
         raise ValueError("この選択は行を分け直せません。")
     x0, x1 = fit_width(els, _union_bbox(els), pg.width_pt, x0, x1)

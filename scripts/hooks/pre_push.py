@@ -45,18 +45,9 @@ _ZERO_SHA = "0" * 40
 _GitRunner = Callable[[list[str]], subprocess.CompletedProcess]
 
 
-def _git(args: list[str]) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        ["git", *args],
-        cwd=_ROOT,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
-
-
-def changed_files(stdin_text: str, *, git: _GitRunner = _git) -> list[str] | None:
+def changed_files(
+    stdin_text: str, *, git: _GitRunner = dev_projects.run_git
+) -> list[str] | None:
     """push するコミットが変えたファイル。分からなければ `None` (全プロジェクトを検査する)。
 
     標準入力の 1 行は `<local ref> <local sha> <remote ref> <remote sha>`。
@@ -115,36 +106,18 @@ def _run(cmd: list[str], *, cwd: Path = _ROOT) -> int:
     return code
 
 
-def _target_venvs_ready(projects: list[str]) -> bool:
-    for name in projects:
-        reason = dev_venv.check(_ROOT, name)
-        if reason is not None:
-            print(f"[pre-push] {reason}", file=sys.stderr)
-            print(f"[pre-push] {dev_venv.setup_hint(name)}", file=sys.stderr)
-            return False
-    return True
-
-
 def main(stdin_text: str | None = None) -> int:
-    for stream in (sys.stdout, sys.stderr):
-        if hasattr(stream, "reconfigure"):
-            stream.reconfigure(encoding="utf-8", errors="replace")
+    if not dev_venv.hook_ready("pre-push"):
+        return 1
     if stdin_text is None:
         stdin_text = sys.stdin.read()
-
-    # 直下の .venv が無い・古いまま検査を走らせると、requirements と違う依存を見たまま通ってしまう。
-    reason = dev_venv.check(_ROOT)
-    if reason is not None:
-        print(f"[pre-push] {reason}", file=sys.stderr)
-        print(f"[pre-push] {dev_venv.setup_hint('root')}", file=sys.stderr)
-        return 1
 
     projects = dev_projects.projects_for_changes(changed_files(stdin_text))
     for p in dev_projects.PROJECTS:
         if p.name not in projects:
             print(f"[pre-push] {p.name} は変更が無いので飛ばしました")
     # 検査を始める前に、対象の venv がそろっているかを確かめる (途中まで走ってから止まらない)。
-    if not _target_venvs_ready(projects):
+    if not all(dev_venv.venv_ready("pre-push", name) for name in projects):
         return 1
 
     started = time.monotonic()

@@ -234,6 +234,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _print_files(label: str, files: list[Path], note: str) -> None:
+    print(f"  {label:<12} : {len(files)} 件{note}")
+    for path in files:
+        print(f"    - {path.relative_to(ROOT).as_posix()}")
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
 
@@ -307,14 +313,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  基の Python  : {' '.join(base)}")
     print(f"  venv         : {dev_venv.venv_python(ROOT, name)}")
     print(f"  導入         : {install_note}")
-    print(f"  requirements : {len(requirements)} 件")
-    for req in requirements:
-        print(f"    - {req.relative_to(ROOT).as_posix()}")
-    print(
-        f"  pin          : {len(pins)} 件 (PyMuPDF は pymupdf-pin.txt から --no-deps で導入)"
-    )
-    for pin in pins:
-        print(f"    - {pin.relative_to(ROOT).as_posix()}")
+    _print_files("requirements", requirements, "")
+    _print_files("pin", pins, " (PyMuPDF は pymupdf-pin.txt から --no-deps で導入)")
     if hooks_note is not None:
         print(f"  git のフック : {hooks_note}")
     print()

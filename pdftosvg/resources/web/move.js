@@ -612,7 +612,8 @@ function paintCutMarks(svgEl) {
   if (!svgEl) { return; }
   svgEl.querySelectorAll("." + CUT_MARK_CLASS).forEach(function (n) { n.classList.remove(CUT_MARK_CLASS); });
   var c = S.clipboard, pg = S.PAGES[S.page];
-  if (!c || c.kind !== "cut" || !pg || c.fileIndex !== pg.fileIndex || c.pageInFile !== pg.pageInFile) { return; }
+  if (!c || c.kind !== "cut" || !pg) { return; }
+  if (c.fileIndex !== pg.fileIndex || c.pageInFile !== pg.pageInFile) { return; }
   c.elIds.forEach(function (id) {
     var n = svgEl.querySelector('[data-el="' + id + '"]');
     if (n) { n.classList.add(CUT_MARK_CLASS); }

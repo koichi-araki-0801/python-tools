@@ -572,7 +572,7 @@ def test_build_all_bat_no_longer_calls_pip():
 def test_pre_commit_main_stops_with_setup_dev_hint_when_venv_is_stale(
     monkeypatch, capsys
 ):
-    monkeypatch.setattr(pre_commit.dev_venv, "check", lambda root: "stamp が古い")
+    monkeypatch.setattr(pre_commit.dev_venv, "check", lambda *_: "stamp が古い")
     monkeypatch.setattr(
         pre_commit.subprocess,
         "run",
@@ -583,7 +583,7 @@ def test_pre_commit_main_stops_with_setup_dev_hint_when_venv_is_stale(
 
 
 def test_post_commit_skips_auto_push_when_venv_is_stale(monkeypatch, capsys):
-    monkeypatch.setattr(post_commit.dev_venv, "check", lambda root: "stamp が古い")
+    monkeypatch.setattr(post_commit.dev_venv, "check", lambda *_: "stamp が古い")
     monkeypatch.setattr(
         post_commit, "auto_push", lambda: pytest.fail("auto_push を呼ばない")
     )
@@ -1651,7 +1651,7 @@ def test_main_always_returns_zero_even_when_steps_fail(monkeypatch, capsys):
     def failing_auto_push():
         raise RuntimeError("boom-auto-push")
 
-    monkeypatch.setattr(post_commit.dev_venv, "check", lambda root: None)
+    monkeypatch.setattr(post_commit.dev_venv, "check", lambda *_: None)
     monkeypatch.setattr(post_commit, "auto_push", failing_auto_push)
     assert post_commit.main() == 0
     err = capsys.readouterr().err

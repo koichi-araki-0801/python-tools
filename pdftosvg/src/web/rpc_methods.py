@@ -83,6 +83,19 @@ def _human_size(n: int) -> str:
     return f"{n} B"
 
 
+def _clipboard_payload(s: WebSession) -> Optional[dict]:
+    clip = s.clipboard
+    loc = clip and page_location(s, clip.file_id, clip.page)
+    if not loc:
+        return None
+    return {
+        "kind": clip.kind,
+        "fileIndex": loc[0],
+        "pageInFile": loc[1],
+        "elIds": list(clip.ids),
+    }
+
+
 def _rpc_state(s: WebSession, _args: dict) -> dict:
     """ファイル・ページ一覧と、各ページの置換・編集の件数を返す。"""
     files = []
@@ -126,23 +139,13 @@ def _rpc_state(s: WebSession, _args: dict) -> dict:
             scanned.append(bool(pg.is_scanned))
             move_blocked.append(is_move_blocked(pg))
     total = len(pages)
-    clipboard = None
-    if s.clipboard is not None:
-        loc = page_location(s, s.clipboard.file_id, s.clipboard.page)
-        if loc is not None:
-            clipboard = {
-                "kind": s.clipboard.kind,
-                "fileIndex": loc[0],
-                "pageInFile": loc[1],
-                "elIds": list(s.clipboard.ids),
-            }
     # suggestJoin は state には含めない (クライアントの読者は
     # files/pages/total/matches2/edits3/scanned のみ。辞書設定は dictList 側ペイロードが正)。
     return {
         "files": files,
         "pages": pages,
         # 切り取り・コピーの置き場 (無ければ None)。位置は今の並びで引き直した値。
-        "clipboard": clipboard,
+        "clipboard": _clipboard_payload(s),
         "matches2": matches2,
         "edits3": edits3,
         "scanned": scanned,

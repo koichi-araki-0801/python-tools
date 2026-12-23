@@ -105,10 +105,7 @@ def page_to_pdf_spec(
     """
     color_fn: _ColorFn = to_gray_color if grayscale else sanitize_color
     image_fn: _ImageFn = to_gray_image if grayscale else svg.identity_image
-    select = clip if clip is not None else page.export_rect()
-    if clip is not None and (clip.w <= 0 or clip.h <= 0):
-        raise ValueError(f"図の範囲の大きさが正しくありません: {clip!r}")
-    area = svg.with_margin(clip, page) if clip is not None else select
+    select, area = svg.export_area(page, clip)
 
     ops: List[Op] = []
     bg = page.background
@@ -117,36 +114,21 @@ def page_to_pdf_spec(
 
     live = page.live_elements()
     sampler = svg.cover_sampler(live, image_fn, bg, color_fn)
-    run: List[RectElement] = []
-
-    def flush() -> None:
-        if len(run) >= svg.MERGE_MIN_RUN:
-            ops.append(_merged_rects(run, color_fn))
-        else:
-            for r in run:
-                ops.extend(_element_ops(r, color_fn, image_fn))
-        run.clear()
-
-    for el in live:
-        if not svg.intersects_export(el.bbox, select):
+    drawn = [el for el in live if svg.intersects_export(el.bbox, select)]
+    for group in svg.fill_runs(drawn):
+        if len(group) >= svg.MERGE_MIN_RUN:
+            ops.append(_merged_rects(group, color_fn))
             continue
-        fill = svg.mergeable_fill(el)
-        if fill is not None:
-            if run and run[0].fill != fill:
-                flush()
-            run.append(el)
-            continue
-        flush()
-        if isinstance(el, TextElement) and el.invisible and el.dict_match is None:
-            continue
-        if isinstance(el, TextElement) and (el.invisible or has_cover_box(el)):
-            colors, text_color = svg.backed_colors(el, sampler, color_fn)
-            if has_cover_box(el) and colors.fallback and report is not None:
-                report.cover_fallback += 1
-            ops.extend(_backed_ops(el, colors, text_color))
-            continue
-        ops.extend(_element_ops(el, color_fn, image_fn))
-    flush()
+        for el in group:
+            if svg.is_unreplaced_ocr(el):
+                continue
+            if svg.needs_backing(el):
+                colors, text_color = svg.backed_colors(el, sampler, color_fn)
+                if has_cover_box(el) and colors.fallback and report is not None:
+                    report.cover_fallback += 1
+                ops.extend(_backed_ops(el, colors, text_color))
+            else:
+                ops.extend(_element_ops(el, color_fn, image_fn))
     return PdfPageSpec(area.w, area.h, (area.x, area.y), ops)
 
 

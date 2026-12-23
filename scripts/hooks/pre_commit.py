@@ -24,17 +24,7 @@ _CHECK_COMMENTS = _ROOT / "scripts" / "check_comments.py"
 
 
 def main() -> int:
-    # Windows既定コンソール (cp932 等) では Japanese メッセージが UnicodeEncodeError で
-    # 出力を落としうる。フック失敗時の案内を確実に出すため UTF-8 へ固定する。
-    for stream in (sys.stdout, sys.stderr):
-        if hasattr(stream, "reconfigure"):
-            stream.reconfigure(encoding="utf-8", errors="replace")
-
-    # .venv が無い・古いまま検査やテストを走らせると、requirements と違う依存を見たまま通ってしまう。
-    reason = dev_venv.check(_ROOT)
-    if reason is not None:
-        print(f"[pre-commit] {reason}", file=sys.stderr)
-        print(f"[pre-commit] {dev_venv.setup_hint('root')}", file=sys.stderr)
+    if not dev_venv.hook_ready("pre-commit"):
         return 1
 
     result = subprocess.run(

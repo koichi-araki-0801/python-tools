@@ -57,6 +57,26 @@ def setup_hint(project: str) -> str:
     return f"{bat} を実行してください（作り直すときは --clean）。"
 
 
+def hook_ready(hook: str) -> bool:
+    """フックの始めに呼ぶ。直下の `.venv` が使えるか。無い・古いなら案内を出して False を返す。
+
+    古いまま検査やテストを走らせると、requirements と違う依存を見たまま通ってしまう。日本語の
+    案内が既定のコンソール (cp932 など) で落ちないよう、出力も UTF-8 にする。
+    """
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    return venv_ready(hook, "root")
+
+
+def venv_ready(hook: str, project: str) -> bool:
+    reason = check(ROOT, project)
+    if reason is not None:
+        print(f"[{hook}] {reason}", file=sys.stderr)
+        print(f"[{hook}] {setup_hint(project)}", file=sys.stderr)
+    return reason is None
+
+
 def _project_files(project: str) -> tuple[str, ...]:
     p = dev_projects.get(project)
     return p.requirements + p.pins
