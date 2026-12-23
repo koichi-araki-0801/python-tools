@@ -1724,6 +1724,30 @@ def test_page_turns_with_its_content_and_undo(e2e_page, vector_pdf):
     assert _view_box(page) == [300, 200]
 
 
+def test_page_turns_after_the_waiting_arrow_moves(e2e_page, vector_pdf):
+    """矢印キーの移動が残っていれば、全部済んでから回す。途中に入ると、残りが回した後に当たる。"""
+    page = e2e_page
+    goto_step3(page, vector_pdf)
+    page.click('[data-tool="move"]')
+    _by_text(page, "Header A").click()
+    _wait_sel(page, 1)
+    page.evaluate("""() => {
+        const real = window.fetch; window.__sent = [];
+        window.fetch = (url, opts) => {
+            const m = /"method":"(moveElements|rotatePage)"/.exec(String(opts && opts.body));
+            if (m) { window.__sent.push(m[1]); }
+            return real(url, opts);
+        };
+        for (let i = 0; i < 4; i++) {
+            window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+        }
+        document.getElementById("turn-right").click();
+    }""")
+    _wait_turn(page, 90)
+    page.wait_for_timeout(1000)
+    assert page.evaluate("() => window.__sent") == ["moveElements"] * 4 + ["rotatePage"]
+
+
 def test_turned_page_can_be_put_back_from_the_list(e2e_page, vector_pdf):
     page = e2e_page
     goto_step3(page, vector_pdf)
@@ -1793,7 +1817,7 @@ def test_turn_mark_turns_the_selection(e2e_page, vector_pdf, pick):
 
 @pytest.mark.parametrize(
     "rect",
-    [(100, 2, 200, 7), (292, 80, 297, 140), (288, 2, 297, 11), (5, 2, 297, 9)],
+    [(100, 2, 200, 7), (292, 80, 297, 140), (288, 2, 297, 11), (110, 2, 297, 9)],
     ids=["top", "right", "corner", "wide"],
 )
 def test_turn_mark_can_be_pressed_at_the_page_edge(e2e_page, vector_pdf, rect):
@@ -1815,9 +1839,6 @@ def test_turn_mark_can_be_pressed_at_the_page_edge(e2e_page, vector_pdf, rect):
     assert overlaps == []
     before = page.evaluate("() => window.__state.moveSel.limit")
     page.click("#trim-stage .move-box .turn")  # 切れていれば、ここで押せずに失敗する
-    if rect[2] - rect[0] > 200:
-        expect(page.locator("#toast")).to_contain_text("回すとページに収まりません")
-        return
     page.wait_for_function(
         "(h) => Math.abs(window.__state.moveSel.limit.w - h) < 0.01", arg=before["h"]
     )

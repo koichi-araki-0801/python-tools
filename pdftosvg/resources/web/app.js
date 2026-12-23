@@ -26,7 +26,7 @@ import {
 import { initTextEdit, syncTextForm, hasPendingText } from "./text-edit.js";
 import {
   initMove, drawMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, selectAll, clickSelect, reselect, reserve, selectionMark, selectedIds, pendingIds,
-  editableTextIds, isMoveActive, resetPercent, clearMoveSel, handleMoveKey,
+  editableTextIds, isMoveActive, afterMoves, resetPercent, clearMoveSel, handleMoveKey,
   cutSel, copySel, pasteHere, dropClipboard, paintCutMarks, handleClipKey,
 } from "./move.js";
 
@@ -630,7 +630,7 @@ import {
       });
     });
     el.querySelectorAll("[data-turn]").forEach(function (b) {
-      b.addEventListener("click", function () { turnPage(+b.dataset.turn); });
+      b.addEventListener("click", function () { afterMoves(function () { return turnPage(+b.dataset.turn); }); });
     });
     el.querySelectorAll("[data-del]").forEach(function (b) {
       b.addEventListener("click", async function () {
@@ -1254,8 +1254,8 @@ import {
     // Enter は改行 (複数行の置換語)。確定は Ctrl+Enter (blur → change)。
     coverInput.addEventListener("keydown", function (e) { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); this.blur(); } });
     document.getElementById("cover-box").addEventListener("change", function () { commitCoverBox(this.checked); });
-    document.getElementById("turn-left").addEventListener("click", function () { turnPage(270); });
-    document.getElementById("turn-right").addEventListener("click", function () { turnPage(90); });
+    document.getElementById("turn-left").addEventListener("click", function () { afterMoves(function () { return turnPage(270); }); });
+    document.getElementById("turn-right").addEventListener("click", function () { afterMoves(function () { return turnPage(90); }); });
     document.getElementById("btn-cut").addEventListener("click", cutSel);
     document.getElementById("btn-copy").addEventListener("click", copySel);
     document.getElementById("btn-paste").addEventListener("click", pasteHere);

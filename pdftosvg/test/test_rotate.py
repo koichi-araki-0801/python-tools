@@ -235,6 +235,19 @@ def test_bad_turns_are_refused(turn):
         call(s, "rotatePage", turn=turn)
 
 
+def test_unknown_path_changes_nothing_and_later_edits_can_be_undone():
+    s, page, (_top, _bottom, _line, box) = _mixed()
+    arc = PathElement(bbox=Rect(0, 0, 9, 9), d="M0,0 A5,5 0 0 1 9,9")
+    page.elements.append(arc)
+    start = _state(page)
+    with pytest.raises(ValueError):
+        call(s, "rotatePage", turn=270)
+    assert _state(page) == start
+    call(s, "applyDelete", elIds=[box.id])
+    call(s, "undo")
+    assert _state(page) == start
+
+
 def test_scanned_page_is_refused():
     s, page, (_top, _bottom, _line, box) = _mixed()
     page.elements.append(text("透明な文字", 10, 200, invisible=True))

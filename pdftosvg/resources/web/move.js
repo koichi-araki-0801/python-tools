@@ -216,6 +216,10 @@ function addHandles(box, pinned) {
   if (pinned.y) { box.querySelectorAll(".h.n, .h.s").forEach(function (h) { h.remove(); }); }
 }
 
+/** 矢印キーの移動が残っていれば、全部済んでから `run` を呼ぶ (途中に入ると、残りが違う位置に当たる)。
+ *  前の 1 回が失敗しても続ける */
+function afterMoves(run) { keyQueue = keyQueue.catch(function () {}).then(run); return keyQueue; }
+
 /** 選択枠の右上に、押すたびに時計回りに 90 度回すマークを付ける */
 function addTurnMark(box) {
   var b = document.createElement("button");
@@ -223,8 +227,7 @@ function addTurnMark(box) {
   b.addEventListener("mousedown", function (e) { e.stopPropagation(); e.preventDefault(); });
   b.addEventListener("click", function () {
     resetPercent(); // 確定していない % は捨てる (残すと、回したあとに欄から当たってしまう)
-    // 矢印キーの残りと順に送る
-    keyQueue = keyQueue.catch(function () {}).then(commitTurn);
+    afterMoves(commitTurn);
   });
   box.appendChild(b);
 }
@@ -378,7 +381,7 @@ function reselect(ids, mark) {
   reserve(ids);
   // 番号は予約した時点で採る。待っている間に選択を解いたり、別の選択を始めたりしたら引かない
   var key = pkey(), seq = ++selSeq;
-  keyQueue = keyQueue.catch(function () {}).then(function () {
+  afterMoves(function () {
     if (seq === selSeq && key === pkey() && isMoveActive()) { return requestSel({ drawnIds: ids }); }
     if (wantedIds === ids) { wantedIds = null; } // ページや道具が変わった。使わない予約を残さない
   });
@@ -697,14 +700,13 @@ function handleMoveKey(e) {
   // ドラッグ中の矢印キーは握り潰す。送ると再描画が入り、続く mouseup が古いノードと古い
   // 外接矩形を前提にもう 1 回移動を送ってしまう
   if (drag || scaling) { return true; }
-  // 前の 1 回が失敗しても後続を止めない (catch で鎖をつなぎ直してから足す)
-  keyQueue = keyQueue.catch(function () {}).then(function () { return commitMove(d.dx, d.dy); });
+  afterMoves(function () { return commitMove(d.dx, d.dy); });
   return true;
 }
 
 export {
   MOVE_STEP_PT, MOVE_STEP_SHIFT_PT, clampDelta, arrowDelta, straightDelta,
   initMove, drawMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, selectAll, clickSelect, reselect, reserve, selectionMark, selectedIds, pendingIds,
-  editableTextIds, isMoveActive, resetPercent, clearMoveSel, handleMoveKey,
+  editableTextIds, isMoveActive, afterMoves, resetPercent, clearMoveSel, handleMoveKey,
   cutSel, copySel, pasteHere, dropClipboard, paintCutMarks, handleClipKey,
 };
