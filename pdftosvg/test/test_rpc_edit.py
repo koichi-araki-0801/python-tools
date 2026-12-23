@@ -522,7 +522,7 @@ def test_raw_text_is_editable_and_not_counted_as_replaced():
     assert el.dict_match is None
     st = call(s, "state")
     assert st["matches2"] == [[0, 0]]
-    assert st["edits3"] == [[0, 0, 0, 1]]
+    assert st["edits3"] == [[0, 0, 0, 1, 0]]
     assert call(s, "planPage")["changes"] == []
     assert call(s, "editedList")["edited"] == [
         {"elId": el.id, "text": "合計", "original": "Total", "joined": False}

@@ -51,8 +51,7 @@ def test_joined_lines_become_one_word(store, lines, source, align, box, y):
     # 箱は 2 行の全体。縦は最後の行のベースラインに揃える
     assert top.bbox == Rect(box[0], y - 12, box[1], 24)
     assert (top.origin_y, top.wrap_align) == (y + 12, align)
-    first_and_pitch = (top.wrap_first_baseline, top.line_pitch, top.wrap_line_count)
-    assert first_and_pitch == (y, 12, 2)
+    assert (top.line_pitch, top.wrap_line_count) == (12, 2)
 
 
 def test_single_line_word_is_replaced(store):
@@ -60,7 +59,7 @@ def test_single_line_word_is_replaced(store):
     store.add("Qty", "数量")
     assert apply_dict(_page(word), store) == 1
     assert (word.text, word.wrap_align, word.line_pitch) == ("数量", None, None)
-    assert (word.wrap_first_baseline, word.wrap_line_count) == (None, None)
+    assert word.wrap_line_count is None
 
 
 _COVER = dict(

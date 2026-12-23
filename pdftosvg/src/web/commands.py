@@ -211,7 +211,7 @@ def _plan_map(
         info = el.dict_revert if isinstance(el, TextElement) else None
         if info is None:
             continue
-        _plan_revert(changes, info, m)
+        _plan_revert(changes, info, m, el.rotation)
         for ex_id in info.extra_ids:
             ex = by_id.get(ex_id)
             if ex is not None:
@@ -223,14 +223,22 @@ def _add(changes: List[_Change], obj, attr: str, new) -> None:
     changes.append((obj, attr, getattr(obj, attr), new))
 
 
-def _plan_revert(changes: List[_Change], info: DictRevertInfo, m: AxisMap) -> None:
-    """折返し置換の「戻す」先。後続行を持つのは横書きだけなので、行間は縦の比で写す。"""
+def _text_ratios(m: AxisMap, rotation: int) -> Tuple[float, float]:
+    """文字の進む向きと、行の並ぶ向きの比。90/270 の向きの文字は、画面の横が文字の縦になる。"""
+    return (m.sy, m.sx) if rotation in (90, 270) else (m.sx, m.sy)
+
+
+def _plan_revert(
+    changes: List[_Change], info: DictRevertInfo, m: AxisMap, rotation: int
+) -> None:
+    """「戻す」で書き戻す位置と行間。"""
     _add(changes, info, "bbox", m.rect(info.bbox))
+    _add(changes, info, "origin_x", m.x(info.origin_x))
     _add(changes, info, "origin_y", m.y(info.origin_y))
-    if info.wrap_first_baseline is not None:
-        _add(changes, info, "wrap_first_baseline", m.y(info.wrap_first_baseline))
     if info.line_pitch is not None:
-        _add(changes, info, "line_pitch", info.line_pitch * m.sy)
+        _add(
+            changes, info, "line_pitch", info.line_pitch * _text_ratios(m, rotation)[1]
+        )
 
 
 def _plan_element(changes: List[_Change], el: Element, m: AxisMap, done: set) -> None:
@@ -261,15 +269,10 @@ _STRETCH_EPS = 1e-9
 
 
 def _plan_text(changes: List[_Change], el: TextElement, m: AxisMap) -> None:
-    """文字の位置と大きさ。字の大きさ・行間は文字の縦の比で写し、残った横の比を伸び率に持つ。
-
-    90/270 の向きの文字は、画面の横が文字の縦になる。
-    """
+    """文字の位置と大きさ。字の大きさ・行間は文字の縦の比で写し、残った横の比を伸び率に持つ。"""
     _add(changes, el, "origin_x", m.x(el.origin_x))
     _add(changes, el, "origin_y", m.y(el.origin_y))
-    if el.wrap_first_baseline is not None:
-        _add(changes, el, "wrap_first_baseline", m.y(el.wrap_first_baseline))
-    along, across = (m.sy, m.sx) if el.rotation in (90, 270) else (m.sx, m.sy)
+    along, across = _text_ratios(m, el.rotation)
     if along != across:
         k = el.stretch_x * along / across
         # 伸ばして元へ戻したときに、計算の誤差で伸び率が残らないようにする

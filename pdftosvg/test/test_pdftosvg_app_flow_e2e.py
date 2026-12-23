@@ -1696,6 +1696,109 @@ def test_select_all_on_a_scanned_page_without_editable_text_explains(
     expect(page.locator("#toast")).to_contain_text("「文字追加」で直してください")
 
 
+def _view_box(page):
+    box = page.locator("#trim-stage svg").get_attribute("viewBox").split()
+    return [float(v) for v in box[2:]]
+
+
+def test_page_turns_with_its_content(e2e_page, vector_pdf):
+    page = e2e_page
+    goto_step3(page, vector_pdf)
+    page.click('[data-tool="move"]')
+    _by_text(page, "Header A").click()
+    _wait_sel(page, 1)
+    page.click("#turn-left")
+    page.wait_for_function("() => window.__state.edits3[0].turn === 270")
+    assert _view_box(page) == [200, 300]
+    _wait_sel(page, 1)  # 選んでいたものは、回した後も選んだまま
+    row = page.locator('#trim-dyn [data-kind="turn"]')
+    expect(row).to_contain_text("左へ 90°")
+    expect(page.locator("#pagenav-3")).to_contain_text("向き")
+    row.locator("button").click()  # 「戻す」は元の向きにする
+    page.wait_for_function("() => window.__state.edits3[0].turn === 0")
+    assert _view_box(page) == [300, 200]
+    expect(row).to_have_count(0)
+    page.click("#turn-right")
+    page.wait_for_function("() => window.__state.edits3[0].turn === 90")
+    page.keyboard.press("Control+z")
+    page.wait_for_function("() => window.__state.edits3[0].turn === 0")
+
+
+def test_turning_a_page_tells_about_unreplaced_words(e2e_page, vector_pdf):
+    page = e2e_page
+    goto_step2(page, vector_pdf)
+    page.click('[data-tab="dict"]')
+    add_word(page, "Value 123", "値")
+    next_step(page, 3)
+    page.click('[data-tool="move"]')
+    page.click("#turn-right")
+    expect(page.locator("#toast")).to_contain_text(
+        "まだ置き換えていない言葉が 1 か所あります"
+    )
+
+
+@pytest.mark.parametrize("pick", ["Header A", None], ids=["one", "all"])
+def test_turn_mark_turns_the_selection(e2e_page, vector_pdf, pick):
+    page = e2e_page
+    goto_step3(page, vector_pdf)
+    page.click('[data-tool="move"]')
+    if pick:
+        _by_text(page, pick).click()
+        _wait_sel(page, 1)
+    else:
+        page.keyboard.press("Control+a")
+    expect(page.locator("#trim-stage .move-box")).to_have_count(1)
+    ids = page.evaluate("() => window.__state.moveSel.elIds")
+    before = page.evaluate("() => window.__state.moveSel.limit")
+    page.click("#trim-stage .move-box .turn")
+    if pick is None:  # 横 220pt は、高さ 200pt の紙に縦では入らない。選択は残す
+        expect(page.locator("#toast")).to_contain_text("回すとページに収まりません")
+        assert page.evaluate("() => window.__state.moveSel.limit") == before
+    else:
+        page.wait_for_function(
+            "(h) => Math.abs(window.__state.moveSel.limit.w - h) < 0.01",
+            arg=before["h"],
+        )
+    assert page.evaluate("() => window.__state.moveSel.elIds") == ids
+
+
+@pytest.mark.parametrize(
+    "rect",
+    [(100, 2, 200, 14), (240, 80, 298, 100), (200, 2, 298, 40)],
+    ids=["top", "right", "corner"],
+)
+def test_turn_mark_can_be_pressed_at_the_page_edge(e2e_page, vector_pdf, rect):
+    """紙の端では、右上の外に出すと切れて押せない。"""
+    page = e2e_page
+    goto_step3(page, vector_pdf)
+    page.click('[data-tool="border"]')
+    drag_region(page, *rect)
+    page.click('[data-tool="move"]')
+    _outline(page, rect)
+    before = page.evaluate("() => window.__state.moveSel.limit")
+    page.click("#trim-stage .move-box .turn")  # 切れていれば、ここで押せずに失敗する
+    page.wait_for_function(
+        "(h) => Math.abs(window.__state.moveSel.limit.w - h) < 0.01", arg=before["h"]
+    )
+
+
+def _outline(page, rect):
+    """枠線 `rect` を、左の辺をクリックして選ぶ。"""
+    svg = page.locator("#trim-stage svg").bounding_box()
+    k = svg["width"] / 300
+    page.mouse.click(svg["x"] + rect[0] * k, svg["y"] + (rect[1] + rect[3]) / 2 * k)
+    _wait_sel(page, 1)
+
+
+def test_scanned_page_cannot_be_turned(e2e_page, ocr_layer_pdf):
+    page = e2e_page
+    goto_step3(page, ocr_layer_pdf)
+    page.click('[data-tool="move"]')
+    expect(page.locator("#turn-left")).to_be_disabled()
+    expect(page.locator("#turn-right")).to_be_disabled()
+    expect(page.locator("#turn-hint")).to_be_visible()
+
+
 def test_ocr_page_selects_only_editable_text(e2e_page, ocr_layer_pdf):
     """見えている字が画像のページでは、置いた文字だけを選んで直せる。動かすことはできない。"""
     page = e2e_page

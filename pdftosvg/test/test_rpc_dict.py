@@ -29,7 +29,7 @@ def _rows(s):
 
 
 def _wrap_info(el):
-    return el.line_pitch, el.wrap_first_baseline, el.wrap_line_count
+    return el.line_pitch, el.wrap_line_count
 
 
 # ---- 登録と取り込み ----
@@ -147,7 +147,7 @@ def test_reapply_joins_only_joined_entries(wrapped):
     call(wrapped, "dictAdd", source="商品名称", target="Product", joined=True)
     assert call(wrapped, "reapplyDictPage")["count"] == 1
     assert top.text == "Product" and bottom.deleted
-    assert _wrap_info(top) == (12, 40, 2)
+    assert _wrap_info(top) == (12, 2)
     call(wrapped, "undo")
     assert top.text == "商品" and not bottom.deleted
 
@@ -207,7 +207,7 @@ def test_revert_dict_match_brings_the_wrapped_lines_back(wrapped):
     call(wrapped, "revertDictMatch", elId=top.id)
     assert top.text == "商品" and not bottom.deleted
     assert (top.bbox, top.origin_y) == (Rect(50, 28, 20, 12), 40)
-    assert top.wrap_align is None and _wrap_info(top) == (None, None, None)
+    assert top.wrap_align is None and _wrap_info(top) == (None, None)
 
 
 def test_copied_replacement_is_not_revertable(wrapped):

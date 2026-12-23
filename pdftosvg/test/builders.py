@@ -41,7 +41,6 @@ def wrapped(s: str, w: float, **kw) -> TextElement:
         font_size=9.0,
         wrap_align="right",
         line_pitch=11.0,
-        wrap_first_baseline=61.0,
         wrap_line_count=2,
         origin_x=100,
         origin_y=72.0,

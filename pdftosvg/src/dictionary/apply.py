@@ -63,8 +63,8 @@ class _Replacement:
 def wrap_fields(group: Sequence[TextElement]) -> dict:
     """上から下へ並ぶ行 `group` を 1 つの文字にまとめるとき、先頭の行へ書く項目 (項目名 -> 値)。
 
-    箱は全行を包む範囲。縦は最終行のベースラインに下揃えし、横は元の行の揃えを引き継ぐ。行の間隔・
-    1 行目の位置・行数は、複数行で描くとき (`svg_exporter.py` の `line_ys`) に使う。
+    箱は全行を包む範囲。縦は最終行のベースラインに下揃えし、横は元の行の揃えを引き継ぐ。行の間隔と
+    行数は、複数行で描くとき (`svg_exporter.py` の `line_ys`) に使う。
     """
     first, last = group[0].origin_y, group[-1].origin_y
     return {
@@ -72,7 +72,6 @@ def wrap_fields(group: Sequence[TextElement]) -> dict:
         "origin_y": last,
         "wrap_align": _detect_wrap_align(group),
         "line_pitch": (last - first) / (len(group) - 1),
-        "wrap_first_baseline": first,
         "wrap_line_count": len(group),
     }
 

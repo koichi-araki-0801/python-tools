@@ -62,7 +62,7 @@ def test_applystate_keeps_counts_and_scanned_per_page(st):
     _apply(st, scanned=[True, False, False, False, False])
     assert st.evaluate("st.S.FILE_START") == [0, 2]
     assert st.evaluate("st.S.matches2[2]") == {"applied": 2, "pending": 1}
-    want = {"removed": 0, "borders": 2, "covers": 1, "texts": 0}
+    want = {"removed": 0, "borders": 2, "covers": 1, "texts": 0, "turn": 0}
     assert st.evaluate("st.S.edits3[3]") == want
     assert st.evaluate("st.S.scanned") == [True, False, False, False, False]
     assert st.evaluate("st.S.parsed") == [True] * 5
@@ -104,6 +104,7 @@ def test_matchcount_editcount_and_totals(st):
         "borders": 2,
         "covers": 1,
         "texts": 0,
+        "turned": 0,
     }
 
 
@@ -425,6 +426,19 @@ def test_phase_after_load_while_parsing(st, scanned, phase):
     assert st.evaluate("st.phaseAfterLoad()") == phase
 
 
+def test_turned_page_counts_once_and_drops_its_figures(st):
+    """角度は件数に足さない。図の範囲は回す前の座標なので、向きが変わったページの分だけ捨てる。"""
+    _apply(st, edits3=[[0, 0, 0, 0, 0]] * 5)
+    st.evaluate("""() => { for (const pg of st.S.PAGES) {
+        st.S.figCand[st.figKey(pg)] = [1]; st.S.figSel[st.figKey(pg)] = [1]; } }""")
+    _apply(st, edits3=[[0] * 5, [0, 0, 0, 0, 270], [0] * 5, [0] * 5, [0] * 5])
+    assert st.evaluate("[0, 1].map(g => st.editCount(g))") == [0, 1]
+    totals = st.evaluate("st.editTotals()")
+    assert (totals["pages"], totals["turned"]) == (1, 1)
+    has = "[0, 1].map(g => st.figKey(st.S.PAGES[g]) in st.S.%s)"
+    assert st.evaluate(has % "figCand") == st.evaluate(has % "figSel") == [True, False]
+
+
 def test_sync_parsed_copies_pages_parsed_elsewhere(st):
     """表示のついでにサーバが解析したページは、件数ごと写す (表示中の SVG は捨てない)。"""
     _unparsed(st)
@@ -439,7 +453,7 @@ def test_sync_parsed_copies_pages_parsed_elsewhere(st):
     })""")
     assert st.evaluate("st.S.parsed") == [False, False, True, False]
     assert st.evaluate("st.S.matches2[2]") == {"applied": 3, "pending": 1}
-    want = {"removed": 1, "borders": 0, "covers": 0, "texts": 0}
+    want = {"removed": 1, "borders": 0, "covers": 0, "texts": 0, "turn": 0}
     assert st.evaluate("st.S.edits3[2]") == want
     assert st.evaluate("st.S.moveBlocked[2]") is True
     assert st.evaluate("st.S.svgCache['0:0'].svg") == "x"

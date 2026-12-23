@@ -31,7 +31,7 @@ def test_state(s):
     assert st["total"] == 1
     assert st["files"][0]["pages"] == 1
     assert st["matches2"] == [[1, 0]]  # 置換済みの見出し 1 つ、未適用の候補 0
-    assert st["edits3"] == [[0, 0, 0, 0]]
+    assert st["edits3"] == [[0, 0, 0, 0, 0]]
 
 
 def test_state_reports_the_kind_of_each_page(s):
@@ -60,16 +60,17 @@ def test_state_counts_removed_borders_and_covers(s):
     call(s, "applyDelete", elIds=[body.id])
     call(s, "addBorder", rect={"x": 5, "y": 5, "w": 100, "h": 80})
     call(s, "addCover", rect={"x": 10, "y": 100, "w": 60, "h": 12}, text="上書き")
-    assert call(s, "state")["edits3"] == [[1, 1, 1, 0]]
+    assert call(s, "state")["edits3"] == [[1, 1, 1, 0, 0]]
     # 折返しの置換で隠した行は、利用者が削除したものではないので数えず、一覧にも出さない
     header.dict_revert = DictRevertInfo(
         text="Item",
         bbox=header.bbox,
         wrap_align=None,
+        origin_x=header.origin_x,
         origin_y=header.origin_y,
         extra_ids=[body.id],
     )
-    assert call(s, "state")["edits3"] == [[0, 1, 1, 0]]
+    assert call(s, "state")["edits3"] == [[0, 1, 1, 0, 0]]
     assert call(s, "removedList")["removed"] == []
 
 
@@ -212,7 +213,7 @@ def test_parse_pages_parses_in_order_and_reports_counts(empty):
         {
             "pageInFile": i,
             "matches2": [0, 1],
-            "edits3": [0, 0, 0, 0],
+            "edits3": [0, 0, 0, 0, 0],
             "scanned": False,
             "moveBlocked": False,
         }

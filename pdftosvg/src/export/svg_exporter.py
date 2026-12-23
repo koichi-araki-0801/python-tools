@@ -658,9 +658,20 @@ def unstretch(local: TextElement, is_edited: bool) -> Tuple[TextElement, float]:
 
 
 def local_copy(el: TextElement) -> TextElement:
-    """bbox を「回転前の箱」(`local_box`、bbox の中心で入れ替え) に差し替え、向きを 0 にした
-    写し。置換後の文字の組み方に使う。"""
-    return replace(el, bbox=local_box(el.bbox, el.rotation), rotation=0)
+    """bbox の中心で回して向きを 0 に戻した写し。箱 (`local_box`) と基準位置を一緒に戻す。
+    置換後の文字の組み方に使う。"""
+    if el.rotation not in CLOCKWISE_TURNS:
+        return replace(el, rotation=0)
+    cx, cy = _center(el.bbox)
+    back = CLOCKWISE_TURNS[360 - el.rotation]
+    dx, dy = back(el.origin_x - cx, el.origin_y - cy)
+    return replace(
+        el,
+        bbox=local_box(el.bbox, el.rotation),
+        origin_x=cx + dx,
+        origin_y=cy + dy,
+        rotation=0,
+    )
 
 
 def turn_box(box: Rect, rotation: int, cx: float, cy: float) -> Rect:
@@ -794,7 +805,7 @@ def line_ys(el: TextElement, k: int) -> Tuple[List[float], bool]:
 
         k <= n (n = 3, k = 2)        k > n (n = 2, k = 3)
         ----------------------       ----------------------
-        y0 = origin_y - p            y0 = wrap_first_baseline
+        y0 = origin_y - p            y0 = first (元の 1 行目)
         y1 = origin_y                y1 = y0 + p
                                      y2 = y0 + 2p
 
@@ -807,10 +818,12 @@ def line_ys(el: TextElement, k: int) -> Tuple[List[float], bool]:
     pitch = draw_size(el) * LINE_PITCH_RATIO
     if el.wrap_align is not None:
         pitch = draw_pitch(el) or pitch
-        n, first = el.wrap_line_count, el.wrap_first_baseline
-        if n is not None and first is not None and k > n:
+        # 元の 1 行目。決めた大きさで伸び縮みする `pitch` でなく、元の行の間隔で求める
+        n = el.wrap_line_count or 1
+        first = el.origin_y - (n - 1) * (el.line_pitch or 0.0)
+        if k > n:
             return [first + i * pitch for i in range(k)], False
-        if el.reflow and first is not None:
+        if el.reflow:
             mid = (first + el.origin_y) / 2
             return [mid + (i - (k - 1) / 2) * pitch for i in range(k)], False
         return [el.origin_y - (k - 1 - i) * pitch for i in range(k)], False

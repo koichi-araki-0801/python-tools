@@ -381,7 +381,6 @@ _KIND_FIELDS = {
         bbox=Rect(40, 40, 80, 36),
         wrap_align="right",
         wrap_line_count=3,
-        wrap_first_baseline=50,
         line_pitch=12,
         origin_y=74,
     ),

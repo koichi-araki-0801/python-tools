@@ -42,6 +42,8 @@ var BLOCKED_CLICK_MSG = "画像の中の文字は選択できません。「文�
 // 描かれた広さがページのこの割合以上の要素は、クリックと全選択では選ばない。ページ全体を覆う
 // 背景を選んでしまうと、枠がページ全面に出て、空白のクリックで選択を解けなくなるため
 var BACKDROP_AREA_RATIO = 0.5;
+var TOO_LONG_MSG = "回すとページに収まりません。先に縮めるか、右の欄のボタンでページごと回してください。";
+var TURN_MARK_PX = 36; // 回すマークが枠の外に要る幅 (`styles.css` の `.move-box .turn`)
 var HANDLE_PX = 12; // つまみの外寸 (`styles.css` の `.move-box .h`)
 var SCALING_CLASS = "scaling"; // つまみを掴んでから描き直しが済むまで `ui.host` に付ける印 (見た目は変えない。E2E が確定を待つのに使う)
 var CUT_MARK_CLASS = "cut-pending"; // 切り取り待ちの要素の SVG ノードに付けるクラス
@@ -153,6 +155,8 @@ function syncClipButtons() {
     if (b) { b.disabled = pair[1]; }
   });
   var pinned = (currentSel() || {}).pinned || {};
+  document.getElementById("turn-left").disabled = document.getElementById("turn-right").disabled = blocked;
+  document.getElementById("turn-hint").hidden = !blocked;
   document.getElementById("scale-w").disabled = noSel || !!pinned.x;
   document.getElementById("scale-h").disabled = noSel || !!pinned.y;
   if (noSel) { resetPercent(); }
@@ -189,7 +193,7 @@ function drawMoveOverlay() {
   var box = document.createElement("div");
   box.className = "move-box";
   box.classList.toggle("fixed", isBlockedPage());
-  if (!isBlockedPage()) { addHandles(box, sel.pinned); }
+  if (!isBlockedPage()) { addHandles(box, sel.pinned); addTurnMark(box); }
   host.appendChild(box);
   placeBox(box, sel.bbox, svgEl);
   box.addEventListener("mousedown", function (e) {
@@ -212,12 +216,38 @@ function addHandles(box, pinned) {
   if (pinned.y) { box.querySelectorAll(".h.n, .h.s").forEach(function (h) { h.remove(); }); }
 }
 
-/** 選択枠を置く。辺がつまみより短い間は、辺のつまみを角のつまみの外へ逃がす印を付ける */
+/** 選択枠の右上に、押すたびに時計回りに 90 度回すマークを付ける */
+function addTurnMark(box) {
+  var b = document.createElement("button");
+  b.type = "button"; b.className = "turn"; b.title = "右へ 90 度回す"; b.textContent = "↻";
+  b.addEventListener("mousedown", function (e) { e.stopPropagation(); e.preventDefault(); });
+  b.addEventListener("click", function () {
+    // 矢印キーの残りと順に送る
+    keyQueue = keyQueue.catch(function () {}).then(commitTurn);
+  });
+  box.appendChild(b);
+}
+
+/** `rotateElements` を送って描き直す。紙に収まらなければ知らせ、選択は残す */
+async function commitTurn() {
+  var sel = currentSel(); if (!sel) { return; }
+  var res = await sendEdit("rotateElements", { elIds: sel.elIds }, "回せませんでした");
+  if (!res) { return; }
+  if (!res.turned) { toast(TOO_LONG_MSG); return; }
+  if (S.moveSel === sel) { sel.limit = res.bbox; sel.reflow = res.reflow; }
+  await ui.afterEdit();
+}
+
+/** 選択枠を置く。辺がつまみより短い間は、辺のつまみを角のつまみの外へ逃がす印を付ける。回すマークは、
+ *  紙の端では外に出すと切れて押せないので、上端では右横へ、右端では真上へ寄せる印を付ける */
 function placeBox(box, rect, svgEl) {
   placeRect(box, rect, svgEl, ui.host);
   var r = box.getBoundingClientRect();
   box.classList.toggle("narrow", r.width < HANDLE_PX);
   box.classList.toggle("short", r.height < HANDLE_PX);
+  var page = svgEl.getBoundingClientRect();
+  box.classList.toggle("at-top", r.top - page.top < TURN_MARK_PX);
+  box.classList.toggle("at-right", page.right - r.right < TURN_MARK_PX);
 }
 
 /** `elIds` の SVG ノードを合わせた外接矩形 (ページ座標)。ノードが 1 つも無ければ `null` */

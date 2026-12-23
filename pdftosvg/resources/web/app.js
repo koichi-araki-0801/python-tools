@@ -573,7 +573,10 @@ import {
     return '<div class="howto"><b>' + (scanned ? "スキャン画像のページの使い方" : "使い方") + "</b><ul>" +
       HOWTO[scanned ? "scanned" : "normal"].map(function (s) { return "<li>" + s + "</li>"; }).join("") + "</ul></div>";
   }
-  /** 編集の一覧の 1 行。`act` は右のボタンの働き ("restore" / "revert" は戻す、"del" は削除)。 */
+  var TURN_LABELS = Object.freeze({ 90: "右へ 90°", 180: "180°", 270: "左へ 90°" });
+
+  /** 編集の一覧の 1 行。`act` は右のボタンの働き ("restore" / "revert" / "turn" は戻す、"del" は削除) で、
+   *  `elId` は相手の要素の id ("turn" では元の向きに戻す角度)。 */
   function editRow(kind, title, label, act, elId) {
     return '<div class="edit-row" data-kind="' + kind + '"><span class="k">' + title + '</span><span class="rlabel">' + label +
       '</span><button class="row-btn" data-' + act + '="' + elId + '">' + (act === "del" ? "削除" : "戻す") + "</button></div>";
@@ -597,11 +600,13 @@ import {
     }
     if (token !== pkey()) { return; } // ページが変わった
     var removed = lists[0].removed, borders = lists[1].borders, covers = lists[2].covers, edited = lists[3].edited;
+    var turn = S.edits3[S.page].turn;
     var rows = [].concat(
       removed.map(function (r) { return editRow("removed", "削除", esc(r.label), "restore", r.elId); }),
       borders.map(function (b) { return editRow("border", "枠線", esc(b.color + " ・ " + b.width + " pt"), "del", b.elId); }),
       covers.map(function (c) { return editRow("cover", "文字追加", c.text ? "「" + esc(c.text) + "」" : "（四角のみ）", "del", c.elId); }),
-      edited.map(function (t) { return editRow("edited", "文字修正", editedLabel(t), "revert", t.elId); })
+      edited.map(function (t) { return editRow("edited", "文字修正", editedLabel(t), "revert", t.elId); }),
+      turn ? [editRow("turn", "向き", TURN_LABELS[turn], "turn", 360 - turn)] : []
     ).join("");
     el.innerHTML = '<div class="field-label">このページの編集</div>' +
       (rows ? '<div class="change-list">' + rows + "</div>" : '<div class="edit-empty">このページに編集はありません</div>') +
@@ -623,6 +628,9 @@ import {
         await afterEdit();
         reselect(selectedIds(), mark); // 戻した文字を選んでいたら、枠の幅と分け直せるかを取り直す
       });
+    });
+    el.querySelectorAll("[data-turn]").forEach(function (b) {
+      b.addEventListener("click", function () { turnPage(+b.dataset.turn); });
     });
     el.querySelectorAll("[data-del]").forEach(function (b) {
       b.addEventListener("click", async function () {
@@ -874,6 +882,7 @@ import {
     { id: "cover-opts", tool: "cover" },
     { id: "move-opts", tool: "move" },
     { id: "scale-opts", tool: "move" },
+    { id: "turn-opts", tool: "move" },
   ];
   var TOOLS = ["crop", "border", "cover", "move"];
 
@@ -1159,23 +1168,38 @@ import {
   // Undo / Redo のトーストの文言 (「ページ n の操作を」に続ける)
   var UNDO_DONE_MSG = Object.freeze({ undo: "取り消しました", redo: "やり直しました" });
 
-  /** Undo / Redo (`kind`: "undo" | "redo")。戻した操作が表示中のページ以外にも及んだとき
-   *  (別のページへの貼り付けなど) は、ページは移らずにどのページの操作かをトーストで知らせる。
-   *  番号は「ページへ移動」の欄と同じファイル内の番号。移動の選択は解く (要素が元の位置へ
-   *  戻っても選択枠は動いた先に残ってしまうため)、描き直したあとに同じ要素を選び直す。 */
-  async function undoRedo(kind) {
-    var cur = S.PAGES[S.page];
-    var ids = pendingIds();
+  /** 要素の位置が変わる操作を送り、描き直す。移動の選択は解いてから、同じ要素を選び直す
+   *  (解かないと、選択枠が動く前の場所に残る)。待つ間にページを移っていたら選び直さない。 */
+  async function rpcKeepingSelection(method, args) {
+    var key = pkey(), ids = pendingIds();
     clearMoveSel();
     if (ids.length) { reserve(ids); } // 描き直しを待つ間の Esc・Delete・続けての Ctrl+Z にも、同じ選択を使う
     var mark = selectionMark();
-    var res = await rpc(kind);
+    var res = await rpc(method, args);
     await afterEdit();
-    if (cur === S.PAGES[S.page] || (cur && pkey() === cur.fileIndex + ":" + cur.pageInFile)) { reselect(ids, mark); }
+    if (key === pkey()) { reselect(ids, mark); }
+    return res;
+  }
+
+  /** Undo / Redo (`kind`: "undo" | "redo")。戻した操作が表示中のページ以外にも及んだとき
+   *  (別のページへの貼り付けなど) は、ページは移らずにどのページの操作かをトーストで知らせる。
+   *  番号は「ページへ移動」の欄と同じファイル内の番号。 */
+  async function undoRedo(kind) {
+    var cur = S.PAGES[S.page];
+    var res = await rpcKeepingSelection(kind);
     var other = (res.pages || []).filter(function (p) {
       return !cur || p.fileIndex !== cur.fileIndex || p.pageInFile !== cur.pageInFile;
     })[0];
     if (other) { toast("ページ " + (other.pageInFile + 1) + " の操作を" + UNDO_DONE_MSG[kind]); }
+  }
+
+  /** 表示中のページを中身ごと、時計回りに `turn` 度回す。横倒しの行は起こすと辞書に当たることが
+   *  あるので、置き換えていない言葉があれば知らせる (自動では置き換えない) */
+  async function turnPage(turn) {
+    var g = S.page;
+    await rpcKeepingSelection("rotatePage", pageArgs(S.PAGES[g], { turn: turn }));
+    var pending = S.matches2[g].pending;
+    if (pending) { toast("まだ置き換えていない言葉が " + pending + " か所あります。手順 2 で確かめてください"); }
   }
 
   /** 手順2 パネルタブ・手順3 ツール切替・選択削除 */
@@ -1233,6 +1257,8 @@ import {
     // Enter は改行 (複数行の置換語)。確定は Ctrl+Enter (blur → change)。
     coverInput.addEventListener("keydown", function (e) { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); this.blur(); } });
     document.getElementById("cover-box").addEventListener("change", function () { commitCoverBox(this.checked); });
+    document.getElementById("turn-left").addEventListener("click", function () { turnPage(270); });
+    document.getElementById("turn-right").addEventListener("click", function () { turnPage(90); });
     document.getElementById("btn-cut").addEventListener("click", cutSel);
     document.getElementById("btn-copy").addEventListener("click", copySel);
     document.getElementById("btn-paste").addEventListener("click", pasteHere);

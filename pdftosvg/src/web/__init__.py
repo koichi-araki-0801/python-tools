@@ -8,5 +8,6 @@
 - `loader`     : アップロードされた PDF バイト列を `Document` へ。
 - `commands`   : 編集操作のコマンド群 (redo/undo を持つ素の Python クラス)。
 - `reflow`     : 行の分け直し (分け直せる選択かの判定と、その操作)。
+- `rotate`     : 90 度の回転 (ページを中身ごと・選んだ要素だけ)。
 - `undo_stack` : Undo/Redo のスタック (複数の操作を 1 回にまとめられる)。
 """

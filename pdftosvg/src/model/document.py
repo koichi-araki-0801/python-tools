@@ -23,6 +23,8 @@ class Page:
     height_pt: float
     is_scanned: bool = False
     background: Optional[RasterBackground] = None
+    # 利用者が中身ごと回した角度 (時計回り。0 / 90 / 180 / 270)。大きさと要素は回した後の値を持つ
+    turn: int = 0
     elements: List[Element] = field(default_factory=list)
     # 要素数の資源上限に当たって抽出を打ち切ったか (`engine/pdf_engine.py` の
     # `MAX_PAGE_ELEMENTS` / `_MAX_TOTAL_ELEMENTS`)。UI が「一部を読み飛ばした」と伝える

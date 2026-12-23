@@ -57,9 +57,9 @@ def _raw_edited(page: Page) -> List[TextElement]:
     return [e for e in live_texts(page) if text_style.is_raw_edited(e)]
 
 
-def _page_edit_counts(page: Page) -> Tuple[int, int, int, int]:
-    """手順 3 のページ件数 `[削除, 枠線, 文字追加, 文字修正]`。`removedList` / `borderList` /
-    `coverList` / `editedList` と同じ述語で数える。"""
+def _page_edit_counts(page: Page) -> Tuple[int, int, int, int, int]:
+    """手順 3 のページ件数 `[削除, 枠線, 文字追加, 文字修正]` と、回した角度。件数は `removedList` /
+    `borderList` / `coverList` / `editedList` と同じ述語で数える。"""
     folded = _folded_ids(page)
     removed = sum(1 for el in page.elements if el.deleted and el.id not in folded)
     borders = sum(
@@ -72,7 +72,7 @@ def _page_edit_counts(page: Page) -> Tuple[int, int, int, int]:
         for e in page.elements
         if isinstance(e, TextElement) and e.manual_cover and not e.deleted
     )
-    return removed, borders, covers, len(_raw_edited(page))
+    return removed, borders, covers, len(_raw_edited(page)), page.turn
 
 
 def _human_size(n: int) -> str:
@@ -124,7 +124,7 @@ def _rpc_state(s: WebSession, _args: dict) -> dict:
                 # 未解析のページは件数 0 として返す (ここで解析すると大きな PDF で待たせる)。
                 # 画面は `parsePages` の応答でこの位置を書き換える。
                 matches2.append([0, 0])
-                edits3.append([0, 0, 0, 0])
+                edits3.append([0, 0, 0, 0, 0])
                 scanned.append(False)
                 move_blocked.append(False)
                 continue

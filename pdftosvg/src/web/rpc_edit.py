@@ -43,6 +43,7 @@ from web.commands import (
     pinned_axes,
 )
 from web.reflow import ReflowCommand, can_reflow, fit_width
+from web.rotate import RotateCommand, RotatePageCommand, picked_turn
 from web.rpc_common import (
     Clipboard,
     WebSession,
@@ -294,6 +295,37 @@ def _rpc_reflowText(s: WebSession, args: dict) -> dict:
         "reflow": True,
         "joined": len(els) if len(els) > 1 else 0,
     }
+
+
+def _rpc_rotateElements(s: WebSession, args: dict) -> dict:
+    """選んだ要素を、合わせた箱の真ん中で時計回りに 90 度回す (Undo 可)。
+
+    はみ出す分は中へ寄せる。紙に収まらない長さなら何もせず `turned: false` を返す。
+    """
+    pg = _movable_page(s, args)
+    els = _selected_elements(pg, args)
+    q = picked_turn(pg, _union_bbox(els))
+    if q is None:
+        return {"turned": False}
+    s.undo.push(RotateCommand(pg, els, q))
+    return {
+        "turned": True,
+        "bbox": _rect_payload(_union_bbox(els)),
+        "reflow": can_reflow(pg, els),
+    }
+
+
+def _rpc_rotatePage(s: WebSession, args: dict) -> dict:
+    """ページを中身ごと、時計回りに `turn` 度 (90 / 180 / 270) 回す (Undo 1 回で戻る)。"""
+    turn = args.get("turn")
+    if isinstance(turn, bool) or turn not in (90, 180, 270):
+        raise ValueError(f"回す角度の指定が正しくありません: {turn!r}")
+    pg = _movable_page(s, args)
+    s.undo.beginMacro()
+    for _ in range(int(turn) // 90):
+        s.undo.push(RotatePageCommand(pg))
+    s.undo.endMacro()
+    return {"turn": pg.turn}
 
 
 _PASTE_OFFSET_PT = 10.0  # 同じページへコピーを貼るときの右下へのずらし
@@ -867,6 +899,8 @@ HANDLERS: Dict[str, Callable[[WebSession, dict], dict]] = {
     "moveElements": _rpc_moveElements,
     "scaleElements": _rpc_scaleElements,
     "reflowText": _rpc_reflowText,
+    "rotateElements": _rpc_rotateElements,
+    "rotatePage": _rpc_rotatePage,
     "copyElements": _rpc_copyElements,
     "cutElements": _rpc_cutElements,
     "pasteElements": _rpc_pasteElements,

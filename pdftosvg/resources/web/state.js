@@ -17,7 +17,7 @@ var S = {
   scanned: [],           // ページごとの純スキャン判定 (`state` の `scanned[]`)。手順 2 の対象外の判定源
   parsed: [],            // ページごとの解析済みの印 (`state` の `parsed[]`)。未解析のページは件数 0・スキャンでない扱い
   matches2: [],          // ページごとの {applied, pending} (辞書に一致した箇所の 置換済み / 未置換 の件数)
-  edits3: [],            // ページごとの {removed, borders, covers, texts} (削除 / 枠線 / 文字追加 / 文字修正 の件数)
+  edits3: [],            // ページごとの {removed, borders, covers, texts, turn} (`toEdits`。turn は回した角度)
   phase: 1,             // ウィザード手順 (1=取込 / 2=置換 / 3=削除 / 4=書き出し)
   page: 0,              // 現在ページ (通し index)
   filterFor: { 2: "matched", 3: "all" },   // レールの絞り込み (手順 2: matched|all / 手順 3: all|edited)
@@ -127,21 +127,32 @@ function applyState(st) {
     var m = st.matches2 && st.matches2[g];
     return { applied: m ? (m[0] | 0) : 0, pending: m ? (m[1] | 0) : 0 };
   });
-  S.edits3 = S.PAGES.map(function (_pg, g) {
-    var e = st.edits3 && st.edits3[g];
-    return { removed: e ? (e[0] | 0) : 0, borders: e ? (e[1] | 0) : 0, covers: e ? (e[2] | 0) : 0, texts: e ? (e[3] | 0) : 0 };
-  });
+  var before = S.edits3;
+  S.edits3 = S.PAGES.map(function (_pg, g) { return toEdits(st.edits3 && st.edits3[g]); });
   if (!samePages) { S.collapsed = {}; S.figCand = {}; S.figSel = {}; }
+  else {
+    // 図の範囲は採用したときの座標なので、向きが変わったページ (Undo・Redo を含む) の分は捨てる
+    S.PAGES.forEach(function (pg, g) {
+      if (!before[g] || before[g].turn === S.edits3[g].turn) { return; }
+      delete S.figCand[figKey(pg)]; delete S.figSel[figKey(pg)];
+    });
+  }
   S.FILE_START = []; var s = 0;
   S.FILES.forEach(function (f, i) { S.FILE_START[i] = s; s += f.pages; });
   S.svgCache = {}; S.elSel = {};
   if (S.page >= S.TOTAL) { S.page = 0; }
 }
 
+/** 応答の `edits3` の 1 ページ分 `[削除, 枠線, 文字追加, 文字修正, 回した角度]` を読む。無い列は 0 */
+function toEdits(e) {
+  e = e || [];
+  return { removed: e[0] | 0, borders: e[1] | 0, covers: e[2] | 0, texts: e[3] | 0, turn: e[4] | 0 };
+}
+
 /** 通しページ g の辞書一致の件数 (置換済み + 未置換)。0 なら「辞書に一致しないページ」 */
 function matchCount(g) { var m = S.matches2[g]; return m ? m.applied + m.pending : 0; }
-/** 通しページ g の編集の件数 (削除 + 枠線 + 文字追加 + 文字修正)。0 なら「編集していないページ」 */
-function editCount(g) { var e = S.edits3[g]; return e ? e.removed + e.borders + e.covers + e.texts : 0; }
+/** 通しページ g の編集の件数 (削除 + 枠線 + 文字追加 + 文字修正 + 向き)。0 なら「編集していないページ」 */
+function editCount(g) { var e = S.edits3[g]; return e ? e.removed + e.borders + e.covers + e.texts + (e.turn ? 1 : 0) : 0; }
 
 /** レールに出す通しページ index の配列。絞り込み (`S.filterFor`) を通した結果で、
  *  手順 2 はスキャンページを絞り込みに関わらず出さない (辞書が構造的に当たらないため)。
@@ -183,11 +194,12 @@ function matchTotals() {
   });
   return t;
 }
-/** 手順 3 のまとめ: 編集したページ数と、削除・枠線・文字追加の件数 */
+/** 手順 3 のまとめ: 編集したページ数と、種類ごとの件数 (`turned` は向きを変えたページ数) */
 function editTotals() {
-  var t = { pages: 0, removed: 0, borders: 0, covers: 0, texts: 0 };
+  var t = { pages: 0, removed: 0, borders: 0, covers: 0, texts: 0, turned: 0 };
   S.edits3.forEach(function (e, g) {
     t.removed += e.removed; t.borders += e.borders; t.covers += e.covers; t.texts += e.texts;
+    if (e.turn) { t.turned++; }
     if (editCount(g)) { t.pages++; }
   });
   return t;
@@ -232,10 +244,10 @@ function syncParsed(st) {
   S.FILES = st.files;
   S.PAGES.forEach(function (_pg, g) {
     if (S.parsed[g] || !st.parsed[g]) { return; }
-    var m = st.matches2[g], e = st.edits3[g];
+    var m = st.matches2[g];
     S.parsed[g] = true;
     S.matches2[g] = { applied: m[0] | 0, pending: m[1] | 0 };
-    S.edits3[g] = { removed: e[0] | 0, borders: e[1] | 0, covers: e[2] | 0, texts: e[3] | 0 };
+    S.edits3[g] = toEdits(st.edits3[g]);
     S.scanned[g] = !!st.scanned[g];
     S.moveBlocked[g] = !!st.moveBlocked[g];
   });
@@ -253,7 +265,7 @@ function applyParsed(res) {
     var g = base + p.pageInFile;
     S.parsed[g] = true;
     S.matches2[g] = { applied: p.matches2[0] | 0, pending: p.matches2[1] | 0 };
-    S.edits3[g] = { removed: p.edits3[0] | 0, borders: p.edits3[1] | 0, covers: p.edits3[2] | 0, texts: p.edits3[3] | 0 };
+    S.edits3[g] = toEdits(p.edits3);
     S.scanned[g] = !!p.scanned;
     S.moveBlocked[g] = !!p.moveBlocked;
   });

@@ -312,7 +312,6 @@ def _wrapped_pair(x=50, z=(0, 0)):
             wrap_align="left",
             origin_y=52.0,
             line_pitch=12.0,
-            wrap_first_baseline=40.0,
             wrap_line_count=2,
         ),
     ).redo()
@@ -321,7 +320,7 @@ def _wrapped_pair(x=50, z=(0, 0)):
 
 
 def _wrap_info(el):
-    return el.line_pitch, el.wrap_first_baseline, el.wrap_line_count
+    return el.line_pitch, el.wrap_line_count
 
 
 def test_replace_command_keeps_what_is_needed_to_revert():
@@ -330,6 +329,7 @@ def test_replace_command_keeps_what_is_needed_to_revert():
         text="商品",
         bbox=Rect(50, 28, 20, 12),
         wrap_align=None,
+        origin_x=50,
         origin_y=40,
         extra_ids=[bottom.id],
         original_text="商品",
@@ -358,12 +358,12 @@ def test_chained_replace_reverts_to_the_first_text():
     ReplaceTextCommand(top, DictMatch(source="Product", target="製品")).redo()
     assert top.dict_revert.text == "商品"
     assert top.dict_revert.extra_ids == [bottom.id]
-    assert _wrap_info(top) == (12, 40, 2)
+    assert _wrap_info(top) == (12, 2)
 
     RevertDictMatchCommand(top, [bottom]).redo()
     assert (top.text, top.dict_match, top.dict_revert) == ("商品", None, None)
     assert (top.bbox, top.origin_y) == (Rect(50, 28, 20, 12), 40)
-    assert _wrap_info(top) == (None, None, None)
+    assert _wrap_info(top) == (None, None)
     assert not bottom.deleted
 
 
@@ -401,7 +401,7 @@ def test_move_then_revert_stays_at_moved_place():
     assert (top.bbox, top.origin_y) == (Rect(55, 35, 20, 12), 47)
     assert bottom.bbox == Rect(55, 47, 20, 12)
     assert (bottom.origin_x, bottom.origin_y) == (55, 59)
-    assert top.wrap_first_baseline is None
+    assert top.wrap_line_count is None
 
 
 def test_move_rejects_unknown_path_command():
@@ -554,7 +554,6 @@ def test_uniform_scale_does_not_stretch():
     assert t.line_pitch == pytest.approx(18)
     assert t.manual_style.size == pytest.approx(13.5)
     assert (t.origin_x, t.origin_y) == pytest.approx((60, 111))
-    assert t.wrap_first_baseline == pytest.approx(75)
 
 
 def test_free_scale_keeps_the_ratio_in_stretch():

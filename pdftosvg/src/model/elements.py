@@ -188,17 +188,18 @@ class DictRevertInfo:
     """「戻す」が書き戻す、置き換える前 (行をつなぐ前) の値。
 
     `extra_ids` 以外の項目名は `TextElement` と同じで、`revert_info_of` が控え、`values` が
-    書き戻す値を返す。戻す項目を足すときは、ここへ同じ名前で足すだけでよい。
+    書き戻す値を返す。戻す項目を足すときは、ここへ同じ名前で足す。位置や大きさなら、移動・拡大縮小
+    (`commands.py` の `_plan_revert`・`_plan_text`) と回転 (`rotate.py`) でも一緒に写す。
     操作の履歴は Undo の上限で捨てられるので、戻し先は要素自身が持つ。
     """
 
     text: str
     bbox: Rect
     wrap_align: Optional[str]
+    origin_x: float
     origin_y: float
     extra_ids: List[int] = field(default_factory=list)  # 一緒に隠した後続行の id
     line_pitch: Optional[float] = None
-    wrap_first_baseline: Optional[float] = None
     wrap_line_count: Optional[int] = None
     manual_style: Optional["ManualStyle"] = None
     cover_box: Optional[bool] = None
@@ -254,13 +255,12 @@ class TextElement(Element):
     # 折返し畳み込み置換の水平揃え ("left"/"center"/"right")。None = 非連結の通常要素。
     # 設定時は SVG 出力が bbox (折返しグループの合成領域) の左/中央/右へ anchor し、
     # 縦は、描く行数が元の行数 (wrap_line_count) 以下なら origin_y (最終行のベースラインへ
-    # 据え直し済み) の下揃え、超えたら wrap_first_baseline からの上揃えで描く。
+    # 据え直し済み) の下揃え、超えたら元の 1 行目からの上揃えで描く。
     wrap_align: Optional[str] = None
     # 折返し畳み込み置換が残す元の行情報。複数行で描き直すための材料 (単独行は None)。
-    # line_pitch = 折返し各行のベースライン間隔の平均、wrap_first_baseline = 元の 1 行目の
-    # ベースライン、wrap_line_count = 元の行数。
+    # line_pitch = 折返し各行のベースライン間隔の平均、wrap_line_count = 元の行数。元の 1 行目は
+    # この 2 つと origin_y から求める (向きを変えても合うように、位置を別に持たない)。
     line_pitch: Optional[float] = None
-    wrap_first_baseline: Optional[float] = None
     wrap_line_count: Optional[int] = None
     # 置換が当たっている間だけ持つ復元情報 (箇所単位の「戻す」用)。None = 未置換。
     dict_revert: Optional[DictRevertInfo] = None

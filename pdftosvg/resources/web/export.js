@@ -316,6 +316,7 @@ function exportSummaryRows() {
     if (et.borders) { edits.push("枠線 <b>" + et.borders + "</b>"); }
     if (et.covers) { edits.push("文字追加 <b>" + et.covers + "</b>"); }
     if (et.texts) { edits.push("文字修正 <b>" + et.texts + "</b>"); }
+    if (et.turned) { edits.push("向き <b>" + et.turned + "</b> ページ"); }
   } else { edits.push("編集したページはありません"); }
   function row(th, items) { return "<tr><th>" + th + "</th><td>" + items.map(function (x) { return "<span>" + x + "</span>"; }).join("") + "</td></tr>"; }
   return row("PDF", ["<b>" + S.FILES.length + "</b> ファイル・全 <b>" + S.TOTAL + "</b> ページ"]) +

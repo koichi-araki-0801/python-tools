@@ -46,6 +46,45 @@ class AxisMap:
         return Rect(self.x(r.x), self.y(r.y), r.w * self.sx, r.h * self.sy)
 
 
+@dataclass(frozen=True)
+class QuarterTurn:
+    """時計回りの 90 度回転: (x, y) -> (tx - y, ty + x)。
+
+    ページを回すなら (tx, ty) = (元の高さ, 0)、点 (cx, cy) を中心に回すなら (cx + cy, cy - cx)。
+    """
+
+    tx: float
+    ty: float
+
+    def point(self, x: float, y: float) -> Point:
+        return self.tx - y, self.ty + x
+
+    def rect(self, r: Rect) -> Rect:
+        return Rect(self.tx - r.y1, self.ty + r.x, r.h, r.w)
+
+    def path_d(self, d: str) -> str:
+        """path の `d` を回す。横線の H と縦線の V は入れ替わる。例: "H10" -> "V10" (ty=0)"""
+        if _CMD_RE.sub("", d).strip():
+            raise ValueError(_UNMOVABLE)
+        return _CMD_RE.sub(self._command, d)
+
+    def _command(self, found: re.Match) -> str:
+        cmd, args = found.group(1), found.group(2)
+        v = [float(n) for n in _NUM_RE.findall(args)]
+        if cmd == "Z":
+            return found.group(0)
+        if cmd == "H":
+            new, out = "V", [fmt_num(self.ty + n) for n in v]
+        elif cmd == "V":
+            new, out = "H", [fmt_num(self.tx - n) for n in v]
+        elif cmd in _XY_CMDS:
+            points = (self.point(x, y) for x, y in zip(v[::2], v[1::2]))
+            new, out = cmd, [f"{fmt_num(x)},{fmt_num(y)}" for x, y in points]
+        else:
+            raise ValueError(_UNMOVABLE)
+        return new + " ".join(out) + (" " if args.endswith(" ") else "")
+
+
 def path_outlines(d: str) -> List[List[Step]]:
     """path の `d` を、ひと続きの線ごとの「歩み」の並びに分ける。
 

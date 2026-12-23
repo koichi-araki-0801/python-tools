@@ -57,7 +57,6 @@ def _joined_word():
         dict_match=DictMatch("x", "y"),
         wrap_align="left",
         wrap_line_count=2,
-        wrap_first_baseline=100,
         line_pitch=12,
     )
 
@@ -566,6 +565,23 @@ def test_fixed_size_is_kept():
     _reflow(s, [el], 40, 200)
     assert text_wrap.element_layout(el) == ([el.text], 12.0)
     assert (el.font_size, text_style.draw_pitch(el)) == (10.0, pitch)
+
+
+@pytest.mark.parametrize(
+    "x1, reflow, ys",
+    [
+        (70, False, [100, 124, 148, 172]),  # 元の 2 行より多い: 元の 1 行目から下へ
+        (400, True, [106]),  # 元より少ない: 元の 2 行の真ん中
+    ],
+)
+def test_fixed_size_lines_start_from_the_original_first_line(x1, reflow, ys):
+    """行の間隔は決めた大きさの比で広がるが、1 行目の位置は元の行の間隔で決まる。"""
+    el = _joined_word()
+    el.manual_style = ManualStyle(size=20.0)
+    s, page = _session(el)
+    if reflow:
+        _reflow(s, [el], 40, x1)
+    assert _svg_ys(page)[: len(ys)] == ys
 
 
 # ── 抽出した文字 (字幅の詰まった書体) ──
