@@ -185,3 +185,16 @@ def test_aborted_load_leaves_no_editing_mark_on_the_rail(e2e_page):
     # 読めているうちは 1 件だけ「編集中」。中断後は開いているファイルが無いので 0 件。
     assert marks["before"] == 1
     assert marks["after"] == 0
+
+
+def test_blank_screen_explains_missing_files(e2e_page):
+    """画面の JS が 1 つでも欠けると全体が動かない。空のままにせず、理由を出す。"""
+    page = e2e_page.context.new_page()  # 欠けさせる設定を、ほかのテストに残さない
+    message = page.get_by_text("画面を表示できませんでした")
+    page.goto("/ui.html")
+    page.wait_for_timeout(5500)
+    assert not message.is_visible()  # ふつうの起動では、待っても出ない
+    page.route("**/constants.js", lambda route: route.fulfill(status=404))
+    page.reload()
+    message.wait_for(state="visible", timeout=8000)
+    page.close()

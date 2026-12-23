@@ -87,6 +87,10 @@ button.step { border: 0; background: transparent; font-family: var(--font-ui); }
 .stage { flex: 1; display: flex; min-height: 0; }
 .screen { display: none; flex: 1; min-height: 0; }
 .screen.on { display: flex; }
+/* どの手順も表示されないまま 5 秒たったときの案内。JS は 1 つ欠けると全体が動かないので、JS に頼らずに出す */
+.boot-error { margin: auto; padding: 24px; font-size: 15px; line-height: 1.9; text-align: center; animation: boot-error 0s 5s both; }
+.screen.on ~ .boot-error { display: none; }
+@keyframes boot-error { from { visibility: hidden; } to { visibility: visible; } }
 
 /* ---- フッター ---- */
 .footer { flex: none; min-height: 66px; display: flex; align-items: center; gap: 14px; padding: 0 18px; background: var(--surface); border-top: 1px solid var(--border); }

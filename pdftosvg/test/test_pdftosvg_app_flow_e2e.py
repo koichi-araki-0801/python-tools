@@ -157,6 +157,20 @@ def _file(name, body, mime="application/pdf"):
 # ── 通しの流れと読み込み ──
 
 
+def test_blank_screen_explains_missing_files(e2e_page, e2e_server):
+    """画面の JS が 1 つでも欠けると全体が動かない。空のままにせず、理由を出す。"""
+    # 欠けさせる設定を、ほかのテストに残さないよう、別の画面を開く
+    page = e2e_page.context.browser.new_page(base_url=e2e_server)
+    message = page.get_by_text("画面を表示できませんでした")
+    page.goto(f"/?token={TOKEN}")
+    page.wait_for_timeout(5500)
+    expect(message).to_be_hidden()  # ふつうの起動では、待っても出ない
+    page.route("**/dict.js", lambda route: route.fulfill(status=404))
+    page.reload()
+    expect(message).to_be_visible(timeout=8000)
+    page.close()
+
+
 def test_four_step_flow(e2e_page):
     page = e2e_page
     open_home(page)
