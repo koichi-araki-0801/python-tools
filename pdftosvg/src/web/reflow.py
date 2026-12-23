@@ -11,10 +11,9 @@
 
 from __future__ import annotations
 
-import unicodedata
 from typing import List, Sequence, Tuple
 
-from dictionary.apply import is_wrap_follower, wrap_fields
+from dictionary.apply import is_wrap_follower, join_lines, wrap_fields
 from model.document import Page
 from model.elements import (
     Element,
@@ -27,8 +26,8 @@ from model.elements import (
 )
 from model.fonts import estimate_text_width
 from model.geometry_ops import Point, Step, path_outlines
-from model.text_style import draw_size, is_raw_text
-from model.text_wrap import element_lines
+from model.text_style import draw_size, fixed_size, is_raw_text
+from model.text_wrap import element_layout, element_lines
 
 from web.commands import ChangeCommand
 
@@ -200,6 +199,9 @@ class ReflowCommand(ChangeCommand):
         self.head: TextElement = run[0]
         self.extras: List[TextElement] = run[1:]
         fields = _join_fields(run) if self.extras else {}
+        if not self.extras and fixed_size(self.head) is None:
+            # 元の行数へ収めるために縮めていた語は、今の大きさのまま行を分ける
+            fields["font_size"] = element_layout(self.head)[1]
         box = fields.get("bbox", self.head.bbox)
         fields.update(bbox=Rect(x0, box.y, x1 - x0, box.h), reflow=True)
         self._set(self.head, **fields)
@@ -211,30 +213,12 @@ def _join_fields(run: Sequence[TextElement]) -> dict:
     """行 `run` を 1 つにつなぐとき、先頭の行へ書く項目 (項目名 -> 値)。"""
     return {
         **wrap_fields(run),
-        "text": _join_visible([t.text for t in run]),
+        "text": join_lines([t.text for t in run]),
         # 元の文字もつないだ文にする (手で直した扱いにならず、辞書の候補に残る)
-        "original_text": _join_visible([t.original_text for t in run]),
+        "original_text": join_lines([t.original_text for t in run]),
         "advance_ratio": _advance_ratio(run),
         "dict_revert": revert_info_of(run[0], run[1:]),
     }
-
-
-def _join_visible(parts: Sequence[str]) -> str:
-    """描く文としてつなぐ。欧文どうしの境目にだけ空白をはさむ。"""
-    out = ""
-    for part in (p.strip() for p in parts):
-        out += (" " if _needs_space(out, part) else "") + part
-    return out
-
-
-def _needs_space(left: str, right: str) -> bool:
-    """行の境目に空白をはさむか。桁の続き (`10,` と `000`) は詰める。"""
-    if not left or not right:
-        return False
-    a, b = left[-1], right[0]
-    if any(unicodedata.east_asian_width(c) in ("W", "F") for c in (a, b)):
-        return False
-    return not (b.isdigit() and (a.isdigit() or a in ",."))
 
 
 def _advance_ratio(run: Sequence[TextElement]) -> float:

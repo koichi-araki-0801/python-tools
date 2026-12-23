@@ -1482,34 +1482,34 @@ def test_move_tool_arrow_keys_move_by_1_and_10(e2e_page, vector_pdf):
         assert _header_xy(page) == pytest.approx([x, y]), key
 
 
-def test_select_all_delete_and_straight_move_keys(e2e_page, vector_pdf):
+def test_select_all_takes_everything_but_a_page_wide_frame(e2e_page, vector_pdf):
     page = e2e_page
     goto_step3(page, vector_pdf)
     drawn = page.locator("#trim-stage svg [data-el]")
     total = drawn.count()
+    page.click('[data-tool="border"]')
+    drag_region(page, 5, 5, 295, 195)
+    expect(drawn).to_have_count(total + 1)
     page.click('[data-tool="move"]')
     page.keyboard.press("Control+a")
     _wait_sel(page, total)
     assert page.evaluate("() => String(getSelection())") == ""  # 画面の文字は選ばない
 
-    # Shift を押しながら引くと、動いた量の大きい向きだけに動く
-    page.keyboard.press("Escape")
+
+def test_delete_key_yields_to_a_drag_and_to_text_fields(e2e_page, vector_pdf):
+    page = e2e_page
+    goto_step3(page, vector_pdf)
+    drawn = page.locator("#trim-stage svg [data-el]")
+    total = drawn.count()
+    page.click('[data-tool="move"]')
     _by_text(page, "Header A").click()
     _wait_sel(page, 1)
-    x, y = _header_xy(page)
-    box = page.locator("#trim-stage .move-box").bounding_box()
-    cx, cy = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    cx, cy = _center(page.locator("#trim-stage .move-box"))
     page.mouse.move(cx, cy)
     page.mouse.down()
-    page.keyboard.down("Shift")
-    page.mouse.move(cx + 60, cy + 20, steps=5)
+    page.mouse.move(cx + 20, cy + 20, steps=3)
     page.keyboard.press("Delete")  # 引いている間は消さない
     page.mouse.up()
-    page.keyboard.up("Shift")
-    page.wait_for_function("(x) => window.__state.moveSel.limit.x > x + 5", arg=x)
-    assert _header_xy(page)[1] == pytest.approx(y)
-
-    # 文字を打つ欄では文字だけを消す。欄の外では選んだ要素を消す
     page.click("#te-text")
     page.keyboard.press("Control+a")
     page.keyboard.press("Delete")
@@ -1521,6 +1521,99 @@ def test_select_all_delete_and_straight_move_keys(e2e_page, vector_pdf):
     expect(drawn).to_have_count(total - 1)
     page.keyboard.press("Control+z")
     expect(drawn).to_have_count(total)
+
+
+def test_shift_drag_moves_straight(e2e_page, vector_pdf):
+    page = e2e_page
+    goto_step3(page, vector_pdf)
+    page.click('[data-tool="move"]')
+    _by_text(page, "Header A").click()
+    _wait_sel(page, 1)
+    x, y = _header_xy(page)
+    cx, cy = _center(page.locator("#trim-stage .move-box"))
+    page.mouse.move(cx, cy)
+    page.mouse.down()
+    page.keyboard.down("Shift")
+    page.mouse.move(cx + 60, cy + 20, steps=5)
+    page.mouse.up()
+    page.keyboard.up("Shift")
+    page.wait_for_function("(x) => window.__state.moveSel.limit.x > x + 5", arg=x)
+    assert _header_xy(page)[1] == pytest.approx(y)
+
+
+def _slow_rpc(page, *methods):
+    """`methods` の応答だけを遅らせる。"""
+    page.evaluate(
+        """(methods) => {
+            const real = window.fetch;
+            window.fetch = async (url, opts) => {
+                const res = await real(url, opts);
+                const body = String(opts && opts.body);
+                if (methods.some((m) => body.includes(`"${m}"`))) { await new Promise((r) => setTimeout(r, 600)); }
+                return res;
+            };
+        }""",
+        methods,
+    )
+
+
+@pytest.mark.parametrize("key, left", [("Escape", None), ("Delete", 0)])
+def test_keys_act_on_a_selection_that_is_still_loading(e2e_page, vector_pdf, key, left):
+    """Ctrl+A の応答を待つ間の Esc は選択を取りやめ、Delete は選びかけた全部を消す。"""
+    page = e2e_page
+    goto_step3(page, vector_pdf)
+    drawn = page.locator("#trim-stage svg [data-el]")
+    total = drawn.count()
+    page.click('[data-tool="move"]')
+    if key == "Delete":  # 前の選択だけを消してしまわないこと
+        _by_text(page, "Header A").click()
+        _wait_sel(page, 1)
+    _slow_rpc(page, "selectRegion")
+    page.keyboard.press("Control+a")
+    page.keyboard.press(key)
+    page.wait_for_timeout(1200)
+    expect(page.locator("#trim-stage .move-box")).to_have_count(0)
+    expect(drawn).to_have_count(total if left is None else left)
+
+
+@pytest.mark.parametrize("action", ["apply", "undo"])
+def test_a_new_selection_survives_a_redraw(e2e_page, vector_pdf, action):
+    """「適用」や Ctrl+Z の描き直しを待つ間に選んだ文字を、前の選択へ戻さない。"""
+    page = e2e_page
+    goto_step3(page, vector_pdf)
+    page.click('[data-tool="move"]')
+    _by_text(page, "Header A").click()
+    _wait_sel(page, 1)
+    page.locator("#te-text").fill("Header B")
+    if action == "undo":
+        page.click("#te-apply-one")
+        expect(_by_text(page, "Header B")).to_have_count(1)
+        page.wait_for_timeout(500)
+        page.locator("#te-text").blur()
+    _slow_rpc(page, "state", "selectRegion")
+    if action == "undo":
+        page.keyboard.press("Control+z")
+    else:
+        page.click("#te-apply-one")
+    page.wait_for_timeout(200)
+    # 「適用」の後は選択が残っているので、Ctrl で足す (ふつうのクリックは先に選択を解く)
+    _by_text(page, "Value 123").click(
+        modifiers=["Control"] if action == "apply" else []
+    )
+    page.wait_for_timeout(2500)
+    want = int(_by_text(page, "Value 123").get_attribute("data-el"))
+    ids = page.evaluate("() => window.__state.moveSel.elIds")
+    assert want in ids and len(ids) == (2 if action == "apply" else 1)
+
+
+def test_select_all_on_a_scanned_page_without_editable_text_explains(
+    e2e_page, ocr_layer_pdf
+):
+    page = e2e_page
+    goto_step3(page, ocr_layer_pdf)
+    page.click('[data-tool="move"]')
+    page.keyboard.press("Control+a")
+    expect(page.locator("#toast")).to_contain_text("範囲で選択できません")
 
 
 def test_ocr_page_selects_only_editable_text(e2e_page, ocr_layer_pdf):

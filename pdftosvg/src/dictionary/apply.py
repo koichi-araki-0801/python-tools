@@ -8,16 +8,19 @@ PDF には意味的な「表ヘッダ」が無いため、ヒューリスティ�
 
 from __future__ import annotations
 
+import re
+import unicodedata
 from dataclasses import dataclass, replace
 from typing import List, Optional, Sequence, Tuple
 
 from model.document import Page
 from model.elements import (
+    DictMatch,
     Rect,
     TextElement,
 )
-from model.text_style import is_hand_worded
-from model.text_wrap import CJK_CHAR, layout_box, target_overflow
+from model.text_style import is_hand_worded, is_joined_raw
+from model.text_wrap import CJK_CHAR, element_overflow, layout_box, target_overflow
 
 from dictionary.store import DictionaryStore
 
@@ -132,11 +135,12 @@ def _wrap_groups(texts: List[TextElement]) -> List[List[TextElement]]:
     単独のグループにする。グループは先頭要素の並び (y 昇順、同じ y なら x 昇順) の順に返す。
     """
     ordered = sorted(texts, key=lambda t: (round(t.origin_y, 1), t.origin_x))
-    horizontal = [t for t in ordered if t.rotation == 0]
+    # 行をつないだ文字は、隠した行を自分で持っている。ほかの行とまとめると、その控えが食い違う。
+    horizontal = [t for t in ordered if t.rotation == 0 and not t.reflow]
     by_head = {id(g[0]): g for g in _horizontal_wrap_groups(horizontal)}
     groups: List[List[TextElement]] = []
     for t in ordered:
-        if t.rotation != 0:
+        if t.rotation != 0 or t.reflow:
             groups.append([t])
         elif id(t) in by_head:
             groups.append(by_head[id(t)])
@@ -226,31 +230,50 @@ def detect_headers(page: Page) -> None:
                 t.is_header = True
 
 
-def _lookup_joined(
-    store: DictionaryStore, group: List[TextElement]
-) -> Optional[Tuple[str, str]]:
-    """折返しグループを連結して辞書を引く (区切り無し→空白の順で最初の一致)。
+# 行の境目で空白をはさまない文字 (和文のほか)
+_NO_SPACE_BEFORE = tuple(")]},.:;!?%")
+_NO_SPACE_AFTER = tuple("([{$¥€£△▲")
+_WORD_HYPHEN = re.compile(r"[A-Za-z0-9]-$")
 
-    一致した連結元文字列 (source) と置換先 (target) の組を返す。照合は連結由来
-    (`joined=True`) エントリ限定の `lookup_wrap`: 単独行で登録した語が偶然
-    連結形と一致して 2 行を畳む事故を防ぐ (連結の可否はエントリ側が記録している)。
+
+def join_lines(parts: Sequence[str]) -> str:
+    """折り返した行を 1 つの文につなぐ。欧文と数字の境目にだけ空白をはさむ。
+
+    数字どうしも空白を空ける。桁の続きか別の値かは見分けられず、詰めると別の数になるため
+    (`1,234` と `5,678`)。
     """
-    parts = [t.text.strip() for t in group]
-    for sep in ("", " "):  # 和文(区切り無し)・欧文(空白)の双方を拾う
-        joined = sep.join(parts)
+    out = ""
+    for part in (p.strip() for p in parts):
+        out += (" " if _needs_space(out, part) else "") + part
+    return out
+
+
+def _needs_space(left: str, right: str) -> bool:
+    if not left or not right or any(_is_wide(c) for c in (left[-1], right[0])):
+        return False
+    if left.endswith(_NO_SPACE_AFTER) or _WORD_HYPHEN.search(left):
+        return False
+    return not right.startswith(_NO_SPACE_BEFORE)
+
+
+def _is_wide(c: str) -> bool:
+    return unicodedata.east_asian_width(c) in "WF" or bool(CJK_CHAR.match(c))
+
+
+def _lookup_joined(
+    store: DictionaryStore, parts: Sequence[str]
+) -> Optional[Tuple[str, str]]:
+    """折り返した行 `parts` をつないで辞書を引き、一致した (元の語, 訳) を返す。
+
+    引くのは「連結」の印のある語だけ (`lookup_wrap`)。1 行で登録した語が偶然つないだ形と一致して、
+    2 行をまとめてしまわないため。`join_lines` の形のほか、詰めた形と空白の形で登録した語にも当てる。
+    """
+    parts = [p.strip() for p in parts]
+    for joined in (join_lines(parts), "".join(parts), " ".join(parts)):
         target = store.lookup_wrap(joined)
         if target is not None:
             return joined, target
     return None
-
-
-def _join_for_candidate(parts: List[str]) -> str:
-    """折返し各行を辞書 source 候補へ連結する (和文=区切り無し / 欧文=空白)。
-
-    `_lookup_joined` は区切り無し・空白の双方を試すため、ここでどちらか一方の
-    自然な連結を返せば再適用時に一致する。CJK を含めば区切り無し、無ければ空白。
-    """
-    return "".join(parts) if CJK_CHAR.search("".join(parts)) else " ".join(parts)
 
 
 def joined_candidate(
@@ -259,7 +282,7 @@ def joined_candidate(
     """`element` の辞書 source 候補と「連結したか」を返す (UI の取り込み用)。
 
     `join_wrapped=True` のとき、折返しグループをマッチャ (`_wrap_groups` /
-    `_lookup_joined`) と同じ束ね方で連結する。返り値をそのまま辞書へ登録すれば
+    `_lookup_joined`) と同じ束ね方で連結する。行をつないだ文字は、その文を「連結」の語として返す。返り値をそのまま辞書へ登録すれば
     複数行にまたがる 1 文 (折返しセル) に再適用で一致する。第 2 要素の連結印は
     登録エントリの `joined` フラグ (連結照合の対象にするか) の記録に使う。
     `join_wrapped=False` (既定)・単独行はクリック行のテキストをそのまま返す。
@@ -270,13 +293,20 @@ def joined_candidate(
     for group in _wrap_groups(texts):
         if any(t is element for t in group):
             if len(group) < 2:
-                return element.text.strip(), False
-            return _join_for_candidate([t.text.strip() for t in group]), True
+                return element.text.strip(), is_joined_raw(element)
+            return join_lines([t.text for t in group]), True
     return element.text.strip(), False
 
 
 def _has_hand_edit(group: List[TextElement]) -> bool:
     return any(is_hand_worded(t) for t in group)
+
+
+def _joined_parts(page: Page, el: TextElement) -> List[str]:
+    """つないだ文字 `el` の、つなぐ前の行の文言。"""
+    info = el.dict_revert
+    hidden = {e.id: e for e in page.elements if e.id in info.extra_ids}
+    return [info.text, *(hidden[i].text for i in info.extra_ids if i in hidden)]
 
 
 def plan_replacements(page: Page, store: DictionaryStore) -> List[_Replacement]:
@@ -289,10 +319,9 @@ def plan_replacements(page: Page, store: DictionaryStore) -> List[_Replacement]:
     # 参照)。連結で一致しなければグループを解き、
     # 各行を 1 つずつ照合する。
     for group in _wrap_groups(texts):
-        # つないだ文字は隠した後続行を自分の復元情報に持つ。さらに畳むとその情報が食い違う。
-        if len(group) < 2 or any(t.reflow for t in group):
+        if len(group) < 2:
             continue
-        hit = _lookup_joined(store, group)
+        hit = _lookup_joined(store, [t.text for t in group])
         if hit is None:
             continue
         source, target = hit
@@ -317,11 +346,13 @@ def plan_replacements(page: Page, store: DictionaryStore) -> List[_Replacement]:
     for el in texts:
         if id(el) in consumed or is_hand_worded(el):
             continue
-        target = store.lookup(el.text)
-        if target is not None and target != el.text:
-            # 置換後の警告 (`element_overflow`) と同じく「回転前の箱」で測る。
-            warning = target_overflow(
-                target, el.font_size, layout_box(el), None, auto=False, max_lines=1
+        source, target = el.text, store.lookup(el.text)
+        if target is None and is_joined_raw(el):
+            source, target = _lookup_joined(store, _joined_parts(page, el)) or (
+                source,
+                None,
             )
-            plans.append(_Replacement(el, el.text, target, warning))
+        if target is not None and target != el.text:
+            placed = replace(el, text=target, dict_match=DictMatch(source, target))
+            plans.append(_Replacement(el, source, target, element_overflow(placed)))
     return plans

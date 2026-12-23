@@ -203,13 +203,16 @@ class DictRevertInfo:
     manual_style: Optional["ManualStyle"] = None
     cover_box: Optional[bool] = None
     reflow: bool = False
-    original_text: Optional[str] = None  # None = 戻すときに触らない
+    # None = 戻すときに触らない
+    original_text: Optional[str] = None
+    font_size: Optional[float] = None
 
     def values(self) -> dict:
         """要素へ書き戻す項目 (項目名 -> 値)。"""
         out = {name: getattr(self, name) for name in _REVERT_FIELDS}
-        if self.original_text is None:
-            del out["original_text"]
+        for name in ("original_text", "font_size"):
+            if out[name] is None:
+                del out[name]
         return out
 
 

@@ -43,11 +43,11 @@ _log = logging.getLogger("pdftosvg")
 
 
 def _folded_ids(page: Page) -> set:
-    """辞書の折返し畳み込みで隠した後続行の id。利用者が削除したものではないので
+    """辞書の置換か行のつなぎで隠した後続行の id。利用者が削除したものではないので
     「削除した要素」から除く (`_rpc_removedList` と `_page_edit_counts` が共有する)。"""
     folded = set()
-    for el in live_texts(page):
-        if el.dict_revert is not None:
+    for el in page.elements:  # 隠している行ごと消した文字も見る
+        if isinstance(el, TextElement) and el.dict_revert is not None:
             folded.update(el.dict_revert.extra_ids)
     return folded
 

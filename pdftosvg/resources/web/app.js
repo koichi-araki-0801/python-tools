@@ -25,7 +25,7 @@ import {
 } from "./rect-overlay.js";
 import { initTextEdit, syncTextForm, hasPendingText } from "./text-edit.js";
 import {
-  initMove, drawMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, selectAll, clickSelect, reselect, selectedIds,
+  initMove, drawMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, selectAll, clickSelect, reselect, selectionMark, selectedIds, pendingIds,
   editableTextIds, isMoveActive, resetPercent, clearMoveSel, handleMoveKey,
   cutSel, copySel, pasteHere, dropClipboard, paintCutMarks, handleClipKey,
 } from "./move.js";
@@ -565,7 +565,7 @@ import {
 
   // ── 編集ペイン (手順3): このページの編集 (削除・枠線・文字追加) と使い方 ──
   var HOWTO = {
-    normal: ["「範囲削除」はドラッグした範囲の文字を削除します。", "「枠線」「文字追加」はドラッグした範囲に追加します。", "「移動・編集」はクリックまたはドラッグで選択し、移動・拡大縮小・文字の修正・削除ができます。", "辺のつまみは縦か横だけ、四隅のつまみは縦横を一緒に伸ばせます。", "2 行以上の文字は、左右の辺で行を分け直せます。"],
+    normal: ["「範囲削除」はドラッグした範囲の文字を削除します。", "「枠線」「文字追加」はドラッグした範囲に追加します。", "「移動・編集」はクリックまたはドラッグで選択し、移動・拡大縮小・文字の修正・削除ができます。", "辺のつまみは縦か横だけ、四隅のつまみは縦横を一緒に伸ばせます。", "2 行以上の文字は、左右の辺で行を分け直せます。", "Ctrl+A で全部選択、Delete で削除、Shift を押しながら引くとまっすぐ動かせます。"],
     scanned: ["画像の文字は辞書で置き換えられません。", "「文字追加」を選び、追加する範囲をドラッグします。", "右の欄に文字を入力します。", "画像の上に四角と文字を重ねて表示します。", "追加した文字は、後から動かせます。"],
   };
   function howtoHTML() {
@@ -616,11 +616,12 @@ import {
     });
     el.querySelectorAll("[data-revert]").forEach(function (b) {
       b.addEventListener("click", async function () {
+        var mark = selectionMark();
         try {
           await rpc("revertText", pageArgs(pg, { elId: +b.dataset.revert }));
         } catch (e) { toast(errText(e), "error"); }
         await afterEdit();
-        reselect(selectedIds()); // 戻した文字を選んでいたら、枠の幅と分け直せるかを取り直す
+        reselect(selectedIds(), mark); // 戻した文字を選んでいたら、枠の幅と分け直せるかを取り直す
       });
     });
     el.querySelectorAll("[data-del]").forEach(function (b) {
@@ -635,7 +636,7 @@ import {
   // ── 手順3 エディタ操作 ──
   /** 「削除」の対象の id。青枠の要素・追加した文字 (緑枠)・枠線・「移動・編集」で選んだ要素。 */
   function idsToDelete() {
-    var ids = Object.keys(curElSel()).concat([S.coverSel, S.borderSel], selectedIds());
+    var ids = Object.keys(curElSel()).concat([S.coverSel, S.borderSel], pendingIds());
     ids = ids.filter(function (id) { return id !== null; }).map(String);
     return Array.from(new Set(ids));
   }
@@ -1166,9 +1167,10 @@ import {
     var cur = S.PAGES[S.page];
     var ids = selectedIds();
     clearMoveSel();
+    var mark = selectionMark();
     var res = await rpc(kind);
     await afterEdit();
-    if (cur === S.PAGES[S.page] || (cur && pkey() === cur.fileIndex + ":" + cur.pageInFile)) { reselect(ids); }
+    if (cur === S.PAGES[S.page] || (cur && pkey() === cur.fileIndex + ":" + cur.pageInFile)) { reselect(ids, mark); }
     var other = (res.pages || []).filter(function (p) {
       return !cur || p.fileIndex !== cur.fileIndex || p.pageInFile !== cur.pageInFile;
     })[0];
@@ -1208,7 +1210,7 @@ import {
     widthInput.addEventListener("change", function () {
       // 範囲の正典は HTML の min / max (index.html の #border-width)。ここで数字を書かず属性から
       // 読むのは、範囲を HTML・JS・サーバの 3 箇所に書くとどれかがずれるため (サーバ側の
-      // BORDER_WIDTH_MIN/MAX は HTML と揃える旨をコメントで結んである)。number 入力の min / max は
+      // _BORDER_WIDTH_MIN/MAX とずれたら test_rpc_edit.py が落ちる)。number 入力の min / max は
       // ブラウザが強制しないので、JS で検査しないと範囲外の値がサーバへ届き、拒否された値が
       // 入力欄に残る。
       var v = parseFloat(this.value);
@@ -1324,7 +1326,7 @@ import {
     syncCoverBox();
     initTextEdit({
       rpc: rpc, afterEdit: afterEdit, pageOf: function () { return S.PAGES[S.page]; },
-      selectedIds: selectedIds, reselect: reselect, textIds: editableTextIds, isActive: isMoveActive,
+      selectedIds: selectedIds, reselect: reselect, selectionMark: selectionMark, textIds: editableTextIds, isActive: isMoveActive,
     });
     wireStatic();
     render();

@@ -11,7 +11,7 @@
 import { errText, toast } from "./dom.js";
 import { pageArgs } from "./state.js";
 
-var ui = null;        // { rpc, afterEdit, pageOf, selectedIds, reselect, textIds, isActive } を app.js が注入する
+var ui = null;        // { rpc, afterEdit, pageOf, selectedIds, reselect, selectionMark, textIds, isActive } を app.js が注入する
 var formId = null;    // 欄に値を映している要素の id
 var formKey = "";     // `formId` のページ ("fi:pi")
 var fonts = [];       // `textFontChoices` の [{family|null, label, bold}]。先頭は「元のフォント」。取れなければ空で、欄は無効のまま
@@ -189,7 +189,7 @@ function isFormCurrent() {
 
 /** 欄の要素へ RPC を送り、描き直す */
 async function send(method, extra) {
-  var pg = ui.pageOf(), key = curKey();
+  var pg = ui.pageOf(), key = curKey(), mark = ui.selectionMark();
   try {
     await ui.rpc(method, Object.assign(pageArgs(pg, { elId: formId }), extra));
   } catch (e) {
@@ -200,7 +200,7 @@ async function send(method, extra) {
   touched = {};
   await ui.afterEdit();
   // 行の数や箱が変わることがあるので、選択 (分け直せるか・枠の幅) を引き直す
-  if (key === curKey()) { ui.reselect(ui.selectedIds()); }
+  if (key === curKey()) { ui.reselect(ui.selectedIds(), mark); }
 }
 
 async function applyEdit(scope) {

@@ -68,7 +68,7 @@ def path_outlines(d: str) -> List[List[Step]]:
         elif cmd == "C":
             points = list(zip(v[::2], v[1::2]))
             line.extend(points[i : i + 3] for i in range(0, len(points), 3))
-        elif cmd in _XY_CMDS:
+        elif cmd in "ML":
             steps = [[p] for p in zip(v[::2], v[1::2])]
             if cmd == "M":
                 outlines.append(steps)

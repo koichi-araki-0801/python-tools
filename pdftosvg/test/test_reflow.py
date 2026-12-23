@@ -7,7 +7,7 @@ import pytest
 from dictionary import apply as dict_apply
 from engine import pdf_engine
 from export import pdf_layout, svg_exporter
-from model import text_style, text_wrap
+from model import fonts, text_style, text_wrap
 from model.document import Page
 from model.elements import (
     DictMatch,
@@ -218,7 +218,17 @@ def test_dictionary_does_not_fold_more_lines_into_a_joined_text():
         (("Net", "sales"), "Net sales"),
         (("売上高 (Net", "sales) の推移"), "売上高 (Net sales) の推移"),
         (("基準価額", "NAV"), "基準価額NAV"),
-        (("10,", "000口"), "10,000口"),
+        (("in 2025", "10 funds"), "in 2025 10 funds"),
+        (("1,234", "5,678"), "1,234 5,678"),  # 別々の値をつなげて 1 つの数にしない
+        (("10,", "000口"), "10, 000口"),
+        (("Net (", "gross )"), "Net (gross )"),
+        (("Net (gross", ") sales"), "Net (gross) sales"),
+        (("10", "% p.a."), "10% p.a."),
+        (("$", "100"), "$100"),
+        (("△", "1,234"), "△1,234"),
+        (("inter-", "national"), "inter-national"),
+        (("A -", "B"), "A - B"),
+        (("ｶﾌﾞ", "ｼｷ"), "ｶﾌﾞｼｷ"),
     ],
 )
 def test_join_puts_a_space_only_between_latin_words(tops, want):
@@ -226,6 +236,114 @@ def test_join_puts_a_space_only_between_latin_words(tops, want):
     s, _page = _session(*els)
     _reflow(s, els, 40, 300)
     assert els[0].text == want
+
+
+def _latin_pair(ratio=0.75):
+    """実際の字幅が、見積もりの `ratio` 倍しかない欧文の 2 行。"""
+    rows = ("Investment trust report", "for the year ended 2025")
+    return [
+        _raw(t, 100.0 + 12 * i, w=fonts.estimate_text_width(t, 10.0) * ratio)
+        for i, t in enumerate(rows)
+    ]
+
+
+def test_joined_narrow_text_is_not_stretched():
+    els = _latin_pair()
+    s, page = _session(*els)
+    _reflow(s, els, 40, 40 + sum(e.bbox.w for e in els) + 5)
+    [op] = pdf_layout._text_ops(els[0], svg_exporter.sanitize_color)
+    assert op.scale_x == 1.0
+    assert "textLength" not in svg_exporter.page_to_svg(page)
+    assert text_wrap.element_overflow(els[0]) is None
+
+
+def test_fixing_a_word_keeps_the_lines_and_another_font_is_measured_again():
+    els = _latin_pair()
+    s, page = _session(*els)
+    head = els[0]
+    _reflow(s, els, 40, 40 + max(e.bbox.w for e in els) + 5)
+    assert len(text_wrap.element_lines(head)) == 2
+    text = head.text.replace("2025", "2026")
+    call(s, "editText", elId=head.id, scope="one", changes={"text": text})
+    assert len(text_wrap.element_lines(head)) == 2
+    family = fonts.EDIT_FONTS[0].family
+    call(s, "editText", elId=head.id, scope="one", changes={"family": family})
+    assert "textLength" not in svg_exporter.page_to_svg(page)
+
+
+def test_a_shrunk_word_keeps_its_size():
+    """元の行数へ収めるために縮めた語は、分け直しても、拡大してから戻しても大きさが合う。"""
+    els = _pair()
+    s, _page = _session(*els, joined_word=("".join(_LINES), "外国債券投資信託報告"))
+    call(s, "reapplyDictPage")
+    head = els[0]
+    size = text_wrap.element_layout(head)[1]
+    assert size < 10
+    _reflow(s, [head], 40, 82)
+    assert text_wrap.element_layout(head)[1] == size
+    call(s, "scaleElements", elIds=[head.id], ox=40, oy=91, sx=2, sy=2)
+    assert text_wrap.element_layout(head)[1] == pytest.approx(size * 2)
+    call(s, "revertDictMatch", elId=head.id)
+    assert [e.font_size for e in els] == pytest.approx([20, 20])
+
+
+def test_nothing_is_recorded_when_the_width_does_not_change():
+    els = _pair()
+    s, _page = _session(*els)
+    _reflow(s, els, 40, 80)  # 幅が同じでも、つないだことは記録する
+    assert _reflow(s, els[:1], 40, 80)["elIds"] == [els[0].id]
+    call(s, "undo")
+    assert not s.undo.canUndo()
+
+
+def test_revert_text_restores_every_joined_line():
+    els = _pair()
+    s, _page = _session(*els)
+    for e in els:
+        call(s, "editText", elId=e.id, scope="one", changes={"bold": True})
+    _reflow(s, els, 40, 130)
+    call(s, "revertText", elId=els[0].id)
+    assert [e.manual_style for e in els] == [None, None]
+    call(s, "undo")
+    assert els[0].text == "".join(_LINES) and els[1].manual_style is not None
+
+
+@pytest.mark.parametrize(
+    "word", ["売上高 (Net sales) の推移", "売上高 (Netsales) の推移"]
+)
+@pytest.mark.parametrize("join", [False, True], ids=["separate", "joined"])
+def test_mixed_words_match_before_and_after_joining(word, join):
+    """つなぎ方が変わる前に登録した、空白の無い語にも当たる。"""
+    els = [_raw("売上高 (Net", 100.0, w=60), _raw("sales) の推移", 112.0, w=60)]
+    s, page = _session(*els, joined_word=(word, "合計"))
+    assert (
+        dict_apply.joined_candidate(page, els[0], True)[0]
+        == "売上高 (Net sales) の推移"
+    )
+    if join:
+        _reflow(s, els, 40, 100)
+    assert call(s, "reapplyDictPage")["count"] == 1
+
+
+def test_a_word_picked_from_joined_text_is_replaced():
+    els = [*_pair(), _raw("運用報告", 124.0)]
+    s, page = _session(*els)
+    _reflow(s, els[:2], 40, 80)
+    picked = dict_apply.joined_candidate(page, els[0], True)
+    assert picked == ("".join(_LINES), True)
+    s.store.add(picked[0], "日本株式投資信託", joined=picked[1])
+    [plan] = dict_apply.plan_replacements(page, s.store)
+    assert plan.warning is None  # 置き換えた後と同じ判定 (2 行に折れて収まる)
+    call(s, "reapplyDictPage")
+    assert text_wrap.element_overflow(els[0]) is None
+
+
+def test_deleting_joined_text_lists_only_one_row():
+    els = _pair()
+    s, _page = _session(*els)
+    _reflow(s, els, 40, 130)
+    call(s, "applyDelete", elIds=[els[0].id])
+    assert [r["elId"] for r in call(s, "removedList")["removed"]] == [els[0].id]
 
 
 def _with_rule(els):
@@ -269,6 +387,7 @@ def test_other_selections_are_refused(els):
         (dict(kind="path", y=104), False),  # 1 つのパスにまとまった罫線
         (dict(kind="arc", y=104), True),  # 両端だけが同じ高さの弧
         (dict(kind="arc", y=104, bulge=0), False),  # 曲線の命令で書いた、まっすぐな線
+        (dict(kind="arc", y=104, stroke=None), True),  # 塗りだけの弧
         (dict(kind="fill", y=104), True),  # 枠の無い背景の塗り
         (dict(kind="line", y=101.5), True),  # 上の行の下線
         (dict(kind="line", y=130), True),  # 2 行の外
@@ -277,7 +396,7 @@ def test_other_selections_are_refused(els):
         (dict(kind="line", y=104, w=8, repeat=5), False),  # 列ごとに分かれた罫線
         (dict(kind="bar", y=104, w=2, repeat=10, step=4), False),  # 点線
     ],
-    ids="line bar frame path arc flat_curve fill underline outside short column pieces dots".split(),
+    ids="line bar frame path arc flat_curve filled_arc fill underline outside short column pieces dots".split(),
 )
 def test_rule_between_the_lines_blocks_joining(rule, joins):
     """表の別々の行を、罫線をまたいでつながない (選んだのは文字だけ)。"""
@@ -287,7 +406,9 @@ def test_rule_between_the_lines_blocks_joining(rule, joins):
     elif rule["kind"] == "arc":
         top, end = y - rule.get("bulge", 12), x + w
         d = f"M{x},{y} C{x + 10},{top} {end - 10},{top} {end},{y}"
-        el = PathElement(bbox=Rect(x, top, w, y - top), d=d)
+        el = PathElement(
+            bbox=Rect(x, top, w, y - top), d=d, stroke=rule.get("stroke", "#000000")
+        )
     elif rule["kind"] == "path":
         el = PathElement(
             bbox=Rect(x, 90, w, 30),
@@ -397,8 +518,10 @@ def test_fixed_size_is_kept():
     el = _joined_word()
     el.manual_style = ManualStyle(size=12.0)
     s, _page = _session(el)
+    pitch = text_style.draw_pitch(el)
     _reflow(s, [el], 40, 200)
     assert text_wrap.element_layout(el) == ([el.text], 12.0)
+    assert (el.font_size, text_style.draw_pitch(el)) == (10.0, pitch)
 
 
 # ── 抽出した文字 (字幅の詰まった書体) ──

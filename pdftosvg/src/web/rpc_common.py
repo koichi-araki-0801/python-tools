@@ -358,11 +358,15 @@ def find_text_element(pg: Page, el_id: int) -> Optional[TextElement]:
     return None
 
 
+def hidden_lines(pg: Page, el: TextElement) -> List[TextElement]:
+    """`el` に置き換えたか、つないだときに隠した後続行。"""
+    ids = set(el.dict_revert.extra_ids)
+    return [e for e in pg.elements if e.id in ids and isinstance(e, TextElement)]
+
+
 def unfold_command(pg: Page, el: TextElement) -> RevertDictMatchCommand:
     """`el` を、置換する前か行をつなぐ前へ戻すコマンド。"""
-    ids = set(el.dict_revert.extra_ids)
-    extras = [e for e in pg.elements if e.id in ids and isinstance(e, TextElement)]
-    return RevertDictMatchCommand(el, extras)
+    return RevertDictMatchCommand(el, hidden_lines(pg, el))
 
 
 def page_location(s: WebSession, file_id: int, page: Page) -> Optional[Tuple[int, int]]:

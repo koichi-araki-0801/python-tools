@@ -48,6 +48,7 @@ from web.rpc_common import (
     WebSession,
     edit_filter,
     find_text_element,
+    hidden_lines,
     id_set_arg,
     int_arg,
     is_move_blocked,
@@ -282,15 +283,15 @@ def _rpc_reflowText(s: WebSession, args: dict) -> dict:
     if not can_reflow(pg, els):
         raise ValueError("この選択は行を分け直せません。")
     x0, x1 = fit_width(els, _union_bbox(els), pg.width_pt, x0, x1)
-    cmd = ReflowCommand(pg, els, x0, x1)
-    s.undo.push(cmd)
-    _drop_cut(s, pg)
-    head = cmd.head
+    head = min(els, key=lambda e: e.origin_y)
+    if len(els) > 1 or (head.bbox.x, head.bbox.w) != (x0, x1 - x0):
+        s.undo.push(ReflowCommand(pg, els, x0, x1))
+        _drop_cut(s, pg)
     return {
         "elIds": [head.id],
         "bbox": _rect_payload(head.bbox),
         "reflow": True,
-        "joined": len(els) if cmd.extras else 0,
+        "joined": len(els) if len(els) > 1 else 0,
     }
 
 
@@ -796,17 +797,23 @@ def _edited_box(el: TextElement, ch: dict) -> Optional[bool]:
 def _rpc_revertText(s: WebSession, args: dict) -> dict:
     """手で直した元の文字を、元の文言と書体へ戻す (Undo 可)。位置と拡大縮小は戻さない。
 
-    行をつないだ文字は、つなぐ前の行へ戻す。先頭の行を先に手で直していたら、それも戻す。
+    行をつないだ文字は、つなぐ前の行へ戻す。つなぐ前に手で直していた行も、全部元へ戻す。
     """
     pg = s.page(int_arg(args["fileIndex"]), int_arg(args["pageInFile"]))
     el = _edit_target(pg, args.get("elId"))
     if not text_style.is_raw_edited(el):
         raise ValueError(_NOT_REVERTABLE)
     s.undo.beginMacro()
+    hidden = []
     if text_style.is_joined_raw(el):
+        hidden = hidden_lines(pg, el)
         s.undo.push(unfold_command(pg, el))
-    old = {"text": el.original_text, "manual_style": None, "cover_box": None}
-    s.undo.push(EditTextCommand(pg, [(el, old)]))
+    # つないでいたら、つなぐ前に手で直していた後続行も元へ戻す
+    edits = [
+        (e, {"text": e.original_text, "manual_style": None, "cover_box": None})
+        for e in (el, *hidden)
+    ]
+    s.undo.push(EditTextCommand(pg, edits))
     s.undo.endMacro()
     return {}
 

@@ -41,7 +41,7 @@ var BLOCKED_REGION_MSG = "スキャンした画像のページでは、範囲で
 var BLOCKED_CLICK_MSG = "画像の中の文字は選択できません。「文字追加」で直してください。";
 // 描かれた広さがページのこの割合以上の要素は、クリックと全選択では選ばない。ページ全体を覆う
 // 背景を選んでしまうと、枠がページ全面に出て、空白のクリックで選択を解けなくなるため
-var CLICK_MAX_AREA_RATIO = 0.5;
+var BACKDROP_AREA_RATIO = 0.5;
 var HANDLE_PX = 12; // つまみの外寸 (`styles.css` の `.move-box .h`)
 var SCALING_CLASS = "scaling"; // つまみを掴んでから描き直しが済むまで `ui.host` に付ける印 (見た目は変えない。E2E が確定を待つのに使う)
 var CUT_MARK_CLASS = "cut-pending"; // 切り取り待ちの要素の SVG ノードに付けるクラス
@@ -111,6 +111,9 @@ function isBlockedPage() { return !!S.moveBlocked[S.page]; }
 
 /** 今のページで選んでいる要素の id。前のページの選択は含めない */
 function selectedIds() { var s = currentSel(); return s ? s.elIds.slice() : []; }
+
+/** 選ぼうとしている要素の id。応答を待っている選択があればそれ、無ければ今の選択 */
+function pendingIds() { return wantedIds || selectedIds(); }
 
 /** 今のページの選択。別のページで選んだものなら捨てて `null` を返す */
 function currentSel() {
@@ -225,18 +228,22 @@ function nodesBBox(svgEl, elIds) {
   return { x: a.x, y: a.y, w: b.x - a.x, h: b.y - a.y };
 }
 
-/** 描かれた大きさがページ座標の矩形 `rect` に完全に入る要素の id。大きさの無いノードは除く */
-function drawnIdsInRect(svgEl, rect) {
+/** 描かれた要素のうち、`keep(画面の箱, id)` が真のものの id。大きさの無いノードは除く */
+function drawnIds(svgEl, keep) {
   var ids = [];
   svgEl.querySelectorAll("[data-el]").forEach(function (n) {
-    var r = n.getBoundingClientRect();
-    if (!r.width && !r.height) { return; }
-    var a = clientToPage(svgEl, r.left, r.top), b = clientToPage(svgEl, r.right, r.bottom);
-    if (a.x >= rect.x && a.y >= rect.y && b.x <= rect.x + rect.w && b.y <= rect.y + rect.h) {
-      ids.push(+n.getAttribute("data-el"));
-    }
+    var r = n.getBoundingClientRect(), id = +n.getAttribute("data-el");
+    if ((r.width || r.height) && keep(r, id)) { ids.push(id); }
   });
   return ids;
+}
+
+/** 描かれた大きさがページ座標の矩形 `rect` に完全に入る要素の id */
+function drawnIdsInRect(svgEl, rect) {
+  return drawnIds(svgEl, function (r) {
+    var a = clientToPage(svgEl, r.left, r.top), b = clientToPage(svgEl, r.right, r.bottom);
+    return a.x >= rect.x && a.y >= rect.y && b.x <= rect.x + rect.w && b.y <= rect.y + rect.h;
+  });
 }
 
 /** `selectRegion` を引いて選択にする。0 件なら選択を解いて false */
@@ -267,26 +274,26 @@ async function requestSel(args) {
 async function selectInRegion(rect, additive) {
   if (isBlockedPage()) { toast(BLOCKED_REGION_MSG); return; }
   var ids = drawnIdsInRect(ui.host.querySelector("svg"), rect);
-  if (additive) { ids = ids.concat(wantedIds || selectedIds()); }
+  if (additive) { ids = ids.concat(pendingIds()); }
+  if (ids.length) { wantedIds = ids; }
   if (!(await requestSel({ rect: rect, drawnIds: ids }))) { toast(NO_ELEMENTS_MSG); }
 }
 
 /** 描かれた箱 `r` が、ページ `page` の大半を覆う背景か */
 function isBackdrop(r, page) {
-  return r.width * r.height >= page.width * page.height * CLICK_MAX_AREA_RATIO;
+  return r.width * r.height >= page.width * page.height * BACKDROP_AREA_RATIO;
 }
 
 /** Ctrl+A: 表示中のページの要素を全部選ぶ。適用していない入力があるときは、消さないよう何もしない */
 function selectAll() {
   var svgEl = ui.host.querySelector("svg");
   if (!isMoveActive() || !svgEl || ui.hasPendingText()) { return; }
-  var page = svgEl.getBoundingClientRect(), ids = [];
-  svgEl.querySelectorAll("[data-el]").forEach(function (n) {
-    var r = n.getBoundingClientRect();
-    if ((r.width || r.height) && !isBackdrop(r, page)) { ids.push(+n.getAttribute("data-el")); }
+  var page = svgEl.getBoundingClientRect(), texts = editableTextIds() || [];
+  var ids = drawnIds(svgEl, function (r, id) {
+    return !isBackdrop(r, page) && (!isBlockedPage() || texts.indexOf(id) >= 0);
   });
-  wantedIds = null;
-  reselect(ids);
+  if (ids.length) { wantedIds = ids; reselect(ids); }
+  else if (isBlockedPage()) { toast(BLOCKED_REGION_MSG); }
 }
 
 /** 画面の点の下にある、クリックで選ぶ要素の id (上から順に見る)。無ければ `null`。
@@ -311,7 +318,7 @@ function hitElement(x, y) {
 function pickElement(id, additive) {
   var ids = [id];
   if (additive) {
-    var base = wantedIds || selectedIds();
+    var base = pendingIds();
     ids = base.indexOf(id) < 0 ? base.concat(id) : base.filter(function (x) { return x !== id; });
   }
   if (!ids.length) { clearMoveSel(); return; }
@@ -319,13 +326,18 @@ function pickElement(id, additive) {
   reselect(ids);
 }
 
-/** id の並びを選択にする。矢印キーの残りが新しい選択に当たらないよう、同じ待ち行列に載せる */
-function reselect(ids) {
-  if (!ids.length || !isMoveActive()) { return; }
+/** 選択を変えた回数。描き直しを待つ前に控え、待った後の `reselect` に渡す */
+function selectionMark() { return selSeq; }
+
+/** id の並びを選択にする。矢印キーの残りが新しい選択に当たらないよう、同じ待ち行列に載せる。
+ *  `mark` を渡すと、控えた後に利用者が選び直していたら何もしない */
+function reselect(ids, mark) {
+  if (!ids.length || !isMoveActive() || (mark !== undefined && mark !== selSeq)) { return; }
   // 番号は予約した時点で採る。待っている間に選択を解いたり、別の選択を始めたりしたら引かない
   var key = pkey(), seq = ++selSeq;
   keyQueue = keyQueue.catch(function () {}).then(function () {
     if (seq === selSeq && key === pkey() && isMoveActive()) { return requestSel({ drawnIds: ids }); }
+    if (wantedIds === ids) { wantedIds = null; } // ページや道具が変わった。使わない予約を残さない
   });
 }
 
@@ -365,20 +377,24 @@ function resetPreview(d) {
   });
 }
 
+/** 選んだ要素への操作を送る。失敗したら `failed` を知らせ、選択を解いて `null` を返す (選んでいた要素が
+ *  消えた等で送れない選択を持ち続けると、次の操作も同じ理由で失敗する) */
+async function sendEdit(method, args, failed) {
+  try {
+    return await ui.rpc(method, pageArgs(S.PAGES[S.page], args));
+  } catch (err) {
+    toast(errText(err, failed), "error");
+    clearMoveSel();
+    return null;
+  }
+}
+
 /** `moveElements` を送り、実際に動いた量だけ選択枠をずらして再描画する。
  *  動いたら true。失敗・量が 0 のときは false (呼び出し側がプレビューを戻す)。 */
 async function commitMove(dx, dy) {
   var sel = currentSel(); if (!sel) { return false; }
-  var pg = S.PAGES[S.page];
-  var res;
-  try {
-    res = await ui.rpc("moveElements", pageArgs(pg, { elIds: sel.elIds, dx: dx, dy: dy }));
-  } catch (err) {
-    toast(errText(err, "移動できませんでした"), "error");
-    // 選んでいた要素が消えた等で送れない選択を持ち続けると、次の移動も同じ理由で失敗する
-    clearMoveSel();
-    return false;
-  }
+  var res = await sendEdit("moveElements", { elIds: sel.elIds, dx: dx, dy: dy }, "移動できませんでした");
+  if (!res) { return false; }
   if (!res.dx && !res.dy) { return false; }
   // 待つ間に選択が解かれていなければ、選択を保ったまま枠を動いた先へ
   if (S.moveSel === sel) {
@@ -416,17 +432,8 @@ function scaledFrame(r, m) {
 /** `scaleElements` を送って再描画する。当たった比を返す (失敗・変化なしは `null`) */
 async function commitScale(m) {
   var sel = currentSel(); if (!sel) { return null; }
-  var pg = S.PAGES[S.page];
-  var res;
-  try {
-    res = await ui.rpc("scaleElements", {
-      fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elIds: sel.elIds, ox: m.ox, oy: m.oy, sx: m.sx, sy: m.sy,
-    });
-  } catch (err) {
-    toast(errText(err, "拡大縮小できませんでした"), "error");
-    clearMoveSel();
-    return null;
-  }
+  var res = await sendEdit("scaleElements", { elIds: sel.elIds, ox: m.ox, oy: m.oy, sx: m.sx, sy: m.sy }, "拡大縮小できませんでした");
+  if (!res) { return null; }
   if (res.sx === 1 && res.sy === 1) { return res; }
   if (S.moveSel === sel) { sel.limit = res.bbox; sel.reflow = res.reflow; }
   await ui.afterEdit();
@@ -437,17 +444,8 @@ async function commitScale(m) {
  *  元の行をつないだときは、残った 1 つが選択になる */
 async function commitReflow(frame) {
   var sel = currentSel(); if (!sel) { return false; }
-  var pg = S.PAGES[S.page];
-  var res;
-  try {
-    res = await ui.rpc("reflowText", {
-      fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elIds: sel.elIds, x0: frame.x, x1: frame.x + frame.w,
-    });
-  } catch (err) {
-    toast(errText(err, "行を分け直せませんでした"), "error");
-    clearMoveSel();
-    return false;
-  }
+  var res = await sendEdit("reflowText", { elIds: sel.elIds, x0: frame.x, x1: frame.x + frame.w }, "行を分け直せませんでした");
+  if (!res) { return false; }
   if (S.moveSel === sel) { sel.elIds = res.elIds; sel.limit = res.bbox; sel.reflow = res.reflow; }
   await ui.afterEdit();
   if (res.joined) { toast(res.joined + " 行を 1 つにつなぎました（Ctrl+Z で戻せます）"); }
@@ -663,7 +661,7 @@ function handleMoveKey(e) {
 
 export {
   MOVE_STEP_PT, MOVE_STEP_SHIFT_PT, clampDelta, arrowDelta, straightDelta,
-  initMove, drawMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, selectAll, clickSelect, reselect, selectedIds,
+  initMove, drawMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, selectAll, clickSelect, reselect, selectionMark, selectedIds, pendingIds,
   editableTextIds, isMoveActive, resetPercent, clearMoveSel, handleMoveKey,
   cutSel, copySel, pasteHere, dropClipboard, paintCutMarks, handleClipKey,
 };

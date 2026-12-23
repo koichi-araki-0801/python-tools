@@ -277,6 +277,8 @@ def _plan_text(changes: List[_Change], el: TextElement, m: AxisMap) -> None:
     if across == 1.0:
         return
     _add(changes, el, "font_size", el.font_size * across)
+    if el.dict_revert is not None and el.dict_revert.font_size is not None:
+        _add(changes, el.dict_revert, "font_size", el.dict_revert.font_size * across)
     if el.line_pitch is not None:
         _add(changes, el, "line_pitch", el.line_pitch * across)
     ms = el.manual_style

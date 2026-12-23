@@ -333,6 +333,7 @@ def test_replace_command_keeps_what_is_needed_to_revert():
         origin_y=40,
         extra_ids=[bottom.id],
         original_text="商品",
+        font_size=12,
     )
 
 

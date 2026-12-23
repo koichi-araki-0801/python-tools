@@ -40,7 +40,7 @@ from model.text_style import (
     has_cover_box,
     is_drawn_edited,
 )
-from model.text_wrap import LINE_PITCH_RATIO, element_layout
+from model.text_wrap import LINE_PITCH_RATIO, element_layout, estimated_width
 
 from export import cover, font_embed
 from export.grayscale import to_gray_color, to_gray_image
@@ -727,7 +727,8 @@ def text_layout(el: TextElement, is_edited: bool) -> TextLayout:
     rows, size = element_layout(el)
     if len(rows) <= 1:
         rows = [el.text]
-    over = [fonts.is_width_overflow(row, size, box.w) for row in rows]
+    room = estimated_width(el)
+    over = [fonts.is_width_overflow(row, size, room) for row in rows]
     if el.wrap_align is not None:
         anchor = _WRAP_ANCHOR.get(el.wrap_align, "start")
     else:
