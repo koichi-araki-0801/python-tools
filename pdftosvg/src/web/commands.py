@@ -77,21 +77,23 @@ class RestoreCommand(ChangeCommand):
             self._set(el, deleted=False)
 
 
-class AddElementCommand:
-    """要素を 1 つページに追加する (枠線など)。取り消しはリストに残したまま ``deleted`` を立てる。"""
+class AddElementsCommand:
+    """要素をページの末尾へ足す (枠線・文字の追加と、コピーの貼り付け)。取り消しで取り除く。
 
-    def __init__(self, page: Page, element: Element):
+    取り消しで ``deleted`` を立てるだけにすると、足す前には無かった「削除」が編集の一覧に残る。
+    """
+
+    def __init__(self, page: Page, elements: Sequence[Element]):
         self.pages = (page,)
-        self.page = page
-        self.element = element
+        self._page = page
+        self._added = list(elements)
 
     def redo(self) -> None:
-        if self.element not in self.page.elements:
-            self.page.elements.append(self.element)
-        self.element.deleted = False
+        self._page.elements.extend(self._added)
 
     def undo(self) -> None:
-        self.element.deleted = True
+        gone = {id(e) for e in self._added}
+        self._page.elements[:] = [e for e in self._page.elements if id(e) not in gone]
 
 
 class ReplaceTextCommand(ChangeCommand):
@@ -474,22 +476,6 @@ class TransferCommand(ChangeCommand):
         for i, e in self._src_index:  # 添字の昇順に挿すと元の位置へ戻る
             self._src.elements.insert(i, e)
         super().undo()
-
-
-class PasteCopyCommand:
-    """複製した要素 (`clone_for_paste` の結果) を dst の末尾へ足す。undo で取り除く。"""
-
-    def __init__(self, dst: Page, clones: List[Element]):
-        self.pages = (dst,)
-        self._dst = dst
-        self._clones = list(clones)
-
-    def redo(self) -> None:
-        self._dst.elements.extend(self._clones)
-
-    def undo(self) -> None:
-        gone = {id(e) for e in self._clones}
-        self._dst.elements[:] = [e for e in self._dst.elements if id(e) not in gone]
 
 
 def clone_for_paste(

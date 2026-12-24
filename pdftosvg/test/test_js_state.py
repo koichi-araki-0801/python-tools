@@ -31,7 +31,8 @@ _RESET = """
   Object.assign(st.S, {
     phase: 2, page: 0, filterFor: { 2: "matched", 3: "all" }, collapsed: {},
     expMode: "all", expFile: 0, expFormat: "svg", gray: false, figCand: {}, figSel: {},
-    tool: null, coverSel: null, borderSel: null, elSel: {}, dragMoved: false,
+    tool: null, coverSel: null, borderSel: null, moveSel: null, dragMoved: false,
+    dictCount: null,
   });
 }
 """
@@ -66,7 +67,7 @@ def test_applystate_keeps_counts_and_scanned_per_page(st):
     assert st.evaluate("st.S.edits3[3]") == want
     assert st.evaluate("st.S.scanned") == [True, False, False, False, False]
     assert st.evaluate("st.S.parsed") == [True] * 5
-    assert st.evaluate("[st.S.svgCache, st.S.elSel]") == [{}, {}]
+    assert st.evaluate("st.S.svgCache") == {}
 
 
 def test_applystate_drops_page_bound_state_only_when_page_list_changes(st):
@@ -114,10 +115,21 @@ def test_scannedcountof_counts_per_file(st):
     assert st.evaluate("st.scannedTotal()") == 3
 
 
+def test_blank_dictionary_lists_every_page_that_can_be_replaced(st):
+    """用語が 0 件で置換も無い間だけ、絞り込みに関わらず全ページを出す。件数が不明の間は空とみなさない。"""
+    _apply(st, matches2=_NONE, scanned=[True, False, False, False, False])
+    want = {None: [], 0: [1, 2, 3, 4], 1: []}
+    for count, pages in want.items():
+        st.evaluate("(n) => { st.S.dictCount = n; }", count)
+        assert st.evaluate("st.railPages(2)") == pages, count
+    _apply(st)
+    st.evaluate("() => { st.S.dictCount = 0; }")
+    assert st.evaluate("st.dictIsBlank()") is False
+
+
 def test_page_and_svg_keys(st):
-    st.evaluate("() => { st.S.page = 2; st.curElSel().x = true; }")
+    st.evaluate("() => { st.S.page = 2; }")
     assert st.evaluate("st.pkey()") == "1:0"
-    assert st.evaluate("st.S.elSel") == {"1:0": {"x": True}}
     assert st.evaluate("st.svgKeys(1, 2)") == ["1:2", "1:2:g"]
     assert st.evaluate("st.svgKey(1, 2)") == "1:2"
     st.evaluate("st.S.gray = true")
@@ -212,7 +224,7 @@ def test_leaving_a_phase_clears_selection_and_tool(st, start, method, phase, pag
     st.evaluate(
         """([start, method]) => {
           Object.assign(st.S, {
-            phase: start, page: 4, elSel: { '0:0': { e1: true } }, coverSel: 'c1',
+            phase: start, page: 4, moveSel: { elIds: [1] }, coverSel: 'c1',
             borderSel: 'b1', tool: 'cover', dragMoved: true,
           });
           st[method]();
@@ -220,7 +232,7 @@ def test_leaving_a_phase_clears_selection_and_tool(st, start, method, phase, pag
         [start, method],
     )
     assert st.evaluate("[st.S.phase, st.S.page]") == [phase, page]
-    assert st.evaluate("[st.S.elSel, st.S.dragMoved]") == [{}, False]
+    assert st.evaluate("[st.S.moveSel, st.S.dragMoved]") == [None, False]
     assert st.evaluate("[st.S.coverSel, st.S.borderSel, st.S.tool]") == [None] * 3
 
 

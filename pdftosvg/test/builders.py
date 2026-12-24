@@ -74,7 +74,7 @@ def sample_page() -> Page:
 
 
 def apply_dict(page: Page, store: DictionaryStore) -> int:
-    """`page` に辞書を当て、置換した件数を返す。画面の「再適用」と同じ RPC を通す。"""
+    """`page` に辞書を当て、置換した件数を返す。画面の「適用」と同じ RPC を通す。"""
     session = WebSession(store, UndoStack())
     session.docs = [Document(source_path="a.pdf", pages=[page])]
     return call(session, "reapplyDictPage")["count"]

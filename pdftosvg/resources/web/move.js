@@ -1,5 +1,5 @@
 // =============================================================================
-// move.js — 手順 3「移動・編集」ツール (選んだ要素を動かす・拡大縮小する・切り貼りする)
+// move.js — 手順 3「選んで編集」ツール (選んだ要素を動かす・拡大縮小する・切り貼りする)
 // =============================================================================
 // 何もない所からのドラッグ (ラバーバンドは `app.js` の範囲削除と共有) で `selectRegion` を引き、
 // 範囲に完全に入った要素の外接矩形に選択枠を出す。要素のクリックでは、その 1 つを選ぶ
@@ -38,12 +38,12 @@ var MOVE_STEP_PT = 1;        // 矢印キー 1 回の移動量 (pt)
 var MOVE_STEP_SHIFT_PT = 10; // Shift+矢印キー 1 回の移動量 (pt)
 var NO_ELEMENTS_MSG = "範囲に完全に入る要素がありません";
 var BLOCKED_REGION_MSG = "スキャンした画像のページでは、範囲で選択できません。文字をクリックしてください。";
-var BLOCKED_CLICK_MSG = "画像の中の文字は選択できません。「文字追加」で直してください。";
+var BLOCKED_TURN_MSG = "スキャンした画像のページは回せません。";
+var BLOCKED_CLICK_MSG = "画像の中の文字は直せません。「文字追加」で直してください。";
 // 描かれた広さがページのこの割合以上の要素は、クリックと全選択では選ばない。ページ全体を覆う
 // 背景を選んでしまうと、枠がページ全面に出て、空白のクリックで選択を解けなくなるため
 var BACKDROP_AREA_RATIO = 0.5;
-var TOO_LONG_MSG = "回すとページに収まりません。先に縮めるか、右の欄のボタンでページごと回してください。";
-var TURN_MARK_PX = 56; // 回すマークが枠の外に要る幅 (`styles.css` の `.move-box .turn`)
+var TOO_LONG_MSG = "回すとページに収まりません。先に縮めるか、上の「ページの向き」でページごと回してください。";
 var HANDLE_PX = 12; // つまみの外寸 (`styles.css` の `.move-box .h`)
 var SCALING_CLASS = "scaling"; // つまみを掴んでから描き直しが済むまで `ui.host` に付ける印 (見た目は変えない。E2E が確定を待つのに使う)
 var CUT_MARK_CLASS = "cut-pending"; // 切り取り待ちの要素の SVG ノードに付けるクラス
@@ -62,7 +62,7 @@ var ARROW_DIRS = Object.freeze({
   ArrowDown: [0, 1],
 });
 
-let ui = null;     // { rpc, afterEdit, host, hasPendingText, onSelection } を app.js が注入する
+let ui = null;     // { rpc, afterEdit, host, hasPendingText, onSelection, useMoveTool } を app.js が注入する
 let selKey = null; // `S.moveSel` を選んだページのキー (`pkey()`)
 let drag = null;   // 選択枠のドラッグ中の状態 { origin, nodes, box, delta }
 // 送ったが応答待ちの選択の id。続けて Ctrl+クリックしたとき、先のクリックの分を落とさないために使う
@@ -146,22 +146,24 @@ function clearMoveSel() {
   syncClipButtons();
 }
 
-/** 「切り取り」「コピー」と % の欄は移動の選択があるときだけ、「貼り付け」は置き場があるときだけ使える */
+/** 上の帯の「貼り付け」「ページの向き」と、% の欄の可否を合わせる。「貼り付け」は置き場があるときだけ出す
+ *  (選んだものへの操作は右のパネルにあり、出し分けは `app.js` の `syncPanel` が決める) */
 function syncClipButtons() {
   var blocked = S.phase === 3 && isBlockedPage();
   var noSel = !currentSel() || blocked;
-  [["btn-cut", noSel], ["btn-copy", noSel], ["btn-paste", !S.clipboard || blocked]].forEach(function (pair) {
-    var b = document.getElementById(pair[0]);
-    if (b) { b.disabled = pair[1]; }
-  });
+  var paste = document.getElementById("btn-paste");
+  paste.hidden = !S.clipboard;
+  paste.disabled = blocked;
+  paste.title = blocked ? "スキャンした画像のページには貼り付けられません。" : "切り取り・コピーした要素をこのページへ貼り付ける（Ctrl+V）";
   var pinned = (currentSel() || {}).pinned || {};
-  document.getElementById("turn-left").disabled = document.getElementById("turn-right").disabled = blocked;
-  document.getElementById("turn-hint").hidden = !blocked;
+  [["turn-left", "左"], ["turn-right", "右"]].forEach(function (pair) {
+    var b = document.getElementById(pair[0]);
+    b.disabled = blocked;
+    b.title = blocked ? BLOCKED_TURN_MSG : "ページを中身ごと" + pair[1] + "へ 90 度回す";
+  });
   document.getElementById("scale-w").disabled = noSel || !!pinned.x;
   document.getElementById("scale-h").disabled = noSel || !!pinned.y;
   if (noSel) { resetPercent(); }
-  var hint = document.getElementById("pick-hint");
-  if (hint) { hint.hidden = !!currentSel(); }
   // 選択が変わる経路はすべてここを通る。「削除」の可否と文字の欄を合わせる
   if (ui) { ui.onSelection(); }
 }
@@ -175,7 +177,7 @@ function resetPercent() {
 
 function isMoveActive() { return S.phase === 3 && S.tool === "move"; }
 
-/** 移動ツールの間だけ、選択中の外接矩形に選択枠を重ねる。呼ぶたびに描き直す */
+/** 「選んで編集」の間だけ、選択中の外接矩形に選択枠を重ねる。呼ぶたびに描き直す */
 function drawMoveOverlay() {
   var host = ui.host;
   host.querySelectorAll(".move-box").forEach(function (b) { b.remove(); });
@@ -193,7 +195,7 @@ function drawMoveOverlay() {
   var box = document.createElement("div");
   box.className = "move-box";
   box.classList.toggle("fixed", isBlockedPage());
-  if (!isBlockedPage()) { addHandles(box, sel.pinned); addTurnMark(box); }
+  if (!isBlockedPage()) { addHandles(box, sel.pinned); }
   host.appendChild(box);
   placeBox(box, sel.bbox, svgEl);
   box.addEventListener("mousedown", function (e) {
@@ -220,17 +222,8 @@ function addHandles(box, pinned) {
  *  前の 1 回が失敗しても続ける */
 function afterMoves(run) { keyQueue = keyQueue.catch(function () {}).then(run); return keyQueue; }
 
-/** 選択枠の右上に、押すたびに時計回りに 90 度回すマークを付ける */
-function addTurnMark(box) {
-  var b = document.createElement("button");
-  b.type = "button"; b.className = "turn"; b.title = "右へ 90 度回す"; b.textContent = "↻";
-  b.addEventListener("mousedown", function (e) { e.stopPropagation(); e.preventDefault(); });
-  b.addEventListener("click", function () {
-    resetPercent(); // 確定していない % は捨てる (残すと、回したあとに欄から当たってしまう)
-    afterMoves(commitTurn);
-  });
-  box.appendChild(b);
-}
+/** 右のパネルの「回転」。押すたびに時計回りに 90 度回す */
+function turnSel() { afterMoves(commitTurn); }
 
 /** `rotateElements` を送って描き直す。紙に収まらなければ知らせ、選択は残す */
 async function commitTurn() {
@@ -242,18 +235,14 @@ async function commitTurn() {
   await ui.afterEdit();
 }
 
-/** 選択枠を置く。辺がつまみより短い間は、辺のつまみを角のつまみの外へ逃がす印を付ける。回すマークは、
- *  紙の端では外に出すと切れて押せないので、上端では右横、右端では真上、右上の角では真下へ移す
- *  印を付ける */
+/** 選択枠を置く。辺がつまみより短い間は印を付け、まわりの行を覆わないようつまみを減らす
+ *  (`styles.css`。引いている間に掴んだつまみが消えないよう、DOM からは外さない)。
+ *  線は元から長さの向きの 2 つしか無いので減らさない */
 function placeBox(box, rect, svgEl) {
   placeRect(box, rect, svgEl, ui.host);
-  var r = box.getBoundingClientRect();
-  box.classList.toggle("narrow", r.width < HANDLE_PX);
-  box.classList.toggle("short", r.height < HANDLE_PX);
-  var page = svgEl.getBoundingClientRect();
-  box.classList.toggle("at-top", r.top - page.top < TURN_MARK_PX);
-  box.classList.toggle("at-right", page.right - r.right < TURN_MARK_PX);
-  box.classList.toggle("at-bottom", page.bottom - r.bottom < TURN_MARK_PX);
+  var r = box.getBoundingClientRect(), all = !!box.querySelector(".h.se");
+  box.classList.toggle("narrow", all && r.width < HANDLE_PX);
+  box.classList.toggle("short", all && r.height < HANDLE_PX);
 }
 
 /** `elIds` の SVG ノードを合わせた外接矩形 (ページ座標)。ノードが 1 つも無ければ `null` */
@@ -343,21 +332,20 @@ function selectAll() {
 }
 
 /** 画面の点の下にある、クリックで選ぶ要素の id (上から順に見る)。無ければ `null`。
- *  置換した文字などは `<g data-el>` で包まれていて、点に当たるのは中の要素なので祖先をたどる */
+ *  置換した文字などは `<g data-el>` で包まれていて、点に当たるのは中の要素なので祖先をたどる。
+ *  動かせないページでは直せる文字を先に選び、無ければ元の要素を選ぶ (消すことだけができる) */
 function hitElement(x, y) {
   var svgEl = ui.host.querySelector("svg"); if (!svgEl) { return null; }
   var page = svgEl.getBoundingClientRect();
   var texts = editableTextIds() || [];
-  var hits = document.elementsFromPoint(x, y);
-  for (var i = 0; i < hits.length; i++) {
-    var n = svgEl.contains(hits[i]) ? hits[i].closest("[data-el]") : null;
-    if (!n) { continue; }
-    var r = n.getBoundingClientRect(), id = +n.getAttribute("data-el");
-    if (isBackdrop(r, page)) { continue; }
-    if (isBlockedPage() && texts.indexOf(id) < 0) { continue; }
-    return id;
-  }
-  return null;
+  var ids = [];
+  document.elementsFromPoint(x, y).forEach(function (hit) {
+    var n = svgEl.contains(hit) ? hit.closest("[data-el]") : null;
+    if (n && !isBackdrop(n.getBoundingClientRect(), page)) { ids.push(+n.getAttribute("data-el")); }
+  });
+  if (!ids.length) { return null; }
+  var editable = isBlockedPage() ? ids.find(function (id) { return texts.indexOf(id) >= 0; }) : undefined;
+  return editable === undefined ? ids[0] : editable;
 }
 
 /** 要素 1 つを選び直す。`additive` なら今の選択に足し、入っていれば外す */
@@ -387,11 +375,16 @@ function reselect(ids, mark) {
   });
 }
 
-/** ページのクリック。空白なら選択を解く (適用していない入力があるときは残す) */
+/** ページのクリック。要素なら選び (道具なしなら「選んで編集」に替える)、空白なら選択を解く
+ *  (適用していない入力があるときは残す) */
 function clickSelect(e) {
   var additive = e.ctrlKey || e.shiftKey;
   var id = hitElement(e.clientX, e.clientY);
-  if (id !== null) { pickElement(id, additive); return; }
+  if (id !== null) {
+    if (!isMoveActive()) { ui.useMoveTool(); }
+    pickElement(id, additive);
+    return;
+  }
   if (additive || ui.hasPendingText()) { return; }
   clearMoveSel();
   if (isBlockedPage()) { toast(BLOCKED_CLICK_MSG); }
@@ -619,6 +612,7 @@ function copySel() { return putOnClipboard("copy"); }
  *  外接矩形は描き直した SVG から測る (`drawMoveOverlay`)。 */
 async function pasteHere() {
   if (!S.clipboard) { return; }
+  if (!isMoveActive()) { ui.useMoveTool(); } // 貼ったものを選ぶのは「選んで編集」だけ
   var pg = S.PAGES[S.page];
   var key = pkey();
   var res;
@@ -664,11 +658,12 @@ function paintCutMarks(svgEl) {
   });
 }
 
-/** 移動ツールの Ctrl+X / Ctrl+C / Ctrl+V (`key` は小文字の "x" | "c" | "v")。扱ったら true。
+/** 手順 3 の Ctrl+X / Ctrl+C / Ctrl+V (`key` は小文字の "x" | "c" | "v")。扱ったら true。切り取りとコピーは
+ *  「選んで編集」の選択があるとき、貼り付けは「貼り付け」ボタンを押せるときに、どの道具でも効く。
  *  選択や置き場が無いときは扱わず、ブラウザ標準のコピー・貼り付けに任せる。 */
 function handleClipKey(key) {
-  if (!isMoveActive() || isBlockedPage()) { return false; }
-  if ((key === "x" || key === "c") && currentSel()) {
+  if (S.phase !== 3 || isBlockedPage()) { return false; }
+  if ((key === "x" || key === "c") && isMoveActive() && currentSel()) {
     putOnClipboard(key === "x" ? "cut" : "copy");
     return true;
   }
@@ -685,13 +680,14 @@ function escapeMove() {
   return handled;
 }
 
-/** 移動ツールのキー操作 (矢印キー・Esc)。扱ったら true (呼び出し側が既定動作を止める)。
+/** 「選んで編集」のキー操作 (矢印キー・Esc)。切り取りをやめる Esc は、貼り付けと同じくどの道具でも効く。扱ったら true (呼び出し側が既定動作を止める)。
  *  入力欄にフォーカスがあるかの判定は呼び出し側 (`app.js`) が先に済ませる。 */
 function handleMoveKey(e) {
-  if (!isMoveActive()) { return false; }
+  if (S.phase !== 3) { return false; }
   if (e.ctrlKey || e.altKey || e.metaKey) { return false; } // Alt+← (戻る) などブラウザの操作を奪わない
   // Esc は選択が無くても切り取り待ちを消すのに使う (ページを移ると選択は外れるが、置き場は残る)
   if (e.key === "Escape") { return escapeMove(); }
+  if (!isMoveActive()) { return false; }
   var sel = currentSel();
   // 貼り付け直後は外接矩形がまだ無い (描き直しで測る)。その間の矢印キーは何もしない
   if (!sel || !sel.bbox || isBlockedPage()) { return false; }
@@ -706,7 +702,7 @@ function handleMoveKey(e) {
 
 export {
   MOVE_STEP_PT, MOVE_STEP_SHIFT_PT, clampDelta, arrowDelta, straightDelta,
-  initMove, drawMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, selectAll, clickSelect, reselect, reserve, selectionMark, selectedIds, pendingIds,
+  initMove, turnSel, drawMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, selectAll, clickSelect, reselect, reserve, selectionMark, selectedIds, pendingIds,
   editableTextIds, isMoveActive, afterMoves, resetPercent, clearMoveSel, handleMoveKey,
   cutSel, copySel, pasteHere, dropClipboard, paintCutMarks, handleClipKey,
 };

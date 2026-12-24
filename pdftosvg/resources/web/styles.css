@@ -62,6 +62,7 @@
 }
 
 /* タイトルバー */
+.brand { display: flex; align-items: center; gap: 8px; margin-right: 8px; font-weight: 700; white-space: nowrap; }
 .brand-mark {
   width: 24px; height: 24px;
   border-radius: 7px;
@@ -71,8 +72,7 @@
   font-size: 12px; font-weight: 700;
   box-shadow: 0 2px 6px oklch(0.55 0.1 240 / 0.35);
 }
-.file-chip { white-space: nowrap; }
-.parse-progress { margin-left: 12px; font-size: 12px; font-weight: 600; color: var(--accent-ink); background: var(--accent-soft); border-radius: 999px; padding: 3px 10px; white-space: nowrap; }
+.parse-progress { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; font-weight: 600; color: var(--accent-ink); background: var(--accent-soft); border-radius: 999px; padding: 3px 10px; white-space: nowrap; }
 .parse-progress[hidden], .modal[hidden] { display: none; }
 .modal { position: fixed; inset: 0; display: grid; place-items: center; background: oklch(0.3 0.01 262/0.25); z-index: 40; }
 .modal-box { display: flex; align-items: center; gap: 14px; background: var(--surface); border-radius: 12px; padding: 16px 20px; box-shadow: var(--shadow-pop); font-size: 13px; font-weight: 600; }
@@ -312,18 +312,15 @@ textarea.multiline {
 .topbar .spacer { flex: 1; }
 
 /* ---- 案3 ステップ ---- */
-.stepbar {
-  flex: none;
-  display: flex; align-items: center; gap: 6px;
-  padding: 12px 18px;
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
-}
+/* 上の段は、幅が足りなければ注記 (`.skipnote` / `.parse-progress`) だけを縮める */
+.stepbar { min-width: 0; display: flex; align-items: center; gap: 6px; }
+.topbar .brand, .topbar .iconbtn, .stepbar .step, .stepbar .step-sep { flex: none; }
 .step {
   display: flex; align-items: center; gap: 9px;
-  padding: 7px 14px 7px 10px;
+  padding: 6px 12px 6px 7px;
   border-radius: 999px;
   color: var(--faint);
+  white-space: nowrap;
   font-size: 13px; font-weight: 500;
 }
 .step .n {
@@ -419,15 +416,23 @@ textarea.multiline {
 .footer .spacer { flex: 1; }
 
 /* ---- ① 選択画面 ---- */
-.center-scroll { flex: 1; display: flex; justify-content: center; overflow: auto; padding: 38px 24px; }
+.center-scroll { flex: 1; display: flex; justify-content: center; overflow: auto; padding: 26px 24px; }
 .sheet { width: 100%; max-width: 700px; }
 .sheet h1 { font-family: var(--font-round); font-size: 23px; font-weight: 700; margin: 0; }
 .sheet .lead { color: var(--muted); margin: 7px 0 24px; font-size: 14px; }
 .dropzone { border: 2px dashed var(--accent-line); background: var(--accent-soft); border-radius: var(--r-lg); padding: 36px; text-align: center; transition: border-color .12s, background .12s; }
+/* PDF を選んだあとは 1 行に縮め、選んだファイルを先に見せる */
+.dropzone.compact { display: flex; align-items: center; gap: 14px; padding: 12px 16px; text-align: left; }
+.dropzone.compact .dz-ic { width: 36px; height: 36px; border-radius: 10px; margin: 0; }
+.dropzone.compact .dz-ic svg { width: 20px; height: 20px; }
+.dropzone.compact .dz-t { font-size: 14px; }
+.dropzone.compact .dz-s { display: none; }
+.dropzone.compact .btn { margin-right: 0; }
 .dropzone.dragover { border-color: var(--accent); background: oklch(0.58 0.105 240 / 0.12); }
 .dropzone .dz-ic { width: 56px; height: 56px; border-radius: 16px; background: var(--surface); display: grid; place-items: center; margin: 0 auto 14px; color: var(--accent); box-shadow: var(--shadow-card); }
 .dropzone .dz-ic svg { width: 28px; height: 28px; }
 .dropzone .dz-t { font-family: var(--font-round); font-weight: 700; font-size: 16px; }
+.dropzone .btn { margin: 0 auto; }
 .dropzone .dz-s { color: var(--muted); font-size: 13px; margin: 6px 0 18px; }
 .filelist { margin-top: 24px; display: flex; flex-direction: column; gap: 10px; }
 .filelist .lbl { font-size: 12px; font-weight: 700; color: var(--muted); display: flex; justify-content: space-between; align-items: center; }
@@ -455,9 +460,16 @@ textarea.multiline {
 .float-tools .segment button { white-space: nowrap; padding: 0 6px; gap: 5px; }
 .float-tools .ft-div { width: 1px; align-self: stretch; background: var(--border); margin: 3px 2px; }
 .float-tools .btn { height: 34px; padding: 0 6px; gap: 5px; }
-/* 移動ツールの切り取り・コピー・貼り付け */
-.move-opts { display: flex; align-items: center; gap: 2px; }
-.move-opts[hidden] { display: none; }
+.float-tools [hidden] { display: none; }
+.page-turn { display: flex; align-items: center; gap: 2px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.page-turn span { padding: 0 4px; }
+/* 選んだものへの操作 (右のパネルの先頭) */
+.sel-head { font-family: var(--font-round); font-size: 15px; margin: 0; flex: none; }
+.sel-acts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; flex: none; }
+.sel-acts .btn { flex-direction: column; justify-content: center; gap: 2px; height: 46px; padding: 0; font-size: 11.5px; }
+.panel-foot > .btn { justify-content: center; }
+.sel-acts .btn svg { width: 16px; height: 16px; }
+.panel [hidden] { display: none; }
 /* 道具ごとの入力欄（右のパネルの先頭に、選んでいる道具の分だけ出す） */
 .tool-opts { display: flex; flex-direction: column; gap: 8px; flex: none; }
 .tool-opts[hidden] { display: none; }
@@ -466,7 +478,7 @@ textarea.multiline {
 .tool-opts label:not(.field-label) { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink); white-space: nowrap; }
 .tool-opts input[type="number"] { box-sizing: border-box; width: 62px; height: 30px; border: 1px solid var(--border-strong); border-radius: 7px; text-align: center; font-family: var(--font-ui); font-size: 12px; color: var(--ink); background: var(--paper); }
 .tool-opts input[type="color"] { width: 30px; height: 30px; padding: 0; border: 1px solid var(--border-strong); border-radius: 7px; background: none; cursor: pointer; }
-.tool-opts .opt-hint { font-size: 12px; color: var(--muted); line-height: 1.6; }
+.opt-hint { font-size: 12px; color: var(--muted); line-height: 1.6; }
 .tool-opts [hidden] { display: none; }
 .tool-opts :disabled { opacity: .45; cursor: not-allowed; }
 /* 文字の編集ツールの編集欄（右のパネルに縦に並べる。文言・書体・大きさと太字・適用） */
@@ -481,7 +493,7 @@ textarea.multiline {
 /* 手順 3 の右パネルは、収まらないときだけ全体を縦にスクロールする。「このページの編集」を縮めて収めると、低い画面で
    一覧がつぶれ、「使い方」が一覧のボタンに重なって押せなくなる。余りがあれば伸ばすので、「使い方」はパネルの下端に付く */
 [data-screen="3"] .panel-body { overflow-y: auto; }
-#trim-dyn { display: flex; flex-direction: column; flex: 1 0 auto; gap: 10px; }
+#trim-dyn:not([hidden]) { display: flex; flex-direction: column; flex: 1 0 auto; gap: 10px; }
 .cover-rubber { position: absolute; border: 1.5px dashed var(--good); background: oklch(0.62 0.12 150 / 0.08); pointer-events: none; border-radius: 2px; }
 .cover-box { position: absolute; border: 2px solid var(--good); background: transparent; cursor: move; border-radius: 3px; box-sizing: border-box; }
 .cover-box.sel { box-shadow: 0 0 0 3px oklch(0.62 0.12 150 / 0.25); }
@@ -503,9 +515,9 @@ textarea.multiline {
 .zoom-ctrl .zlabel { min-width: 46px; }
 .zoom-ctrl .zpct { font-variant-numeric: tabular-nums; }
 
-/* 枠線ドラッグ中のラバー（点線で「追加」を示す）。移動ツールの範囲選びも同じ見た目 */
+/* 枠線ドラッグ中のラバー（点線で「追加」を示す）。「選んで編集」の範囲選びも同じ見た目 */
 .border-rubber, .move-rubber { position: absolute; border: 1.5px dashed var(--accent); background: oklch(0.58 0.105 240 / 0.06); pointer-events: none; border-radius: 2px; }
-/* 移動ツール: 選んだ要素の外接矩形に出す選択枠（枠線の選択表示に合わせる。範囲を囲む間のラバーは上の枠線と共有） */
+/* 「選んで編集」: 選んだ要素の外接矩形に出す選択枠（枠線の選択表示に合わせる。範囲を囲む間のラバーは上の枠線と共有） */
 .move-box { position: absolute; border: 2px solid var(--accent); background: transparent; cursor: move; border-radius: 3px; box-sizing: border-box; box-shadow: 0 0 0 3px oklch(0.58 0.105 240 / 0.25); }
 /* つまみは枠の外に置く (小さい文字を選んだときも、枠の中を掴んで動かせるように) */
 .move-box.fixed { cursor: default; }
@@ -514,16 +526,11 @@ textarea.multiline {
 .move-box .h.ne { right: -14px; top: -14px; cursor: nesw-resize; } .move-box .h.sw { left: -14px; bottom: -14px; cursor: nesw-resize; }
 .move-box .h.n, .move-box .h.s { left: calc(50% - 6px); cursor: ns-resize; } .move-box .h.n { top: -14px; } .move-box .h.s { bottom: -14px; }
 .move-box .h.w, .move-box .h.e { top: calc(50% - 6px); cursor: ew-resize; } .move-box .h.w { left: -14px; } .move-box .h.e { right: -14px; }
-/* 辺がつまみより短いときは、角のつまみと重ならないよう 1 つ分外へ出す */
-.move-box.narrow .h.n { top: -28px; } .move-box.narrow .h.s { bottom: -28px; }
-.move-box.short .h.w { left: -28px; } .move-box.short .h.e { right: -28px; }
-/* 右へ 90 度回すマーク。右上のつまみの外に置く。紙の端では、つまみと重ならない所 (上端は右横・右端は真上・右上の
-   角は真下) へ移し、紙いっぱいの枠では中に入れる */
-.move-box .turn { position: absolute; right: -36px; top: -36px; width: 20px; height: 20px; padding: 0; border: 1px solid var(--accent); border-radius: 50%; background: #fff; color: var(--accent); font-size: 16px; line-height: 18px; cursor: pointer; }
-.move-box.at-top .turn { top: 0; right: -56px; }
-.move-box.at-right .turn { top: -56px; right: 0; }
-.move-box.at-top.at-right .turn { top: auto; bottom: -56px; }
-.move-box.at-top.at-right.at-bottom .turn { bottom: auto; top: 2px; right: 2px; }
+/* 辺がつまみより短いときは、まわりの行を覆わないよう 3 つに減らし、右下だけ重ならない所へ逃がす */
+.move-box.short .h.n, .move-box.short .h.s, .move-box.narrow .h.w, .move-box.narrow .h.e,
+.move-box.short .h.nw, .move-box.short .h.ne, .move-box.short .h.sw,
+.move-box.narrow .h.nw, .move-box.narrow .h.ne, .move-box.narrow .h.sw { display: none; }
+.move-box.short .h.se { right: -28px; } .move-box.narrow .h.se { bottom: -28px; }
 .float-tools .segment button:disabled { opacity: .45; cursor: not-allowed; }
 
 /* ============================================================
@@ -559,6 +566,8 @@ textarea.multiline {
 .empty-note { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; flex: 1; color: var(--faint); text-align: center; padding: 24px; }
 .empty-note .ei { width: 46px; height: 46px; border-radius: 50%; background: var(--sunk); display: grid; place-items: center; color: var(--faint); }
 .empty-note .ei svg { width: 24px; height: 24px; }
+.empty-note .es { font-size: 12.5px; color: var(--muted); line-height: 1.7; }
+.empty-note .btn { width: 210px; height: 38px; justify-content: center; }
 .empty-note .et { font-size: 13px; font-weight: 700; color: var(--muted); }
 
 /* ---- トリミング（③） ---- */
@@ -567,6 +576,8 @@ textarea.multiline {
 /* ---- ④ 書き出し ---- */
 .opt { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); padding: 15px 16px; }
 .opt + .opt { margin-top: 12px; }
+.opt-row:not([hidden]) { display: flex; align-items: center; gap: 18px; padding-top: 11px; padding-bottom: 11px; }
+.opt.opt-row .ot { margin-bottom: 0; }
 .opt .ot { font-size: 13px; font-weight: 700; margin-bottom: 10px; display: flex; align-items: center; gap: 8px; }
 .opt .ot svg { width: 17px; height: 17px; color: var(--accent); }
 .big-tally { display: flex; align-items: baseline; gap: 8px; font-family: var(--font-round); }
@@ -613,7 +624,7 @@ a:focus-visible,
 /* ── グレーモード: ステップバー・手順 4 の 3 ペイン ── */
 .stepbar.gray-mode .step[data-step="2"], .stepbar.gray-mode .step[data-step="3"],
 .stepbar.gray-mode .step[data-step="2"] + .step-sep, .stepbar.gray-mode .step[data-step="3"] + .step-sep { display: none; }
-.stepbar .skipnote { margin-left: 8px; color: var(--faint); font-size: 12px; }
+.stepbar .skipnote { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-left: 8px; color: var(--faint); font-size: 12px; }
 
 /* 手順 2 の省略 (全ページが純スキャン)。グレーモードの `.gray-mode` と同じ隠し方で手順 2 だけ消す */
 .stepbar.skip2 .step[data-step="2"], .stepbar.skip2 .step[data-step="2"] + .step-sep { display: none; }
@@ -674,9 +685,9 @@ a:focus-visible,
 .edit-row .rlabel { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .edit-row .row-btn { font: inherit; font-size: 11.5px; font-weight: 700; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--ink); cursor: pointer; }
 .edit-empty { padding: 10px 12px; border: 1px dashed var(--border); border-radius: var(--r-sm); font-size: 12.5px; color: var(--faint); }
-.howto { margin-top: auto; background: var(--accent-soft); border-radius: var(--r-md); padding: 12px 14px; font-size: 12px; color: var(--muted); line-height: 1.7; }
-.howto b { display: block; color: var(--accent-ink); margin-bottom: 6px; }
-.howto ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.howto { margin-top: auto; border-top: 1px solid var(--border); padding-top: 12px; font-size: 12px; color: var(--muted); line-height: 1.7; flex: none; }
+.howto summary { color: var(--accent-ink); font-weight: 700; cursor: pointer; }
+.howto ul { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
 
 /* ---- ページへ移動 (手順 2・3 のキャンバス下) ---- */
 .page-jump { gap: 8px; padding: 6px 8px 6px 6px; left: calc(50% - 64px); }
@@ -730,7 +741,7 @@ body { background: var(--paper); }
   box-shadow: 0 1px 1px oklch(0.4 0.02 262/0.08), 0 18px 50px oklch(0.4 0.02 262/0.16);
 }
 #trim-stage svg { display: block; }
-/* 移動ツールで切り取って、まだ貼っていない要素 (`move.js` の `paintCutMarks` が付ける) */
+/* 「選んで編集」で切り取って、まだ貼っていない要素 (`move.js` の `paintCutMarks` が付ける) */
 #trim-stage svg .cut-pending { opacity: .45; outline: 1px dashed; }
 .page-loading { color: var(--faint); font-size: 12px; font-family: var(--font-ui); line-height: 1.5; }
 .sel-box { position: absolute; border: 1.5px solid var(--accent);

@@ -1,4 +1,4 @@
-"""手順 3「移動・編集」の RPC: 削除・移動・拡大縮小・貼り付け・枠線・文字の編集・元に戻す。
+"""手順 3「選んで編集」の RPC: 削除・移動・拡大縮小・貼り付け・枠線・文字の編集・元に戻す。
 
 引数を検査し、`web/commands.py` の操作を作って `s.undo.push` に渡す。書き換えは操作の側で行う。
 """
@@ -28,11 +28,10 @@ from model.elements import (
 from model.text_wrap import cover_line_count, normalize_newlines
 
 from web.commands import (
-    AddElementCommand,
+    AddElementsCommand,
     DeleteCommand,
     EditTextCommand,
     MoveCommand,
-    PasteCopyCommand,
     RestoreCommand,
     ScaleCommand,
     TransferCommand,
@@ -152,7 +151,8 @@ def _rpc_selectRegion(s: WebSession, args: dict) -> dict:
 
     ``drawnIds`` は、画面に描かれた大きさで矩形に入った要素の id。短い訳語に置換した文字は
     元の文字列の箱を持ち続けるので、箱だけで判定すると見えている文字を囲んでも選べない。
-    live でない id は黙って落とす (描き直しと行き違うことがある)。``drawnIds`` があれば
+    live でない id は黙って落とす (描き直しと行き違うことがある)。見えている字が画像のページでは、
+    ``rect`` で選べるのは直せる文字だけ (``drawnIds`` の元の文字は、消すために選べる)。``drawnIds`` があれば
     ``rect`` は省ける (クリックで選ぶときと、Undo の後に選択を作り直すとき)。
     """
     pg = s.page(int_arg(args["fileIndex"]), int_arg(args["pageInFile"]))
@@ -160,18 +160,19 @@ def _rpc_selectRegion(s: WebSession, args: dict) -> dict:
     drawn = id_set_arg(args, "drawnIds")
     if rect is None and not drawn:
         raise ValueError("範囲を指定してください。")
-    els = [
-        e
-        for e in pg.live_elements()
-        if e.id in drawn or (rect is not None and rect.contains(e.bbox))
-    ]
-    if is_move_blocked(pg):  # 見えている字が画像のページでは、直せる文字だけを選ばせる
-        can_edit = edit_filter(pg)
-        els = [e for e in els if can_edit(e)]
+    can_edit = edit_filter(pg)
+    blocked = is_move_blocked(pg)
+
+    def in_rect(e: Element) -> bool:
+        if rect is None or not rect.contains(e.bbox):
+            return False
+        return not blocked or can_edit(e)
+
+    els = [e for e in pg.live_elements() if e.id in drawn or in_rect(e)]
     return {
         "elIds": [e.id for e in els],
         "bbox": _rect_payload(_union_bbox(els)),
-        "reflow": not is_move_blocked(pg) and can_reflow(pg, els),
+        "reflow": not blocked and can_reflow(pg, els),
     }
 
 
@@ -394,7 +395,7 @@ def _paste_copy(s: WebSession, clip: Clipboard, dst: Page, file_id: int) -> dict
         raise ValueError("このページの要素数が上限を超えるため、貼り付けられません。")
     # Undo しても予算は戻さない (ファイルを外すと戻る)。
     s._taken.setdefault(file_id, [0, 0])[0] += n
-    s.undo.push(PasteCopyCommand(dst, clones))
+    s.undo.push(AddElementsCommand(dst, clones))
     return {
         "elIds": [c.id for c in clones],
         "cleared": False,
@@ -460,7 +461,7 @@ def _rpc_addBorder(s: WebSession, args: dict) -> dict:
         stroke_width=width,
         manual_border=True,
     )
-    s.undo.push(AddElementCommand(pg, el))
+    s.undo.push(AddElementsCommand(pg, [el]))
     return {}
 
 
@@ -634,7 +635,7 @@ def _rpc_addCover(s: WebSession, args: dict) -> dict:
         rotation=rotation,
         cover_box=cover_box,
     )
-    s.undo.push(AddElementCommand(pg, el))
+    s.undo.push(AddElementsCommand(pg, [el]))
     return {"elId": el.id}
 
 

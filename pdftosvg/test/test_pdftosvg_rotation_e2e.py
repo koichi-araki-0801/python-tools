@@ -141,7 +141,7 @@ def test_vertical_label_replace_and_cover(e2e_page, rotation_pdf):
 
 
 def test_move_rotated_text(e2e_page, rotation_pdf):
-    """移動ツールで縦の軸ラベルを右へ動かすと、サーバが描き直した `<text>` の rotate の中心が
+    """「選んで編集」で縦の軸ラベルを右へ動かすと、サーバが描き直した `<text>` の rotate の中心が
     新しい origin (未編集の文字では x / y 属性) と一致する。"""
     page = e2e_page
     goto_step3(page, rotation_pdf)

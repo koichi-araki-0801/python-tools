@@ -2,7 +2,7 @@
 
 - `server`     : ローカル HTTP サーバ (静的配信 + /rpc + /upload + ライフサイクル)。
 - `rpc_methods`: RPC (画面から呼ばれる関数) の表と、状態・ページの表示・辞書。
-- `rpc_edit`   : 手順 3「移動・編集」の RPC。
+- `rpc_edit`   : 手順 3「選んで編集」の RPC。
 - `rpc_export` : 手順 4「書き出し」の RPC。
 - `rpc_common` : RPC が共有する状態 (`WebSession`) と引数の検査。
 - `loader`     : アップロードされた PDF バイト列を `Document` へ。

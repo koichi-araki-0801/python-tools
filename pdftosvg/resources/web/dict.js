@@ -1,5 +1,5 @@
 // =============================================================================
-// dict.js — 手順 2 の辞書 (用語の一覧・追加・削除・再適用・読み込みと書き出し)
+// dict.js — 手順 2 の辞書 (用語の一覧・追加・削除・適用・読み込みと書き出し)
 // =============================================================================
 // 画面全体の描き直しと状態の取り直しは app.js が持つので、`initDict` で受け取って呼ぶ。
 import { svg, esc, xIcon, errText, toast, downloadBlob, pickOneFile } from "./dom.js";
@@ -22,13 +22,14 @@ function escMultiline(text) {
   return esc(text).replace(/\n/g,'<span class="nl-mark">↵</span>');
 }
 function renderDict() {
+  S.dictCount = dictState.entries.length;
   var name = document.getElementById("dict-name");
   name.textContent = "今の辞書: " + (dictState.name || "名前なし");
   name.title = dictState.name; // 長い名前は途中で切れる
   document.getElementById("dict-unsaved").hidden = !dictState.unsaved;
   document.getElementById("dict-count").textContent = "（" + dictState.entries.length + " 件）";
   document.getElementById("dict-rows").innerHTML = dictState.entries.map(function (m) {
-    var joinBadge = m.joined ? ' <span class="join-badge" title="折返し連結の取り込み由来。再適用時に 2 行を連結して照合します">連結</span>' : "";
+    var joinBadge = m.joined ? ' <span class="join-badge" title="折返し連結の取り込み由来。適用時に 2 行を連結して照合します">連結</span>' : "";
     return '<div class="dict-row" data-id="' + m.id + '"><span class="src">' + esc(m.source) + joinBadge + '</span><span class="arr">' +
       svg('<path d="M4 12h15"/><path d="m13 6 6 6-6 6"/>', 14) + '</span><span class="tgt">' + escMultiline(m.target) + "</span>" +
       '<button class="iconbtn" data-del="' + m.id + '" title="削除" style="width:26px;height:26px">' + svg(xIcon, 15) + "</button></div>";
@@ -93,7 +94,7 @@ function reapplyMessage(head, r) {
   return head + "（" + r.count + " 件置換" + over + "）";
 }
 
-/** 辞書ペイン (追加・折返し連結・再適用・入出力) */
+/** 辞書ペイン (追加・折返し連結・適用・入出力) */
 function wireDictPane() {
   document.getElementById("dict-add").addEventListener("click", async function () {
     var src = document.getElementById("dict-src"); var tgt = document.getElementById("dict-tgt");
@@ -108,7 +109,7 @@ function wireDictPane() {
     pendingJoined = false;
     src.value = ""; tgt.value = ""; renderDict();
     // 登録した語に当たるページは一致件数 (`S.matches2`) が変わるため、他の辞書操作
-    // (再適用・戻す) と同じく state を取り直す。
+    // (適用・戻す) と同じく state を取り直す。
     await ui.reloadState(); ui.render();
   });
   // 置換後は複数行。Enter は改行、Ctrl+Enter で追加する。
@@ -129,7 +130,7 @@ function wireDictPane() {
     var r = await rpc("reapplyDict");
     await ui.reloadState();
     ui.render();
-    toast(reapplyMessage("辞書を再適用しました", r));
+    toast(reapplyMessage("辞書を適用しました", r));
   });
   document.getElementById("btn-reapply-page").addEventListener("click", async function () {
     if (S.page >= S.TOTAL) { return; }
@@ -138,7 +139,7 @@ function wireDictPane() {
     ui.invalidate(pg.fileIndex, pg.pageInFile);  // 置換で SVG が変わるため当該ページを再生成
     await ui.reloadState();
     ui.render();
-    toast(reapplyMessage("このページに再適用しました", r));
+    toast(reapplyMessage("このページに適用しました", r));
   });
   document.getElementById("btn-dict-export").addEventListener("click", async function () {
     dictState = await rpc("dictJson"); renderDict();
@@ -146,14 +147,17 @@ function wireDictPane() {
     downloadBlob(name, dictState.json, "application/json");
     toast("辞書を書き出しました（" + dictState.count + " 件）。ダウンロードフォルダに「" + name + "」があることを確かめてから閉じてください");
   });
-  document.getElementById("btn-dict-import").addEventListener("click", async function () {
-    var f = await pickOneFile("application/json", ".json");
-    if (f) { await importDict(f); }
-  });
+  document.getElementById("btn-dict-import").addEventListener("click", pickDict);
   // 保存していない変更があるまま閉じようとしたら、Edge の標準の確認を出す (文は変えられない)
   window.addEventListener("beforeunload", function (e) {
     if (dictState.unsaved) { e.preventDefault(); }
   });
+}
+
+/** 辞書のファイルを選んで取り込む (「辞書の取込」のボタン) */
+async function pickDict() {
+  var f = await pickOneFile("application/json", ".json");
+  if (f) { await importDict(f); }
 }
 
 async function importDict(file) {
@@ -193,4 +197,4 @@ function askImportMode(fileName) {
   });
 }
 
-export { initDict, activateTab, wireConfirmPick, escMultiline };
+export { initDict, activateTab, pickDict, wireConfirmPick, escMultiline };

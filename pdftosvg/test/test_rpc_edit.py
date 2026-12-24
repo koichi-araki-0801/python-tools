@@ -648,7 +648,7 @@ def test_copy_keeps_the_edit_and_can_be_reverted():
 
 
 def test_scanned_page_edits_only_replaced_and_placed_text():
-    """見えている字が画像のページでは、元の文字を選ばせず、書き換えない。"""
+    """見えている字が画像のページでは、元の文字は書き換えない (選んで消すことはできる)。"""
     raw, rep = text("合計", 10, 40), _replaced("A", "あ", 10, 80)
     s = _page(raw, rep)
     placed = _cover(s, "合計")
@@ -656,7 +656,7 @@ def test_scanned_page_edits_only_replaced_and_placed_text():
     s.docs[0].pages[0].is_scanned = True
     assert call(s, "pageSvg")["textIds"] == [rep.id, placed.id]
     r = call(s, "selectRegion", drawnIds=[raw.id, placed.id])
-    assert r["elIds"] == [placed.id]
+    assert r["elIds"] == [raw.id, placed.id]
     assert call(s, "editableText", elId=placed.id)["sameCount"] == 1
     assert _edit(s, placed, scope="page", bold=True)["count"] == 1
     with pytest.raises(ValueError):

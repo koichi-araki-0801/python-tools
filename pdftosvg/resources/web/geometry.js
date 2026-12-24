@@ -30,7 +30,7 @@ export function placeRect(box, r, svgEl, host) {
 
 export var MIN_SIZE_PT = 4; // これ未満の矩形は誤クリックとみなして作らない
 // ジッター判定のしきい値 (ページ座標 pt)。通常の表示倍率ではおおむね画面 1px 相当で、
-// 意図した伸縮・移動 (数 pt 以上動く) までは無視しない。矩形オーバーレイと移動ツールが共有する。
+// 意図した伸縮・移動 (数 pt 以上動く) までは無視しない。矩形オーバーレイと「選んで編集」が共有する。
 export var JITTER_EPS_PT = 1;
 
 export function copyRect(r) { return { x: r.x, y: r.y, w: r.w, h: r.h }; }
@@ -128,7 +128,7 @@ export function scaleFromHandle(frame, limit, handle, p, pageSize) {
 export var CORNER_HANDLES_HTML =
   '<span class="h nw" data-corner="nw"></span><span class="h ne" data-corner="ne"></span>' +
   '<span class="h sw" data-corner="sw"></span><span class="h se" data-corner="se"></span>';
-// 辺の中央のつまみ 4 つ。移動ツールの選択枠だけが角と合わせて使う。
+// 辺の中央のつまみ 4 つ。「選んで編集」の選択枠だけが角と合わせて使う。
 export var EDGE_HANDLES_HTML =
   '<span class="h n" data-corner="n"></span><span class="h s" data-corner="s"></span>' +
   '<span class="h w" data-corner="w"></span><span class="h e" data-corner="e"></span>';

@@ -18,9 +18,10 @@ var S = {
   parsed: [],            // ページごとの解析済みの印 (`state` の `parsed[]`)。未解析のページは件数 0・スキャンでない扱い
   matches2: [],          // ページごとの {applied, pending} (辞書に一致した箇所の 置換済み / 未置換 の件数)
   edits3: [],            // ページごとの {removed, borders, covers, texts, turn} (`toEdits`。turn は回した角度)
-  phase: 1,             // ウィザード手順 (1=取込 / 2=置換 / 3=削除 / 4=書き出し)
+  phase: 1,             // ウィザード手順 (1=取込 / 2=置換 / 3=編集 / 4=書き出し)
   page: 0,              // 現在ページ (通し index)
   filterFor: { 2: "matched", 3: "all" },   // レールの絞り込み (手順 2: matched|all / 手順 3: all|edited)
+  dictCount: null,       // 辞書の用語の件数 (`dict.js` が入れる。まだ分からない間は null)
   collapsed: {},        // "step:fi" -> true (レールのファイル折り畳み)
   tool: null,           // 手順3 ツール (null=無選択 / crop / border / cover / move)。無選択でもクリックでの要素選択は効く
   cropDrag: null,       // 範囲ドラッグ中の状態 {origin,rubber,mode,additive}
@@ -29,7 +30,6 @@ var S = {
   coverBox: true,       // 文字追加ツールで背景を四角で隠すか
   coverSel: null,       // 文字追加ツールで選んでいる要素 id (null = 未選択。入力欄は次に置く語)
   coverDrag: null,      // 追加した文字の移動・伸縮中の状態 (`rect-overlay.js` が使う)
-  elSel: {},            // "fi:pi" -> {elId:true} (要素選択)
   svgCache: {},         // "fi:pi" (グレーは "fi:pi:g") -> `pageSvg` の応答
   zoomFor: { 2: 1, 3: 1, 4: 1 },        // 手順2/3/4 のキャンバス内ズーム倍率
   borderColor: "#000000",       // 枠線ツールの色 (未選択のとき = 次に置く枠線の色)
@@ -37,7 +37,7 @@ var S = {
   cropAll: false,       // 範囲削除ツールで線や図形も消すか (false = 文字だけ。ページ・手順の移動では保つ)
   borderSel: null,      // 枠線ツールで選んでいる要素 id (null = 未選択。入力欄は次に置く値)
   borderDrag: null,     // 枠線の移動・伸縮中の状態 (`rect-overlay.js` が使う)
-  moveSel: null,        // 移動ツールの選択 {elIds, bbox, limit, reflow, pinned} (null = 未選択。意味は `move.js` の冒頭)
+  moveSel: null,        // 「選んで編集」の選択 {elIds, bbox, limit, reflow, pinned} (null = 未選択。意味は `move.js` の冒頭)
   moveBlocked: [],      // ページごとの「移動できない」判定 (`state` の `moveBlocked[]`。スキャン・OCR 文字層のページ)
   clipboard: null,      // 切り取り・コピーの置き場 (`state` の `clipboard`。null = 空 / {kind:"cut"|"copy", fileIndex, pageInFile, elIds})
   expMode: "all",       // 書き出しモード: page/all/spec
@@ -60,7 +60,6 @@ function pageArgs(pg, more) {
 }
 /** 開いているページの解析がすべて済んだか。 */
 function allParsed() { var p = parseProgress(); return p.done >= p.total; }
-function curElSel() { var k = pkey(); return (S.elSel[k] = S.elSel[k] || {}); }
 
 function figKey(pg) { return pg.fileIndex + ":" + pg.pageInFile; }
 /** ページ SVG キャッシュが取りうる 2 キー (カラー / グレー)。`invalidate` はモードを問わず
@@ -139,7 +138,7 @@ function applyState(st) {
   }
   S.FILE_START = []; var s = 0;
   S.FILES.forEach(function (f, i) { S.FILE_START[i] = s; s += f.pages; });
-  S.svgCache = {}; S.elSel = {};
+  S.svgCache = {};
   if (S.page >= S.TOTAL) { S.page = 0; }
 }
 
@@ -154,11 +153,16 @@ function matchCount(g) { var m = S.matches2[g]; return m ? m.applied + m.pending
 /** 通しページ g の編集の件数 (削除 + 枠線 + 文字追加 + 文字修正 + 向き)。0 なら「編集していないページ」 */
 function editCount(g) { var e = S.edits3[g]; return e ? e.removed + e.borders + e.covers + e.texts + (e.turn ? 1 : 0) : 0; }
 
+/** 辞書に用語が 1 件も無く、置き換えた所も無いか。件数が分からない間 (`null`) は空とみなさない */
+function dictIsBlank() {
+  return S.dictCount === 0 && !S.matches2.some(function (m) { return m.applied || m.pending; });
+}
+
 /** レールに出す通しページ index の配列。絞り込み (`S.filterFor`) を通した結果で、
  *  手順 2 はスキャンページを絞り込みに関わらず出さない (辞書が構造的に当たらないため)。
- *  手順 3 はスキャンページも出す (文字追加の対象になる)。レールの行・ファイル行の件数はここを通す。 */
+ *  辞書が空の間は一致するページが無いので、絞り込まずに出す。手順 3 はスキャンページも出す (文字追加の対象になる)。レールの行・ファイル行の件数はここを通す。 */
 function railPages(phase) {
-  var filt = S.filterFor[phase]; var out = [];
+  var filt = phase === 2 && dictIsBlank() ? "all" : S.filterFor[phase]; var out = [];
   S.PAGES.forEach(function (_pg, g) {
     if (phase === 2) {
       if (S.scanned[g]) { return; }
@@ -283,7 +287,7 @@ function stepAllowed(n) {
 
 /** 手順を移るときに、手順 3 の編集で使う一時状態を既定へ戻す。再描画は呼び出し側。
  *
- * 対象は要素の選択 (青枠)・追加した文字の選択 (緑枠)・枠線の選択・移動の選択・ツール・`dragMoved` の 6 つ。手順を
+ * 対象は「選んで編集」の選択・追加した文字の選択 (緑枠)・枠線の選択・ツール・`dragMoved` の 5 つ。手順を
  * またいで選択・ツールを残すと、戻った直後のクリックが残っていた選択を外して「削除」が効かなく
  * なり、ツールも「文字追加」や「範囲削除」のまま始まってしまう。`dragMoved` も一時状態の一つで、
  * ページ外の余白で mouseup したドラッグの直後は `wireEditTools` を経由せずここでツールが
@@ -293,7 +297,6 @@ function stepAllowed(n) {
  * 見ていたページを保つため)。
  */
 function resetPhaseUi() {
-  S.elSel = {};
   S.coverSel = null;
   S.borderSel = null;
   S.moveSel = null;
@@ -418,9 +421,9 @@ function pdfJobs(list) {
 }
 
 export {
-  S, pkey, pageArgs, allParsed, curElSel,
+  S, pkey, pageArgs, allParsed,
   figKey, svgKey, svgKeys, figSelOf, figSelPeek, figCount, seedFigSel, exportFigureList, adoptedFigures,
-  matchCount, editCount, railPages, nextMatched, scannedCountOf, scannedTotal, matchTotals, editTotals,
+  matchCount, dictIsBlank, editCount, railPages, nextMatched, scannedCountOf, scannedTotal, matchTotals, editTotals,
   phaseAfterLoad, phaseBeforeExport, phaseBeforeTrim, stepAllowed, skipsPhase2, firstEditablePage2, landOnPhase2,
   applyState, applyParsed, syncParsed, parseProgress, resetPhaseUi, advancePhase,
   exportPageList, expCount, zipName, chunkBySize, pdfJobs, exportFormat, svgNameTail,

@@ -193,15 +193,15 @@ def test_four_step_flow(e2e_page):
         "1 ファイル", timeout=30_000
     )
 
-    # ── 2. 用語を置換(辞書タブ → 追加 → 再適用。ヘッダ・本文を問わず全文が対象) ──
+    # ── 2. 用語を置換(辞書タブ → 追加 → 適用。ヘッダ・本文を問わず全文が対象) ──
     next_step(page, 2)
     page.click('[data-tab="dict"]')
     add_word(page, "Revenue", "売上高")
     expect(page.locator("#dict-count")).to_have_text("（1 件）")
-    # 辞書に語を足しただけで、その語に当たるページは「辞書に一致」に上がる(再適用の前でも)
+    # 辞書に語を足しただけで、その語に当たるページは「辞書に一致」に上がる(適用の前でも)
     expect(page.locator("#nav-hint")).to_contain_text("辞書に一致 1 ページ")
     page.click("#btn-reapply")
-    expect(page.locator("#toast")).to_contain_text("再適用しました（1 件置換）")
+    expect(page.locator("#toast")).to_contain_text("適用しました（1 件置換）")
     expect(page.locator("#nav-hint")).to_contain_text("置換 1 か所")
     expect(page.locator("#doc-master")).to_contain_text("売上高", timeout=15_000)
 
@@ -320,9 +320,13 @@ def test_stale_page_fetch_does_not_break_current_page(e2e_page):
     page.locator('#pagenav-3 .pg-row2[data-g="0"]').click()
     page.wait_for_timeout(2500)  # 遅らせた 2 ページ目の応答が届くまで待つ
 
-    # 遅れて届いた分でクリック配線が二重にならない(1 回のクリックで 1 件だけ選択される)
-    page.locator("#trim-stage svg [data-el]", has_text="DeleteMe").click()
-    expect(page.locator("#trim-stage .sel-box")).to_have_count(1)
+    # 遅れて届いた分でクリック配線が二重にならない(二重なら Ctrl+クリックが往復して外れる)
+    page.click('[data-tool="move"]')
+    page.locator("#trim-stage svg [data-el]", has_text="DeleteMe").click(
+        modifiers=["Control"]
+    )
+    page.wait_for_timeout(500)
+    _wait_sel(page, 1)
 
 
 def test_load_failure_in_the_middle_does_not_skip_later_files(e2e_page):
@@ -820,9 +824,9 @@ def test_border_selected_edit_does_not_leak_into_the_next_border(
 
 
 def _select_visible_text(page):
-    """道具を選ばずに文字をクリックし、削除の対象を示す青枠が付くまで待つ。"""
+    """道具を選ばずに文字をクリックし、「選んで編集」で選ばれるまで待つ。"""
     page.locator("#trim-stage svg [data-el]", has_text="visible text").first.click()
-    expect(page.locator("#trim-stage .sel-box")).to_have_count(1)
+    expect(page.locator("#trim-stage .move-box")).to_have_count(1)
 
 
 def _expect_no_tool(page):
@@ -851,7 +855,7 @@ def test_delete_button_is_disabled_until_something_is_selected(e2e_page, ocr_lay
     _select_visible_text(page)
     expect(page.locator("#btn-deletesel")).to_be_enabled()
     page.click("#btn-deletesel")
-    expect(page.locator("#trim-stage .sel-box")).to_have_count(0)
+    expect(page.locator("#trim-stage .move-box")).to_have_count(0)
     expect(page.locator("#btn-deletesel")).to_be_disabled()
 
 
@@ -891,29 +895,26 @@ def test_deleting_a_selected_border_restores_the_width_input_to_the_next_value(
 
 
 def test_switching_tool_clears_element_selection(e2e_page, ocr_layer_pdf):
-    """道具を替えると、青枠の選択は解ける。"""
+    """道具を替えると、選択は解ける。"""
     page = e2e_page
     goto_step3(page, ocr_layer_pdf)
     _select_visible_text(page)
     page.click('[data-tool="cover"]')
-    expect(page.locator("#trim-stage .sel-box")).to_have_count(0)
-    assert (
-        page.evaluate("() => Object.keys(window.__state.elSel['0:0'] || {}).length")
-        == 0
-    )
+    expect(page.locator("#trim-stage .move-box")).to_have_count(0)
+    assert page.evaluate("() => window.__state.moveSel") is None
 
 
-def test_element_click_selection_works_while_a_tool_is_active(e2e_page, ocr_layer_pdf):
-    """道具を選んだままでも、クリックで文字を選んで削除できる。"""
+@pytest.mark.parametrize("tool", ["crop", "border", "cover"])
+def test_click_with_a_drawing_tool_selects_nothing(e2e_page, vector_pdf, tool):
+    """範囲を引く道具の間は、元の文字をクリックしても選ばず、道具も替えない。"""
     page = e2e_page
-    goto_step3(page, ocr_layer_pdf)
-    page.click('[data-tool="crop"]')
-    _select_visible_text(page)
-    page.click("#btn-deletesel")
-    expect(page.locator("#trim-stage .sel-box")).to_have_count(0)
-    expect(
-        page.locator("#trim-stage svg [data-el]", has_text="visible text")
-    ).to_have_count(0)
+    goto_step3(page, vector_pdf)
+    page.click(f'[data-tool="{tool}"]')
+    _by_text(page, "Header A").click()
+    page.wait_for_timeout(300)
+    assert _sel_ids(page) == []
+    assert page.evaluate("() => window.__state.tool") == tool
+    expect(page.locator("#sel-acts")).to_be_hidden()
 
 
 def test_pressing_the_active_tool_again_returns_to_no_tool(e2e_page, ocr_layer_pdf):
@@ -1003,6 +1004,7 @@ def test_click_after_offpage_drag_and_overlay_select_selects_in_one_click(
     page.locator("#trim-stage .border-box").click()
     expect(page.locator("#trim-stage .border-box.sel")).to_have_count(1)
     assert page.evaluate("() => window.__state.dragMoved") is False
+    page.click('[data-tool="border"]')  # 道具を外す
     _select_visible_text(page)
 
 
@@ -1022,7 +1024,7 @@ def test_going_back_keeps_the_page_and_clears_selection_and_tool(
     back_step(page, 3)
     expect(page.locator("#pgnav-3 .pj-num")).to_have_value("2")
     expect(page.locator("#trim-stage svg")).to_be_visible()
-    expect(page.locator("#trim-stage .sel-box")).to_have_count(0)
+    expect(page.locator("#trim-stage .move-box")).to_have_count(0)
 
     page.click('[data-tool="cover"]')
     expect(page.locator("#cover-opts")).to_be_visible()
@@ -1058,10 +1060,10 @@ def test_all_scanned_pdf_shows_banner_and_skips_step2_without_a_dialog(
     expect(page.locator('#stepbar .step[data-step="2"]')).to_be_hidden()
     expect(page.locator("#scan-skipnote")).to_be_visible()
     expect(page.locator("#flow-step2")).to_have_class(re.compile("skip"))
-    expect(page.locator("#nav-hint")).to_contain_text("削除・枠線の編集に進みます")
+    expect(page.locator("#nav-hint")).to_contain_text("ページの編集に進みます")
 
     next_step(page, 3)
-    expect(page.locator("#trim-dyn")).to_contain_text("スキャン画像のページの使い方")
+    expect(page.locator("#howto")).to_contain_text("スキャン画像のページの使い方")
     # 「戻る」は手順 1 へ (手順 2 を飛ばしたので)
     back_step(page, 1)
     page.click("#btn-next")
@@ -1120,7 +1122,9 @@ def test_page_jump_moves_by_number_and_arrows_including_pages_hidden_from_the_ra
     手順 2 のレールは辞書に一致したページだけを出すが、移動はどのページへも効く。"""
     page = e2e_page
     goto_step2(page, ocr_layer_two_page_pdf)
-    # 辞書が空なのでレールに行は無いが、番号で 2 ページ目へ行ける
+    page.click('[data-tab="dict"]')
+    add_word(page, "どこにも無い語", "語")
+    # 一致するページが無いのでレールに行は無いが、番号で 2 ページ目へ行ける
     expect(page.locator("#pagenav .pg-row2")).to_have_count(0)
     expect(page.locator("#pagenav .empty-note")).to_contain_text(
         "この絞り込みに該当するページはありません"
@@ -1351,7 +1355,7 @@ def test_confirm_list_shows_newline_mark_for_multiline_target(e2e_page, ocr_laye
     expect(page.locator("#confirm-dyn .change-row .to")).to_have_text("見出し↵二行目")
 
 
-# ── 「移動・編集」の道具: 囲んで選ぶ・動かす ──
+# ── 「選んで編集」の道具: 囲んで選ぶ・動かす ──
 
 # `vector_pdf` の "Header A" だけを囲む範囲 (ページの座標)
 _MOVE_PICK_RECT = (40, 30, 140, 60)
@@ -1374,7 +1378,7 @@ def _by_text(page, text):
 
 
 def _select_header_with_move_tool(page):
-    """「移動・編集」の道具で "Header A" を囲んで選び、その要素の id を返す。"""
+    """「選んで編集」の道具で "Header A" を囲んで選び、その要素の id を返す。"""
     page.click('[data-tool="move"]')
     drag_region(page, *_MOVE_PICK_RECT)
     expect(page.locator("#trim-stage .move-box")).to_have_count(1)
@@ -1436,7 +1440,7 @@ def _replace_and_goto_step3(page, pdf, source, target, joined=False):
 
 
 def _pick_glyphs(page, text, pad=6):
-    """「移動・編集」の道具で、見えている `text` のすぐ外 (`pad` px) を囲む。文字の矩形を返す。"""
+    """「選んで編集」の道具で、見えている `text` のすぐ外 (`pad` px) を囲む。文字の矩形を返す。"""
     page.click('[data-tool="move"]')
     r = _by_text(page, text).bounding_box()
     right, bottom = r["x"] + r["width"], r["y"] + r["height"]
@@ -1601,7 +1605,7 @@ def test_a_selection_abandoned_by_a_page_change_is_forgotten(
     page.click('[data-tool="move"]')
     _slow_rpc(page, "selectRegion")
     page.keyboard.press("Control+a")
-    page.click("#next-page-3")
+    page.click('#pgnav-3 [data-pj="next"]')
     page.wait_for_function("() => window.__state.page === 1")
     # 応答の前: 移った先で、前のページの選びかけに足さない
     _by_text(page, "Value 123").click(modifiers=["Control"])
@@ -1609,7 +1613,7 @@ def test_a_selection_abandoned_by_a_page_change_is_forgotten(
     want = int(_by_text(page, "Value 123").get_attribute("data-el"))
     assert page.evaluate("() => window.__state.moveSel.elIds") == [want]
     page.keyboard.press("Escape")
-    page.click("#prev-page-3")
+    page.click('#pgnav-3 [data-pj="prev"]')
     page.wait_for_function("() => window.__state.page === 0")
     expect(page.locator("#btn-deletesel")).to_be_disabled()
     page.keyboard.press("Delete")
@@ -1762,8 +1766,8 @@ def test_turned_page_can_be_put_back_from_the_list(e2e_page, vector_pdf):
     expect(row).to_have_count(0)
 
 
-def test_turn_mark_drops_an_unconfirmed_percent(e2e_page, vector_pdf):
-    """確定していない % は、枠やつまみを触ったときと同じく捨てる。"""
+def test_turn_button_applies_the_typed_percent_first(e2e_page, vector_pdf):
+    """打った % は欄を離れたときに当たり、そのあとで回る。"""
     page = e2e_page
     goto_step3(page, vector_pdf)
     page.click('[data-tool="move"]')
@@ -1771,10 +1775,10 @@ def test_turn_mark_drops_an_unconfirmed_percent(e2e_page, vector_pdf):
     _wait_sel(page, 1)
     before = page.evaluate("() => window.__state.moveSel.limit")
     page.fill("#scale-w", "200")
-    page.click("#trim-stage .move-box .turn")
+    page.click("#btn-turn")
     page.wait_for_timeout(1000)
     after = page.evaluate("() => window.__state.moveSel.limit")
-    assert (after["w"], after["h"]) == pytest.approx((before["h"], before["w"]))
+    assert (after["w"], after["h"]) == pytest.approx((before["h"], before["w"] * 2))
 
 
 def test_turning_a_page_tells_about_unreplaced_words(e2e_page, vector_pdf):
@@ -1791,7 +1795,7 @@ def test_turning_a_page_tells_about_unreplaced_words(e2e_page, vector_pdf):
 
 
 @pytest.mark.parametrize("pick", ["Header A", None], ids=["one", "all"])
-def test_turn_mark_turns_the_selection(e2e_page, vector_pdf, pick):
+def test_turn_button_turns_the_selection(e2e_page, vector_pdf, pick):
     page = e2e_page
     goto_step3(page, vector_pdf)
     page.click('[data-tool="move"]')
@@ -1803,7 +1807,7 @@ def test_turn_mark_turns_the_selection(e2e_page, vector_pdf, pick):
     expect(page.locator("#trim-stage .move-box")).to_have_count(1)
     ids = page.evaluate("() => window.__state.moveSel.elIds")
     before = page.evaluate("() => window.__state.moveSel.limit")
-    page.click("#trim-stage .move-box .turn")
+    page.click("#btn-turn")
     if pick is None:  # 横 220pt は、高さ 200pt の紙に縦では入らない。選択は残す
         expect(page.locator("#toast")).to_contain_text("回すとページに収まりません")
         assert page.evaluate("() => window.__state.moveSel.limit") == before
@@ -1813,35 +1817,6 @@ def test_turn_mark_turns_the_selection(e2e_page, vector_pdf, pick):
             arg=before["h"],
         )
     assert page.evaluate("() => window.__state.moveSel.elIds") == ids
-
-
-@pytest.mark.parametrize(
-    "rect",
-    [(100, 2, 200, 7), (292, 80, 297, 140), (288, 2, 297, 11), (110, 2, 297, 9)],
-    ids=["top", "right", "corner", "wide"],
-)
-def test_turn_mark_can_be_pressed_at_the_page_edge(e2e_page, vector_pdf, rect):
-    """紙の端では、右上の外に出すと切れて押せない。つまみや枠にも重ねない。"""
-    page = e2e_page
-    goto_step3(page, vector_pdf)
-    page.click('[data-tool="border"]')
-    drag_region(page, *rect)
-    page.click('[data-tool="move"]')
-    _outline(page, rect)
-    overlaps = page.evaluate("""() => {
-        const box = document.querySelector("#trim-stage .move-box");
-        const m = box.querySelector(".turn").getBoundingClientRect();
-        return [box, ...box.querySelectorAll(".h")].filter((n) => {
-            const r = n.getBoundingClientRect();
-            return r.left < m.right && m.left < r.right && r.top < m.bottom && m.top < r.bottom;
-        }).map((n) => n.className);
-    }""")
-    assert overlaps == []
-    before = page.evaluate("() => window.__state.moveSel.limit")
-    page.click("#trim-stage .move-box .turn")  # 切れていれば、ここで押せずに失敗する
-    page.wait_for_function(
-        "(h) => Math.abs(window.__state.moveSel.limit.w - h) < 0.01", arg=before["h"]
-    )
 
 
 def _outline(page, rect):
@@ -1858,25 +1833,27 @@ def test_scanned_page_cannot_be_turned(e2e_page, ocr_layer_pdf):
     page.click('[data-tool="move"]')
     expect(page.locator("#turn-left")).to_be_disabled()
     expect(page.locator("#turn-right")).to_be_disabled()
-    expect(page.locator("#turn-hint")).to_be_visible()
+    expect(page.locator("#turn-right")).to_have_attribute(
+        "title", re.compile("スキャンした画像のページは回せません")
+    )
 
 
-def test_ocr_page_selects_only_editable_text(e2e_page, ocr_layer_pdf):
+def test_ocr_page_edits_only_editable_text(e2e_page, ocr_layer_pdf):
     """見えている字が画像のページでは、置いた文字だけを選んで直せる。動かすことはできない。"""
     page = e2e_page
     goto_step3(page, ocr_layer_pdf)
     _place_cover(page, "注記")
     page.click('[data-tool="move"]')
-    # 画像の字のクリックは、使う道具を知らせる
-    page.mouse.click(*page_to_client(page, 90, 60))
-    expect(page.locator("#toast")).to_contain_text("「文字追加」で直してください")
-    expect(page.locator("#trim-stage .move-box")).to_have_count(0)
+    # 画像の字に重なる透明な文字は、消すことだけができる。直すときに使う道具も知らせる
+    _select_visible_text(page)
+    assert _shown(page, *_ACTS, "scale-opts", "te-foot") == ["btn-deletesel"]
+    expect(page.locator("#blocked-hint")).to_contain_text("「文字追加」で直して")
+    page.keyboard.press("Escape")
     page.mouse.click(*page_to_client(page, 70, 122))
     expect(page.locator("#trim-stage .move-box")).to_have_count(1)
     expect(page.locator("#trim-stage .move-box .h")).to_have_count(0)
     expect(page.locator("#te-text")).to_have_value("注記")
-    expect(page.locator("#scale-w")).to_be_disabled()
-    expect(page.locator("#btn-cut")).to_be_disabled()
+    assert _shown(page, *_ACTS, "scale-opts") == ["btn-deletesel"]
     before = page.locator("#trim-stage .move-box").bounding_box()
     page.keyboard.press("ArrowRight")
     page.wait_for_timeout(200)
@@ -1884,6 +1861,14 @@ def test_ocr_page_selects_only_editable_text(e2e_page, ocr_layer_pdf):
     page.fill("#te-text", "訂正")
     page.click("#te-apply-one")
     expect(page.locator("#trim-stage svg")).to_contain_text("訂正")
+    # 置いた枠線を選んだときは、画像の中の文字ではないので案内を出さない
+    page.keyboard.press("Escape")
+    page.click('[data-tool="border"]')
+    drag_region(page, 200, 20, 260, 60)
+    page.click('[data-tool="move"]')
+    page.mouse.click(*page_to_client(page, 200, 40))
+    expect(page.locator("#sel-head")).to_have_text("選んだもの（1 個）")
+    expect(page.locator("#blocked-hint")).to_be_hidden()
 
 
 def test_move_tool_empty_region_toasts_and_escape_clears(e2e_page, vector_pdf):
@@ -1936,7 +1921,7 @@ def test_move_tool_escape_during_drag_cancels_preview(e2e_page, vector_pdf):
     assert _header_xy(page) == pytest.approx(xy)
 
 
-# ── 移動ツールの切り取り・コピー・貼り付け ──
+# ── 「選んで編集」の切り取り・コピー・貼り付け ──
 
 _CUT_MARKS = "#trim-stage svg .cut-pending"
 
@@ -2032,9 +2017,10 @@ def test_cut_mark_survives_redraw_and_escape_clears(e2e_page, vector_two_page_pd
     _goto_page_in_step3(page, 0)
     expect(page.locator(_CUT_MARKS)).to_have_count(1)
 
+    page.click('[data-tool="move"]')  # 道具を外しても、貼り付けと同じく Esc も効く
     page.keyboard.press("Escape")
     expect(page.locator(_CUT_MARKS)).to_have_count(0)
-    expect(page.locator("#btn-paste")).to_be_disabled()
+    expect(page.locator("#btn-paste")).to_be_hidden()
     assert _server_clipboard(page) is None
 
 
@@ -2092,25 +2078,6 @@ def test_ctrl_c_in_text_input_is_not_taken(e2e_page, vector_pdf):
     page.keyboard.press("Control+v")
     page.wait_for_timeout(500)
     assert len(_header_xs(page, 1)) == 1
-
-
-def test_paste_button_disabled_without_clipboard(e2e_page, vector_pdf):
-    """置き場が空の間は「貼り付け」を押せず、移動の選択が無い間は「切り取り」「コピー」を押せない。"""
-    page = e2e_page
-    goto_step3(page, vector_pdf)
-    page.click('[data-tool="move"]')
-    expect(page.locator("#btn-paste")).to_be_visible()
-    expect(page.locator("#btn-paste")).to_be_disabled()
-    expect(page.locator("#btn-cut")).to_be_disabled()
-    expect(page.locator("#btn-copy")).to_be_disabled()
-
-    page.click(
-        '[data-tool="move"]'
-    )  # いったん外す (_select_header_with_move_tool が押し直す)
-    _select_header_with_move_tool(page)
-    expect(page.locator("#btn-cut")).to_be_enabled()
-    expect(page.locator("#btn-copy")).to_be_enabled()
-    expect(page.locator("#btn-paste")).to_be_disabled()
 
 
 _ZOOM_IN_CLICKS = 6  # 1.25^6 ≈ 3.8 倍。ページが画面より大きくなる
@@ -2171,7 +2138,7 @@ def test_delete_region(e2e_page, vector_pdf):
     assert rules and len(rules) < len(before)
 
     drag_region(page, 30, 95, 280, 110)  # 罫線だけの所。何も消えず、案内が出る
-    expect(page.locator("#nav-hint")).to_contain_text("文字がありません")
+    expect(page.locator("#toast")).to_contain_text("文字がありません")
     _wait_page_remounted(page)
     assert _page_element_tags(page) == before
 
@@ -2591,9 +2558,9 @@ def test_number_inputs_match_neighbour_height(e2e_page, vector_pdf):
     page.click('[data-tool="border"]')
     _assert_same_height(page, "#border-color", "#border-width")
     page.click('[data-tool="move"]')
-    _assert_same_ink(page, "#scale-w", "#scale-h")
     page.locator("#trim-stage svg [data-el]", has_text="Header A").first.click()
     expect(page.locator("#te-size")).to_be_visible()  # 選択の応答を待つ
+    _assert_same_ink(page, "#scale-w", "#scale-h")
     _assert_same_height(page, "#te-size-mode", "#te-size")
     expect(page.locator('label[for="te-family"]')).to_have_text("フォント")
     page.click("#btn-next")
@@ -2607,7 +2574,7 @@ def test_number_inputs_match_neighbour_height(e2e_page, vector_pdf):
     assert page.locator("#exp-spec").evaluate(radius) == "8px"
 
 
-# ── 「移動・編集」のクリックでの選択 ──
+# ── 「選んで編集」のクリックでの選択 ──
 
 
 def test_click_selects_one_and_drag_moves_it(e2e_page, vector_pdf):
@@ -2712,7 +2679,7 @@ def test_delete_button_follows_the_page(e2e_page, vector_two_page_pdf):
     _by_text(page, "Header A").click()
     _wait_sel(page, 1)
     expect(page.locator("#btn-deletesel")).to_be_enabled()
-    page.click("#next-page-3")
+    page.click('#pgnav-3 [data-pj="next"]')
     expect(page.locator("#btn-deletesel")).to_be_disabled()
 
 
@@ -2731,16 +2698,201 @@ def test_additive_drag_keeps_the_selection(e2e_page, vector_pdf):
     _wait_sel(page, 2)
 
 
-def test_click_without_a_tool_is_only_for_delete(e2e_page, vector_pdf):
-    """道具を選んでいない間のクリックは、今までどおり青枠 (削除の対象) だけ。"""
+def test_click_without_a_tool_selects_for_editing(e2e_page, vector_pdf):
+    """道具を選んでいなくても、要素のクリック 1 回で「選んで編集」に替わって選べる。"""
+    page = e2e_page
+    goto_step3(page, vector_pdf)
+    page.mouse.click(*page_to_client(page, 280, 10))  # 空白では替わらない
+    page.wait_for_timeout(200)
+    _expect_no_tool(page)
+    _by_text(page, "Header A").click()
+    _wait_sel(page, 1)
+    expect(page.locator('[data-tool="move"]')).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#trim-stage .sel-box")).to_have_count(0)
+    expect(page.locator("#te-text")).to_have_value("Header A")
+
+
+# ── 手順 3 の右のパネル: 選んだものに合わせて替わる ──
+
+
+@pytest.mark.parametrize("leave", ["#btn-paste", '[data-tool="crop"]'])
+def test_typed_cover_text_is_kept_when_leaving_the_tool(e2e_page, vector_pdf, leave):
+    """追加した文字を書き直してすぐ貼り付けや別の道具を押しても、書き直しは消えない。"""
     page = e2e_page
     goto_step3(page, vector_pdf)
     _by_text(page, "Header A").click()
-    expect(page.locator("#trim-stage .sel-box")).to_have_count(1)
-    expect(page.locator("#trim-stage .move-box")).to_have_count(0)
+    _wait_sel(page, 1)
+    page.click("#btn-copy")
+    expect(page.locator("#btn-paste")).to_be_visible()
+    _place_cover(page, "one")
+    page.locator("#trim-stage .cover-box").click()
+    page.fill("#cover-text", "two")
+    page.click(leave)
+    expect(page.locator("#trim-stage svg")).to_contain_text("two")
 
 
-# ── 移動ツールの拡大縮小 ──
+@pytest.mark.parametrize("then", ["click", "drag"])
+@pytest.mark.parametrize("kind", ["cover", "border"])
+def test_blank_press_confirms_what_was_typed(e2e_page, vector_pdf, kind, then):
+    """欄を書き換えてページの空いた所を押すと、書き換えが確定する。続けて引けば、次の 1 つも置ける。"""
+    page = e2e_page
+    goto_step3(page, vector_pdf)
+    if kind == "cover":
+        _place_cover(page, "one")
+        field, before, items, key = "#cover-text", "one", _covers, "text"
+    else:
+        _place_border(page)
+        field, before, items, key = "#border-width", 2, _borders, "width"
+    page.locator(f"#trim-stage .{kind}-box").click()
+    page.fill(field, "7")
+    want = ["7" if kind == "cover" else 7]
+    if then == "click":
+        page.mouse.click(*page_to_client(page, 280, 10))
+    else:
+        drag_region(page, 200, 10, 280, 35)
+        want.append(before)  # 次に置く値は、選んでいた物の書き換えに引きずられない
+    expect(page.locator(f"#trim-stage .{kind}-box")).to_have_count(len(want))
+    page.wait_for_timeout(500)
+    assert [i[key] for i in items(page)] == want
+
+
+@pytest.mark.parametrize("kind", ["cover", "border"])
+def test_delete_right_after_typing_does_not_fail(e2e_page, vector_pdf, kind):
+    """欄を書き換えてすぐ「削除」を押しても、消したものへの更新が後から飛んで失敗を出さない。"""
+    page = e2e_page
+    goto_step3(page, vector_pdf)
+    if kind == "cover":
+        _place_cover(page, "one")
+    else:
+        _place_border(page)
+    page.locator(f"#trim-stage .{kind}-box").click()
+    page.fill("#cover-text" if kind == "cover" else "#border-width", "7")
+    page.click("#btn-deletesel")
+    expect(page.locator(f"#trim-stage .{kind}-box")).to_have_count(0)
+    page.wait_for_timeout(500)
+    expect(page.locator("#toast.on")).to_have_count(0)
+
+
+def test_panel_drops_the_old_form_while_the_next_page_loads(
+    e2e_page, vector_two_page_pdf
+):
+    page = e2e_page
+    goto_step3(page, vector_two_page_pdf)
+    _by_text(page, "Header A").click()
+    _wait_sel(page, 1)
+    _slow_rpc(page, "pageSvg")
+    page.click('#pgnav-3 [data-pj="next"]')
+    expect(page.locator("#trim-dyn")).to_be_visible(timeout=1000)
+    assert _shown(page, *_SEL_PARTS) == []
+
+
+def _shown(page, *ids):
+    """`ids` のうち、見えているもの。"""
+    return [i for i in ids if page.locator(f"#{i}").is_visible()]
+
+
+_ACTS = ("btn-cut", "btn-copy", "btn-turn", "btn-deletesel")
+_SEL_PARTS = ("sel-head", "sel-acts", "textedit-opts", "scale-opts", "te-foot")
+
+
+def test_panel_starts_with_the_edits_of_the_page(e2e_page, vector_pdf):
+    """手順 3 を開いた直後は、道具なし・編集の一覧・閉じた使い方だけ。"""
+    page = e2e_page
+    goto_step3(page, vector_pdf)
+    _expect_no_tool(page)
+    assert _shown(page, *_SEL_PARTS, "btn-paste") == []
+    expect(page.locator("#trim-dyn")).to_be_visible()
+    expect(page.locator("#howto li").first).to_be_hidden()
+    page.click("#howto summary")
+    page.click('[data-tool="border"]')
+    drag_region(page, 180, 20, 250, 60)
+    expect(page.locator('#trim-dyn [data-kind="border"]')).to_have_count(1)
+    expect(page.locator("#howto li").first).to_be_visible()  # 編集しても閉じない
+
+
+def test_panel_follows_what_is_selected(e2e_page, vector_pdf):
+    page = e2e_page
+    goto_step3(page, vector_pdf)
+    _by_text(page, "Header A").click()
+    _wait_sel(page, 1)
+    expect(page.locator("#sel-head")).to_have_text("選んだ文字")
+    assert _shown(page, *_SEL_PARTS) == list(_SEL_PARTS)
+    assert _shown(page, *_ACTS) == list(_ACTS)
+    assert _shown(page, "trim-dyn", "howto") == []
+    _by_text(page, "Value 123").click(modifiers=["Control"])
+    _wait_sel(page, 2)
+    expect(page.locator("#sel-head")).to_have_text("選んだもの（2 個）")
+    assert _shown(page, *_SEL_PARTS) == ["sel-head", "sel-acts", "scale-opts"]
+    page.keyboard.press("Escape")
+    assert _shown(page, *_SEL_PARTS, "trim-dyn") == ["trim-dyn"]
+
+
+def test_apply_button_is_visible_without_scrolling(e2e_page, resize, vector_pdf):
+    """ノート PC の低い画面でも、適用のボタンはスクロールせずに押せる。"""
+    page = e2e_page
+    resize(1366, 650)
+    goto_step3(page, vector_pdf)
+    _by_text(page, "Header A").click()
+    _wait_sel(page, 1)
+    btn = page.locator("#te-apply-one").bounding_box()
+    assert btn["y"] + btn["height"] <= page.locator(".footer").bounding_box()["y"]
+
+
+def test_placed_border_shows_only_delete(e2e_page, vector_pdf):
+    page = e2e_page
+    goto_step3(page, vector_pdf)
+    _place_border(page)
+    page.locator("#trim-stage .border-box").click()
+    expect(page.locator("#btn-deletesel")).to_be_enabled()
+    assert _shown(page, *_ACTS, "sel-head", "border-opts") == [
+        "btn-deletesel",
+        "border-opts",
+    ]
+
+
+@pytest.mark.parametrize("how", ["button", "key"])
+@pytest.mark.parametrize("tool", [None, "crop"])
+def test_paste_works_with_any_tool(e2e_page, vector_two_page_pdf, how, tool):
+    """コピーして別のページへ移ると選択は外れる。それでも貼れて、貼ったものが選ばれる。"""
+    page = e2e_page
+    goto_step3(page, vector_two_page_pdf)
+    _by_text(page, "Header A").click()
+    _wait_sel(page, 1)
+    page.click("#btn-copy")
+    page.click(f'[data-tool="{tool or "move"}"]')  # 押下中のものを押すと道具なしになる
+    page.click('#pagenav-3 .pg-row2[data-g="1"]')
+    expect(page.locator("#pgnav-3 .pj-num")).to_have_value("2")
+    expect(page.locator("#btn-paste")).to_be_enabled()
+    if how == "button":
+        page.click("#btn-paste")
+    else:
+        page.keyboard.press("Control+v")
+    _wait_sel(page, 1)
+    assert page.evaluate("() => window.__state.tool") == "move"
+
+
+@pytest.mark.parametrize(
+    "rect,want",
+    [
+        ((60, 180, 160, 184), ["e", "se", "w"]),
+        ((250, 60, 254.4, 160), ["n", "s", "se"]),
+    ],
+    ids=["short", "narrow"],
+)
+def test_thin_selection_has_fewer_handles(e2e_page, vector_pdf, rect, want):
+    """つまみより細い枠では、まわりの行を覆わないよう、つまみを 3 つに減らす。"""
+    page = e2e_page
+    goto_step3(page, vector_pdf)
+    page.click('[data-tool="border"]')
+    drag_region(page, *rect)
+    page.click('[data-tool="move"]')
+    _outline(page, rect)
+    seen = page.evaluate("""() => [...document.querySelectorAll("#trim-stage .move-box .h")]
+        .filter((h) => h.getClientRects().length).map((h) => h.dataset.corner).sort()""")
+    assert seen == want
+
+
+# ── 「選んで編集」の拡大縮小 ──
 
 
 def _drawn(page, text):
@@ -2831,7 +2983,8 @@ def test_shrinking_by_corner_stops_each_axis_on_its_own(e2e_page, vector_pdf):
 def _handles(page):
     """出ているつまみの名前 → 画面の矩形。"""
     return page.evaluate("""() => Object.fromEntries(
-        Array.from(document.querySelectorAll('#trim-stage .move-box .h')).map((h) => {
+        Array.from(document.querySelectorAll('#trim-stage .move-box .h'))
+            .filter((h) => h.getClientRects().length).map((h) => {
             const r = h.getBoundingClientRect();
             return [h.dataset.corner, [r.left, r.top, r.right, r.bottom]];
         }))""")
@@ -2849,7 +3002,7 @@ def _overlapping(boxes):
 
 
 def test_handles_of_a_small_shape_do_not_overlap(e2e_page, tmp_path):
-    """枠がつまみより小さくても 8 つのつまみは重ならず、横だけ伸ばせる。"""
+    """縦も横もつまみより小さい枠は、右下のつまみだけ。引いて広げている間も重ならない。"""
     doc = pymupdf.open()
     pg = doc.new_page(width=600, height=800)
     pg.draw_rect((100, 100, 110, 110), color=None, fill=(1, 0, 0))
@@ -2864,9 +3017,8 @@ def test_handles_of_a_small_shape_do_not_overlap(e2e_page, tmp_path):
     page.mouse.click(a["x"] + a["width"] / 2, a["y"] + a["height"] / 2)
     expect(page.locator("#trim-stage .move-box")).to_have_count(1)
     boxes = _handles(page)
-    assert sorted(boxes) == ["e", "n", "ne", "nw", "s", "se", "sw", "w"]
-    assert _overlapping(boxes) == []
-    _drag_handle(page, "e", 40, 0, release=False)
+    assert sorted(boxes) == ["se"]
+    _drag_handle(page, "se", 40, 0, release=False)
     assert _overlapping(_handles(page)) == []  # 引いている間に枠が広がっても重ならない
     page.mouse.up()
     page.wait_for_function("() => !document.querySelector('#trim-stage.scaling')")
@@ -2881,6 +3033,7 @@ def test_single_line_and_rule_scale_only_along_their_length(e2e_page, tmp_path):
     pg = doc.new_page(width=300, height=200)
     pg.draw_line((40, 50), (140, 50), width=1)
     pg.draw_rect((200, 40, 200.5, 120), color=None, fill=(0, 0, 0))
+    pg.draw_line((250, 150), (253, 150), width=1)  # つまみより短くても、両端に出す
     pdf = tmp_path / "rules.pdf"
     doc.save(pdf)
     doc.close()
@@ -2888,13 +3041,14 @@ def test_single_line_and_rule_scale_only_along_their_length(e2e_page, tmp_path):
     goto_step3(page, pdf)
     page.click('[data-tool="move"]')
     for rect, handles, on, off in (
+        ((240, 140, 263, 160), ["e", "w"], "#scale-w", "#scale-h"),
         ((30, 40, 150, 60), ["e", "w"], "#scale-w", "#scale-h"),
         ((190, 30, 210, 130), ["n", "s"], "#scale-h", "#scale-w"),
     ):
         drag_region(page, *rect)
         page.wait_for_function(
             "(want) => Array.from(document.querySelectorAll('#trim-stage .move-box .h'))"
-            ".map((h) => h.dataset.corner).sort().join() === want",
+            ".filter((h) => h.getClientRects().length).map((h) => h.dataset.corner).sort().join() === want",
             arg=",".join(handles),
         )
         expect(page.locator(on)).to_be_enabled()
@@ -3038,21 +3192,21 @@ def test_tool_inputs_live_in_the_right_panel(e2e_page, resize):
     assert page.evaluate(_OUTSIDE_INPUTS_JS) == []
     bar = page.locator('[data-screen="3"] .float-tools')
     bar_h = bar.bounding_box()["height"]
-    howto = page.locator("#trim-dyn .howto").bounding_box()
+    howto = page.locator("#howto").bounding_box()
     want = {
         "crop": ["crop-all"],
         "border": ["border-color", "border-width"],
         "cover": ["cover-text", "cover-box"],
-        "move": ["scale-w", "scale-h"],
+        "move": [],
     }
     for tool in _TOOLS:
         page.click(f'[data-tool="{tool}"]')
         seen = page.evaluate(_OUTSIDE_INPUTS_JS)
-        assert seen and all(ok for _id, ok in seen), (tool, seen)
+        assert all(ok for _id, ok in seen), (tool, seen)
         if tool in want:
             assert [i for i, _ok in seen] == want[tool]
         assert bar.bounding_box()["height"] == bar_h, tool
-        now = page.locator("#trim-dyn .howto").bounding_box()
+        now = page.locator("#howto").bounding_box()
         assert now["y"] + now["height"] == pytest.approx(
             howto["y"] + howto["height"], abs=1
         ), tool
@@ -3063,9 +3217,10 @@ def test_right_panel_scrolls_to_the_end_at_1280(e2e_page, tool):
     page = e2e_page
     goto_step3(page, FIXTURE)
     page.click(f'[data-tool="{tool}"]')
+    page.click("#howto summary")
     body = page.locator('[data-screen="3"] .panel-body')
     body.evaluate("(e) => { e.scrollTop = e.scrollHeight; }")
-    end = page.locator("#trim-dyn .howto li").last.bounding_box()
+    end = page.locator("#howto li").last.bounding_box()
     pane = body.bounding_box()
     assert end["y"] + end["height"] <= pane["y"] + pane["height"]
 
@@ -3252,6 +3407,7 @@ def test_side_handle_joins_two_lines_and_splits_them_again(e2e_page, tmp_path):
     expect(page.locator("#trim-dyn")).to_contain_text("行をつなぎ直し")
     _drag_handle(page, "e", -grow, 0)
     _wait_line_count(page, "Net asset value", 2)
+    page.keyboard.press("Escape")  # 一覧は、選択を解くと出る
     page.locator("#trim-dyn [data-revert]").click()
     _wait_line_count(page, "per share ratio", 1)
     expect(page.locator("#trim-dyn [data-revert]")).to_have_count(0)
@@ -3284,3 +3440,112 @@ def test_side_handle_rewraps_a_replaced_word(e2e_page, tmp_path):
     _drag_handle(page, "e", -a["width"] * 1.7, 0)
     _wait_line_count(page, word, 3)
     assert page.evaluate(size) == before
+
+
+# ── 画面の上の段・手順 1・手順 2 の空の辞書・手順 4 の並び ──
+
+_TOPBAR_JS = """() => {
+    const R = (s) => document.querySelector(s).getBoundingClientRect();
+    const steps = [...document.querySelectorAll('#stepbar .step')].filter((e) => e.getClientRects().length);
+    return { bar: R('.topbar').height, screen: R('.screen.on').top - R('.topbar').bottom,
+        stepsRight: steps[steps.length - 1].getBoundingClientRect().right, undo: R('#btn-undo').left,
+        redo: R('#btn-redo').right, tall: Math.max(...steps.map((e) => e.getBoundingClientRect().height)) };
+}"""
+
+
+@pytest.mark.parametrize("width", [1280, 1050])
+@pytest.mark.parametrize("note", [None, "parse-progress", "scan-skipnote"])
+def test_steps_and_undo_share_one_bar(e2e_page, resize, vector_pdf, width, note):
+    """幅が足りないときは注記だけを縮め、手順と「元に戻す」は折り返さず、重ならない。"""
+    page = e2e_page
+    resize(width, 720)
+    goto_step3(page, vector_pdf)
+    if note:
+        page.evaluate(
+            """(id) => {
+                const n = document.getElementById(id);
+                n.hidden = false;
+                if (id === "parse-progress") { n.textContent = "ページを解析中 1234 / 2500"; }
+                else { document.getElementById("stepbar").classList.add("skip2"); }
+            }""",
+            note,
+        )
+    m = page.evaluate(_TOPBAR_JS)
+    assert m["bar"] == pytest.approx(57, abs=1) and m["screen"] == pytest.approx(0)
+    assert m["tall"] < 45
+    assert m["stepsRight"] < m["undo"] and m["redo"] <= width
+
+
+def test_blank_dictionary_leads_to_import(e2e_page, vector_two_page_pdf):
+    """辞書は毎回空から始まる。手順 2 では、次にすることをその場に出す。"""
+    page = e2e_page
+    goto_step2(page, vector_two_page_pdf)
+    note = page.locator("#confirm-dyn")
+    expect(note).to_contain_text("辞書がまだありません")
+    expect(page.locator("#pagenav .pg-row2")).to_have_count(2)
+    expect(page.locator("#pagenav .pl-filter")).to_have_count(0)
+    expect(page.locator("#next-match-2")).to_be_hidden()
+    note.get_by_role("button", name="用語を 1 件ずつ追加").click()
+    expect(page.locator("#dict-src")).to_be_focused()
+    page.click('[data-tab="confirm"]')
+    word = json.dumps([{"source": "Header A", "target": "見出し"}]).encode()
+    pick_files(
+        page,
+        _file("a.json", word, "application/json"),
+        button="#confirm-dyn .btn.primary",
+    )
+    expect(page.locator("#confirm-dyn .change-row")).to_have_count(1)
+    expect(page.locator("#pagenav .pl-filter")).to_have_value("matched")
+
+
+def test_emptied_dictionary_still_lists_what_was_replaced(e2e_page, vector_pdf):
+    page = e2e_page
+    goto_step2(page, vector_pdf)
+    page.click('[data-tab="dict"]')
+    add_word(page, "Header A", "見出し")
+    page.click("#btn-reapply-page")
+    expect(page.locator("#toast")).to_contain_text("このページに適用しました")
+    page.locator("#dict-rows button").first.click()
+    expect(page.locator("#dict-count")).to_have_text("（0 件）")
+    page.click('[data-tab="confirm"]')
+    expect(page.locator("#confirm-dyn .act-revert")).to_be_visible()
+
+
+def test_picked_file_is_visible_without_scrolling(e2e_page, resize, vector_pdf):
+    page = e2e_page
+    resize(1366, 650)
+    open_home(page)
+    expect(page.locator("#dropzone")).to_be_visible()
+    tall = page.locator("#dropzone").bounding_box()["height"]
+    pick_files(page, vector_pdf)
+    card = page.locator("#file-cards .file-card")
+    # 解析が進むたびに一覧を描き直すので、済むまで待ってから測る
+    page.wait_for_function("() => window.__state.parsed.join() === 'true'")
+    page.wait_for_timeout(300)
+    expect(card).to_have_count(1)
+    b, btn = card.bounding_box(), page.locator("#btn-pick").bounding_box()
+    assert b["x"] + b["width"] - btn["x"] - btn["width"] < 30  # 「追加…」は右端に寄せる
+    assert b["y"] + b["height"] <= page.locator(".footer").bounding_box()["y"]
+    pick_files(
+        page, *[_file(f"{i}.pdf", Path(vector_pdf).read_bytes()) for i in range(5)]
+    )
+    expect(card).to_have_count(6)
+    page.locator("#mode-gray-box").scroll_into_view_if_needed()
+    expect(page.locator("#mode-gray-box")).to_be_in_viewport()
+    for _ in range(6):
+        n = card.count()
+        page.locator("[data-removefile]").first.click()
+        expect(card).to_have_count(n - 1)
+    assert page.locator("#dropzone").bounding_box()["height"] == tall
+
+
+def test_export_asks_format_then_range_then_shows_the_summary(e2e_page, vector_pdf):
+    page = e2e_page
+    _goto_step4(page, vector_pdf)
+    expect(page.locator("#exp-format-box")).to_contain_text("ファイル形式")
+    tops = [
+        page.locator(s).bounding_box()["y"]
+        for s in ("#exp-format-box", "#exp-modes", "#export-summary")
+    ]
+    assert tops == sorted(tops)
+    expect(page.locator("#export-summary")).to_contain_text("ページの編集")

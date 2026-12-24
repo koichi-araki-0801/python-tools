@@ -313,7 +313,7 @@ _OVERLAY = """async () => {
       rpc: () => new Promise((resolve) => { c.replies.push(resolve); }),
       afterEdit: async () => {},
       pageOf: () => ({ fileIndex: 0, pageInFile: 0 }),
-      syncDeleteButton() { c.syncs++; },
+      syncSelected() { c.syncs++; },
     },
     boxClass: 't-box', isActive: () => c.active,
     listRpc: 'coverList', listKey: 'covers', updateRpc: 'updateCover',

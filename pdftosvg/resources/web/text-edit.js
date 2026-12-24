@@ -1,5 +1,5 @@
 // =============================================================================
-// text-edit.js — 手順 3「移動・編集」の文字の欄 (文言・書体・大きさ・太さ・背景の四角)
+// text-edit.js — 手順 3「選んで編集」の文字の欄 (文言・書体・大きさ・太さ・背景の四角)
 // =============================================================================
 // 選択は持たない。`move.js` の選択が文字 1 つのときだけ `#textedit-opts` を出し、今の値
 // (`editableText`) を映す。欄で変えた項目だけを「触れた項目」に集め、適用ボタンでその項目だけを
@@ -40,8 +40,9 @@ function optsEl() { return document.getElementById("textedit-opts"); }
 
 /** 欄全体の有効・無効。未選択のときは何も押せない */
 function setFormEnabled(on) {
-  var opts = optsEl(); if (!opts) { return; }
-  opts.querySelectorAll("textarea, select, input, button").forEach(function (x) { x.disabled = !on; });
+  if (!optsEl()) { return; }
+  // 適用のボタンは、いつも見えるようパネルの下端 (`#te-foot`) にある
+  document.querySelectorAll("#textedit-opts :is(textarea, select, input, button), #te-foot button").forEach(function (x) { x.disabled = !on; });
 }
 
 /** 書体・大きさの指定に合わせて、大きさの入力と太字の可否を付け直す */

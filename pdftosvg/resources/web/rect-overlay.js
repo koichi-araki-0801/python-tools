@@ -51,7 +51,7 @@ function createBox(opts, item) {
 
 /** 1 種類の矩形オーバーレイを作る。返り値の `draw` / `installDrag` / `clearSel` を呼び出し側が使う。
  *  `opts` の必須キー:
- *  - `ui`: `{ rpc, afterEdit, pageOf, syncDeleteButton }`。
+ *  - `ui`: `{ rpc, afterEdit, pageOf, syncSelected }`。
  *  - `boxClass`: 箱要素へ付ける CSS クラス名 (`border-box` / `cover-box` 等)。
  *  - `isActive`: `() => boolean` — いまこのオーバーレイを描くべきか。false なら `draw()` は選択を
  *    解くだけで RPC を呼ばない。渡し忘れると `draw()` の中で TypeError になり、呼び出し側が
@@ -76,7 +76,7 @@ function createRectOverlay(opts) {
   function clearOverlaySel() {
     opts.setSel(null);
     opts.onSelect(null);
-    ui.syncDeleteButton();
+    ui.syncSelected();
   }
 
   /** `opts.isActive()` が真の間だけ、ページ上の矩形を箱で重ねる。呼ぶたびに描き直す */
@@ -84,7 +84,7 @@ function createRectOverlay(opts) {
     var seq = ++drawSeq;
     host.querySelectorAll("." + opts.boxClass).forEach(function (b) { b.remove(); });
     if (!opts.isActive()) { clearOverlaySel(); return; }
-    var svgEl = host.querySelector("svg"); if (!svgEl) { ui.syncDeleteButton(); return; }
+    var svgEl = host.querySelector("svg"); if (!svgEl) { ui.syncSelected(); return; }
     var pg = ui.pageOf();
     var res = await ui.rpc(opts.listRpc, pageArgs(pg));
     if (seq !== drawSeq) { return; }                     // 取得中に新しい draw() が始まった (追い越された)
@@ -99,7 +99,7 @@ function createRectOverlay(opts) {
     });
     var cur = items.find(function (c) { return c.elId === opts.getSel(); });
     if (cur) { opts.onSelect(cur); }
-    ui.syncDeleteButton();
+    ui.syncSelected();
   }
 
   /** 移動・伸縮のドラッグ。起動時に一度だけ張る (多重登録防止) */
@@ -126,10 +126,10 @@ function createRectOverlay(opts) {
         // (矩形・見た目は据え置きのままなので再取得も不要)。
         host.querySelectorAll("." + opts.boxClass).forEach(function (b) { b.classList.toggle("sel", b.dataset.elId === String(d.elId)); });
         opts.onSelect(d.item);
-        ui.syncDeleteButton();
+        ui.syncSelected();
         return;
       }
-      var svgEl = host.querySelector("svg"); if (!svgEl) { ui.syncDeleteButton(); return; }
+      var svgEl = host.querySelector("svg"); if (!svgEl) { ui.syncSelected(); return; }
       var sz = pageSizeOf(svgEl);
       var r = clampToPage(d.rect, sz.w, sz.h);
       // `mousemove` は 1px のジッターでも `d.moved` を立てるため、結果の矩形が元と実質同じなら
@@ -152,8 +152,11 @@ function createRectOverlay(opts) {
 
 // ── 「枠線」と「文字追加」 ──
 
-let ui = null; // { rpc, afterEdit, pageOf, syncDeleteButton } を app.js が渡す
+let ui = null; // { rpc, afterEdit, pageOf, syncSelected } を app.js が渡す
 let border = null, cover = null; // `createRectOverlay` の返り値
+// 選んでいる枠線・文字の今の値 (一覧の 1 件)。欄を確定するとき、変わったかをこれと比べてすぐ送る。
+// 一覧を取り直して待つと、その間に「削除」や貼り付けで選択が変わり、更新が消えたり失敗したりする
+let pickedBorder = null, pickedCover = null;
 
 function initOverlays(deps) {
   ui = deps;
@@ -181,6 +184,7 @@ function initBorder(deps) {
 
 /** 選んでいる枠線の色・太さを入力欄へ。未選択 (`item === null`) なら「次に置く枠線」の値へ戻す */
 function syncStyleInputs(item) {
+  pickedBorder = item;
   var color = document.getElementById("border-color");
   var width = document.getElementById("border-width");
   if (color) { color.value = item ? item.color : S.borderColor; }
@@ -201,16 +205,10 @@ async function commitBorderStyle(patch) {
     if (patch.width !== undefined) { S.borderWidth = patch.width; }
     return;
   }
-  var pg = ui.pageOf();
-  var res = await ui.rpc("borderList", pageArgs(pg));
-  var cur = (res.borders || []).find(function (b) { return b.elId === S.borderSel; });
-  if (!cur) { return; }
-  if (patch.color !== undefined && cur.color === patch.color) { return; }
-  if (patch.width !== undefined && cur.width === patch.width) { return; }
-  var args = pageArgs(pg, { elId: S.borderSel });
-  if (patch.color !== undefined) { args.color = patch.color; }
-  if (patch.width !== undefined) { args.width = patch.width; }
-  await ui.rpc("updateBorder", args);
+  var same = Object.keys(patch).every(function (k) { return pickedBorder[k] === patch[k]; });
+  if (same) { return; }
+  Object.assign(pickedBorder, patch);
+  await ui.rpc("updateBorder", pageArgs(ui.pageOf(), Object.assign({ elId: S.borderSel }, patch)));
   await ui.afterEdit();
 }
 
@@ -236,6 +234,7 @@ function initCover(deps) {
 
 /** 選んでいる文字の値を欄へ。未選択 (`item === null`) なら「次に置く」値へ戻す */
 function syncTextInput(item) {
+  pickedCover = item;
   var input = document.getElementById("cover-text"); if (!input) { return; }
   input.value = item ? item.text : S.coverText;
   coverBoxOn = item ? item.coverBox : S.coverBox;
@@ -259,12 +258,10 @@ function clearCoverSel() { cover.clearSel(); }
  *  編集中の語が紛れ込む — `input` リスナーの選択有無ガードと対で守る) */
 async function commitCoverText(text) {
   if (S.coverSel === null) { S.coverText = text; return; }
-  var pg = ui.pageOf();
-  var res = await ui.rpc("coverList", pageArgs(pg));
-  var cur = (res.covers || []).find(function (c) { return c.elId === S.coverSel; });
-  if (!cur || cur.text === text) { return; }
+  if (pickedCover.text === text) { return; }
+  pickedCover.text = text;
   try {
-    await ui.rpc("updateCover", pageArgs(pg, { elId: S.coverSel, text: text }));
+    await ui.rpc("updateCover", pageArgs(ui.pageOf(), { elId: S.coverSel, text: text }));
   } catch (e) {
     toast(errText(e), "error"); // 四角の無い文字は空欄にできない。欄は描き直しで戻る
   }

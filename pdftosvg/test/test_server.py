@@ -112,7 +112,7 @@ def test_page_upload_state_and_export_over_http(server, vector_pdf):
 
 
 def test_upload_does_not_auto_apply(server, vector_pdf):
-    """読み込んだだけでは辞書を適用しない。置換するのは、取り消せる「再適用」だけ。"""
+    """読み込んだだけでは辞書を適用しない。置換するのは、取り消せる「適用」だけ。"""
     s = server.session
     call(s, "dictAdd", source="Header A", target="見出し")
     assert _upload(server, vector_pdf.read_bytes())["ok"] is True

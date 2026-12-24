@@ -7,7 +7,7 @@
 // から毎回描く。
 
 import { esc, svg, fileIcon, chevD, chevL } from "./dom.js";
-import { S, railPages, matchTotals, editTotals } from "./state.js";
+import { S, dictIsBlank, railPages, matchTotals, editTotals } from "./state.js";
 
 var FILTERS = {
   2: [{ v: "matched", t: "辞書に一致したページだけ" }, { v: "all", t: "すべてのページ" }],
@@ -50,7 +50,9 @@ function buildRail(navId) {
   var filt = S.filterFor[S.phase];
   var visible = railPages(S.phase);
   var html = '<div class="pl-head"><div class="pl-title">' + railTitle() + "</div>";
-  html += '<select class="pl-filter">' + FILTERS[S.phase].map(function (f) {
+  // 辞書が空の間は全ページを出すので、絞り込みは選ばせない
+  var fixed = S.phase === 2 && dictIsBlank();
+  html += fixed ? "</div>" : '<select class="pl-filter">' + FILTERS[S.phase].map(function (f) {
     return '<option value="' + f.v + '"' + (f.v === filt ? " selected" : "") + ">" + f.t + "</option>";
   }).join("") + "</select></div>";
   html += '<div class="pl-body">';
@@ -77,7 +79,9 @@ function buildRail(navId) {
   html += "</div>";
   var nav = document.getElementById(navId);
   nav.innerHTML = html;
-  nav.querySelector(".pl-filter").addEventListener("change", function () { S.filterFor[S.phase] = this.value; ui.render(); });
+  if (!fixed) {
+    nav.querySelector(".pl-filter").addEventListener("change", function () { S.filterFor[S.phase] = this.value; ui.render(); });
+  }
   nav.querySelectorAll("[data-fcoll]").forEach(function (el) {
     el.addEventListener("click", function (e) {
       e.stopPropagation(); var k = S.phase + ":" + el.dataset.fcoll; S.collapsed[k] = !S.collapsed[k]; ui.render();
@@ -113,7 +117,7 @@ function buildPageJump(hostId) {
     }).join("") + "</select>" +
     '<input class="pj-num" type="number" min="1" max="' + f.pages + '" value="' + (pg.pageInFile + 1) + '" aria-label="ページ番号">' +
     '<span class="pj-of">/ ' + f.pages + " ページ</span>" +
-    '<button type="button" class="btn primary pj-go" data-pj="go">移動</button>' +
+    '<button type="button" class="btn outline pj-go" data-pj="go">移動</button>' +
     '<button type="button" class="pj-btn" data-pj="next" title="次のページ"' + (S.page >= S.TOTAL - 1 ? " disabled" : "") + ">" + svg(chevD, 16) + "</button>";
   var sel = host.querySelector(".pj-file"), num = host.querySelector(".pj-num");
   function go() {

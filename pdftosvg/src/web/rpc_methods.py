@@ -3,7 +3,7 @@
 HTTP の受け答えは ``server.py`` が行い、`dispatch` が名前から関数を選ぶ。各 ``_rpc_*`` 関数は
 引数の dict を受け取り、JSON にできる dict を返す。ほかの手順の関数は次のファイルにある。
 
-- ``rpc_edit.py``: 手順 3「移動・編集」
+- ``rpc_edit.py``: 手順 3「選んで編集」
 - ``rpc_export.py``: 手順 4「書き出し」
 - ``rpc_common.py``: 共有する状態と引数の検査
 """
@@ -149,7 +149,7 @@ def _rpc_state(s: WebSession, _args: dict) -> dict:
         "matches2": matches2,
         "edits3": edits3,
         "scanned": scanned,
-        # 手順 3 の移動ツールを使えないページ (スキャン画像・OCR 層つき)。`pages` と同じ順。
+        # 手順 3 の「選んで編集」を使えないページ (スキャン画像・OCR 層つき)。`pages` と同じ順。
         "moveBlocked": move_blocked,
         # ページごとの解析済みの印 (`pages` と同じ順)。
         "parsed": parsed,
@@ -388,7 +388,7 @@ def _apply_plans(s: WebSession, plans) -> dict:
 
 
 def _rpc_reapplyDict(s: WebSession, _args: dict) -> dict:
-    """全ファイル・全ページに辞書を再適用 (Undo 可・1 マクロ)。置換件数を返す。"""
+    """全ファイル・全ページに辞書を適用 (Undo 可・1 マクロ)。置換件数を返す。"""
     plans = []
     for _fi, _pi, pg in s.all_pages():
         dict_apply.detect_headers(pg)  # 確認一覧の「ヘッダ/本文」表示 (loc) 用
@@ -397,7 +397,7 @@ def _rpc_reapplyDict(s: WebSession, _args: dict) -> dict:
 
 
 def _rpc_reapplyDictPage(s: WebSession, args: dict) -> dict:
-    """指定ページにのみ辞書を再適用 (Undo 可・1 マクロ)。置換件数を返す。"""
+    """指定ページにのみ辞書を適用 (Undo 可・1 マクロ)。置換件数を返す。"""
     pg = s.page(int_arg(args["fileIndex"]), int_arg(args["pageInFile"]))
     dict_apply.detect_headers(pg)  # 確認一覧の「ヘッダ/本文」表示 (loc) 用
     plans = dict_apply.plan_replacements(pg, s.store)
@@ -406,7 +406,7 @@ def _rpc_reapplyDictPage(s: WebSession, args: dict) -> dict:
 
 def _rpc_revertDictMatch(s: WebSession, args: dict) -> dict:
     """辞書置換を 1 箇所だけ置換前へ戻す (Undo 可)。復元情報が無ければ no-op。
-    戻しはその場限りで、次の再適用ではまた置換される (恒久除外のフラグは持たない)。"""
+    戻しはその場限りで、次に適用するとまた置換される (恒久除外のフラグは持たない)。"""
     pg = s.page(int_arg(args["fileIndex"]), int_arg(args["pageInFile"]))
     el = find_text_element(pg, int_arg(args["elId"]))
     if el is None or el.dict_revert is None:

@@ -284,7 +284,7 @@ def main():
                 print("  saved step2c_dict_share.png")
                 page.click('[data-tab="confirm"]')  # 確認タブに戻す
 
-                # ---- ステップ3: 削除・枠線の編集 ----
+                # ---- ステップ3: 開いた直後 (道具は無選択、右側は「このページの編集」) ----
                 page.click("#btn-next")
                 page.wait_for_selector('.screen[data-screen="3"].on', timeout=10000)
                 page.wait_for_selector("#trim-stage svg", timeout=15000)
@@ -292,8 +292,7 @@ def main():
                 _shot(page, "step3_edit.png")
 
                 # ---- ステップ3: 移動 (範囲で囲んで文字と線を選んだ直後の選択枠) ----
-                # 見出し 2 行と横線がすっぽり入り、下の塗り矩形は入らない範囲を囲む。範囲削除・枠線より
-                # 先に撮る (取り消した枠線が「このページの編集」に削除として写り込むため)。
+                # 見出し 2 行と横線がすっぽり入り、下の塗り矩形は入らない範囲を囲む。
                 page.click('[data-tool="move"]')
                 stage = page.locator("#trim-stage svg").bounding_box()
                 page.mouse.move(
@@ -313,9 +312,8 @@ def main():
                 page.keyboard.press("Escape")  # 選択を解く
                 page.click('[data-tool="move"]')  # 押下中のタブを再度押して無選択へ戻る
 
-                # ---- ステップ3: 移動・編集で文字を直す (置換した文字を選び、右パネルの欄に値が入った状態) ----
-                # 値は変えずに撮る (書き出しの画面に編集の結果を写さないため)。範囲削除・枠線より先に撮る
-                # (取り消した枠線が「このページの編集」に削除として写り込むため)。
+                # ---- ステップ3: 選んで編集で文字を直す (置換した文字を選び、右パネルの欄に値が入った状態) ----
+                # 値は変えずに撮る (書き出しの画面に編集の結果を写さないため)。
                 page.click('[data-tool="move"]')
                 page.locator(
                     "#trim-stage svg [data-el]", has_text="見出し"
@@ -327,8 +325,6 @@ def main():
                 page.click('[data-tool="move"]')  # 押下中のタブを再度押して無選択へ戻る
 
                 # ---- ステップ3: 範囲削除 (ドラッグ中のラバーバンド) ----
-                # 先に範囲削除を撮る (枠線を先に撮って Ctrl+Z すると、取り消した枠線が
-                # 「削除した要素」一覧に残骸として写り込むため)。
                 stage = page.locator("#trim-stage svg").bounding_box()
                 page.click('[data-tool="crop"]')
                 page.mouse.move(

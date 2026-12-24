@@ -301,7 +301,7 @@ async function exportPdf(btn, prog) {
   toast(end.count + "個のPDFを ZIP 1 ファイルでダウンロード開始しました" + coverSuffix(coverFallbackTotal));
 }
 
-/** 手順 4 のまとめの表 (PDF / 用語の置換 / 削除・枠線)。0 の項目は省く */
+/** 手順 4 のまとめの表 (PDF / 用語の置換 / ページの編集)。0 の項目は省く */
 function exportSummaryRows() {
   var mt = matchTotals(), et = editTotals();
   var terms = [];
@@ -320,7 +320,7 @@ function exportSummaryRows() {
   } else { edits.push("編集したページはありません"); }
   function row(th, items) { return "<tr><th>" + th + "</th><td>" + items.map(function (x) { return "<span>" + x + "</span>"; }).join("") + "</td></tr>"; }
   return row("PDF", ["<b>" + S.FILES.length + "</b> ファイル・全 <b>" + S.TOTAL + "</b> ページ"]) +
-    row("用語の置換", terms) + row("削除・枠線", edits);
+    row("用語の置換", terms) + row("ページの編集", edits);
 }
 
 export { initExport, refreshExport, exportSummaryRows, exportNameHint, figName };

@@ -1,4 +1,4 @@
-"""手順 3「移動・編集」で文字を選び、文言・書体・大きさ・背景を直す流れを確かめる。
+"""手順 3「選んで編集」で文字を選び、文言・書体・大きさ・背景を直す流れを確かめる。
 
 `sample.pdf` の "Revenue" を辞書で「売上高」へ置換した状態から始める。書体は、描き直した SVG の
 `<text>` の `font-family` で見る。
@@ -28,7 +28,7 @@ def _goto_step3_replaced(page):
 
 
 def _open_and_pick(page, text):
-    """手順 3 まで進み、「移動・編集」の道具で `text` をクリックして選ぶ。"""
+    """手順 3 まで進み、「選んで編集」の道具で `text` をクリックして選ぶ。"""
     _goto_step3_replaced(page)
     page.click('[data-tool="move"]')
     expect(page.locator("#textedit-opts")).to_be_hidden()

@@ -171,6 +171,8 @@ _OPERATIONS = {
         "updateBorder",
         lambda s: {"elId": _ids(s, 4)[0], "rect": _BOX, "color": "#ff0000", "width": 3},
     ),
+    "add border": (None, "addBorder", lambda s: {"rect": _BOX}),
+    "add cover": (None, "addCover", lambda s: {"rect": _BOX, "text": "追加"}),
     "paste copy": (_copied, "pasteElements", lambda s: {"page": 1}),
     "paste cut": (_cut_replaced, "pasteElements", lambda s: {"page": 1}),
 }
@@ -195,19 +197,6 @@ def test_undo_restores_everything_and_redo_repeats(s, prepare, method, args):
     assert state() == before
     call(s, "redo")
     assert state() == after
-
-
-@pytest.mark.parametrize("method", ["addBorder", "addCover"])
-def test_undo_hides_an_added_element(s, method):
-    """追加の取り消しは、要素をリストに残したまま隠す (やり直しで同じ id のまま出す)。"""
-    page = s.docs[0].pages[0]
-    before = page.live_elements()
-    call(s, method, rect=_BOX)
-    el_id = page.live_elements()[-1].id
-    call(s, "undo")
-    assert page.live_elements() == before
-    call(s, "redo")
-    assert page.live_elements()[-1].id == el_id
 
 
 # ---- Undo の履歴 ----

@@ -9,14 +9,14 @@ import {
 } from "./dom.js";
 import { clientToPage, rectFromDrag, pageSizeOf } from "./geometry.js";
 import {
-  S, curElSel, pkey, pageArgs, allParsed,
+  S, pkey, pageArgs, allParsed,
   applyState, applyParsed, syncParsed, parseProgress, resetPhaseUi, advancePhase, exportFormat,
   figKey, svgKey, svgKeys, figSelPeek, figCount, seedFigSel,
   phaseAfterLoad, phaseBeforeExport, phaseBeforeTrim, stepAllowed, skipsPhase2, firstEditablePage2, landOnPhase2,
-  matchCount, nextMatched, scannedCountOf, scannedTotal, matchTotals, editTotals,
+  matchCount, dictIsBlank, nextMatched, scannedCountOf, scannedTotal, matchTotals,
 } from "./state.js";
 import { initRail, buildRail, buildPageJump } from "./rail.js";
-import { initDict, activateTab, wireConfirmPick, escMultiline } from "./dict.js";
+import { initDict, activateTab, pickDict, wireConfirmPick, escMultiline } from "./dict.js";
 import { initExport, refreshExport, exportSummaryRows, exportNameHint, figName } from "./export.js";
 import { initFigure, buildFigRail, drawFigOverlay, installFigDrag } from "./figure.js";
 import {
@@ -25,7 +25,7 @@ import {
 } from "./rect-overlay.js";
 import { initTextEdit, syncTextForm, hasPendingText } from "./text-edit.js";
 import {
-  initMove, drawMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, selectAll, clickSelect, reselect, reserve, selectionMark, selectedIds, pendingIds,
+  initMove, drawMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, selectAll, clickSelect, reselect, reserve, selectionMark, selectedIds, pendingIds, turnSel,
   editableTextIds, isMoveActive, afterMoves, resetPercent, clearMoveSel, handleMoveKey,
   cutSel, copySel, pasteHere, dropClipboard, paintCutMarks, handleClipKey,
 } from "./move.js";
@@ -125,7 +125,7 @@ import {
     var p = parseProgress();
     var el = document.getElementById("parse-progress");
     el.hidden = allParsed();
-    el.textContent = "ページを解析中 " + p.done + " / " + p.total;
+    el.title = el.textContent = "ページを解析中 " + p.done + " / " + p.total;
     document.getElementById("parse-wait-text").textContent = el.textContent;
   }
 
@@ -144,9 +144,9 @@ import {
     return null;
   }
 
-  /** 手順 2 / 3 のフッターの案内 (件数)。 */
+  /** 手順 2 のフッターの案内 (件数)。手順 3 の件数は左の一覧に出る。 */
   function countHint() {
-    if (S.phase === 3) { return "削除・枠線の編集 — 編集したページ <b>" + editTotals().pages + "</b> / " + S.TOTAL; }
+    if (S.phase === 3) { return ""; }
     var mt = matchTotals();
     return "用語の置換 — 辞書に一致 <b>" + mt.pages + "</b> ページ ・ 置換 <b>" + mt.applied + "</b> か所 / 未置換 <b>" + mt.pending + "</b> か所";
   }
@@ -249,6 +249,12 @@ import {
   function renderFileCards() {
     document.getElementById("filelist-count").textContent =
       S.FILES.length + " ファイル・" + S.TOTAL + " ページ";
+    var picked = S.FILES.length > 0;
+    document.getElementById("dropzone").classList.toggle("compact", picked);
+    setText("dz-title", picked ? "PDF を追加（ドラッグ＆ドロップもできます）" : "ここに PDF をドラッグ＆ドロップ");
+    setText("btn-pick-label", picked ? "追加…" : "ファイルを選ぶ…");
+    document.getElementById("btn-pick").classList.toggle("primary", !picked);
+    document.getElementById("btn-pick").classList.toggle("outline", picked);
     document.getElementById("file-cards").innerHTML = S.FILES.map(function (f, i) {
       var sc = scannedCountOf(i);
       var chip = sc ? '<span class="chip">スキャン画像 ' + sc + " / " + f.pages + " ページ</span>" : "";
@@ -279,7 +285,7 @@ import {
     var lines = all
       ? ["<b>選んだ PDF はすべてスキャン画像です（" + n + " ページ）。</b>",
          "文字を持たないため、用語の置換はできません。",
-         "手順 2「用語を置換」は省略し、「次へ」で手順 3「削除・枠線の編集」に進みます。",
+         "手順 2「用語を置換」は省略し、「次へ」で手順 3「ページを編集」に進みます。",
          "文字を置き換えたいときは、手順 3 の「文字追加」で四角と文字を追加します。"]
       : ["<b>スキャン画像のページが " + n + " ページあります。</b>",
          "文字を持たないため、用語の置換はできません（手順 2 の一覧には出ません）。",
@@ -357,7 +363,6 @@ import {
       scalePage(svgEl, data.width, data.height, editorOf(S.phase));
       // 枠はどれも host 相対の px なので、大きさが変わったら置き直す
       if (S.phase === 3) {
-        drawSelBoxes(host);
         drawCoverOverlay(host); drawBorderOverlay(host); drawMoveOverlay();
       }
       if (S.phase === 4) { drawFigOverlay(host); }
@@ -373,8 +378,8 @@ import {
   // SVG 取得は失敗・遅延し得るため、無言でプレースホルダのまま固まらせず
   // エラーを画面に出す (この描画が唯一ページを表示する経路のため)。
   // `onMounted` は描いた時だけ呼ぶ (クリック配線の注入点)。破棄した呼び出しから呼ぶと、
-  // 現ページの SVG へ同じリスナーが二重に付き、クリックが往復して選択できなくなる。
-  async function mountPage(host, editorEl, withSelect, onMounted) {
+  // 現ページの SVG へ同じリスナーが二重に付き、Ctrl+クリックが往復して選択に足せなくなる。
+  async function mountPage(host, editorEl, onMounted) {
     var pg = S.PAGES[S.page];
     var token = pkey() + ":" + (++mountSeq);
     host.dataset.token = token;
@@ -397,17 +402,20 @@ import {
     host.innerHTML = data.svg;
     var svgEl = host.querySelector("svg");
     if (svgEl) { scalePage(svgEl, data.width, data.height, editorEl); }
-    if (withSelect) { drawSelBoxes(host); }
     if (onMounted) { onMounted(); }
   }
 
   // ── 確認ペイン (手順2) ──
   async function renderConfirm() {
-    var el = document.getElementById("confirm-dyn");
-    if (!matchCount(S.page)) {
+    var el = document.getElementById("confirm-dyn"), blank = dictIsBlank();
+    setHidden("match-foot", blank); // 一致するページが無いので、送る先も無い
+    if (blank && !S.scanned[S.page]) { renderBlankDict(el); }
+    else if (!matchCount(S.page)) {
       el.innerHTML = noChangeNote(S.scanned[S.page]
         ? "このページはスキャン画像のため、用語の置換の対象外です"
         : "このページに辞書と一致する語はありません");
+    }
+    if (!matchCount(S.page)) {
       S.lastChanges = [];
       drawChangeMarkers([]);
       return;
@@ -465,7 +473,7 @@ import {
       row.addEventListener("mouseenter", function () { highlightElement("doc-master", elId, true); });
       row.addEventListener("mouseleave", function () { highlightElement("doc-master", elId, false); });
       var args = pageArgs(pg, { elId: elId });
-      // 置換の有無が変わると SVG も一覧も変わるので、再適用ボタンと同じく再生成→再描画する。
+      // 置換の有無が変わると SVG も一覧も変わるので、適用ボタンと同じく再生成→再描画する。
       async function after() {
         highlightElement("doc-master", elId, false);
         invalidate(pg.fileIndex, pg.pageInFile);
@@ -494,6 +502,20 @@ import {
   function noChangeNote(msg) {
     return '<div class="empty-note"><div class="ei">' + svg('<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>', 24) +
       '</div><div class="et">' + esc(msg) + "</div></div>";
+  }
+
+  /** 辞書が空のときの「確認」タブ。辞書は起動のたびに空から始まるので、次にすることをその場に出す */
+  function renderBlankDict(el) {
+    el.innerHTML = '<div class="empty-note"><div class="et">辞書がまだありません</div>' +
+      '<div class="es">取り込むと、一致した語が<br>ここに並びます。</div>' +
+      '<button type="button" class="btn primary">辞書の取込</button>' +
+      '<button type="button" class="btn outline">用語を 1 件ずつ追加</button></div>';
+    var btns = el.querySelectorAll("button");
+    btns[0].addEventListener("click", pickDict);
+    btns[1].addEventListener("click", function () {
+      activateTab("dict");
+      document.getElementById("dict-src").focus();
+    });
   }
 
   function flashElement(hostId, elId) {
@@ -565,13 +587,28 @@ import {
 
   // ── 編集ペイン (手順3): このページの編集 (削除・枠線・文字追加) と使い方 ──
   var HOWTO = {
-    normal: ["「範囲削除」はドラッグした範囲の文字を削除します。", "「枠線」「文字追加」はドラッグした範囲に追加します。", "「移動・編集」はクリックまたはドラッグで選択し、移動・拡大縮小・回転・文字の修正・削除ができます。", "辺のつまみは縦か横だけ、四隅のつまみは縦横を一緒に伸ばせます。", "2 行以上の文字は、左右の辺で行を分け直せます。", "Delete で削除できます。「移動・編集」では、Ctrl+A で全部選択、Shift を押しながら引くとまっすぐ動かせます。"],
-    scanned: ["画像の文字は辞書で置き換えられません。", "「文字追加」を選び、追加する範囲をドラッグします。", "右の欄に文字を入力します。", "画像の上に四角と文字を重ねて表示します。", "追加した文字は、後から動かせます。"],
+    normal: [
+      "文字や線をクリックすると、文字の修正・移動・拡大縮小・回転・削除ができます。",
+      "「選んで編集」では、ドラッグで囲んだものをまとめて選べます。大きな枠や画像も、囲んで選びます。",
+      "「範囲削除」はドラッグした範囲の文字を削除します。",
+      "「枠線」「文字追加」はドラッグした範囲に追加します。",
+      "辺のつまみは縦か横だけ、四隅のつまみは縦横を一緒に伸ばせます。",
+      "2 行以上の文字は、左右の辺で行を分け直せます。",
+      "Delete で削除できます。「選んで編集」では、Ctrl+A で全部選択、Shift を押しながら引くとまっすぐ動かせます。",
+    ],
+    scanned: [
+      "画像の文字は辞書で置き換えられません。", "「文字追加」を選び、追加する範囲をドラッグします。",
+      "右の欄に文字を入力します。", "画像の上に四角と文字を重ねて表示します。", "追加した文字は、後から動かせます。",
+    ],
   };
-  function howtoHTML() {
-    var scanned = !!S.scanned[S.page];
-    return '<div class="howto"><b>' + (scanned ? "スキャン画像のページの使い方" : "使い方") + "</b><ul>" +
-      HOWTO[scanned ? "scanned" : "normal"].map(function (s) { return "<li>" + s + "</li>"; }).join("") + "</ul></div>";
+  var HOWTO_SAVE = "編集した内容は、書き出すファイルに反映されます。アプリを閉じると消えます。";
+
+  /** 使い方の文を、表示中のページに合わせる。開閉は利用者が決めたまま変えない */
+  function renderHowto() {
+    var box = document.getElementById("howto"), scanned = !!S.scanned[S.page];
+    box.querySelector("summary").textContent = scanned ? "スキャン画像のページの使い方" : "使い方";
+    box.querySelector("ul").innerHTML = HOWTO[scanned ? "scanned" : "normal"].concat(HOWTO_SAVE)
+      .map(function (s) { return "<li>" + s + "</li>"; }).join("");
   }
   var TURN_LABELS = Object.freeze({ 90: "右へ 90°", 180: "180°", 270: "左へ 90°" });
 
@@ -609,8 +646,7 @@ import {
       turn ? [editRow("turn", "向き", TURN_LABELS[turn], "turn", 360 - turn)] : []
     ).join("");
     el.innerHTML = '<div class="field-label">このページの編集</div>' +
-      (rows ? '<div class="change-list">' + rows + "</div>" : '<div class="edit-empty">このページに編集はありません</div>') +
-      howtoHTML();
+      (rows ? '<div class="change-list">' + rows + "</div>" : '<div class="edit-empty">このページに編集はありません</div>');
     el.querySelectorAll("[data-restore]").forEach(function (b) {
       b.addEventListener("click", async function () {
         // 行の要素だけを戻す。全体の undo は直近 1 件しか戻せず、複数回に分けて削除した
@@ -621,12 +657,10 @@ import {
     });
     el.querySelectorAll("[data-revert]").forEach(function (b) {
       b.addEventListener("click", async function () {
-        var mark = selectionMark();
         try {
           await rpc("revertText", pageArgs(pg, { elId: +b.dataset.revert }));
         } catch (e) { toast(errText(e), "error"); }
         await afterEdit();
-        reselect(selectedIds(), mark); // 戻した文字を選んでいたら、枠の幅と分け直せるかを取り直す
       });
     });
     el.querySelectorAll("[data-turn]").forEach(function (b) {
@@ -642,52 +676,72 @@ import {
   }
 
   // ── 手順3 エディタ操作 ──
-  /** 「削除」の対象の id。青枠の要素・追加した文字 (緑枠)・枠線・「移動・編集」で選んだ要素。 */
+  /** 「削除」の対象の id。追加した文字・枠線・「選んで編集」で選んだ要素。 */
   function idsToDelete() {
-    var ids = Object.keys(curElSel()).concat([S.coverSel, S.borderSel], pendingIds());
+    var ids = [S.coverSel, S.borderSel].concat(pendingIds());
     ids = ids.filter(function (id) { return id !== null; }).map(String);
     return Array.from(new Set(ids));
   }
 
-  /** 何も選んでいない間は「削除」を押せなくする。選択が変わる経路のすべてから呼ぶ。 */
-  function syncDeleteButton() {
+  /** 何も選んでいない間は「削除」を押せなくし、右のパネルを選択に合わせる。選択が変わる経路の
+   *  すべてから呼ぶ。 */
+  function syncSelected() {
     document.getElementById("btn-deletesel").disabled = !idsToDelete().length;
+    syncPanel();
+  }
+
+  /** 「選んで編集」の選択が変わったあとに、文字の欄・「削除」・右のパネルを合わせる */
+  function syncSelection(remounted) {
+    syncTextForm(remounted);
+    syncSelected(); // 適用ボタンは文字の欄が出ているかで決めるので、欄のあとに呼ぶ
+  }
+
+  /** 選んだものに、画像の字に重なる元の文字 (直せない文字) があるか */
+  function hasRawText() {
+    var texts = editableTextIds() || [];
+    return selectedIds().some(function (id) {
+      var n = document.querySelector('#trim-stage svg [data-el="' + id + '"]');
+      return !!n && n.tagName.toLowerCase() === "text" && texts.indexOf(id) < 0;
+    });
+  }
+
+  /** 右のパネルのうち、選んだもので決まる所。道具で決まる所は `syncTools`、文字の欄の中身と表示は
+   *  `syncTextForm` が受け持つ。
+   *
+   *  何も選んでいない間は「このページの編集」と使い方、選んでいる間は選んだものの設定だけを出す。
+   *  動かせないページ (スキャン・OCR 文字層) で選んだものは、文字の欄と削除だけにする。 */
+  function syncPanel() {
+    var count = selectedIds().length, picked = count > 0;
+    var placed = S.coverSel !== null || S.borderSel !== null;
+    var fixed = !!S.moveBlocked[S.page];
+    var isText = !document.getElementById("textedit-opts").hidden;
+    setText("sel-head", isText ? "選んだ文字" : "選んだもの（" + count + " 個）");
+    setHidden("sel-head", !picked);
+    setHidden("sel-acts", !picked && !placed);
+    ["btn-cut", "btn-copy", "btn-turn", "scale-opts"].forEach(function (id) { setHidden(id, !picked || fixed); });
+    setHidden("blocked-hint", !fixed || !hasRawText());
+    setHidden("te-foot", !isText);
+    setHidden("trim-dyn", picked);
+    setHidden("howto", picked);
   }
 
   /** 選択をすべて解き、入力欄も「次に置く値」へ戻す。 */
   function clearAllSel() {
-    S.elSel = {};
     clearCoverSel();
     clearBorderSel();
     clearMoveSel();
   }
 
-  function drawSelBoxes(host) {
-    host.querySelectorAll(".sel-box").forEach(function (b) { b.remove(); });
-    var svgEl = host.querySelector("svg"); if (!svgEl) { return; }
-    Object.keys(curElSel()).forEach(function (id) {
-      var t = svgEl.querySelector('[data-el="' + id + '"]');
-      if (t) { addSelBox(host, t, 2); }
-    });
-  }
-
   // 要素のクリック選択の結線。SVG は mountPage で毎回差し替わるため漏れない。
-  // ツールを選んでいてもクリックは要素の選択 (青枠。「削除」の対象) に使う。「移動・編集」だけは
-  // 青枠を使わず、動かせる選択にする (`move.js` の `clickSelect`)。
-  // crop/border/cover ドラッグのリスナーは wireStatic で一度だけ張る (多重登録防止)。
+  // 選べるのは道具なしと「選んで編集」だけ。範囲を引く道具の間に選ぶと、続けて枠線を引くつもりの
+  // クリックが別の操作になる。ドラッグのリスナーは wireStatic で一度だけ張る (多重登録防止)。
   function wireTrimStage() {
-    var host = document.getElementById("trim-stage");
-    var svgEl = host.querySelector("svg"); if (!svgEl) { return; }
+    var svgEl = document.getElementById("trim-stage").querySelector("svg"); if (!svgEl) { return; }
     svgEl.addEventListener("click", function (e) {
       // ドラッグで矩形を引いた直後にも click は飛ぶ。そのまま拾うと、引き終わった位置の
-      // 要素が意図せず選択される (範囲削除の直後に無関係な要素が青枠になる)。
+      // 要素が意図せず選択される。
       if (S.dragMoved) { S.dragMoved = false; return; }
-      if (S.tool === "move") { clickSelect(e); return; }
-      var t = e.target.closest("[data-el]"); if (!t) { return; }
-      var id = t.getAttribute("data-el"); var sel = curElSel();
-      if (sel[id]) { delete sel[id];  }else { sel[id] = true; }
-      drawSelBoxes(host);
-      syncDeleteButton();
+      if (!S.tool || S.tool === "move") { clickSelect(e); }
     });
   }
 
@@ -705,6 +759,7 @@ import {
       if (!S.cropDrag) { return; }
       S.dragMoved = true;
       var hb = host.getBoundingClientRect(), from = S.cropDrag.origin, style = S.cropDrag.rubber.style;
+      if (!S.cropDrag.rubber.isConnected) { host.appendChild(S.cropDrag.rubber); } // 引く間に描き直された
       style.left = (Math.min(from.x, e.clientX) - hb.left) + "px";
       style.top = (Math.min(from.y, e.clientY) - hb.top) + "px";
       style.width = Math.abs(e.clientX - from.x) + "px";
@@ -733,6 +788,8 @@ import {
     if (S.phase !== 3 || !RUBBER_CLASS[S.tool]) { return; }
     if (e.target.closest(".cover-box, .border-box, .move-box")) { return; } // オーバーレイ上の移動・伸縮・選択は rect-overlay.js / move.js が扱う
     if (!host.querySelector("svg")) { return; }
+    // 選んでいる枠線・文字の書き換えを、選択を解く前に確定する (解くと欄が元の値へ戻り、書き換えが消える)
+    if (S.tool === "cover" || S.tool === "border") { blurTextEntry(); }
     if (S.tool === "cover") { clearCoverSel(); } // 空白のクリックは選択を解く (新規追加のラバーバンドへ進む)
     if (S.tool === "border") { clearBorderSel(); } // 枠線も同様
     var additive = S.tool === "move" && (e.ctrlKey || e.shiftKey); // 選択に足す・外す
@@ -741,7 +798,7 @@ import {
       // 選択枠の外を押したら選択を解く。適用していない入力があるときは残す
       if (!additive && !hasPendingText()) { clearMoveSel(); }
     }
-    blurTextEntry(); // 選択を解いたあとで外す (順序を入れ替えると確定 RPC が飛ぶ)
+    blurTextEntry(); // ほかの道具。「選んで編集」の適用していない入力は残す
     var rubber = document.createElement("div");
     rubber.className = RUBBER_CLASS[S.tool];
     host.appendChild(rubber);
@@ -766,8 +823,7 @@ import {
       return;
     }
     await afterEdit();
-    // 既定 (文字だけ) で何も消えなかったときの案内。描き直しがヒントを書き換えるので後で出す
-    if (noText) { setHint("文字がありません（線や図形も消すときはチェックを入れてください）"); }
+    if (noText) { toast("文字がありません（線や図形も消すときはチェックを入れてください）"); }
   }
 
   /** 手順 3 の編集・Undo・Redo のあとの後始末。編集が成立しうる経路 (ツールのドラッグ・
@@ -792,16 +848,16 @@ import {
     }
   }
 
-  // ── ページ送り (右パネル下部) ──
-  /** 「前のページ」は通し −1。「次」は手順ごとの行き先関数 (無ければ -1) で決める:
-   *  手順 2 は辞書に一致した次のページ (`nextMatched`)、手順 3 は通し +1。
+  // ── ページ送り (手順 2 の右パネル下部) ──
+  /** 「前のページ」は通し −1、「次の一致ページ」は辞書に一致した次のページ (`nextMatched`)。
    *  静的なボタンなので `onclick` 代入で配線し、再描画で多重登録にならないようにする。 */
-  function wirePageFoot(prevId, nextId, nextIndexFn) {
-    var prev = document.getElementById(prevId), next = document.getElementById(nextId);
+  function wirePageFoot() {
+    var prev = document.getElementById("prev-page-2"), next = document.getElementById("next-match-2");
     prev.disabled = S.page === 0;
-    next.disabled = nextIndexFn() < 0;
-    prev.onclick = function () { if (S.page > 0) { S.page--; render(); } };
-    next.onclick = function () { var n = nextIndexFn(); if (n >= 0) { S.page = n; render(); } };
+    next.disabled = nextMatched(S.page) < 0;
+    prev.onclick = function () { S.page--; render(); };
+    // 裏の解析が進むと一致するページが増えるので、行き先は押したときに求める
+    next.onclick = function () { S.page = nextMatched(S.page); render(); };
   }
   function pageLabel() { var pg = S.PAGES[S.page]; return "<b>" + esc(S.FILES[pg.fileIndex].name) + "</b> ・ " + (pg.pageInFile + 1) + " ページ"; }
 
@@ -880,9 +936,6 @@ import {
     { id: "border-opts", tool: "border" },
     { id: "crop-opts", tool: "crop" },
     { id: "cover-opts", tool: "cover" },
-    { id: "move-opts", tool: "move" },
-    { id: "scale-opts", tool: "move" },
-    { id: "turn-opts", tool: "move" },
   ];
   var TOOLS = ["crop", "border", "cover", "move"];
 
@@ -945,7 +998,7 @@ import {
     });
   }
 
-  /** フッターのボタン・案内と、右上の表示中のファイル */
+  /** フッターのボタンと案内 */
   function renderFooter(skip2) {
     var btnNext = document.getElementById("btn-next");
     document.getElementById("btn-back").style.visibility = S.phase === 1 ? "hidden" : "visible";
@@ -958,23 +1011,14 @@ import {
     if (S.phase === 1) { setHint(loadHint(skip2)); }
     if (S.phase === 2 || S.phase === 3) { setHint(countHint()); }
     if (S.phase === 4 && S.gray) { setHint("図を確認して書き出します。採用 <b>" + figCount() + "</b> 図"); }
-    setText("ctx-text", contextText());
   }
 
   function loadHint(skip2) {
     if (!S.TOTAL) { return "変換するPDFを選びます"; }
     if (S.gray) { return "「次へ」で図の選択に進みます（手順 2・3 は省略）"; }
-    if (skip2) { return "「次へ」で削除・枠線の編集に進みます（スキャン画像のみのため用語の置換は省略）"; }
+    if (skip2) { return "「次へ」でページの編集に進みます（スキャン画像のみのため用語の置換は省略）"; }
     var scanned = scannedTotal();
     return "「次へ」で用語の置換に進みます" + (scanned ? "（スキャン画像の " + scanned + " ページは対象外）" : "");
-  }
-
-  function contextText() {
-    if (S.phase === 1 && !S.TOTAL) { return "ファイル未選択"; }
-    var pg = S.PAGES[S.page];
-    if (S.phase === 1 || (S.phase === 4 && !S.gray) || !pg) { return S.FILES.length + " ファイル・" + S.TOTAL + " ページ"; }
-    var f = S.FILES[pg.fileIndex];
-    return f.name + " ・ " + (pg.pageInFile + 1) + "/" + f.pages + " ページ";
   }
 
   function renderExportSummary() {
@@ -986,9 +1030,9 @@ import {
 
   function renderPhase2() {
     buildRail("pagenav");
-    wirePageFoot("prev-page-2", "next-match-2", function () { return nextMatched(S.page); });
+    wirePageFoot();
     buildPageJump("pgnav-2");
-    mountPage(document.getElementById("doc-master"), editorOf(2), false, function () {
+    mountPage(document.getElementById("doc-master"), editorOf(2), function () {
       wireConfirmPick();
       drawChangeMarkers(S.lastChanges || []);
     });
@@ -996,27 +1040,39 @@ import {
     updateZoomLabel();
   }
 
-  function renderPhase3() {
-    buildRail("pagenav-3");
-    wirePageFoot("prev-page-3", "next-page-3", function () { return S.page < S.TOTAL - 1 ? S.page + 1 : -1; });
-    buildPageJump("pgnav-3");
+  /** 選んでいる道具 (`S.tool`) に、上の帯の押下表示と右のパネルの入力欄を合わせる。ページは描き直さない */
+  function syncTools() {
     TOOLS.forEach(function (t) { editorOf(3).classList.toggle("tool-" + t, S.tool === t); });
     // 押下表示は毎回付け直す (手順を移ると `resetPhaseUi` が道具を戻すため)
     app.querySelectorAll(".float-tools [data-tool]").forEach(function (b) {
       b.setAttribute("aria-pressed", b.dataset.tool === S.tool ? "true" : "false");
     });
     TOOL_OPTS.forEach(function (o) { setHidden(o.id, S.tool !== o.tool); });
-    syncDeleteButton();
+    syncSelection(); // ページを移ると選択が外れるので、次のページを待たずに合わせる
+  }
+
+  /** 「選んで編集」に替える。道具なしで要素をクリックしたときと、貼り付けるとき */
+  function useMoveTool() {
+    clearAllSel();
+    S.tool = "move";
+    syncTools();
+  }
+
+  function renderPhase3() {
+    buildRail("pagenav-3");
+    buildPageJump("pgnav-3");
+    syncTools();
     var host = document.getElementById("trim-stage");
-    mountPage(host, editorOf(3), true, function () {
+    mountPage(host, editorOf(3), function () {
       wireTrimStage();
       paintCutMarks(host.querySelector("svg"));
       drawCoverOverlay(host);
       drawBorderOverlay(host);
       drawMoveOverlay();
-      syncTextForm(true);
+      syncSelection(true);
     });
     renderTrim();
+    renderHowto();
     updateZoomLabel();
   }
 
@@ -1031,7 +1087,7 @@ import {
       ? "このページに図は見つかりませんでした。範囲を<b>ドラッグ</b>で指定してください"
       : "<b>クリック</b>で採用 / 解除 ・ 何もない場所を<b>ドラッグ</b>で範囲を追加";
     var host = document.getElementById("fig-stage");
-    mountPage(host, editorOf(4), false, function () { drawFigOverlay(host); });
+    mountPage(host, editorOf(4), function () { drawFigOverlay(host); });
     updateZoomLabel();
   }
 
@@ -1256,6 +1312,7 @@ import {
     document.getElementById("cover-box").addEventListener("change", function () { commitCoverBox(this.checked); });
     document.getElementById("turn-left").addEventListener("click", function () { afterMoves(function () { return turnPage(270); }); });
     document.getElementById("turn-right").addEventListener("click", function () { afterMoves(function () { return turnPage(90); }); });
+    document.getElementById("btn-turn").addEventListener("click", turnSel);
     document.getElementById("btn-cut").addEventListener("click", cutSel);
     document.getElementById("btn-copy").addEventListener("click", copySel);
     document.getElementById("btn-paste").addEventListener("click", pasteHere);
@@ -1342,16 +1399,16 @@ import {
     window.__waitParsed = waitParsed; // E2E: 解析待ちを重ねたときの待ち画面を直接確かめる
     initRail({ render: render });
     initFigure({ render: render, figName: figName });
-    initOverlays({ rpc: rpc, afterEdit: afterEdit, pageOf: function () { return S.PAGES[S.page]; }, syncDeleteButton: syncDeleteButton });
+    initOverlays({ rpc: rpc, afterEdit: afterEdit, pageOf: function () { return S.PAGES[S.page]; }, syncSelected: syncSelected });
     initMove({
       rpc: rpc, afterEdit: afterEdit, host: document.getElementById("trim-stage"), hasPendingText: hasPendingText,
-      onSelection: function () { syncDeleteButton(); syncTextForm(); },
+      onSelection: function () { syncSelection(); }, useMoveTool: useMoveTool,
     });
     syncCoverBox();
     initTextEdit({
       rpc: rpc, afterEdit: afterEdit, pageOf: function () { return S.PAGES[S.page]; },
       selectedIds: selectedIds, reselect: reselect, selectionMark: selectionMark, textIds: editableTextIds, isActive: isMoveActive,
-    });
+    }).then(syncPanel); // 書体の一覧が届いて文字の欄が出たら、パネルも合わせる
     wireStatic();
     render();
     startLifecycle();
