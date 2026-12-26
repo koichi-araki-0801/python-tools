@@ -19,6 +19,9 @@
 // ページ送りの経路 (レール・ページ移動・前後ボタン) は `S.page` を書き換えて `render()` を呼ぶ
 // だけなので、各経路で解除を足すより、選択を読む所 (`currentSel`) で突き合わせる方が漏れない。
 //
+// 表の中の文字を動かすと、サーバがセルの枠も切り出して一緒に動かし、画面はその枠を選択へ加える
+// (`commitMove`)。Alt を押しながらの移動 (Alt+矢印キー・Alt+ドラッグ) では枠を付けない。
+//
 // 選択は矩形を 2 つ持つ。`bbox` は画面に描かれた大きさで、選択枠の位置に使う。`limit` はモデルの
 // 箱の和で、ページ内へ収める丸めに使う (サーバと同じ箱で丸めないと、プレビューと確定後がずれる)。
 // 短い訳語に置換した文字は元の文字列の箱を持ち続けるので、2 つは一致しないことがある。
@@ -359,6 +362,14 @@ function pickElement(id, additive) {
   reselect(ids);
 }
 
+/** 文字の欄 (`text-edit.js`) が見る選択の id。移動で付いてきた枠 (`frames`) は除く。表の文字を
+ *  1 つ動かすと選択は文字と枠 4 本になるが、文字 1 つを選んだときと同じく欄を出したままにする */
+function textFormIds() {
+  var s = currentSel(); if (!s) { return []; }
+  var frames = s.frames || [];
+  return s.elIds.filter(function (id) { return frames.indexOf(id) < 0; });
+}
+
 /** 選択を変えた回数。描き直しを待つ前に控え、待った後の `reselect` に渡す */
 function selectionMark() { return selSeq; }
 
@@ -432,10 +443,11 @@ async function sendEdit(method, args, failed) {
  *  動いたら true。失敗・量が 0 のときは false (呼び出し側がプレビューを戻す)。
  *  表の中の文字なら、サーバがセルの枠も一緒に動かして `elIds` で返すので、選択へ加える
  *  (加えないと、続けて削除や拡大縮小をしたときに枠が置き去りになる)。ドラッグ中のプレビューは
- *  選んでいた要素だけで、枠は離したときに付いてくる。 */
-async function commitMove(dx, dy) {
+ *  選んでいた要素だけで、枠は離したときに付いてくる。`textOnly` (Alt を押しながら) なら枠を付けない */
+async function commitMove(dx, dy, textOnly) {
   var sel = currentSel(); if (!sel) { return false; }
-  var res = await sendEdit("moveElements", { elIds: sel.elIds, dx: dx, dy: dy }, "移動できませんでした");
+  var args = { elIds: sel.elIds, dx: dx, dy: dy, frames: !textOnly };
+  var res = await sendEdit("moveElements", args, "移動できませんでした");
   if (!res) { return false; }
   if (!res.dx && !res.dy) { return false; }
   // 待つ間に選択が解かれていなければ、選択を保ったまま枠を動いた先へ
@@ -443,6 +455,7 @@ async function commitMove(dx, dy) {
     var frames = res.elIds.filter(function (id) { return sel.elIds.indexOf(id) < 0; });
     if (frames.length) {
       sel.elIds = sel.elIds.concat(frames);
+      sel.frames = (sel.frames || []).concat(frames);
       sel.reflow = false; // 罫線を含む選択は、行を分け直せない
     }
     sel.limit = res.bbox;
@@ -588,7 +601,7 @@ function installMoveDrag() {
       if (id !== null && (additive || ids.length !== 1 || ids[0] !== id)) { pickElement(id, additive); }
       return;
     }
-    if (!(await commitMove(d.delta.dx, d.delta.dy))) {
+    if (!(await commitMove(d.delta.dx, d.delta.dy, e.altKey))) {
       resetPreview(d);
       drawMoveOverlay();
     }
@@ -691,28 +704,31 @@ function escapeMove() {
 }
 
 /** 「選んで編集」のキー操作 (矢印キー・Esc)。切り取りをやめる Esc は、貼り付けと同じくどの道具でも効く。扱ったら true (呼び出し側が既定動作を止める)。
+ *  Alt+矢印キーは文字だけを動かす (Alt+← の「戻る」は、選択があるときだけ止める)。Alt だけを押したときも
+ *  選択があれば止める (離したときに、フォーカスがブラウザのメニューへ移らないように)。
  *  入力欄にフォーカスがあるかの判定は呼び出し側 (`app.js`) が先に済ませる。 */
 function handleMoveKey(e) {
   if (S.phase !== 3) { return false; }
-  if (e.ctrlKey || e.altKey || e.metaKey) { return false; } // Alt+← (戻る) などブラウザの操作を奪わない
+  if (e.ctrlKey || e.metaKey) { return false; } // ブラウザの操作を奪わない
   // Esc は選択が無くても切り取り待ちを消すのに使う (ページを移ると選択は外れるが、置き場は残る)
-  if (e.key === "Escape") { return escapeMove(); }
+  if (e.key === "Escape" && !e.altKey) { return escapeMove(); }
   if (!isMoveActive()) { return false; }
   var sel = currentSel();
   // 貼り付け直後は外接矩形がまだ無い (描き直しで測る)。その間の矢印キーは何もしない
   if (!sel || !sel.bbox || isBlockedPage()) { return false; }
+  if (e.key === "Alt") { return true; }
   var d = arrowDelta(e.key, e.shiftKey);
   if (!d) { return false; }
   // ドラッグ中の矢印キーは握り潰す。送ると再描画が入り、続く mouseup が古いノードと古い
   // 外接矩形を前提にもう 1 回移動を送ってしまう
   if (drag || scaling) { return true; }
-  afterMoves(function () { return commitMove(d.dx, d.dy); });
+  afterMoves(function () { return commitMove(d.dx, d.dy, e.altKey); });
   return true;
 }
 
 export {
   MOVE_STEP_PT, MOVE_STEP_SHIFT_PT, clampDelta, arrowDelta, straightDelta,
-  initMove, turnSel, drawMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, selectAll, clickSelect, reselect, reserve, selectionMark, selectedIds, pendingIds,
+  initMove, turnSel, drawMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, selectAll, clickSelect, reselect, reserve, selectionMark, selectedIds, textFormIds, pendingIds,
   editableTextIds, isMoveActive, afterMoves, resetPercent, clearMoveSel, handleMoveKey,
   cutSel, copySel, pasteHere, dropClipboard, paintCutMarks, handleClipKey, syncClipButtons,
 };

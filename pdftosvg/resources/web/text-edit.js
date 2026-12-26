@@ -11,7 +11,9 @@
 import { errText, toast } from "./dom.js";
 import { pageArgs, allParsed } from "./state.js";
 
-var ui = null;        // { rpc, afterEdit, pageOf, selectedIds, reselect, selectionMark, textIds, isActive, waitParsed } を app.js が注入する
+// { rpc, afterEdit, pageOf, selectedIds, reselect, selectionMark, textIds, isActive, waitParsed } を app.js が注入する。
+// `selectedIds` は、移動で付いてきたセルの枠を除いた選択 (`move.js` の `textFormIds`)
+var ui = null;
 var formId = null;    // 欄に値を映している要素の id
 var formKey = "";     // `formId` のページ ("fi:pi")
 var fonts = [];       // `textFontChoices` の [{family|null, label, bold}]。先頭は「元のフォント」。取れなければ空で、欄は無効のまま

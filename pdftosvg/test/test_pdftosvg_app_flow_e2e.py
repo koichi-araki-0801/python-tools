@@ -857,6 +857,28 @@ def test_export_button_stays_off_while_exporting(e2e_page, vector_two_page_pdf):
     expect(button).to_be_enabled()
 
 
+def test_gray_is_taken_once_when_the_export_starts(e2e_page, vector_two_page_pdf):
+    """書き出しの途中でグレーのチェックを入れても、1 つの ZIP にカラーとグレーが混ざらない。"""
+    page = e2e_page
+    _goto_step4(page, vector_two_page_pdf)
+    _log_rpc_calls(page)
+    page.evaluate("""() => {
+        const rpc = window.rpc;
+        const gate = new Promise((r) => { window.__go = r; });
+        window.rpc = async (m, a) => { if (m === "exportSvg") { await gate; } return rpc(m, a); };
+    }""")
+    with page.expect_download() as dl:
+        page.click("#btn-export")
+        page.locator("#exp-gray-check").check()
+        page.evaluate("() => window.__go()")
+    assert "_gray" not in dl.value.suggested_filename
+    grays = page.evaluate(
+        "() => window.__rpcCalls.filter(c => c.method === 'exportSvg')"
+        ".map(c => c.args.grayscale)"
+    )
+    assert grays == [False, False]
+
+
 def test_page_too_big_for_the_zip_is_saved_alone(e2e_page, vector_two_page_pdf):
     """1 ページで送れる量を超えると、全体が失敗していた。大きいページだけ別に保存する。"""
     page = e2e_page
@@ -1570,6 +1592,67 @@ def test_move_tool_arrow_keys_move_by_1_and_10(e2e_page, vector_pdf):
         )
         x, y = x + dx, y + dy
         assert _header_xy(page) == pytest.approx([x, y]), key
+
+
+def _table_pdf(tmp_path):
+    """3x3 の表 (罫線は 1 本ずつの線) の真ん中のセルに "B2" を置いた PDF。"""
+    doc = pymupdf.open()
+    pg = doc.new_page(width=400, height=300)
+    xs, ys = (50, 110, 170, 230), (50, 80, 110, 140)
+    for y in ys:
+        pg.draw_line((xs[0], y), (xs[-1], y), width=1)
+    for x in xs:
+        pg.draw_line((x, ys[0]), (x, ys[-1]), width=1)
+    pg.insert_text((125, 100), "B2", fontsize=10)
+    pdf = tmp_path / "table.pdf"
+    doc.save(pdf)
+    doc.close()
+    return pdf
+
+
+def _pick_table_text(page, tmp_path):
+    """表の PDF を開き、「選んで編集」で "B2" を選ぶ。描いた要素の数を返す。"""
+    goto_step3(page, _table_pdf(tmp_path))
+    page.click('[data-tool="move"]')
+    _by_text(page, "B2").click()
+    _wait_sel(page, 1)
+    return page.locator("#trim-stage svg [data-el]").count()
+
+
+def test_moving_a_table_text_keeps_the_text_form(e2e_page, tmp_path):
+    """表の文字を 1 つ選んで動かすと、セルの枠 4 本が付いてきて選択に加わる。それでも文字の欄は
+    出たままで、打ちかけの入力も残る。"""
+    page = e2e_page
+    _pick_table_text(page, tmp_path)
+    expect(page.locator("#textedit-opts")).to_be_visible()
+    page.fill("#te-text", "typed")
+    page.evaluate("() => document.activeElement.blur()")
+    page.keyboard.press("ArrowRight")
+    _wait_sel(page, 5)
+    page.wait_for_timeout(500)  # 描き直しと欄の取り直しを待つ
+    expect(page.locator("#textedit-opts")).to_be_visible()
+    expect(page.locator("#te-text")).to_have_value("typed")
+    expect(page.locator("#sel-head")).to_have_text("選んだ文字")
+
+
+@pytest.mark.parametrize("how", ["key", "drag"])
+def test_alt_moves_only_the_text(e2e_page, tmp_path, how):
+    """Alt を押しながら動かすと、セルの枠は付いてこず、文字だけが動く (Alt+← でブラウザの
+    「戻る」も起きない)。"""
+    page = e2e_page
+    count = _pick_table_text(page, tmp_path)
+    [el_id] = _sel_ids(page)
+    x = _el_x(page, el_id)
+    if how == "key":
+        page.keyboard.press("Alt+ArrowLeft")
+    else:
+        page.keyboard.down("Alt")
+        drag_move_box(page, -20)
+        page.keyboard.up("Alt")
+    _wait_el_x(page, el_id, x, changed=True)
+    assert _el_x(page, el_id) < x
+    assert _sel_ids(page) == [el_id]
+    expect(page.locator("#trim-stage svg [data-el]")).to_have_count(count)
 
 
 def test_select_all_takes_everything_but_a_page_wide_frame(e2e_page, vector_pdf):

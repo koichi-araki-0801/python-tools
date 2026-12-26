@@ -387,16 +387,17 @@ function chunkBySize(items, sizeOf, budget) {
 }
 
 /** ZIP のファイル名。対象が 1 PDF ならその名前を継ぎ、複数ファイル混在なら汎用名にする。
- *  グレーモードは `_gray` を挟み、Downloads でカラー版と衝突させない */
-function zipName(list) {
+ *  グレー (`gray`。書き出しの開始時に採った `outGray()`) は `_gray` を挟み、Downloads でカラー版と
+ *  衝突させない */
+function zipName(list, gray) {
   var fis = {};
   list.forEach(function (it) { fis[it.fileIndex] = 1; });
   var keys = Object.keys(fis);
-  var suffix = outGray() ? "_gray_svg.zip" : "_svg.zip";
+  var suffix = gray ? "_gray_svg.zip" : "_svg.zip";
   if (keys.length === 1 && S.FILES[+keys[0]]) {
     return S.FILES[+keys[0]].name.replace(/\.pdf$/i, "") + suffix;
   }
-  return outGray() ? "svg_export_gray.zip" : "svg_export.zip";
+  return gray ? "svg_export_gray.zip" : "svg_export.zip";
 }
 
 /** 書き出す SVG 1 個の名前のうち、元ファイル名 (か利用者の名前) の後ろに付く部分。

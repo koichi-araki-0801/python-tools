@@ -25,7 +25,7 @@ import {
 } from "./rect-overlay.js";
 import { initTextEdit, syncTextForm, hasPendingText } from "./text-edit.js";
 import {
-  initMove, drawMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, selectAll, clickSelect, reselect, reserve, selectionMark, selectedIds, pendingIds, turnSel,
+  initMove, drawMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, selectAll, clickSelect, reselect, reserve, selectionMark, selectedIds, textFormIds, pendingIds, turnSel,
   editableTextIds, isMoveActive, afterMoves, resetPercent, clearMoveSel, handleMoveKey,
   cutSel, copySel, pasteHere, dropClipboard, paintCutMarks, handleClipKey, syncClipButtons,
 } from "./move.js";
@@ -616,6 +616,8 @@ import {
       "「枠線」「文字追加」はドラッグした範囲に追加します。",
       "辺のつまみは縦か横だけ、四隅のつまみは縦横を一緒に伸ばせます。",
       "2 行以上の文字は、左右の辺で行を分け直せます。",
+      "表の中の文字を動かすと、マスの罫線も一緒に動きます。Alt を押しながら動かすと、文字だけが動きます。",
+      "辞書で置き換えた文字は「すべてのページの同じ文字に適用」で、全ページの同じ文字をまとめて直せます。",
       "Delete で削除できます。「選んで編集」では、Ctrl+A で全部選択、Shift を押しながら引くとまっすぐ動かせます。",
     ],
     scanned: [
@@ -1445,7 +1447,7 @@ import {
     syncCoverBox();
     initTextEdit({
       rpc: rpc, afterEdit: afterEdit, pageOf: function () { return S.PAGES[S.page]; },
-      selectedIds: selectedIds, reselect: reselect, selectionMark: selectionMark, textIds: editableTextIds, isActive: isMoveActive,
+      selectedIds: textFormIds, reselect: reselect, selectionMark: selectionMark, textIds: editableTextIds, isActive: isMoveActive,
       waitParsed: waitParsed,
     }).then(syncPanel); // 書体の一覧が届いて文字の欄が出たら、パネルも合わせる
     wireStatic();

@@ -264,16 +264,18 @@ def test_export_range(st):
     ],
 )
 def test_zip_name(st, gray, files, name):
-    st.evaluate("(gray) => { st.S.gray = gray; }", gray)
     items = [{"fileIndex": f, "pageInFile": 0} for f in files]
-    assert st.evaluate("(items) => st.zipName(items)", items) == name
+    assert (
+        st.evaluate("([items, gray]) => st.zipName(items, gray)", [items, gray]) == name
+    )
 
 
 def test_out_gray_names(st):
     """「グレースケールで書き出す」は手順 4 だけで効き、名前に `_gray` を挟む。"""
     items = [{"fileIndex": 0, "pageInFile": 0}] * 2
     names = (
-        "() => [st.svgNameTail({fileIndex: 0, pageInFile: 0}), st.zipName(%s)]" % items
+        "() => [st.svgNameTail({fileIndex: 0, pageInFile: 0}), st.zipName(%s, st.outGray())]"
+        % items
     )
     st.evaluate("st.S.grayOut = true; st.S.phase = 3")
     assert st.evaluate("st.outGray()") is False

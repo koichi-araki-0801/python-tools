@@ -189,9 +189,10 @@ async function doExport() {
   }
 }
 
-// `exportSvg` の引数に利用者の名前を足す。`single` ならその名前のまま、複数なら元ファイル名の代わり
-function withSvgName(args, name, single) {
-  var withGray = Object.assign({ grayscale: outGray() }, args);
+// `exportSvg` の引数に利用者の名前とグレーか (`gray`) を足す。`single` ならその名前のまま、複数なら
+// 元ファイル名の代わり
+function withSvgName(args, name, single, gray) {
+  var withGray = Object.assign({ grayscale: gray }, args);
   return name === null ? withGray : Object.assign({ name: name, nameAs: single ? "file" : "prefix" }, withGray);
 }
 
@@ -202,10 +203,11 @@ async function exportEntries(list, prog) {
   // ページごとに `exportSvg` を呼んで進捗を刻む。
   var entries = [];
   var coverFallbackTotal = 0;
-  var typed = typedSvgName(); // 書き出しの途中で欄を書き換えても、名前が混ざらないよう先に採る
+  // 書き出しの途中で欄やチェックを替えても、名前やカラーとグレーが混ざらないよう先に採る
+  var typed = typedSvgName(), gray = outGray();
   for (var i = 0; i < list.length; i++) {
     setHint("書き出し中 " + (i + 1) + "/" + list.length);
-    var svgArgs = withSvgName(list[i], typed, list.length === 1);
+    var svgArgs = withSvgName(list[i], typed, list.length === 1, gray);
     var item;
     if (list[i].clip) {
       // グレーモード (図の切り出し) はどのページ・どの図で失敗したかが分からないと
@@ -242,12 +244,12 @@ async function exportEntries(list, prog) {
     toast(bigNote + coverSuffix(coverFallbackTotal));
     return;
   }
-  var base = zipName(list);
+  var base = zipName(list, gray);
   var total = 0;
   for (var c = 0; c < chunks.length; c++) {
     setHint(chunks.length === 1 ? "ZIP にまとめています…"
       : "ZIP にまとめています… " + (c + 1) + "/" + chunks.length);
-    var z = await rpc("zipEntries", Object.assign({ entries: chunks[c] }, typed === null ? {} : { name: typed, grayscale: outGray() }));
+    var z = await rpc("zipEntries", Object.assign({ entries: chunks[c] }, typed === null ? {} : { name: typed, grayscale: gray }));
     var zipFile = z.name || base;
     downloadBlob(chunks.length === 1 ? zipFile : zipPartName(zipFile, c + 1),
       b64ToBytes(z.zipBase64), "application/zip");

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import bisect
 import dataclasses
+import functools
 import itertools
 from dataclasses import dataclass
 from typing import (
@@ -62,6 +63,13 @@ _CORNER_PT = (
 _REACH_PT = (
     0.5  # 直交する線が、辺の太さの半分の先へこの長さを超えて続けば、辺の外側へ伸びる
 )
+# 幅か高さがページのこの割合を超える囲みはセルとみなさない。ページ全体を囲む外枠の中の文字を
+# 選んで動かすと、外枠ごと動いてしまう
+_MAX_CELL_RATIO = 0.5
+# 解析したパスの罫線を覚えておく数。移動のたびにページの全パスの `d` を解析し直すと、パスの多い
+# ページ (曲線 400 本のパス 2,000 個) では移動 1 回に 10 秒近くかかった。密なページのパスの数
+# (1〜2 千) より多くする
+_PATH_CACHE_SIZE = 4096
 _TIE_PT = 0.01  # 距離の差がこれ以下なら同じ距離とみなす
 _MIN_PIECE_PT = 0.1  # これより短い片は作らない
 _EPS = 1e-6
@@ -93,18 +101,29 @@ def rule_lines(el: Element, vertical: bool) -> List[Rect]:
     制御点も含めた箱で見て、両端だけが同じ高さの弧を除く。
     """
     if isinstance(el, LineElement):
-        lines = [el.bbox]
-    elif isinstance(el, (RectElement, PathElement)):
-        is_path = isinstance(el, PathElement)
-        outlines = path_outlines(el.d) if is_path else [_corners(el)]
-        if el.stroke and el.stroke != "none":
-            sides = [[a[-1], *b] for line in outlines for a, b in zip(line, line[1:])]
-        else:  # 塗りだけなら、図形ごと細いものが罫線
-            sides = [[p for step in line for p in step] for line in outlines]
-        lines = [_box_of(points) for points in sides]
+        lines: Sequence[Rect] = [el.bbox]
+    elif isinstance(el, PathElement):
+        lines = _path_lines(el.d, el.stroke not in (None, "", "none"))
+    elif isinstance(el, RectElement):
+        lines = _thin_sides([_corners(el)], el.stroke not in (None, "", "none"))
     else:
         return []
     return [r for r in lines if _is_thin(r, vertical)]
+
+
+@functools.lru_cache(maxsize=_PATH_CACHE_SIZE)
+def _path_lines(d: str, stroked: bool) -> Tuple[Rect, ...]:
+    return _thin_sides(path_outlines(d), stroked)
+
+
+def _thin_sides(outlines: List[List[Step]], stroked: bool) -> Tuple[Rect, ...]:
+    """図形の辺 (塗りだけなら図形ごと) の箱のうち、横か縦の線になる細いもの。"""
+    if stroked:
+        sides = [[a[-1], *b] for line in outlines for a, b in zip(line, line[1:])]
+    else:  # 塗りだけなら、図形ごと細いものが罫線
+        sides = [[p for step in line for p in step] for line in outlines]
+    boxes = (_box_of(points) for points in sides)
+    return tuple(r for r in boxes if _is_thin(r, False) or _is_thin(r, True))
 
 
 def _is_thin(r: Rect, vertical: bool) -> bool:
@@ -264,36 +283,42 @@ def _frame_for(el: Element) -> FrozenSet[int]:
 @dataclass(frozen=True)
 class _PageRules:
     """ページの罫線の候補。`moving` は動かす対象に入っている罫線、`framed` は印 (`frame_for`) の
-    付いた罫線 (`_pick` の 1 と 2 は、この少ない方から探す)。"""
+    付いた罫線 (`_pick` の 1 と 2 は、この少ない方から探す)。`page_size` はページの幅と高さ。"""
 
     all: _Lines
     moving: _Lines
     framed: _Lines
+    page_size: Tuple[float, float]
 
     @classmethod
     def of(cls, page: Page, moving_ids: Set[int]) -> "_PageRules":
         lines = _Lines(enumerate(_page_lines(page)))
         moving = lines.only(lambda el: el.id in moving_ids)
-        return cls(lines, moving, lines.only(lambda el: bool(_frame_for(el))))
+        framed = lines.only(lambda el: bool(_frame_for(el)))
+        return cls(lines, moving, framed, (page.width_pt, page.height_pt))
 
 
 def _cell_in(
-    rules: _PageRules, text: TextElement, moving_ids: Set[int], text_ids: Set[int]
+    rules: _PageRules, text: TextElement, text_ids: Set[int]
 ) -> Optional[Cell]:
     """文字 `text` を囲むセル。辺ごとの罫線の採り方は `_pick`。`text_ids` は一緒に動かす文字の id。
 
-    採った 4 本がセルを閉じていなければ (下線だけ・縦線が途中で切れている) None。
+    採った 4 本がセルを閉じていなければ (下線だけ・縦線が途中で切れている)、または幅か高さが
+    ページの半分 (`_MAX_CELL_RATIO`) を超えれば (ページ全体を囲む外枠など) None。
     """
     lines = rules.all
     picked = {}
     for side in _SIDES:
-        picked[side] = _pick(rules, text.bbox, side, moving_ids, text.id, text_ids)
+        picked[side] = _pick(rules, text.bbox, side, text.id, text_ids)
     if any(el is None or not is_cuttable(el) for el in picked.values()):
         return None
     top, bottom, left, right = (picked[side] for side in _SIDES)
     cell_box = Rect.from_xyxy(
         _center(left), _center(top), _center(right), _center(bottom)
     )
+    page_w, page_h = rules.page_size
+    if max(cell_box.w / page_w, cell_box.h / page_h) > _MAX_CELL_RATIO:
+        return None
     if not all(_closes(picked[side], cell_box) for side in _SIDES):
         return None
     carried = tuple(k for k in _SIDES if _frame_for(picked[k]) & text_ids)
@@ -325,7 +350,6 @@ def _pick(
     rules: _PageRules,
     box: Rect,
     side: str,
-    moving_ids: Set[int],
     text_id: int,
     text_ids: Set[int],
 ) -> Optional[Element]:
@@ -340,7 +364,7 @@ def _pick(
     いて、近い方を採ると隣のセルまで切ってしまう。
     """
     for lines, wanted in (
-        (rules.moving, lambda el: el.id in moving_ids),
+        (rules.moving, lambda _el: True),
         (rules.framed, lambda el: text_id in _frame_for(el)),
         (rules.framed, lambda el: bool(_frame_for(el) & text_ids)),
     ):
@@ -438,7 +462,7 @@ def cells_for(page: Page, moving: Sequence[Element]) -> List[Cell]:
     cells: Dict[Tuple[int, ...], Cell] = {}
     owners: Dict[Tuple[int, ...], Set[int]] = {}
     for el in texts:
-        cell = _cell_in(rules, el, moving_ids, text_ids)
+        cell = _cell_in(rules, el, text_ids)
         if cell is not None:
             key = tuple(getattr(cell, side).id for side in _SIDES)
             cells.setdefault(key, cell)

@@ -593,6 +593,34 @@ def test_move_skips_cell_with_other_element(extra):
     assert _segs(pg) == _GRID and r["elIds"] == []
 
 
+def test_move_text_only_when_asked():
+    """Alt を押しながらの移動 (`frames: false`) では、枠は付けずに文字だけ動く。"""
+    s, cells = _table()
+    pg = s.docs[0].pages[0]
+    r = call(s, "moveElements", elIds=[cells[1, 1][0].id], dx=100, dy=0, frames=False)
+    assert r["elIds"] == [] and _segs(pg) == _GRID
+    with pytest.raises(ValueError):
+        call(s, "moveElements", elIds=[cells[1, 1][0].id], dx=1, dy=0, frames="false")
+
+
+@pytest.mark.parametrize(
+    "box",
+    [(10, 10, 390, 290), (10, 100, 390, 130), (180, 10, 220, 290)],
+    ids=["page", "wide", "tall"],
+)
+def test_move_keeps_a_frame_larger_than_half_the_page(box):
+    """幅か高さがページの半分を超える 4 本の囲み (ページ全体を囲む外枠など) はセルとみなさない。
+    中の文字を全部選んで動かしても、囲みは動かない。"""
+    x0, y0, x1, y1 = box
+    frame = [_line("-", y, x0, x1) for y in (y0, y1)]
+    frame += [_line("|", x, y0, y1) for x in (x0, x1)]
+    texts = [text("a", x0 + 5, y0 + 20, size=8, w=10)]
+    s = open_session(Page(0, 400, 300, elements=[*frame, *texts]))
+    before = _segs(s.docs[0].pages[0])
+    assert _move_els(s, texts, 5, 0)["elIds"] == []
+    assert _segs(s.docs[0].pages[0]) == before
+
+
 def test_move_no_frame_without_four_rules():
     """下線だけの文字と、罫線を 1 つのパスで描いた表では、罫線を変えない。"""
     under = text("下線", 20, 40)
@@ -609,11 +637,24 @@ def test_move_no_frame_without_four_rules():
     assert path.d == grid.strip() and len(pg.elements) == 4
 
 
-@pytest.mark.parametrize("pick", ["texts", "all"])
+def _curvy_path(i, steps):
+    """曲線 `steps` 本の塗りのパス。罫線を探すたびに解析すると重い。"""
+    x, y = 260 + i % 100, 330 + i // 100 * 5
+    curves = " ".join(
+        f"C{x + 1} {y + 1} {x + 2} {y - 1} {x + 3} {y}" for _ in range(steps)
+    )
+    return PathElement(
+        bbox=Rect(x, y - 1, 3, 2), d=f"M{x} {y} {curves} Z", stroke=None, fill="#000"
+    )
+
+
+@pytest.mark.parametrize("pick", ["texts", "all", "paths"])
 def test_move_many_texts_in_large_table_is_fast(pick):
     """40x25 の線分の表で文字を全部 (または Ctrl+A で全要素を) 動かしても、5 秒以内に終わる。
     矢印キー 1 回ごとにサーバを止めないため (文字ごとにページの全罫線を探すと 30 秒近くかかった)。
-    今は 0.3 秒ほど。上限を広く取るのは、混んだ端末の pre-push でも落ちないようにするため。"""
+    今は 0.3 秒ほど。上限を広く取るのは、混んだ端末の pre-push でも落ちないようにするため。
+    `paths` は、表の外に曲線 200 本のパスが 2,000 個あるページで、矢印キーのように 3 回続けて
+    動かす (移動のたびにパスを解析し直すと 15 秒ほどかかった。今は 2 秒ほどで、ほぼ 1 回目の解析)。"""
     rows, cols, cw, ch = 40, 25, 10, 8
     rules = [
         _line("-", r * ch, c * cw, (c + 1) * cw)
@@ -629,10 +670,12 @@ def test_move_many_texts_in_large_table_is_fast(pick):
         for r in range(rows)
         for c in range(cols)
     ]
-    s = open_session(Page(0, 400, 450, elements=rules + texts))
-    moving = texts if pick == "texts" else rules + texts
+    paths = [_curvy_path(i, 200) for i in range(2000)] if pick == "paths" else []
+    s = open_session(Page(0, 400, 450, elements=rules + texts + paths))
+    moving = rules + texts if pick == "all" else texts
     start = time.perf_counter()
-    _move_els(s, moving, 1, 0)
+    for _ in range(3 if pick == "paths" else 1):
+        _move_els(s, moving, 1, 0)
     assert time.perf_counter() - start < 5.0
 
 

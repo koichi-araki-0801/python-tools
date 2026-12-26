@@ -208,14 +208,15 @@ def _clamp_move(u: Rect, pg: Page, dx: float, dy: float) -> Tuple[float, float]:
 def _rpc_moveElements(s: WebSession, args: dict) -> dict:
     """選んだ要素を平行移動する (Undo 可)。ページ外へ出る分は丸め、実際の量を返す。
 
-    表の中の文字なら、囲むセルの枠も切り出して一緒に動かす (`_detach_frames`)。`elIds` は一緒に
-    動いた枠の id (画面が選択へ加える)、`bbox` は動いた後の全体の箱。
+    表の中の文字なら、囲むセルの枠も切り出して一緒に動かす (`_detach_frames`)。`frames: false`
+    (Alt を押しながらの移動) なら枠は付けない。`elIds` は一緒に動いた枠の id (画面が選択へ
+    加える)、`bbox` は動いた後の全体の箱。
     """
     pg = _movable_page(s, args)
     dx = _num_arg(args.get("dx"))
     dy = _num_arg(args.get("dy"))
     els = _selected_elements(pg, args)
-    plan = _plan_frames(pg, els)
+    plan = _plan_frames(pg, els) if _bool_arg(args, "frames", default=True) else []
     # 丸めは切り出す前に、切り出す予定の枠も含めて求める (0 になったら、枠も切らない)
     dx, dy = _clamp_move(_union_bbox(els + _moving_pieces(plan)), pg, dx, dy)
     if dx == 0 and dy == 0:
@@ -672,7 +673,7 @@ def _cover_text(args: dict) -> str:
 def _bool_arg(args: dict, key: str, *, default: bool) -> bool:
     value = args.get(key, default)
     if not isinstance(value, bool):
-        raise ValueError("背景の四角の指定が正しくありません。")
+        raise ValueError(f"{key} は true か false で指定してください。")
     return value
 
 
