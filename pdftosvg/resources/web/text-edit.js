@@ -9,9 +9,9 @@
 // 応答を待たずに打ちかけの値を捨てて欄を押せなくする。選択の id を送る形だと、欄が A の値のまま B を
 // 選んだ瞬間に適用を押したとき、A に打った値が B に書かれる。
 import { errText, toast } from "./dom.js";
-import { pageArgs } from "./state.js";
+import { pageArgs, allParsed } from "./state.js";
 
-var ui = null;        // { rpc, afterEdit, pageOf, selectedIds, reselect, selectionMark, textIds, isActive } を app.js が注入する
+var ui = null;        // { rpc, afterEdit, pageOf, selectedIds, reselect, selectionMark, textIds, isActive, waitParsed } を app.js が注入する
 var formId = null;    // 欄に値を映している要素の id
 var formKey = "";     // `formId` のページ ("fi:pi")
 var fonts = [];       // `textFontChoices` の [{family|null, label, bold}]。先頭は「元のフォント」。取れなければ空で、欄は無効のまま
@@ -84,6 +84,16 @@ function fillActions(v) {
   var page = document.getElementById("te-apply-page");
   page.disabled = v.sameCount < 2;
   page.textContent = v.sameCount < 2 ? "このページの同じ文字に適用" : "このページの同じ文字 " + v.sameCount + " か所に適用";
+  // allCount: 0 は辞書で置換した文字でない (出さない)、null は未解析のページが残る (件数なしで押せる)
+  var all = document.getElementById("te-apply-all");
+  all.hidden = v.allCount === 0;
+  if (v.allCount === null || v.allCount === undefined) {
+    all.disabled = false;
+    all.textContent = "すべてのページの同じ文字に適用";
+  } else {
+    all.disabled = v.allCount < 2;
+    all.textContent = v.allCount < 2 ? "すべてのページの同じ文字に適用" : "すべてのページの同じ文字 " + v.allCount + " か所に適用";
+  }
   document.getElementById("te-revert").hidden = !v.canRevert;
 }
 
@@ -233,6 +243,11 @@ async function initTextEdit(deps) {
   document.getElementById("te-bold").addEventListener("change", function () { wantBold = this.checked; touch("bold"); });
   document.getElementById("te-apply-one").addEventListener("click", function () { applyEdit("one"); });
   document.getElementById("te-apply-page").addEventListener("click", function () { applyEdit("page"); });
+  document.getElementById("te-apply-all").addEventListener("click", async function () {
+    // 解析前でも押せる。全ページの解析が済むのを待ってから当てる (待ちを取り消したら何もしない)
+    if (!(await ui.waitParsed(allParsed))) { return; }
+    applyEdit("all");
+  });
   document.getElementById("te-box").addEventListener("change", function () { touch("coverBox"); });
   document.getElementById("te-revert").addEventListener("click", function () { if (isFormCurrent()) { send("revertText", {}); } });
   var res;

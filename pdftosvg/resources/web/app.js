@@ -1445,6 +1445,7 @@ import {
     initTextEdit({
       rpc: rpc, afterEdit: afterEdit, pageOf: function () { return S.PAGES[S.page]; },
       selectedIds: selectedIds, reselect: reselect, selectionMark: selectionMark, textIds: editableTextIds, isActive: isMoveActive,
+      waitParsed: waitParsed,
     }).then(syncPanel); // 書体の一覧が届いて文字の欄が出たら、パネルも合わせる
     wireStatic();
     render();
