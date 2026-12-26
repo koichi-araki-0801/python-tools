@@ -8,7 +8,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 import math
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 from engine import pdf_engine
 from model import fonts, text_style
@@ -684,12 +684,13 @@ _EDIT_SIZE_MIN = 4.0  # 手で決める文字の大きさの範囲 (pt)
 _EDIT_SIZE_MAX = 72.0
 _BOLD_WEIGHT = 700
 _REGULAR_WEIGHT = 400
-_EDIT_SCOPES = ("one", "page")
+_EDIT_SCOPES = ("one", "page", "all")
 _NOT_EDITABLE = "この文字は直せません。画像の中の文字は「文字追加」で直してください。"
 _NO_BOLD_FONT = "太字の無い書体の箇所が含まれています。"
 _EMPTY_TEXT = "文字は空にできません。消すときは「削除」を使ってください。"
 _BOX_LOCKED = "画像の上に描いた文字の四角は外せません。"
 _NOT_REVERTABLE = "元の文字に戻せるのは、直した元の文字だけです。"
+_ALL_DICT_ONLY = "すべてのページへ当てられるのは、辞書で置き換えた文字だけです。"
 
 
 def _edit_target(pg: Page, el_id) -> TextElement:
@@ -705,6 +706,47 @@ def _same_word(pg: Page, el: TextElement) -> List[TextElement]:
         return [el]
     can_edit = edit_filter(pg)
     return [e for e in pg.elements if can_edit(e) and e.text == el.text]
+
+
+def _is_dict_text(e: TextElement) -> bool:
+    """辞書で置き換えた文字か (元の文字と、「文字追加」で置いた文字は含まない)。"""
+    return e.dict_match is not None and not e.manual_cover
+
+
+def _same_dict_word(
+    pages: Iterable[Page], el: TextElement
+) -> List[Tuple[Page, List[TextElement]]]:
+    """各ページの、`el` と文言が同じ辞書置換の文字 (編集できるものだけ)。空のページは入れない。
+
+    全ページの走査を軽くするため、先に文言だけで探し、当たったページだけ `edit_filter` を作る。
+    """
+    out: List[Tuple[Page, List[TextElement]]] = []
+    for pg in pages:
+        hits = [
+            e
+            for e in pg.elements
+            if isinstance(e, TextElement) and e.text == el.text and _is_dict_text(e)
+        ]
+        if not hits:
+            continue
+        can_edit = edit_filter(pg)
+        hits = [e for e in hits if can_edit(e)]
+        if hits:
+            out.append((pg, hits))
+    return out
+
+
+def _all_count(s: WebSession, el: TextElement) -> Optional[int]:
+    """全ファイルの全ページで文言が同じ辞書置換の数。未解析のページが残れば None。
+
+    ここで解析を起こさない (`all_pages` を呼ばない)。
+    """
+    if not _is_dict_text(el):
+        return 0
+    pages = [pg for d in s.docs for pg in d.pages]
+    if not all(pg.parsed for pg in pages):
+        return None
+    return sum(len(els) for _pg, els in _same_dict_word(pages, el))
 
 
 def _rpc_textFontChoices(_s: WebSession, _args: dict) -> dict:
@@ -733,6 +775,7 @@ def _rpc_editableText(s: WebSession, args: dict) -> dict:
         # 「元のフォント」を選んだときに太字を選べるか (手の書体ではなく元の書体で決める)
         "origBoldAllowed": text_style.allows_bold(el.font_family),
         "sameCount": len(_same_word(pg, el)),
+        "allCount": _all_count(s, el),
         "coverBox": text_style.has_cover_box(el),
         "coverBoxLocked": text_style.is_cover_box_locked(el),
         "canRevert": text_style.is_raw_edited(el),
@@ -849,17 +892,10 @@ def _rpc_revertText(s: WebSession, args: dict) -> dict:
     return {}
 
 
-def _rpc_editText(s: WebSession, args: dict) -> dict:
-    """文字を手で直す (Undo 1 回で戻る)。``scope="page"`` は押した時点で
-    選んだ要素と文言が同じ編集対象すべてへ、``changes`` にある項目だけを当てる。"""
-    pg = page_arg(s, args)
-    el = _edit_target(pg, args.get("elId"))
-    scope = args.get("scope")
-    if scope not in _EDIT_SCOPES:
-        raise ValueError("適用の範囲の指定が正しくありません。")
-    ch = _edit_changes(args.get("changes"))
-    targets = [el] if scope == "one" else _same_word(pg, el)
-    # 全要素の値を先に求める。1 つでも弾かれたら何も変えない。
+def _page_edits(
+    el: TextElement, targets: List[TextElement], ch: dict
+) -> List[Tuple[TextElement, dict]]:
+    """`targets` へ当てる値を先に求める。1 つでも弾かれたら `ValueError` で何も変えない。"""
     edits = []
     for t in targets:
         part = ch
@@ -869,6 +905,35 @@ def _rpc_editText(s: WebSession, args: dict) -> dict:
             part = {k: v for k, v in ch.items() if k != "coverBox"}
         if part:
             edits.append((t, _text_edit(t, part)))
+    return edits
+
+
+def _edit_all_pages(s: WebSession, el: TextElement, ch: dict) -> dict:
+    """`scope="all"`: 全ファイルの全ページの、文言が同じ辞書置換の文字へ当てる (Undo 1 回)。"""
+    if not _is_dict_text(el):
+        raise ValueError(_ALL_DICT_ONLY)
+    groups = _same_dict_word((p for _fi, _pi, p in s.all_pages()), el)
+    planned = [(pg, _page_edits(el, els, ch)) for pg, els in groups]
+    with s.undo.macro():
+        for pg, edits in planned:
+            _push_if_changed(s, EditTextCommand(pg, edits))
+    return {"count": sum(len(edits) for _pg, edits in planned)}
+
+
+def _rpc_editText(s: WebSession, args: dict) -> dict:
+    """文字を手で直す (Undo 1 回で戻る)。``scope="page"`` は押した時点で
+    選んだ要素と文言が同じ編集対象すべてへ、``changes`` にある項目だけを当てる。
+    ``scope="all"`` は同じことを、辞書で置き換えた文字だけについて全ページへ当てる。"""
+    pg = page_arg(s, args)
+    el = _edit_target(pg, args.get("elId"))
+    scope = args.get("scope")
+    if scope not in _EDIT_SCOPES:
+        raise ValueError("適用の範囲の指定が正しくありません。")
+    ch = _edit_changes(args.get("changes"))
+    if scope == "all":
+        return _edit_all_pages(s, el, ch)
+    targets = [el] if scope == "one" else _same_word(pg, el)
+    edits = _page_edits(el, targets, ch)
     _push_if_changed(s, EditTextCommand(pg, edits))
     return {"count": len(edits)}
 

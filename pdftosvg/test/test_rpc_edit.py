@@ -14,7 +14,7 @@ from dictionary import apply as dict_apply
 from export import pdf_layout, svg_exporter
 from export.pdf_layout import page_to_pdf_spec
 from export.svg_exporter import page_to_svg
-from model.document import Page
+from model.document import Document, Page
 from model.elements import DictMatch, ManualStyle, PathElement, Rect, RectElement
 from model.fonts import EDIT_FONTS
 from model.pdf_ops import RectOp, TextOp
@@ -282,6 +282,7 @@ def test_editable_reports_values_and_same_count():
         "origBold": True,
         "origBoldAllowed": True,
         "sameCount": 2,
+        "allCount": 2,
         "coverBox": False,
         "coverBoxLocked": False,
         "canRevert": False,
@@ -364,7 +365,7 @@ def test_bold_on_and_off():
         {"bold": "yes"},
         {"text": 5},
         {},
-        {"size": 9, "scope": "all"},  # 知らない適用の範囲
+        {"size": 9, "scope": "book"},  # 知らない適用の範囲
     ],
 )
 def test_bad_changes_rejected(changes):
@@ -837,3 +838,70 @@ def test_rule_conditions_match_the_server():
     for name in names:
         value = re.search(rf"\bRULE_{name} = ([\d.]+);", source)[1]
         assert float(value) == getattr(commands, f"_RULE_{name}"), name
+
+
+# ---- 全ページへの適用 ----
+def _two_files():
+    """2 ファイル x 2 ページ。各ページに辞書で置換した「売上高」を 1 つずつ持つ。"""
+    els = [_replaced("Sales", "売上高", 10, 20) for _ in range(4)]
+    pages = [Page(0, 300, 300, elements=[e]) for e in els]
+    s = open_session(pages[0], pages[1])
+    s.docs.append(Document(source_path="b.pdf", pages=[pages[2], pages[3]]))
+    return s, els
+
+
+def _all(s, el, **changes):
+    return call(s, "editText", elId=el.id, scope="all", changes=changes)
+
+
+def test_edit_text_all_applies_across_files():
+    s, els = _two_files()
+    assert _all(s, els[0], text="営業収益") == {"count": 4}
+    assert [e.text for e in els] == ["営業収益"] * 4
+
+
+def test_edit_text_all_one_undo():
+    s, els = _two_files()
+    _all(s, els[0], text="営業収益")
+    r = call(s, "undo")
+    assert [e.text for e in els] == ["売上高"] * 4
+    assert len(r["pages"]) == 4
+
+
+def test_edit_text_all_skips_other_wording():
+    s, els = _two_files()
+    els[2].text = "売上"
+    assert _all(s, els[0], text="営業収益") == {"count": 3}
+    assert els[2].text == "売上"
+
+
+def test_edit_text_all_skips_raw_text():
+    s, els = _two_files()
+    raw = text("売上高", 10, 60)
+    s.docs[1].pages[0].elements.append(raw)
+    _all(s, els[0], text="営業収益")
+    assert raw.text == "売上高"
+
+
+def test_edit_text_all_rejects_non_dict():
+    raw = text("売上高", 10, 20)
+    s = _page(raw)
+    with pytest.raises(ValueError, match="すべてのページ"):
+        _all(s, raw, size=9)
+    added = call(s, "addCover", rect={"x": 50, "y": 50, "w": 60, "h": 20}, text="追加")
+    cover = by_id(s, added["elId"])
+    with pytest.raises(ValueError, match="すべてのページ"):
+        _all(s, cover, size=9)
+
+
+def test_editable_text_all_count():
+    s, els = _two_files()
+    assert call(s, "editableText", elId=els[0].id)["allCount"] == 4
+    s.docs[1].pages[1].parsed = False
+    assert call(s, "editableText", elId=els[0].id)["allCount"] is None
+    s.docs[1].pages[1].parsed = True
+    raw = text("売上高", 10, 60)
+    s.docs[0].pages[0].elements.append(raw)
+    assert call(s, "editableText", elId=raw.id)["allCount"] == 0
+    added = call(s, "addCover", rect={"x": 50, "y": 50, "w": 60, "h": 20}, text="追加")
+    assert call(s, "editableText", elId=added["elId"])["allCount"] == 0
