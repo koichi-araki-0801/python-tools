@@ -51,6 +51,26 @@ _REQUEST_TIMEOUT = 10.0
 # (`_CLIENT_CLOSE_WAIT`) も枠を持つので、閉じてすぐ張り直すクライアントは一時的に 2 枠を使う。
 _MAX_CONNECTIONS = 32
 
+# 終了の合図 (`/quit`) を受けてから、本当に終わるまで待つ秒数。画面の再読み込みでも同じ合図が
+# 来るので、待つ間に開き直した画面から知らせが届けば終わらない。画面が知らせを送る間隔
+# (`ping-worker.js`) より長くする。
+# ⚠ graph-editor (`app.py` の同名定数と関数) との並行実装。値ごと揃えること。
+_QUIT_GRACE = 5
+
+
+def request_quit(server):
+    """終了の合図を受けた。`_QUIT_GRACE` 秒のあいだ画面から何も届かなければ終わる。"""
+    seen = server.last_seen
+
+    def quit_if_silent():
+        if server.last_seen == seen:
+            server.quit_event.set()
+
+    timer = threading.Timer(_QUIT_GRACE, quit_if_silent)
+    timer.daemon = True
+    timer.start()
+
+
 # 応答を送った後、クライアントが接続を閉じるのを待つ上限 (秒、接続単位の絶対期限)。
 # サーバが先に閉じるとサーバ側に TIME_WAIT が残り、Edge が同じ接続元ポートを直後に使い直した
 # とき (大きなアップロードの直後) に Windows がその SYN を無視して 1 秒で失敗する (2026-09-29
@@ -157,7 +177,7 @@ class _Handler(origin_guard.GuardedHTTPRequestHandler):
             self._handle_upload()
         elif path == "/quit":
             self._send(204)
-            self.server.quit_event.set()
+            request_quit(self.server)
         elif path == "/ping":
             self._send(204)
         else:

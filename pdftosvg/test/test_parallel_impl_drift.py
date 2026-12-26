@@ -39,8 +39,11 @@ PDF_TO_SVG_DIR = Path(__file__).resolve().parents[1]
 GRAPH_EDITOR_FILES_READ: tuple[str, ...] = (
     "graph-editor/app.py",
     "graph-editor/resources/web/js/utils.js",
+    "graph-editor/resources/web/js/ping-worker.js",
 )
-_GE_APP, _GE_UTILS_JS = (_REPO_ROOT / rel for rel in GRAPH_EDITOR_FILES_READ)
+_GE_APP, _GE_UTILS_JS, _GE_PING_JS = (
+    _REPO_ROOT / rel for rel in GRAPH_EDITOR_FILES_READ
+)
 
 # graph-editor 側の `app.py` を読み込むときの別名。こちらにも `src/app.py` があり、素の
 # `app` で読むと**どちらか一方が他方を上書きする**ため、必ず別名で読む。
@@ -232,6 +235,34 @@ def test_connection_resource_limits_match():
     assert inspect.getsource(
         server._BoundedThreadingHTTPServer.process_request
     ) == inspect.getsource(other._BoundedThreadingHTTPServer.process_request)
+
+
+# ── 終了 ──
+
+
+def _ping_interval(path: Path) -> float:
+    """生存の知らせの間隔 (秒)。"""
+    found = re.search(r"PING_INTERVAL_MS = (\d+);", path.read_text(encoding="utf-8"))
+    return int(found.group(1)) / 1000
+
+
+def test_shutdown_rules_match():
+    """終了の合図の待ち方と見張りが一致し、待つ長さが知らせの間隔より長いこと。
+
+    再読み込みでは、終了の合図と新しい画面の知らせの届く順が入れ替わりうる。待つ間に次の
+    知らせが必ず届く長さにしておかないと、開いている画面の下でサーバが終わる。
+    """
+    import app as ours
+
+    other = _graph_editor_app()
+    for name, mine in (("request_quit", server), ("_idle_watchdog", ours)):
+        assert inspect.getsource(getattr(mine, name)) == inspect.getsource(
+            getattr(other, name)
+        )
+    assert ours._IDLE_TIMEOUT == other._IDLE_TIMEOUT
+    assert server._QUIT_GRACE == other._QUIT_GRACE
+    interval = _ping_interval(_REPO_ROOT / "pdftosvg/resources/web/ping-worker.js")
+    assert interval == _ping_interval(_GE_PING_JS) < server._QUIT_GRACE
 
 
 # ── Edge の起動引数 ──

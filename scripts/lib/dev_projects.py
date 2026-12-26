@@ -86,7 +86,7 @@ PROJECTS: tuple[_Project, ...] = (
         pins=("pdftosvg/pymupdf-pin.txt",),
         unit_steps=(("pdftosvg",),),
         e2e_steps=(("pdftosvg", "-m", "e2e"),),
-        # graph-editor の 2 ファイルは pdftosvg の drift テスト
+        # graph-editor の 3 ファイルは pdftosvg の drift テスト
         # (`test_parallel_impl_drift.py` の `GRAPH_EDITOR_FILES_READ`) が読むもの。
         triggers=(
             "pdftosvg/",
@@ -94,6 +94,7 @@ PROJECTS: tuple[_Project, ...] = (
             "docs/_build/",
             "graph-editor/app.py",
             "graph-editor/resources/web/js/utils.js",
+            "graph-editor/resources/web/js/ping-worker.js",
         ),
         needs_edge=True,
         setup_bat="pdftosvg/setup-dev.bat",

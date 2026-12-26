@@ -61,12 +61,17 @@ def _find_edge():
 
 
 def _idle_watchdog(server):
-    """ハートビート途絶を見張り、最終アクセスから _IDLE_TIMEOUT 秒で self-shutdown する。
-    Edge 経路・フォールバック経路の共通の終了バックストップ。窓を閉じた時の /quit ビーコンが
-    本来の終了契機で、これはビーコン不達/タブクラッシュ時の保険。
-    quit_event が立つまで _IDLE_TIMEOUT/4 ごとに確認する。"""
+    """画面からの知らせ (`/ping`) が `_IDLE_TIMEOUT` 秒とだえたら終わらせる。
+
+    窓を閉じたときの `/quit` が本来の合図で、これは届かなかったときの保険。とだえているのを
+    続けて 2 周見てから終える。PC がスリープから戻った直後は、画面の知らせより先にここが動く
+    ことがあり、1 周で終えると開いている画面の下でサーバが終わる。
+    """
+    silent = False
     while not server.quit_event.wait(_IDLE_TIMEOUT / 4):
-        if time.monotonic() - server.last_seen > _IDLE_TIMEOUT:
+        was_silent = silent
+        silent = time.monotonic() - server.last_seen > _IDLE_TIMEOUT
+        if silent and was_silent:
             server.quit_event.set()
             return
 
@@ -286,7 +291,8 @@ def main() -> int:
     # サーバの寿命は起動した msedge.exe プロセスの終了に縛らない。終了契機は窓を閉じた時の
     # /quit ビーコンと、ハートビート途絶を見張る watchdog に一本化する (Edge・既定ブラウザ
     # 共通)。これにより Edge のコールド再起動で起動プロセスが早期終了してもサーバが落ちず、
-    # 初回起動から成功する。proc は終了時に Edge を片付けるためのハンドルとしてのみ保持する。
+    # 初回起動から成功する。終わるときも msedge.exe は止めない。既定のプロファイルで開くので、
+    # 利用者が見ているほかの Edge の窓も一緒に閉じてしまう。
     try:
         if proc is None:
             webbrowser.open(url)
@@ -305,8 +311,6 @@ def main() -> int:
     finally:
         server.shutdown()
         server.server_close()
-        if proc is not None and proc.poll() is None:
-            proc.terminate()
         # PDF/JSON 一時をまとめて削除 (run_tmp ごと)。まだ掴まれている可能性に備え ignore_errors。
         if run_tmp is not None:
             shutil.rmtree(run_tmp, ignore_errors=True)

@@ -105,9 +105,7 @@ def _load_resources():
 # 127.0.0.1 に bind するだけでは外部ページからの副作用を防げない。攻撃者ページの
 # `fetch(..., {mode:'no-cors'})` や `navigator.sendBeacon()` は応答を読めなくても
 # **リクエストは確実に届く**ため、`/quit` で編集中の全内容を捨てさせたり、`/ping` を打ち続けて
-# idle watchdog を無効化しゾンビサーバを維持したりできてしまう。`/quit` は `main()` の
-# `finally` で `msedge.exe` へ `proc.terminate()` を撃つので、既定プロファイル起動 (隔離
-# user-data-dir を付けないのが正典) ではユーザーの他の Edge 窓まで巻き添えになりうる。
+# idle watchdog を無効化しゾンビサーバを維持したりできてしまう。
 # さらに短 TTL DNS で攻撃者ドメインを 127.0.0.1 へ再束縛されるとブラウザから見て同一オリジンに
 # なる (DNS リバインディング)。よって「どこから来たか」を `Host` と `Origin` で検査する。
 #
@@ -531,6 +529,26 @@ _REQUEST_TIMEOUT = 10.0
 # ⚠ pdftosvg (`server.py` の同名定数) との並行実装。値ごと揃えること。
 _MAX_CONNECTIONS = 32
 
+# 終了の合図 (`/quit`) を受けてから、本当に終わるまで待つ秒数。画面の再読み込みでも同じ合図が
+# 来るので、待つ間に開き直した画面から知らせが届けば終わらない。画面が知らせを送る間隔
+# (`ping-worker.js`) より長くする。
+# ⚠ pdftosvg (`server.py` の同名定数と関数) との並行実装。値ごと揃えること。
+_QUIT_GRACE = 5
+
+
+def request_quit(server):
+    """終了の合図を受けた。`_QUIT_GRACE` 秒のあいだ画面から何も届かなければ終わる。"""
+    seen = server.last_seen
+
+    def quit_if_silent():
+        if server.last_seen == seen:
+            server.quit_event.set()
+
+    timer = threading.Timer(_QUIT_GRACE, quit_if_silent)
+    timer.daemon = True
+    timer.start()
+
+
 # 応答を送った後、クライアントが接続を閉じるのを待つ上限 (秒、接続単位の絶対期限)。
 # サーバが先に閉じるとサーバ側に TIME_WAIT が残り、Edge が同じ接続元ポートを直後に使い直した
 # とき (大きな要求の直後) に Windows がその SYN を無視して 1 秒で失敗する (2026-09-29 に
@@ -652,7 +670,7 @@ class _Handler(_GuardedHandler):
         path = urlsplit(self.path).path
         if path == "/quit":
             self._send(204)
-            self.server.quit_event.set()
+            request_quit(self.server)
         elif (
             path == "/ping"
         ):  # 生存ハートビート (`/ping`。フォールバック経路の watchdog 用)
@@ -685,12 +703,17 @@ def _find_edge():
 
 
 def _idle_watchdog(server):
-    """ハートビート途絶を見張り、最終アクセスから `_IDLE_TIMEOUT` 秒で self-shutdown する。
-    Edge 経路・フォールバック経路の共通の終了バックストップ。窓を閉じた時の `/quit` ビーコンが
-    本来の終了契機で、これはビーコン不達/タブクラッシュ時の保険。
-    `quit_event` が立つまで `_IDLE_TIMEOUT/4` ごとに起きて経過を確認する。"""
+    """画面からの知らせ (`/ping`) が `_IDLE_TIMEOUT` 秒とだえたら終わらせる。
+
+    窓を閉じたときの `/quit` が本来の合図で、これは届かなかったときの保険。とだえているのを
+    続けて 2 周見てから終える。PC がスリープから戻った直後は、画面の知らせより先にここが動く
+    ことがあり、1 周で終えると開いている画面の下でサーバが終わる。
+    """
+    silent = False
     while not server.quit_event.wait(_IDLE_TIMEOUT / 4):
-        if time.monotonic() - server.last_seen > _IDLE_TIMEOUT:
+        was_silent = silent
+        silent = time.monotonic() - server.last_seen > _IDLE_TIMEOUT
+        if silent and was_silent:
             server.quit_event.set()
             return
 
@@ -1088,7 +1111,8 @@ def main():
     # サーバの寿命は起動した `msedge.exe` プロセスの終了に縛らない。終了契機は窓を閉じた時の
     # `/quit` ビーコンと、ハートビート途絶を見張る watchdog に一本化する (Edge・既定ブラウザ
     # 共通)。これにより Edge のコールド再起動で起動プロセスが早期終了してもサーバが落ちず、
-    # 初回起動から成功する。`proc` は終了時に Edge を片付けるためのハンドルとしてのみ保持する。
+    # 初回起動から成功する。終わるときも `msedge.exe` は止めない。既定のプロファイルで開くので、
+    # 利用者が見ているほかの Edge の窓も一緒に閉じてしまう。
     try:
         if proc is None:
             webbrowser.open(url)
@@ -1107,8 +1131,6 @@ def main():
     finally:
         server.shutdown()
         server.server_close()
-        if proc is not None and proc.poll() is None:
-            proc.terminate()
         # opt-in 時のみ存在する Edge ログの後始末 (上限超過分の切り詰め)。
         _trim_edge_log(edge_log, log)
 

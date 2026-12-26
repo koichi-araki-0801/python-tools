@@ -8,13 +8,19 @@ import io
 import json
 import os
 import re
+import threading
 import zipfile
 from pathlib import Path
 
+import config
 import pymupdf
 import pytest
+from dictionary.store import DictionaryStore
 from PIL import Image
 from playwright.sync_api import expect
+from web import server as web_server
+from web.rpc_common import WebSession
+from web.undo_stack import UndoStack
 
 from .e2e_server import TOKEN
 
@@ -26,12 +32,13 @@ FIXTURE = os.path.join(os.path.dirname(__file__), "fixtures", "sample.pdf")
 
 
 def reset_session(page):
-    """サーバに残っている文書と辞書を空にする。
+    """サーバに残っている文書と辞書を空にし、残っていた文書の数を返す。
 
     テストの最後ではなく最初に行う。最後だと、途中で落ちたときに次のテストへ残る。
     """
-    page.evaluate("""async () => {
+    return page.evaluate("""async () => {
         const w = window;
+        const left = (await w.rpc("state")).files.length;
         for (let i = 0; i < 20; i++) {
             const st = await w.rpc("state");
             if (!st.files.length) break;
@@ -39,12 +46,14 @@ def reset_session(page):
         }
         const dict = await w.rpc("dictList");
         for (const e of dict.entries) await w.rpc("dictDelete", { id: e.id });
+        return left;
     }""")
 
 
 def open_home(page):
     page.goto(f"/?token={TOKEN}")
-    reset_session(page)
+    if reset_session(page):
+        page.reload()  # 画面は、前のテストの文書を出し直している
 
 
 def pick_files(page, *files, button="#btn-pick"):
@@ -3549,3 +3558,40 @@ def test_export_asks_format_then_range_then_shows_the_summary(e2e_page, vector_p
     ]
     assert tops == sorted(tops)
     expect(page.locator("#export-summary")).to_contain_text("ページの編集")
+
+
+# ── 再読み込み ──
+
+
+@pytest.fixture
+def live_server(monkeypatch):
+    """終了の合図を見られるように、テストと同じプロセスで動かすサーバ。"""
+    monkeypatch.setattr(web_server, "_QUIT_GRACE", 4)
+    session = WebSession(DictionaryStore(), UndoStack())
+    root = str(config.resource_path("web"))
+    srv = web_server.create_server(root, session, token=TOKEN)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield srv
+    srv.shutdown()
+    srv.server_close()
+
+
+def test_reload_keeps_the_app_alive(e2e_page, live_server):
+    """メニューから再読み込みしても終わらない。キーは、入力欄にいても効かない。"""
+    srv = live_server
+    url = f"http://127.0.0.1:{srv.server_address[1]}"
+    page = e2e_page.context.browser.new_page(base_url=url)
+    load(page, FIXTURE)
+    next_step(page, 2)
+    page.click('[data-tab="dict"]')
+    page.click("#dict-src")
+    page.evaluate("() => { window.__before = 1; }")
+    for key in ("F5", "Control+r", "Control+Shift+R"):
+        page.keyboard.press(key)
+    assert page.evaluate("() => window.__before") == 1
+    page.reload()
+    page.wait_for_function("() => !!window.__state")
+    # 終了を待つ長さを過ぎても生きている
+    assert srv.quit_event.wait(web_server._QUIT_GRACE + 1) is False
+    expect(page.locator("#file-cards .file-card")).to_have_count(1)
+    page.close()

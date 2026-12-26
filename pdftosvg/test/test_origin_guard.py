@@ -34,8 +34,9 @@ _DEFAULT = object()
 
 
 @pytest.fixture
-def server():
+def server(monkeypatch):
     """`create_server` で組んだ実サーバ を空きポートで動かす。"""
+    monkeypatch.setattr(server_mod, "_QUIT_GRACE", 0.2)
     session = WebSession(DictionaryStore(), UndoStack())
     srv = create_server(str(config.resource_path("web")), session)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -127,8 +128,28 @@ def test_quit_beacon_sets_quit_event(server, in_query):
     else:
         status, _, _ = _post(server, "/quit")
     assert status == 204
-    # 合図は 204 を送った後に立つので、少し待つ
+    # 再読み込みでも同じ合図が来るので、すぐには終わらない
+    assert server.quit_event.is_set() is False
     assert server.quit_event.wait(5) is True
+
+
+@pytest.mark.parametrize(
+    "method, target, token, quits",
+    [
+        ("POST", "/ping", _DEFAULT, False),  # 開き直した画面からの知らせ
+        ("POST", "/ping", None, True),
+        ("GET", "/", None, True),
+    ],
+    ids=["ping", "ping without token", "get"],
+)
+def test_reloaded_page_cancels_quit(server, method, target, token, quits):
+    """画面を開き直しただけなら終わらない。外から届く要求では、終了を取り消せない。"""
+    _post(server, "/quit")
+    if method == "GET":
+        _request(server.server_address[1], "GET", target)
+    else:
+        _post(server, target, token=token)
+    assert server.quit_event.wait(server_mod._QUIT_GRACE * 4) is quits
 
 
 # ── 辞書を書き換える RPC ──

@@ -6,7 +6,9 @@
 # 実ブラウザで固定する。
 import os
 import re
+import threading
 
+import app
 import pytest
 
 pytestmark = [pytest.mark.browser, pytest.mark.e2e]
@@ -394,3 +396,24 @@ def test_shortcuts_gate_by_step_and_focus_and_arrow_repeat_does_not_pile_up_hist
     assert hist() == before + 1
     page.keyboard.press("Control+z")
     assert tx() == {"x": 0, "y": 0}
+
+
+def test_reload_keeps_the_app_alive(edge_browser, monkeypatch):
+    """メニューから再読み込みしても終わらない。キーは、入力欄にいても効かない。"""
+    monkeypatch.setattr(app, "_QUIT_GRACE", 4)
+    srv = app.create_server()
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    page = edge_browser.new_page()
+    page.goto(f"http://127.0.0.1:{srv.server_address[1]}/?token={srv.guard_token}")
+    page.wait_for_function("() => !!window.__editor")
+    page.evaluate("() => { window.__before = 1; }")
+    for key in ("F5", "Control+r", "Control+Shift+R"):
+        page.keyboard.press(key)
+    assert page.evaluate("() => window.__before") == 1
+    page.reload()
+    page.wait_for_function("() => !!window.__editor")
+    # 終了を待つ長さを過ぎても生きている
+    assert srv.quit_event.wait(app._QUIT_GRACE + 1) is False
+    page.close()
+    srv.shutdown()
+    srv.server_close()

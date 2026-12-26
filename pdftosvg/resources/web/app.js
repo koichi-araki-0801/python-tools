@@ -245,6 +245,15 @@ import {
     });
   }
 
+  /** 画面を再読み込みしたとき、サーバに残っているファイルを出し直す。 */
+  async function restoreFiles() {
+    await reloadState();
+    if (!S.TOTAL) { return; }
+    renderFileCards();
+    render();
+    runParseLoop();
+  }
+
   async function doLoad() { await addFiles(await pickPdfFiles()); }
 
   // ── (1) ファイルカード ──
@@ -1354,6 +1363,10 @@ import {
 
   /** キーボードのショートカット。扱ったときだけ、ブラウザの標準の動きを止める */
   function wireShortcuts() {
+    // 再読み込みのキーは、どこにいても効かなくする (選んだものや打ちかけの文字が消える)
+    window.addEventListener("keydown", function (e) {
+      if (e.key === "F5" || (e.ctrlKey && e.key.toLowerCase() === "r")) { e.preventDefault(); }
+    }, true);
     var pressing = false; // マウスのボタンを押している間か
     window.addEventListener("mousedown", function () { pressing = true; }, true);
     ["mouseup", "blur"].forEach(function (ev) { window.addEventListener(ev, function () { pressing = false; }, true); });
@@ -1414,5 +1427,6 @@ import {
     wireStatic();
     render();
     startLifecycle();
+    restoreFiles();
   });
 })();

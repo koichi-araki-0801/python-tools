@@ -3,11 +3,12 @@
 // =============================================================================
 // サーバ (`app.py`) は、知らせが 60 秒とだえると終了する。画面の側のタイマーは、閉じる前の確認を
 // 出している間は止まるので、止まらない Worker から送る。
-const PING_INTERVAL_MS = 10000;
+// サーバが終了の合図を受けてから待つ長さ (`app.py` の `_QUIT_GRACE`) より短くする
+const PING_INTERVAL_MS = 3000;
 
 /** `main.js` が送り方 (トークンの入ったヘッダ) を 1 回渡す。 */
 self.onmessage = (e) => {
-  setInterval(() => {
-    fetch("/ping", { method: "POST", headers: e.data }).catch(() => {});
-  }, PING_INTERVAL_MS);
+  const ping = () => { fetch("/ping", { method: "POST", headers: e.data }).catch(() => {}); };
+  ping(); // 再読み込みの直後に、終了の合図を取り消す
+  setInterval(ping, PING_INTERVAL_MS);
 };

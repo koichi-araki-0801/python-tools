@@ -12,6 +12,9 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
+import time
+import types
 from pathlib import Path
 
 import app
@@ -167,3 +170,44 @@ def test_cleanup_survives_a_missing_file(log, user_area):
 def test_env_flag_truthiness(monkeypatch, value, expected):
     monkeypatch.setenv("PDFTOSVG_TEST_FLAG", value)
     assert app._env_flag("PDFTOSVG_TEST_FLAG") is expected
+
+
+# ── 終了の見張りと後始末 ──
+
+
+@pytest.mark.parametrize(
+    "seen_again, quits", [(False, True), (True, False)], ids=["silent", "woke up"]
+)
+def test_watchdog_waits_one_more_turn(monkeypatch, seen_again, quits):
+    """PC がスリープから戻った直後は、画面の知らせより先に見張りが動くことがある。"""
+    monkeypatch.setattr(app, "_IDLE_TIMEOUT", 0.4)  # 見張りは 0.1 秒おき
+    server = types.SimpleNamespace(quit_event=threading.Event())
+    server.last_seen = time.monotonic() - 3600
+    threading.Thread(target=app._idle_watchdog, args=(server,), daemon=True).start()
+    assert server.quit_event.wait(0.15) is False  # 1 周目では終わらない
+    if seen_again:
+        server.last_seen = time.monotonic()
+    assert server.quit_event.wait(0.25) is quits
+    server.quit_event.set()
+
+
+def test_closing_the_app_leaves_edge_running(monkeypatch, tmp_path):
+    """起動した msedge.exe は、利用者がほかの窓でも使っていることがある。"""
+    monkeypatch.setattr(config, "_resolved_data_dir", tmp_path)
+    monkeypatch.setattr(app.tempfile, "tempdir", None)
+    real, started = app.create_server, []
+
+    def create_and_quit(*args, **kwargs):
+        server = real(*args, **kwargs)
+        server.quit_event.set()
+        return server
+
+    def popen(args):
+        started.append(types.SimpleNamespace(pid=1, wait=lambda: 0, poll=lambda: None))
+        return started[0]  # `terminate` を持たないので、呼ぶと落ちる
+
+    monkeypatch.setattr(app, "create_server", create_and_quit)
+    monkeypatch.setattr(app, "_find_edge", lambda: "msedge.exe")
+    monkeypatch.setattr(app.subprocess, "Popen", popen)
+    app.main()
+    assert started

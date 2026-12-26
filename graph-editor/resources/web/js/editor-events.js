@@ -72,6 +72,11 @@ function wireWizard(ed) {
 // ── 4. キーボード (ショートカット / 矢印ナッジ) ──
 
 function wireKeyboard(ed) {
+  // 再読み込みのキーは、どこにいても効かなくする。調整は画面の側にしか無いので、押し間違えると消える
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "F5" || (e.ctrlKey && e.key.toLowerCase() === "r")) { e.preventDefault(); }
+  }, true);
+
   window.addEventListener("keydown", (e) => {
     // 受理条件は `utils.js` の `acceptsShortcut` に集約する。判定を各ショートカットの中へ
     // 散らすと、足すたびにガードを書き忘れる (現に矢印だけがフォーカスを見ていた)。
