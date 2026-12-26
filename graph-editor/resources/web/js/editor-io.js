@@ -233,10 +233,7 @@ async function save(ed) {
   downloadSvg(out, ed.name || "edited.svg");
   ed.setStatus("ダウンロードフォルダに保存しました", "ok");
   const it = ed.items.find((i) => i.id === ed.currentId);
-  if (it) {
-    it.edited = true;
-    it.saved = out; // 別のファイルへ移って戻ってきたときは、保存した内容を開く
-  }
+  if (it) { it.saved = out; } // 別のファイルへ移って戻ってきたときは、保存した内容を開く
   ed.labels.forEach((s) => s.markSaved());
   ed.renderList();
 }
@@ -318,30 +315,45 @@ async function openFiles(ed) {
   await addAndOpen(ed, files);
 }
 
-/** ドラッグ＆ドロップされた .svg ファイルを取り込む (手順1 のドロップゾーン) */
+/** ドラッグ＆ドロップされた .svg ファイルを取り込む (画面のどこに落としてもよい) */
 async function handleDrop(ed, dt) {
-  if (!dt) { return; }
+  if (!dt || !(dt.files || []).length) { return; }
   const dropped = [...(dt.files || [])].filter((f) => /\.svg$/i.test(f.name) || f.type === "image/svg+xml");
   if (!dropped.length) { ed.setStatus("SVG ファイルをドロップしてください"); return; }
-  const files = [];
-  for (const file of dropped) {
-    try { files.push({ name: file.name, content: await file.text() }); }
-    catch (e) { files.push({ name: file.name, content: "", error: String(e) }); }
-  }
-  await addAndOpen(ed, files);
+  await addAndOpen(ed, dropped);
 }
 
-/** 取得済みファイル群を items へ登録し、先頭を開いて手順2 へ進む (openFiles / D&D 共通) */
-async function addAndOpen(ed, files) {
+/** ファイルの中身を読む。読めなかったものは除き、名前を知らせる */
+async function readFiles(ed, files) {
+  const read = [];
+  const failed = [];
+  for (const file of files) {
+    try { read.push({ name: file.name, content: await file.text() }); }
+    catch { failed.push(`${file.name}: ファイルを読み取れませんでした`); }
+  }
+  if (failed.length) { ed.setStatus(failed.join(" / "), "err"); }
+  return read;
+}
+
+/** 一覧の `item` を開いて手順 2 へ進む。読めず、ほかに開いているものも無ければ手順 1 へ戻る
+ *  (理由は `load` が知らせる)。 */
+async function openItem(ed, item) {
+  if (await switchTo(ed, item)) { ed.goPhase(2); }
+  else if (!ed.svg) { ed.goPhase(1); }
+}
+
+/** 選んだファイルを読んで items へ登録し、先頭を開く (openFiles / D&D 共通) */
+async function addAndOpen(ed, picked) {
+  const files = await readFiles(ed, picked);
+  if (!files.length) { return; }
   // 同名でも別ファイルとして区別したいので `name` で重複排除せず、各々へ一意 `id` を振る。
   const added = files.map((f) => {
-    const it = { ...f, id: ++ed._itemSeq, edited: false };
+    const it = { ...f, id: ++ed._itemSeq };
     ed.items.push(it);
     return it;
   });
   ed.renderList();
-  if (await switchTo(ed, added[0])) { ed.goPhase(2); }
-  else if (!ed.svg) { ed.goPhase(1); } // 読めなかった。理由は `load` が知らせている
+  await openItem(ed, added[0]);
 }
 
 /** `<input type=file>` で SVG を選ぶ (複数可)。選ばなければ空の配列 */
@@ -353,15 +365,11 @@ function pickFiles() {
     input.multiple = true;
     input.style.display = "none";
     let done = false;
-    const finish = async () => {
+    const finish = () => {
       if (done) { return; }
       done = true;
-      const out = [];
-      for (const file of [...(input.files || [])]) {
-        out.push({ name: file.name, content: await file.text() });
-      }
       input.remove();
-      resolve(out);
+      resolve([...(input.files || [])]);
     };
     input.addEventListener("change", finish);
     // キャンセル検知 (`focus` が戻り `files` が空なら空配列で解決)
@@ -373,4 +381,4 @@ function pickFiles() {
   });
 }
 
-export { load, switchTo, save, bakeSvg, openFiles, handleDrop };
+export { load, openItem, save, bakeSvg, openFiles, handleDrop };

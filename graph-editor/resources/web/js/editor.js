@@ -47,7 +47,7 @@ class Editor {
     this._leaderStyle = null;// 新規 leader 用 stroke 属性のキャッシュ
     this._byName = null;     // 名前 → 同名のスライスとラベル (`sliceFor` が作る)
     this._sliceAnchor = null;// スライスの <path> → 中心角リム点 {x,y}|null のキャッシュ
-    this.items = [];         // 読み込んだファイル群 (メモリ保持) … {id, name, content, edited?}
+    this.items = [];         // 読み込んだファイル群 (メモリ保持) … {id, name, content, saved?}
     this._itemSeq = 0;       // items に振る一意 id の採番 (同名でも区別する)
     this._loadSeq = 0;       // load() 再入の後勝ち判定 (fonts.ready 待ちのレース回避)
 
@@ -99,6 +99,7 @@ class Editor {
       this.dom.btnNext.disabled = n === 1 && !this.svg;
     }
     if (this.dom.navHint) { this.dom.navHint.style.display = n === 2 ? "" : "none"; }
+    if (n === 1) { render.renderOpenList(this); } // 「保存済み」の印を今の状態に合わせる
     this.updateChrome();
   }
 
@@ -440,8 +441,8 @@ class Editor {
   // ── 10. SVG 読込 & セットアップ — editor-io.js へ委譲 ──
 
   async load(item) { return io.load(this, item); }
-  /** 一覧からファイルを開く (保存していない調整があれば確認する)。戻り値は開いた状態になったか。 */
-  async switchTo(item) { return io.switchTo(this, item); }
+  /** 一覧からファイルを開く (保存していない調整があれば確認する)。 */
+  async openItem(item) { return io.openItem(this, item); }
 
   // ── 11. ズーム ──
 
@@ -488,6 +489,11 @@ class Editor {
   isLabelEdited(s) {
     if (!s) { return false; }
     return !stateEquals(s, s.initial);
+  }
+
+  /** 一覧の `item` が、保存した後に変わっていないか */
+  isSaved(item) {
+    return !!item.saved && !(item.id === this.currentId && this.hasUnsavedEdits());
   }
 
   /** 開いているファイルに、保存していない調整があるか */

@@ -26,14 +26,13 @@ function wireOpen(ed) {
     ed.dom.dropzone.addEventListener("keydown", (e) => {
       if (e.key === "Enter" || e.key === " ") { e.preventDefault(); ed.openFiles(); }
     });
-    ed.dom.dropzone.addEventListener("dragover", (e) => { e.preventDefault(); ed.dom.dropzone.classList.add("dragover"); });
+    ed.dom.dropzone.addEventListener("dragover", () => ed.dom.dropzone.classList.add("dragover"));
     ed.dom.dropzone.addEventListener("dragleave", () => ed.dom.dropzone.classList.remove("dragover"));
-    ed.dom.dropzone.addEventListener("drop", (e) => {
-      e.preventDefault();
-      ed.dom.dropzone.classList.remove("dragover");
-      ed.handleDrop(e.dataTransfer);
-    });
+    ed.dom.dropzone.addEventListener("drop", () => ed.dom.dropzone.classList.remove("dragover"));
   }
+  // どこに落としても開く。受けないと、Edge がそのファイルを開きに行って画面が失われる
+  window.addEventListener("dragover", (e) => e.preventDefault());
+  window.addEventListener("drop", (e) => { e.preventDefault(); ed.handleDrop(e.dataTransfer); });
   if (ed.dom.btnOpenRail) { ed.dom.btnOpenRail.addEventListener("click", () => ed.openFiles()); }
 }
 

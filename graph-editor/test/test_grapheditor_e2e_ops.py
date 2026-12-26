@@ -631,3 +631,82 @@ def test_browser_dialogs_do_not_open(e2e_page, phase, key):
         [phase, key],
     )
     assert prevented
+
+
+# ── ファイルを開く・保存の印 ──
+
+
+def _drop_on(page, selector, name, content):
+    """`selector` の上でファイルを離す。`dragover` と `drop` が止められたかを返す。"""
+    return page.evaluate(
+        """([selector, name, text]) => {
+            const files = new DataTransfer();
+            files.items.add(new File([text], name, { type: "image/svg+xml" }));
+            return ["dragover", "drop"].map((type) => {
+                const e = new DragEvent(type, { dataTransfer: files, bubbles: true, cancelable: true });
+                document.querySelector(selector).dispatchEvent(e);
+                return e.defaultPrevented;
+            });
+        }""",
+        [selector, name, content],
+    )
+
+
+@pytest.mark.parametrize("selector", ["#canvasPane", "body"])
+def test_file_can_be_dropped_anywhere(e2e_page, selector):
+    page = e2e_page
+    _open_two(page)
+    assert _drop_on(page, selector, "dropped.svg", SVG) == [True, True]
+    page.wait_for_function("() => window.__editor.name === 'dropped.svg'")
+    assert page.evaluate("() => window.__editor.items.length") == 3
+
+
+def test_file_that_cannot_be_read_is_reported(e2e_page):
+    page = e2e_page
+    page.evaluate(
+        """async (svg) => {
+            const bad = { name: "locked.svg", type: "", text: () => Promise.reject(new Error("x")) };
+            await window.__editor.handleDrop({ files: [bad, new File([svg], "good.svg")] });
+        }""",
+        SVG,
+    )
+    toast = page.locator("#toast").inner_text()
+    assert "locked.svg: ファイルを読み取れませんでした" in toast
+    assert page.evaluate("() => window.__editor.items.map((i) => i.name)") == [
+        "good.svg"
+    ]
+
+
+def test_saved_mark_follows_the_edits(e2e_page):
+    page = e2e_page
+    _open_two(page)
+    mark = page.locator(".fileitem.cur .rok")
+
+    def save():
+        with page.expect_download():
+            page.evaluate("() => window.__editor.save()")
+
+    save()
+    assert mark.count() == 1
+    _move_alpha(page)
+    page.wait_for_function("() => !document.querySelector('.fileitem.cur .rok')")
+    page.evaluate("() => window.__editor.goPhase(1)")
+    assert "未保存" in page.locator("#openList .file-card").first.inner_text()
+    page.evaluate("() => window.__editor.goPhase(2)")
+    save()
+    assert mark.count() == 1
+    _answer_dialogs(page, accept=True)
+    page.click("#btnResetAll")
+    page.wait_for_function("() => !document.querySelector('.fileitem.cur .rok')")
+
+
+def test_broken_file_in_the_list_goes_back_to_step_1(e2e_page):
+    page = e2e_page
+    _open_two(page)
+    page.evaluate("""() => {
+        const ed = window.__editor;
+        ed.items[1].content = "not an svg";
+        ed.renderList();
+    }""")
+    page.locator(".fileitem").nth(1).click()
+    page.wait_for_function("() => window.__editor.phase === 1")

@@ -256,6 +256,19 @@ function buildInspector(ed) {
 
 // ── 3. レール (左) / トップバー等のクローム ──
 
+/** 一覧の行 `row` の右端に、保存済みか編集中かの印を付ける。変わったときだけ書き換える */
+function markSaved(ed, row, item) {
+  const state = ed.isSaved(item) ? "saved" : item.id === ed.currentId ? "editing" : "";
+  if (row.dataset.state === state) { return; }
+  row.dataset.state = state;
+  row.querySelector(".rs").innerHTML = {
+    saved: '<span class="rok"><i data-ic="check"></i></span>',
+    editing: '<span class="rdot" title="編集中"></span>',
+    "": "",
+  }[state];
+  drawIcons(row);
+}
+
 /** 左レール: ファイル一覧 + 選択中ファイルのラベル一覧 */
 function buildRail(ed) {
   const list = ed.dom.list;
@@ -271,13 +284,11 @@ function buildRail(ed) {
     const item = document.createElement("div");
     item.className = "fileitem" + (isCur ? " cur" : "");
     item.dataset.id = it.id;
-    let status = "";
-    if (it.edited) { status = '<span class="rok"><i data-ic="check"></i></span>'; }
-    else if (isCur) { status = '<span class="rdot" title="編集中"></span>'; }
-    item.innerHTML = `<span class="rp"></span><span class="rn">${escapeHtml(it.name.replace(/\.svg$/i, ""))}</span>${status}`;
+    item.innerHTML = `<span class="rp"></span><span class="rn">${escapeHtml(it.name.replace(/\.svg$/i, ""))}</span><span class="rs"></span>`;
+    markSaved(ed, item, it);
     item.addEventListener("click", (e) => {
       if (e.target.closest(".lblrow")) { return; }
-      if (it.id !== ed.currentId) { ed.switchTo(it); }
+      if (it.id !== ed.currentId) { ed.openItem(it); }
     });
     list.appendChild(item);
     // 選択中ファイルの直下にラベル一覧 (`.lblsub`)
@@ -311,9 +322,9 @@ function renderOpenList(ed) {
     card.className = "file-card clickable";
     card.innerHTML =
       `<div class="fic"><i data-ic="file"></i></div>` +
-      `<div class="fmeta"><div class="fname">${escapeHtml(it.name)}</div><div class="fsub">${it.edited ? "保存済み" : "未保存"}</div></div>` +
-      (it.edited ? '<span class="rok"><i data-ic="check"></i></span>' : "");
-    card.addEventListener("click", async () => { if (await ed.switchTo(it)) { ed.goPhase(2);  }});
+      `<div class="fmeta"><div class="fname">${escapeHtml(it.name)}</div><div class="fsub">${ed.isSaved(it) ? "保存済み" : "未保存"}</div></div>` +
+      (ed.isSaved(it) ? '<span class="rok"><i data-ic="check"></i></span>' : "");
+    card.addEventListener("click", () => ed.openItem(it));
     el.appendChild(card);
   }
   drawIcons(el);
@@ -336,6 +347,9 @@ function updateChrome(ed) {
 function syncRail(ed) {
   const list = ed.dom.list;
   if (!list) { return; }
+  const row = list.querySelector(".fileitem.cur");
+  const item = ed.items.find((i) => i.id === ed.currentId);
+  if (row && item) { markSaved(ed, row, item); }
   list.querySelectorAll(".lblrow").forEach((r) => {
     const s = ed.labels[+r.dataset.idx];
     r.classList.toggle("on", s === ed.selected);
