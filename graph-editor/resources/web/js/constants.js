@@ -81,7 +81,7 @@ const INSPECTOR_ACTIONS = {
   insideOff:    { guard: (s) => s.fill === WHITE,
                   // 元が白文字なら黒へ、それ以外は元の色へ戻す (元色が無ければ黒)
                   run: (e, s) => { s.fill = s.whiteType ? BLACK : (s.originalFill != null ? s.originalFill : BLACK); s.fillPinned = true; } },
-  resetOne:     { guard: (s) => true, run: (e, s) => { s.apply(s.initial); } },
+  resetOne:     { guard: (s) => !s.isInitial(), run: (e, s) => { s.apply(s.initial); } },
 };
 
 export { SVG_NS, WHITE, BLACK, CONFIG, DEFAULT_LEADER_STYLE, EMPTY_LIST_HTML, INSPECTOR_EMPTY_HTML, LEGEND_HTML, INSPECTOR_ACTIONS };

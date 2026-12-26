@@ -250,7 +250,16 @@ class Editor {
     if (d.dom && this.selected) { this.selected.renderToDom(); }
     if (d.overlay) { render.syncOverlay(this); }
     if (d.inspector) { render.renderInspector(this); }
-    if (d.dom || d.inspector) { render.syncRail(this); }
+    if (d.dom || d.inspector) {
+      render.syncRail(this);
+      this._syncResetButton();
+    }
+  }
+
+  /** 「このラベルをリセット」は、選択中のラベルが初期状態のままなら押せなくする */
+  _syncResetButton() {
+    const btn = document.querySelector('[data-act="resetOne"]');
+    if (btn && this.selected) { btn.disabled = this.selected.isInitial(); }
   }
 
   /** 保留中の描画を同期的に確定させる (保存前の DOM 読出しや、即時反映が要る操作で使用) */

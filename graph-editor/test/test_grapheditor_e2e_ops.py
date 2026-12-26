@@ -574,6 +574,39 @@ def test_slider_follows_undo_and_reset(e2e_page, how):
     assert page.locator("#scaleVal").inner_text() == "100%"
 
 
+# ── 「このラベルをリセット」は変えたときだけ押せる ──
+
+_RESET = '[data-act="resetOne"]'
+
+
+def test_reset_one_disabled_until_edited(e2e_page):
+    page = e2e_page
+    _select_alpha(page)
+    page.wait_for_selector(_RESET)
+    assert page.locator(_RESET).is_disabled()
+    assert page.locator("#btnUndo").is_disabled()
+    page.click('[data-act="lines2"]')
+    page.wait_for_function("(sel) => !document.querySelector(sel).disabled", arg=_RESET)
+    page.click(_RESET)
+    page.wait_for_function("(sel) => document.querySelector(sel).disabled", arg=_RESET)
+
+
+def test_reset_one_enabled_after_slider(e2e_page):
+    page = e2e_page
+    slider = _select_alpha(page)
+    slider.focus()
+    page.keyboard.press("Home")
+    page.wait_for_function("(sel) => !document.querySelector(sel).disabled", arg=_RESET)
+
+
+def test_reset_one_enabled_after_fill_toggle(e2e_page):
+    page = e2e_page
+    _select_alpha(page)
+    page.click('[data-act="insideOn"]')
+    page.click('[data-act="insideOff"]')
+    page.wait_for_function("(sel) => !document.querySelector(sel).disabled", arg=_RESET)
+
+
 def test_holding_an_arrow_key_on_the_slider_is_one_step(e2e_page):
     page = e2e_page
     _select_alpha(page).focus()

@@ -85,6 +85,11 @@ class LabelState {
   markSaved() { this.saved = this.snapshot(); }
   hasUnsavedEdits() { return !stateEquals(this, this.saved); }
 
+  /** 開いたときから何も変えていないか (`stateEquals` は文字色を手で選んだ印を比べないので足す) */
+  isInitial() {
+    return stateEquals(this, this.initial) && this.fillPinned === this.initial.fillPinned;
+  }
+
   snapshot() {
     const snap = {};
     for (const [k, f] of Object.entries(STATE_FIELDS)) { snap[k] = f.copy(this[k]); }
