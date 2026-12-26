@@ -10,7 +10,7 @@ import {
 } from "./state.js";
 import { buildFigSelist } from "./figure.js";
 
-let ui = null; // { app, render, waitParsed } を app.js が渡す
+let ui = null; // { app, render, renderFileCards, waitParsed } を app.js が渡す
 function initExport(deps) { ui = deps; wireExportPane(); }
 
 /** 範囲・名前・形式の入力と、書き出しのボタン */
@@ -131,7 +131,16 @@ function refreshExport() {
       : num === 1 ? "1 個の SVG を保存します"
       : num + " 個の SVG を zip にまとめて保存します");
   }
-  document.getElementById("btn-export").disabled = S.gray && num === 0;
+  document.getElementById("btn-export").disabled = S.exporting || (S.gray && num === 0);
+}
+
+/** 書き出しの始めと終わりに呼ぶ。途中で次の書き出しを始めたりファイルを外したりすると、先の仕事が
+ *  捨てられたり、番号がずれて別のファイルのページが混ざったりするので、その間は押せなくする */
+function setExporting(on) {
+  S.exporting = on;
+  document.getElementById("btn-export").disabled = on;
+  document.getElementById("exp-progress").hidden = true;
+  ui.renderFileCards();
 }
 
 // 書き出し完了トーストへ連結する「背景色を採れなかった箇所」の追記。件数が 0 なら
@@ -150,39 +159,26 @@ function entryRequestBytes(e) { return _utf8.encode(JSON.stringify(e)).length + 
 function zipPartName(base, index) { return base.replace(/\.zip$/i, "") + "_" + index + ".zip"; }
 
 async function doExport() {
-  var btn = document.getElementById("btn-export");
-  var prog = document.getElementById("exp-progress");
+  if (S.exporting) { return; }
+  var list = exportItems();
+  if (!list.length) {
+    setHint(S.gray ? "採用した図がありません。ページ上の候補をクリックしてください。" : "書き出す対象のページがありません。");
+    return;
+  }
+  setExporting(true);
   try {
-    if (exportFormat() === "pdf") {
-      await exportPdf(btn, prog);
-      return;
-    }
-    if (S.gray) {
-      var figs = exportFigureList();
-      if (!figs.length) { setHint("採用した図がありません。ページ上の候補をクリックしてください。"); return; }
-      await exportEntries(figs, btn, prog);
-      return;
-    }
-    if (S.expMode === "page") {
-      var pg = S.PAGES[S.page] || { fileIndex: 0, pageInFile: 0 };
-      var one = await rpc("exportSvg", withSvgName(pageArgs(pg), typedSvgName(), true));
-      downloadBlob(one.name, one.svg, "image/svg+xml");
-      setHint('<b style="color:var(--good-ink)">1個のSVGを書き出しました。</b>');
-      toast("1個のSVGを書き出しました" + coverSuffix(one.coverFallback));
-      return;
-    }
-    var list = exportPageList(expSpecValue(), parseSpec);
-    if (!list.length) { setHint("書き出す対象のページがありません。"); return; }
     // 複数ページの書き出しは解析が終わるまで待つ (表示と件数を揃えてから書き出す)。
-    if (!(await ui.waitParsed(allParsed))) { return; }
-    await exportEntries(list, btn, prog);
+    var needsAll = !S.gray && S.expMode !== "page";
+    if (needsAll && !(await ui.waitParsed(allParsed))) { return; }
+    var prog = document.getElementById("exp-progress");
+    prog.hidden = false; prog.max = list.length; prog.value = 0;
+    if (exportFormat() === "pdf") { await exportPdf(list, prog); } else { await exportEntries(list, prog); }
   } catch (e) {
     // 失敗を握り潰すと「押しても何も起きない」になる。理由を出して再試行できる状態へ戻す。
     toast(errText(e, "書き出しに失敗しました"), "error");
     setHint("書き出しに失敗しました。内容を確認して、もう一度お試しください。");
   } finally {
-    btn.disabled = false;
-    prog.hidden = true;
+    setExporting(false);
   }
 }
 
@@ -193,11 +189,9 @@ function withSvgName(args, name, single) {
 
 // `exportSvg` をページ (または図) ごとに呼び、1 件なら直接ダウンロード、複数は ZIP へ集約する。
 // 既存の全ページ書き出しと図の書き出しで同じ経路を使う (進捗・ZIP 分割・文言を二重に持たない)。
-async function exportEntries(list, btn, prog) {
-  // 変換中はボタンを止め、総数が既知の i/N を進捗バーでも示す (フッター文字だけでは
-  // 固まったように見える)。SVG 変換はページごとに `exportSvg` を呼んで進捗を刻む。
-  btn.disabled = true;
-  prog.hidden = false; prog.max = list.length; prog.value = 0;
+async function exportEntries(list, prog) {
+  // 総数が既知の i/N を進捗バーでも示す (フッター文字だけでは固まったように見える)。SVG 変換は
+  // ページごとに `exportSvg` を呼んで進捗を刻む。
   var entries = [];
   var coverFallbackTotal = 0;
   var typed = typedSvgName(); // 書き出しの途中で欄を書き換えても、名前が混ざらないよう先に採る
@@ -231,7 +225,15 @@ async function exportEntries(list, btn, prog) {
   // 複数ページは ZIP へ集約する — N 個の個別ダウンロード (Edge の連続 DL 確認に
   // 阻まれ、ダウンロードフォルダも散らかる) を避ける。集約はサーバ側 `zipEntries`。
   // 1 リクエストの本文上限を超える量は複数本へ分ける (1 本に詰めると書き出しごと失敗する)。
-  var chunks = chunkBySize(entries, entryRequestBytes, ZIP_REQUEST_BUDGET);
+  // 1 個で上限を超えるもの (大きな透過写真のあるページなど) は、ZIP にせずそのまま保存する。
+  var parts = chunkBySize(entries, entryRequestBytes, ZIP_REQUEST_BUDGET), chunks = parts.chunks;
+  parts.big.forEach(function (e) { downloadBlob(e.name, e.text, "image/svg+xml"); });
+  var bigNote = parts.big.length ? "大きい " + parts.big.length + " 個は ZIP に入れず、そのまま保存しました" : "";
+  if (!chunks.length) {
+    setHint('<b style="color:var(--good-ink)">' + bigNote + "。</b>");
+    toast(bigNote + coverSuffix(coverFallbackTotal));
+    return;
+  }
   var base = zipName(list);
   var total = 0;
   for (var c = 0; c < chunks.length; c++) {
@@ -244,8 +246,9 @@ async function exportEntries(list, btn, prog) {
     total += z.count;
   }
   var suffix = chunks.length === 1 ? " ZIP でダウンロード開始しました。" : " ZIP " + chunks.length + " 本に分けてダウンロード開始しました。";
-  setHint('<b style="color:var(--good-ink)">' + total + "個のSVGを" + suffix + "</b>");
-  toast(total + "個のSVGを" + (chunks.length === 1 ? " ZIP 1 ファイルで" : " ZIP " + chunks.length + " ファイルに分けて") + "ダウンロード開始しました" + coverSuffix(coverFallbackTotal));
+  if (bigNote) { bigNote = " / " + bigNote; }
+  setHint('<b style="color:var(--good-ink)">' + total + "個のSVGを" + suffix + bigNote + "</b>");
+  toast(total + "個のSVGを" + (chunks.length === 1 ? " ZIP 1 ファイルで" : " ZIP " + chunks.length + " ファイルに分けて") + "ダウンロード開始しました" + bigNote + coverSuffix(coverFallbackTotal));
 }
 
 // 1 回の `exportPdfAdd` で送るページ (図) の数。サーバは書き出しの間ロックを握るので、
@@ -255,16 +258,10 @@ var PDF_ADD_BATCH = 20;
 
 // PDF 書き出し: 開始 → 元ファイルごとにページを少しずつ足す (最後の回に `last`) → 完了。
 // PDF はサーバの一時フォルダに溜まり、完了で 1 本の PDF (元が複数なら ZIP) が返る。
-async function exportPdf(btn, prog) {
-  var list = exportItems();
-  if (!list.length) { setHint("書き出す対象のページがありません。"); return; }
-  // 複数ページの書き出しは解析が終わるまで待つ (SVG の書き出しと同じ)
-  if (S.expMode !== "page" && !(await ui.waitParsed(allParsed))) { return; }
+async function exportPdf(list, prog) {
   var jobs = pdfJobs(list);
   // 名前の入力欄は元が 1 本のときだけ出ている。サーバは元が 2 本以上なら名前を読まない
   var name = jobs.length === 1 ? document.getElementById("exp-name").value : null;
-  btn.disabled = true;
-  prog.hidden = false; prog.max = list.length; prog.value = 0;
   var jobId = (await rpc("exportPdfBegin", {})).jobId;
   var done = 0;
   var coverFallbackTotal = 0;

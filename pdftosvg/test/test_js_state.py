@@ -299,9 +299,10 @@ def test_pdf_jobs_group_by_file_keeping_order(st):
 @pytest.mark.parametrize(
     "sizes, chunks",
     [
-        ([4, 4, 3, 2], [[4, 4], [3, 2]]),
-        ([1, 99, 1], [[1], [99], [1]]),  # 1 つで上限を超える物は単独で送る
-        ([], []),
+        ([4, 4, 3, 2], {"chunks": [[4, 4], [3, 2]], "big": []}),
+        # 1 つで上限を超える物は ZIP に入れられない
+        ([1, 99, 1, 9], {"chunks": [[1, 1]], "big": [99, 9]}),
+        ([], {"chunks": [], "big": []}),
     ],
 )
 def test_zip_chunks_stay_within_the_budget(st, sizes, chunks):

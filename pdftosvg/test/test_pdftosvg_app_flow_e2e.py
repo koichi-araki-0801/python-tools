@@ -832,6 +832,123 @@ def test_border_selected_edit_does_not_leak_into_the_next_border(
     assert sorted(b["width"] for b in _borders(page)) == [2, 7]
 
 
+@pytest.mark.parametrize("how", ["click", "drag"])
+def test_typed_value_goes_to_the_one_it_was_typed_for(e2e_page, ocr_layer_pdf, how):
+    """欄に打ちかけたまま別の箱を触っても、打った値は元の箱に入る。"""
+    page = e2e_page
+    goto_step3(page, ocr_layer_pdf)
+    _place_cover(page, "あ")
+    page.fill("#cover-text", "い")
+    drag_region(page, 150, 40, 250, 80)
+    boxes = page.locator("#trim-stage .cover-box")
+    expect(boxes).to_have_count(2)
+    boxes.nth(0).click()
+    page.fill("#cover-text", "うう")
+    x, y = _center(boxes.nth(1))
+    if how == "click":
+        page.mouse.click(x, y)
+    else:
+        drag_px(page, x, y, x + 30, y + 20)
+    _expect_cover_text(page, "うう")
+    assert [c["text"] for c in _covers(page)] == ["うう", "い"]
+    expect(page.locator("#cover-text")).to_have_value("い")
+
+
+def test_rejected_width_returns_to_the_selected_border(e2e_page, ocr_layer_pdf):
+    page = e2e_page
+    goto_step3(page, ocr_layer_pdf)
+    _place_border(page, width="5")
+    page.locator("#trim-stage .border-box").click()
+    page.evaluate("() => { window.__state.borderWidth = 1; }")
+    page.fill("#border-width", "99")
+    page.press("#border-width", "Enter")
+    expect(page.locator("#border-width")).to_have_value("5")
+
+
+def test_paste_waits_for_the_arrow_keys(e2e_page, vector_pdf):
+    """矢印キーを続けて押した直後に貼っても、残りの移動が貼ったものに当たらない。"""
+    page = e2e_page
+    goto_step3(page, vector_pdf)
+    page.locator("#trim-stage svg text", has_text="Value 123").click()
+    expect(page.locator("#trim-stage .move-box")).to_have_count(1)
+    page.keyboard.press("Control+c")
+    expect(page.locator("#btn-paste")).to_be_visible()
+    page.evaluate("""() => {
+        const press = (key, ctrlKey) =>
+            window.dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey, bubbles: true }));
+        for (let i = 0; i < 5; i++) { press("ArrowRight", false); }
+        press("v", true);
+    }""")
+    texts = page.locator("#trim-stage svg text", has_text="Value 123")
+    expect(texts).to_have_count(2)
+    page.wait_for_timeout(500)
+    # 元は 50 から 5 動き、写しは元の位置から 10 ずれた所に貼られる
+    assert texts.evaluate_all("(els) => els.map((e) => +e.getAttribute('x'))") == [
+        pytest.approx(55, abs=0.1),
+        pytest.approx(60, abs=0.1),
+    ]
+
+
+@pytest.mark.parametrize("key", ["s", "o"])
+def test_browser_dialogs_do_not_open(e2e_page, key):
+    """Edge の保存とファイルを開く画面は、会社の環境で画面ごと落ちることがある。"""
+    page = e2e_page
+    open_home(page)
+    assert page.evaluate(
+        """(key) => {
+            const e = new KeyboardEvent("keydown", { key, ctrlKey: true, cancelable: true });
+            document.body.dispatchEvent(e);
+            window.dispatchEvent(e);
+            return e.defaultPrevented;
+        }""",
+        key,
+    )
+
+
+def test_export_button_stays_off_while_exporting(e2e_page, vector_two_page_pdf):
+    page = e2e_page
+    _goto_step4(page, vector_two_page_pdf)
+    page.evaluate("""() => {
+        const rpc = window.rpc;
+        const gate = new Promise((r) => { window.__go = r; });
+        window.rpc = async (m, a) => { if (m === "exportSvg") { await gate; } return rpc(m, a); };
+    }""")
+    button = page.locator("#btn-export")
+    with page.expect_download() as dl:
+        button.click()
+        page.click('.segment [data-mode="page"]')
+        expect(button).to_be_disabled()
+        page.click('#stepbar .step[data-step="1"]')
+        expect(page.locator("[data-removefile]")).to_be_disabled()
+        pick_files(page, vector_two_page_pdf)
+        expect(page.locator("#toast")).to_contain_text("書き出しが終わってから")
+        page.evaluate("() => window.__go()")
+    assert dl.value.suggested_filename.endswith(".zip")
+    expect(page.locator("[data-removefile]")).to_have_count(1)
+    expect(page.locator("[data-removefile]")).to_be_enabled()
+    expect(button).to_be_enabled()
+
+
+def test_page_too_big_for_the_zip_is_saved_alone(e2e_page, vector_two_page_pdf):
+    """1 ページで送れる量を超えると、全体が失敗していた。大きいページだけ別に保存する。"""
+    page = e2e_page
+    _goto_step4(page, vector_two_page_pdf)
+    page.evaluate("""() => {
+        const rpc = window.rpc;
+        window.rpc = async (m, a) => {
+            const res = await rpc(m, a);
+            if (m === "exportSvg" && a.pageInFile === 1) { res.svg += " ".repeat(8 << 20); }
+            return res;
+        };
+    }""")
+    names = []
+    page.on("download", lambda d: names.append(d.suggested_filename))
+    page.click("#btn-export")
+    expect(page.locator("#toast")).to_contain_text("大きい 1 個は ZIP に入れず")
+    page.wait_for_timeout(500)
+    assert sorted(n.rsplit(".", 1)[1] for n in names) == ["svg", "zip"]
+
+
 def _select_visible_text(page):
     """道具を選ばずに文字をクリックし、「選んで編集」で選ばれるまで待つ。"""
     page.locator("#trim-stage svg [data-el]", has_text="visible text").first.click()

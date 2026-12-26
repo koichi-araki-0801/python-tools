@@ -605,12 +605,14 @@ async function putOnClipboard(kind) {
   syncClipButtons();
 }
 
-function cutSel() { return putOnClipboard("cut"); }
-function copySel() { return putOnClipboard("copy"); }
+// 切り取り・コピー・貼り付けは、矢印キーの移動が済んでから行う (残りの移動が、貼ったものに当たる)
+function cutSel() { return afterMoves(function () { return putOnClipboard("cut"); }); }
+function copySel() { return afterMoves(function () { return putOnClipboard("copy"); }); }
+function pasteHere() { return afterMoves(paste); }
 
 /** 置き場の要素を表示中のページへ貼り、貼った要素を移動の選択にする (すぐ動かせるように)。
  *  外接矩形は描き直した SVG から測る (`drawMoveOverlay`)。 */
-async function pasteHere() {
+async function paste() {
   if (!S.clipboard) { return; }
   if (!isMoveActive()) { ui.useMoveTool(); } // 貼ったものを選ぶのは「選んで編集」だけ
   var pg = S.PAGES[S.page];
@@ -664,7 +666,7 @@ function paintCutMarks(svgEl) {
 function handleClipKey(key) {
   if (S.phase !== 3 || isBlockedPage()) { return false; }
   if ((key === "x" || key === "c") && isMoveActive() && currentSel()) {
-    putOnClipboard(key === "x" ? "cut" : "copy");
+    if (key === "x") { cutSel(); } else { copySel(); }
     return true;
   }
   if (key === "v" && S.clipboard) { pasteHere(); return true; }

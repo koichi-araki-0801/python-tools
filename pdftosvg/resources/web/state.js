@@ -30,6 +30,7 @@ var S = {
   coverBox: true,       // 文字追加ツールで背景を四角で隠すか
   coverSel: null,       // 文字追加ツールで選んでいる要素 id (null = 未選択。入力欄は次に置く語)
   coverDrag: null,      // 追加した文字の移動・伸縮中の状態 (`rect-overlay.js` が使う)
+  exporting: false,     // 書き出しの途中か (ファイルの増減と、次の書き出しを止める)
   svgCache: {},         // "fi:pi" (グレーは "fi:pi:g") -> `pageSvg` の応答
   zoomFor: { 2: 1, 3: 1, 4: 1 },        // 手順2/3/4 のキャンバス内ズーム倍率
   borderColor: "#000000",       // 枠線ツールの色 (未選択のとき = 次に置く枠線の色)
@@ -360,20 +361,21 @@ function adoptedFigures() {
  *
  * ZIP 集約 (`zipEntries`) は SVG 本文をまるごと 1 リクエストで送るため、サーバの
  * RPC 本文上限を超えると書き出しごと失敗する。予算に収まる塊へ分けて ZIP を複数本に
- * する。1 件だけで予算を超える項目はその 1 件だけの塊にする (黙って落とすより、
- * 上限超過の失敗として利用者へ返すほうが取りこぼしに気付ける)。
+ * する。1 件だけで予算を超える項目は塊に入れず、`big` に分けて返す (ZIP にせず保存する)。
  */
 function chunkBySize(items, sizeOf, budget) {
   var chunks = [];
+  var big = [];
   var cur = [];
   var sum = 0;
   items.forEach(function (it) {
     var n = sizeOf(it);
+    if (n > budget) { big.push(it); return; }
     if (cur.length && sum + n > budget) { chunks.push(cur); cur = []; sum = 0; }
     cur.push(it); sum += n;
   });
   if (cur.length) { chunks.push(cur); }
-  return chunks;
+  return { chunks: chunks, big: big };
 }
 
 /** ZIP のファイル名。対象が 1 PDF ならその名前を継ぎ、複数ファイル混在なら汎用名にする。

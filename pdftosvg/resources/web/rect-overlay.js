@@ -51,7 +51,7 @@ function createBox(opts, item) {
 
 /** 1 種類の矩形オーバーレイを作る。返り値の `draw` / `installDrag` / `clearSel` を呼び出し側が使う。
  *  `opts` の必須キー:
- *  - `ui`: `{ rpc, afterEdit, pageOf, syncSelected }`。
+ *  - `ui`: `{ rpc, afterEdit, pageOf, syncSelected, blurTextEntry }`。
  *  - `boxClass`: 箱要素へ付ける CSS クラス名 (`border-box` / `cover-box` 等)。
  *  - `isActive`: `() => boolean` — いまこのオーバーレイを描くべきか。false なら `draw()` は選択を
  *    解くだけで RPC を呼ばない。渡し忘れると `draw()` の中で TypeError になり、呼び出し側が
@@ -118,6 +118,7 @@ function createRectOverlay(opts) {
     window.addEventListener("mouseup", async function () {
       var d = opts.getDrag(); if (!d) { return; }
       opts.setDrag(null);
+      ui.blurTextEntry(); // 欄に打ちかけの値を、選択が替わる前に今の選択へ確定する
       opts.setSel(d.elId);
       if (!d.moved) {
         // クリック = 選択だけ。一覧の再取得 (RPC 往復) を待って反映すると、その間に利用者が
@@ -152,9 +153,10 @@ function createRectOverlay(opts) {
 
 // ── 「枠線」と「文字追加」 ──
 
-let ui = null; // { rpc, afterEdit, pageOf, syncSelected } を app.js が渡す
+let ui = null; // { rpc, afterEdit, pageOf, syncSelected, blurTextEntry } を app.js が渡す
 let border = null, cover = null; // `createRectOverlay` の返り値
-// 選んでいる枠線・文字の今の値 (一覧の 1 件)。欄を確定するとき、変わったかをこれと比べてすぐ送る。
+// 欄に値を映している枠線・文字 (一覧の 1 件。未選択なら `null`)。欄を確定するときは、これの id へ送り、
+// 変わったかもこれと比べる。`S.borderSel` / `S.coverSel` は、欄より先に次の選択へ替わることがある。
 // 一覧を取り直して待つと、その間に「削除」や貼り付けで選択が変わり、更新が消えたり失敗したりする
 let pickedBorder = null, pickedCover = null;
 
@@ -200,7 +202,7 @@ function clearBorderSel() { border.clearSel(); }
  *  (選択中の編集で次に置く値を書き換えると、選択を解いたあとに置く枠線へ編集中の値が
  *  紛れ込む — `commitCoverText` と同じ守り方) */
 async function commitBorderStyle(patch) {
-  if (S.borderSel === null) {
+  if (!pickedBorder) {
     if (patch.color !== undefined) { S.borderColor = patch.color; }
     if (patch.width !== undefined) { S.borderWidth = patch.width; }
     return;
@@ -208,9 +210,12 @@ async function commitBorderStyle(patch) {
   var same = Object.keys(patch).every(function (k) { return pickedBorder[k] === patch[k]; });
   if (same) { return; }
   Object.assign(pickedBorder, patch);
-  await ui.rpc("updateBorder", pageArgs(ui.pageOf(), Object.assign({ elId: S.borderSel }, patch)));
+  await ui.rpc("updateBorder", pageArgs(ui.pageOf(), Object.assign({ elId: pickedBorder.elId }, patch)));
   await ui.afterEdit();
 }
+
+/** 太さの欄に映すべき値: 選んでいる枠線の太さ、無ければ次に置く太さ */
+function shownBorderWidth() { return pickedBorder ? pickedBorder.width : S.borderWidth; }
 
 // ── 文字追加: 文字の欄と「背景を四角で隠す」 ──
 
@@ -257,11 +262,11 @@ function clearCoverSel() { cover.clearSel(); }
  *  (選択中の編集で `S.coverText` を書き換えると、選択を解いたあとに置く文字へ
  *  編集中の語が紛れ込む — `input` リスナーの選択有無ガードと対で守る) */
 async function commitCoverText(text) {
-  if (S.coverSel === null) { S.coverText = text; return; }
+  if (!pickedCover) { S.coverText = text; return; }
   if (pickedCover.text === text) { return; }
   pickedCover.text = text;
   try {
-    await ui.rpc("updateCover", pageArgs(ui.pageOf(), { elId: S.coverSel, text: text }));
+    await ui.rpc("updateCover", pageArgs(ui.pageOf(), { elId: pickedCover.elId, text: text }));
   } catch (e) {
     toast(errText(e), "error"); // 四角の無い文字は空欄にできない。欄は描き直しで戻る
   }
@@ -271,11 +276,11 @@ async function commitCoverText(text) {
 /** 「背景を四角で隠す」の確定。文字と同じく、選んでいればその要素だけを、未選択なら次に置く値を変える */
 async function commitCoverBox(on) {
   coverBoxOn = on;
-  if (S.coverSel === null) { S.coverBox = on; return; }
+  if (!pickedCover) { S.coverBox = on; return; }
   var pg = ui.pageOf();
   try {
     await ui.rpc("editText", {
-      fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elId: S.coverSel, scope: "one", changes: { coverBox: on },
+      fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elId: pickedCover.elId, scope: "one", changes: { coverBox: on },
     });
   } catch (e) {
     toast(errText(e), "error"); // 文字が空欄なら四角は外せない
@@ -285,6 +290,6 @@ async function commitCoverBox(on) {
 
 export {
   createRectOverlay, initOverlays,
-  drawBorderOverlay, installBorderDrag, commitBorderStyle, clearBorderSel,
+  drawBorderOverlay, installBorderDrag, commitBorderStyle, shownBorderWidth, clearBorderSel,
   drawCoverOverlay, installCoverDrag, commitCoverText, commitCoverBox, syncCoverBox, clearCoverSel,
 };

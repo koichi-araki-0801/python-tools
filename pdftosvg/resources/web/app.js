@@ -21,7 +21,7 @@ import { initExport, refreshExport, exportSummaryRows, exportNameHint, figName }
 import { initFigure, buildFigRail, drawFigOverlay, installFigDrag } from "./figure.js";
 import {
   initOverlays, drawCoverOverlay, installCoverDrag, commitCoverText, commitCoverBox, syncCoverBox, clearCoverSel,
-  drawBorderOverlay, installBorderDrag, commitBorderStyle, clearBorderSel,
+  drawBorderOverlay, installBorderDrag, commitBorderStyle, shownBorderWidth, clearBorderSel,
 } from "./rect-overlay.js";
 import { initTextEdit, syncTextForm, hasPendingText } from "./text-edit.js";
 import {
@@ -96,6 +96,7 @@ import {
   // 理由を受け取れない (パスワード保護 PDF が混ざる場合に実際に起きた)。
   async function addFiles(files) {
     if (!files || !files.length) { render(); return; }
+    if (S.exporting) { toast("書き出しが終わってから追加してください"); return; }
     var failures = [];
     for (var i = 0; i < files.length; i++) {
       setHint("読み込み中 " + (i + 1) + "/" + files.length + ": " + esc(files[i].name));
@@ -280,7 +281,7 @@ import {
       return '<div class="file-card"><div class="fic">' + svg(fileIcon, 20) +
         '</div><div class="fmeta"><div class="fname">' + esc(f.name) + '</div><div class="fsub"><span>' +
         f.pages + " ページ" + (f.size ? " ・ " + f.size : "") + "</span>" + chip + "</div></div>" +
-        '<button class="iconbtn" data-removefile="' + f.fileId + '" title="一覧から削除">' + svg(xIcon, 16) + "</button></div>";
+        '<button class="iconbtn" data-removefile="' + f.fileId + '" title="一覧から削除"' + (S.exporting ? " disabled" : "") + ">" + svg(xIcon, 16) + "</button></div>";
     }).join("");
     document.getElementById("file-cards").querySelectorAll("[data-removefile]").forEach(function (b) {
       b.addEventListener("click", async function () {
@@ -1161,7 +1162,7 @@ import {
       app: app, render: render, reloadState: reloadState, invalidate: invalidate, waitParsed: waitParsed,
       flashElement: flashElement,
     });
-    initExport({ app: app, render: render, waitParsed: waitParsed });
+    initExport({ app: app, render: render, renderFileCards: renderFileCards, waitParsed: waitParsed });
     wireShortcuts();
   }
 
@@ -1324,8 +1325,8 @@ import {
       var lo = parseFloat(this.min), hi = parseFloat(this.max);
       if (!isNaN(v) && v >= lo && v <= hi) { commitBorderStyle({ width: v }); return; }
       // 弾いた値を表示に残すと、`change` は値が変わらない限り再発火しないので「表示だけ嘘」の状態で
-      // 次の操作へ進める。直前の妥当な値 (次に置く太さ) へ戻す
-      this.value = String(S.borderWidth);
+      // 次の操作へ進める。直前の妥当な値へ戻す
+      this.value = String(shownBorderWidth());
     });
     widthInput.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); this.blur(); } });
     // 文字追加ツールの文字。追加した文字を選んでいる間、入力欄は選択中の要素の語の編集に使う。
@@ -1381,9 +1382,10 @@ import {
 
   /** キーボードのショートカット。扱ったときだけ、ブラウザの標準の動きを止める */
   function wireShortcuts() {
-    // 再読み込みのキーは、どこにいても効かなくする (選んだものや打ちかけの文字が消える)
+    // Edge の動作に使われて困るキーは、どこにいても止める。再読み込みは選んだものや
+    // 打ちかけの文字が消える。保存とファイルを開く画面 (Ctrl+S・Ctrl+O) は、VDI で画面ごと落ちる
     window.addEventListener("keydown", function (e) {
-      if (e.key === "F5" || (e.ctrlKey && e.key.toLowerCase() === "r")) { e.preventDefault(); }
+      if (e.key === "F5" || (e.ctrlKey && /^[rso]$/i.test(e.key))) { e.preventDefault(); }
     }, true);
     var pressing = false; // マウスのボタンを押している間か
     window.addEventListener("mousedown", function () { pressing = true; }, true);
@@ -1432,7 +1434,7 @@ import {
     window.__waitParsed = waitParsed; // E2E: 解析待ちを重ねたときの待ち画面を直接確かめる
     initRail({ render: render });
     initFigure({ render: render, figName: figName });
-    initOverlays({ rpc: rpc, afterEdit: afterEdit, pageOf: function () { return S.PAGES[S.page]; }, syncSelected: syncSelected });
+    initOverlays({ rpc: rpc, afterEdit: afterEdit, pageOf: function () { return S.PAGES[S.page]; }, syncSelected: syncSelected, blurTextEntry: blurTextEntry });
     initMove({
       rpc: rpc, afterEdit: afterEdit, host: document.getElementById("trim-stage"), hasPendingText: hasPendingText,
       onSelection: function () { syncSelection(); }, useMoveTool: useMoveTool,
