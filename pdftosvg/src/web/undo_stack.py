@@ -28,12 +28,8 @@ class _Macro:
     @property
     def pages(self) -> tuple:
         """中のコマンドが触ったページを、順を保って重複なく連ねたもの。"""
-        out: list = []
-        for c in self.cmds:
-            for pg in getattr(c, "pages", ()):
-                if all(pg is not p for p in out):
-                    out.append(pg)
-        return tuple(out)
+        pages = (pg for c in self.cmds for pg in getattr(c, "pages", ()))
+        return tuple({id(pg): pg for pg in pages}.values())
 
     def redo(self) -> None:
         for c in self.cmds:

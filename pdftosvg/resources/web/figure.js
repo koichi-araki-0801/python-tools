@@ -9,15 +9,11 @@
 // `resizeFromPointer` / `CORNER_HANDLES_HTML`) は手順 3 の文字追加のオーバーレイ (`rect-overlay.js`) と
 // 共有するため `geometry.js` にある。
 import { esc } from "./dom.js";
-import { clientToPage, rectIoU, copyRect, pageSizeOf, placeRect, rectFromDrag, resizeFromPointer, CORNER_HANDLES_HTML } from "./geometry.js";
+import { clientToPage, isSameFigure, copyRect, pageSizeOf, placeRect, rectFromDrag, resizeFromPointer, CORNER_HANDLES_HTML } from "./geometry.js";
 import { S, figKey, figSelOf, figSelPeek, figCount, adoptedFigures } from "./state.js";
 
 var ui = { render: function () {}, figName: function () { return ""; } };
 function initFigure(deps) { ui = deps; }
-
-// 採用済みと大きく重なる候補は隠す。伸縮しても隠れたまま、採用を外せば戻る
-// (等値比較だと伸縮で採用側の座標がずれた瞬間に元候補が再出現し、二重書き出しにつながるため)。
-var CAND_HIDE_IOU = 0.5;
 
 /** 左レール: ページ一覧 + 候補/採用のバッジ。クリックでページ移動 */
 function buildFigRail(navId) {
@@ -73,7 +69,7 @@ function drawFigOverlay(host) {
   var sel = figSelOf(S.page);
   var cands = S.figCand[figKey(S.PAGES[S.page])] || [];
   cands.forEach(function (r, i) {
-    if (sel.some(function (s) { return rectIoU(s, r) >= CAND_HIDE_IOU; })) { return; } // 採用済みは実線側で描く
+    if (sel.some(function (s) { return isSameFigure(s, r); })) { return; } // 採用済みは実線側で描く
     var box = document.createElement("div");
     box.className = "fig-cand"; box.setAttribute("role", "button"); box.tabIndex = 0;
     box.innerHTML = '<span class="tag">候補 ' + (i + 1) + "</span>";

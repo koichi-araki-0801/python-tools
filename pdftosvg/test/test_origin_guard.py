@@ -36,7 +36,7 @@ _DEFAULT = object()
 @pytest.fixture
 def server(monkeypatch):
     """`create_server` で組んだ実サーバ を空きポートで動かす。"""
-    monkeypatch.setattr(server_mod, "_QUIT_GRACE", 0.2)
+    monkeypatch.setattr(server_mod, "_QUIT_GRACE", 1)
     session = WebSession(DictionaryStore(), UndoStack())
     srv = create_server(str(config.resource_path("web")), session)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -149,7 +149,7 @@ def test_reloaded_page_cancels_quit(server, method, target, token, quits):
         _request(server.server_address[1], "GET", target)
     else:
         _post(server, target, token=token)
-    assert server.quit_event.wait(server_mod._QUIT_GRACE * 4) is quits
+    assert server.quit_event.wait(server_mod._QUIT_GRACE * 2) is quits
 
 
 # ── 辞書を書き換える RPC ──

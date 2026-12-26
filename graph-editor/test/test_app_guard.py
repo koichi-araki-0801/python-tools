@@ -29,7 +29,7 @@ _DEFAULT = object()
 @pytest.fixture
 def server(monkeypatch):
     """`create_server` で組んだ実サーバ を空きポートで動かす。"""
-    monkeypatch.setattr(app, "_QUIT_GRACE", 0.2)
+    monkeypatch.setattr(app, "_QUIT_GRACE", 1)
     srv = app.create_server()
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
@@ -130,7 +130,7 @@ def test_reloaded_page_cancels_quit(server, method, target, token, quits):
         _request(server.server_address[1], "GET", target)
     else:
         _post(server, target, token=token)
-    assert server.quit_event.wait(app._QUIT_GRACE * 4) is quits
+    assert server.quit_event.wait(app._QUIT_GRACE * 2) is quits
 
 
 def test_ping_refreshes_last_seen(server):

@@ -546,6 +546,22 @@ def test_dash_pattern(dashes, dash):
     assert pdf_engine._dash_of({"dashes": dashes, "lineCap": (0, 1, 0)}) == dash
 
 
+def test_band_stays_above_the_fill_of_its_own_row(tmp_path):
+    """行ごとに「地の色、文字」の順で描いた詰まった表。帯の端が上の行の文字の箱に触れても、
+    上の行まで下げない (自分の行の地の色に隠れて、帯が消える)。"""
+    path = tmp_path / "rows.pdf"
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=200, height=200)
+        for i in range(2):
+            top = 50 + i * 12
+            page.draw_rect((20, top, 180, top + 12), color=None, fill=(0.8, 0.9, 1))
+            page.insert_text((30, top + 9), f"Row {i}", fontsize=10)
+        page.add_highlight_annot(page.search_for("Row 1"))
+        doc.save(str(path))
+    order = [type(e) for e in _extract(path).live_elements()]
+    assert order == [RectElement, TextElement, RectElement, PathElement, TextElement]
+
+
 @pytest.mark.parametrize("limit, behind", [(1, True), (0, False)])
 def test_multiplied_band_goes_under_the_text(tmp_path, monkeypatch, limit, behind):
     """掛け合わせて塗る図形が多すぎるページでは、下げるのを諦める。"""

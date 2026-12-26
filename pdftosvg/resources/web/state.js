@@ -7,6 +7,8 @@
 // 実ブラウザの単体 (`test/test_js_state.py`) が状態機械を検証できる。
 // 描画 (`render`) は呼ばない — 遷移後の再描画は呼び出し側 `app.js` の責務。
 
+import { isSameFigure } from "./geometry.js";
+
 // ── 1. 状態オブジェクト (唯一の可変状態) ──
 
 var S = {
@@ -92,7 +94,9 @@ function seedFigSel(g, rects) {
   var firstTime = !Array.isArray(S.figCand[k]);
   S.figCand[k] = rects.map(function (r) { return { x: r.x, y: r.y, w: r.w, h: r.h }; });
   if (firstTime) { // 候補が届く前に手で引いた範囲は残す
-    S.figSel[k] = (S.figSel[k] || []).concat(S.figCand[k].map(function (r) { return Object.assign({}, r); }));
+    var drawn = S.figSel[k] || [];
+    var fresh = S.figCand[k].filter(function (r) { return !drawn.some(function (d) { return isSameFigure(d, r); }); });
+    S.figSel[k] = drawn.concat(fresh.map(function (r) { return Object.assign({}, r); }));
   }
 }
 

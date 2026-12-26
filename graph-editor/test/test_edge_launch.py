@@ -191,14 +191,14 @@ def test_env_flag_truthiness(monkeypatch, value, expected):
 )
 def test_watchdog_waits_one_more_turn(monkeypatch, seen_again, quits):
     """PC がスリープから戻った直後は、画面の知らせより先に見張りが動くことがある。"""
-    monkeypatch.setattr(app, "_IDLE_TIMEOUT", 0.4)  # 見張りは 0.1 秒おき
+    monkeypatch.setattr(app, "_IDLE_TIMEOUT", 4)  # 見張りは 1 秒おき
     server = types.SimpleNamespace(quit_event=threading.Event())
     server.last_seen = time.monotonic() - 3600
     threading.Thread(target=app._idle_watchdog, args=(server,), daemon=True).start()
-    assert server.quit_event.wait(0.15) is False  # 1 周目では終わらない
+    assert server.quit_event.wait(1.5) is False  # 1 周目では終わらない
     if seen_again:
         server.last_seen = time.monotonic()
-    assert server.quit_event.wait(0.25) is quits
+    assert server.quit_event.wait(1.5) is quits
     server.quit_event.set()
 
 

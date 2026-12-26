@@ -41,17 +41,20 @@ def small_pdf(tmp_path_factory):
 
 
 # `window.rpc` を包み、`parsePages` を最初の `passThrough` 回だけ通して、残りは
-# `window.__releaseParse()` を呼ぶまで止める（app.js は呼ぶたびに `window.rpc` を引く）。
+# `window.__releaseParse()` を呼ぶまで止める (`holdAnswer` なら、サーバの解析は済ませて応答だけを止める)（app.js は呼ぶたびに `window.rpc` を引く）。
 # 解析の速さに頼らず「解析中」を保つため。
-_HOLD_PARSE_JS = """(passThrough) => {
+_HOLD_PARSE_JS = """([passThrough, holdAnswer]) => {
   const orig = window.rpc;
   let calls = 0;
   let release;
   const gate = new Promise((r) => { release = r; });
   window.__releaseParse = release;
   window.rpc = async (method, args) => {
-    if (method === "parsePages" && calls++ >= passThrough) { await gate; }
-    return orig(method, args);
+    const hold = method === "parsePages" && calls++ >= passThrough;
+    if (hold && !holdAnswer) { await gate; }
+    const res = await orig(method, args);
+    if (hold && holdAnswer) { await gate; }
+    return res;
   };
 }"""
 
@@ -85,7 +88,7 @@ def test_export_all_waits_for_parsing(e2e_page, big_pdf):
     """
     page = e2e_page
     _fresh(page)
-    page.evaluate(_HOLD_PARSE_JS, 1)
+    page.evaluate(_HOLD_PARSE_JS, [1, False])
     pick_files(page, big_pdf)
     expect(page.locator("#file-cards")).to_contain_text(
         f"{_PAGES} ページ", timeout=3_000
@@ -132,18 +135,22 @@ def test_page_parsed_by_display_does_not_stall_progress(e2e_page, big_pdf):
     expect(page.locator("#parse-progress")).to_be_hidden(timeout=120_000)
 
 
-def test_confirm_list_appears_once_the_shown_page_is_counted(e2e_page, big_pdf):
+@pytest.mark.parametrize("hold_answer", [False, True], ids=["request", "answer"])
+def test_confirm_list_appears_once_the_shown_page_is_counted(
+    e2e_page, big_pdf, hold_answer
+):
     """未解析のページを見ている間に解析が追いついたら、ページは作り直さずに一覧だけを出す。"""
     page = e2e_page
     _fresh(page)
     page.evaluate("() => window.rpc('dictAdd', { source: 'Alpha', target: 'あ' })")
-    page.evaluate(_HOLD_PARSE_JS, 1)
+    page.evaluate(_HOLD_PARSE_JS, [1, hold_answer])
     pick_files(page, big_pdf)
     next_step(page, 2)
+    number = page.evaluate("() => window.__state.parsed.indexOf(false) + 1")
     jump = page.locator("#pgnav-2 .pj-num")
-    jump.fill(str(_PAGES))
+    jump.fill(str(number))
     jump.press("Enter")
-    expect(page.locator("#doc-master svg")).to_contain_text(f"of page {_PAGES}")
+    expect(page.locator("#doc-master svg")).to_contain_text(f"of page {number}")
     expect(page.locator("#confirm-dyn")).to_contain_text("一致する語はありません")
     page.evaluate("() => { window.__svg = document.querySelector('#doc-master svg'); }")
     page.evaluate("() => window.__releaseParse()")

@@ -35,7 +35,9 @@ def converted_size(size: Tuple[int, int], mask: Optional[bytes]) -> Tuple[int, i
         return size
 
 
-@functools.lru_cache(maxsize=16)  # 同じロゴが何ページにも出る
+@functools.lru_cache(
+    maxsize=4
+)  # 同じロゴが何ページにも出る。大きな写真を溜めないよう少なくする
 def displayable(
     data: bytes, ext: str, mask: Optional[bytes]
 ) -> Optional[Tuple[bytes, str]]:

@@ -434,8 +434,11 @@ def _rpc_applyDictMatch(s: WebSession, args: dict) -> dict:
 
 
 def _rpc_removeFile(s: WebSession, args: dict) -> dict:
-    """追加済み PDF を 1 つ一覧から取り除く。既に無ければ何もしない (続けて 2 回押したとき)。Undo 履歴は外した文書の要素を参照する
-    ため無効化する (アップロードと同方針)。クライアントは直後に state を取り直す。"""
+    """追加済み PDF を 1 つ一覧から取り除く。既に無ければ何もしない (続けて 2 回押したとき)。
+
+    Undo 履歴は外した文書の要素を参照するため無効化する (アップロードと同方針)。クライアントは
+    直後に state を取り直す。
+    """
     fi, doc = _find_doc_by_id(s, int_arg(args.get("fileId")))
     if doc is not None:
         s.undo.clear()

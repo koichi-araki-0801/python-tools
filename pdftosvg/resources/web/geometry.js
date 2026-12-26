@@ -133,6 +133,13 @@ export var EDGE_HANDLES_HTML =
   '<span class="h n" data-corner="n"></span><span class="h s" data-corner="s"></span>' +
   '<span class="h w" data-corner="w"></span><span class="h e" data-corner="e"></span>';
 
+// 採用済みと大きく重なる候補は隠す。等値で比べると、採用した枠を伸ばした瞬間に元の候補が現れて、
+// 同じ図が 2 回書き出される
+const SAME_FIGURE_IOU = 0.5;
+
+/** 図の範囲 a と b を同じ図とみなすか。候補を隠すときと、採用に足すときに使う */
+export function isSameFigure(a, b) { return rectIoU(a, b) >= SAME_FIGURE_IOU; }
+
 /** 2 つの矩形 {x,y,w,h} の IoU (重なり面積 / 合併面積)。重ならなければ 0 */
 export function rectIoU(a, b) {
   var ix = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x));

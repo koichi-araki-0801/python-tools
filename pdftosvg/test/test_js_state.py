@@ -342,6 +342,13 @@ def test_seed_fig_sel_keeps_a_range_drawn_before_the_candidates(st):
     assert st.evaluate("st.figSelOf(0)") == [_A, _B]
 
 
+def test_seed_fig_sel_skips_a_candidate_already_drawn_by_hand(st):
+    """同じ図を手で囲んであれば、候補は足さない (2 回書き出される)。"""
+    st.evaluate("(r) => { st.figSelOf(0).push(r); }", _A)
+    st.evaluate("(r) => st.seedFigSel(0, [r])", {**_A, "w": 3.2})
+    assert st.evaluate("st.figSelOf(0)") == [_A]
+
+
 def test_figure_lists(st):
     assert st.evaluate("st.adoptedFigures()") == []
     st.evaluate(

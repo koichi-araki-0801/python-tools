@@ -237,7 +237,6 @@ def test_exported_pdf_looks_like_the_original(look, loaded, tmp_path):
 
 
 @pytest.mark.browser
-@pytest.mark.e2e
 @_looks
 def test_exported_svg_looks_like_the_original(look, loaded, edge_page):
     page, expected = loaded(look)

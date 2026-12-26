@@ -524,13 +524,31 @@ def _is_visible_text(el: Element) -> bool:
     return isinstance(el, TextElement) and not el.invisible
 
 
+def _covers_line(el: Element, letter: TextElement) -> bool:
+    """図形が文字の行に掛かっているか。行の真ん中を通るかで見る。
+
+    箱が触れるだけの文字は数えない。詰まった表では隣の行の箱と重なるので、数えると帯が隣の行の
+    文字の下まで下がり、自分の行の地の色に隠れる。
+    """
+    box = el.bbox
+    if isinstance(el, (LineElement, PathElement)) and not getattr(el, "fill", None):
+        half = (el.width if isinstance(el, LineElement) else el.stroke_width) / 2
+        box = Rect(box.x - half, box.y - half, box.w + 2 * half, box.h + 2 * half)
+    if not letter.bbox.intersects(box):
+        return False
+    cx, cy = letter.bbox.x + letter.bbox.w / 2, letter.bbox.y + letter.bbox.h / 2
+    if letter.rotation in (90, 270):
+        return box.x <= cx <= box.x1
+    return box.y <= cy <= box.y1
+
+
 def _z_under_text(el: Element, letters: List[TextElement]) -> int:
-    """掛け合わせて塗る図形の重なり順。重なる文字のうち、一番下のもののすぐ下にする。
+    """掛け合わせて塗る図形の重なり順。覆う文字のうち、一番下のもののすぐ下にする。
 
     SVG と PDF へは普通の塗りで書くので、元の順のままだと文字を覆い隠す。`- 1` は、文字の順
     (`_PageElements.z`) がその段の先頭のとき、同じ値になって上に残るのを防ぐ。
     """
-    under = [t.z for t in letters if t.bbox.intersects(el.bbox)]
+    under = [t.z for t in letters if _covers_line(el, t)]
     if not under:
         return el.z
     lowest = min(under)
@@ -1814,8 +1832,11 @@ def _finish(
     dash: Optional[Dash],
     **how,
 ) -> None:
-    """描いた形を塗る・線を引く。`how` は `Shape.finish` へそのまま渡す。どちらも無い (線の幅が 0 以下を含む) なら何も描かない
-    (`finish` は色が無くても既定の黒で線を引くため、描いた分を捨てる)。"""
+    """描いた形を塗る・線を引く。`how` は `Shape.finish` へそのまま渡す。
+
+    どちらも無い (線の幅が 0 以下を含む) なら何も描かない (`finish` は色が無くても既定の黒で線を
+    引くため、描いた分を捨てる)。
+    """
     if stroke is not None and width <= 0:
         stroke = None
     if fill is None and stroke is None:

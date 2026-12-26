@@ -27,7 +27,7 @@ import { initTextEdit, syncTextForm, hasPendingText } from "./text-edit.js";
 import {
   initMove, drawMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, selectAll, clickSelect, reselect, reserve, selectionMark, selectedIds, pendingIds, turnSel,
   editableTextIds, isMoveActive, afterMoves, resetPercent, clearMoveSel, handleMoveKey,
-  cutSel, copySel, pasteHere, dropClipboard, paintCutMarks, handleClipKey,
+  cutSel, copySel, pasteHere, dropClipboard, paintCutMarks, handleClipKey, syncClipButtons,
 } from "./move.js";
 
 (function () {
@@ -169,7 +169,7 @@ import {
   /** 表示中のページの件数が分かったときに、件数で中身の決まる右のパネルだけを描き直す。 */
   function renderPageSide() {
     if (S.phase === 2) { renderConfirm(); }
-    if (S.phase === 3) { syncSelection(); renderHowto(); }
+    if (S.phase === 3) { syncClipButtons(); renderHowto(); }
   }
 
   async function runParseLoop() {
@@ -179,8 +179,10 @@ import {
     var lastRender = 0;
     try {
       for (var fileId = nextUnparsedFileId(); fileId !== null; fileId = nextUnparsedFileId()) {
-        var counted = S.parsed[S.page];
         var res = await rpc("parsePages", { fileId: fileId });
+        // 待つ間に取り直した件数。待つ間にページを移ることがあるので、表示中のページは応答の後に見る
+        var st = res.missing || res.pages.length ? null : await rpc("state");
+        var counted = S.parsed[S.page];
         if (res.missing) {
           // 解析の途中でファイルが一覧から外れた。並びを取り直して続ける。
           await reloadState();
@@ -188,7 +190,7 @@ import {
         } else if (!res.pages.length) {
           // サーバでは解析が済んでいる (表示のついでに解析されたページがある)。件数を取り直して
           // 追いつく。それでも同じファイルが残るなら、それ以上は進まないのでやめる。
-          syncParsed(await rpc("state"));
+          syncParsed(st);
           if (nextUnparsedFileId() === fileId) { break; }
         } else {
           applyParsed(res);
