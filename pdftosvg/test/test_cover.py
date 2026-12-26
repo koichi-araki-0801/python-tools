@@ -9,6 +9,7 @@ import pytest
 from export import cover
 from export.grayscale import to_gray_image
 from model.elements import Rect
+from model.geometry_ops import path_contains
 from PIL import Image
 
 from .builders import png
@@ -134,3 +135,11 @@ def test_transparent_pixels_become_white(data):
     assert im.getpixel((7, 7)) == (255, 255, 255)
     assert im.getpixel((0, 0)) != (255, 255, 255)
     assert cover.sample_colors(im, _BOX, _BOX).background == "#ffffff"
+
+
+@pytest.mark.parametrize("even_odd, inside", [(False, True), (True, False)])
+def test_hole_of_an_even_odd_path(even_odd, inside):
+    """穴の中の点は、塗りの上とみなさない (四角の色を、穴の下にあるものから採る)。"""
+    ring = "M0,0 H30 V30 H0 Z M10,10 H20 V20 H10 Z"
+    assert path_contains(ring, 15, 15, even_odd=even_odd) == inside
+    assert path_contains(ring, 5, 5, even_odd=even_odd)

@@ -24,6 +24,7 @@ from export.grayscale import MAX_GRAY_IMAGE_PIXELS
 from export.svg_exporter import page_to_svg
 from model.document import Page
 from model.elements import (
+    Dash,
     ImageElement,
     LineElement,
     PathElement,
@@ -149,11 +150,43 @@ def test_ocr_text_is_marked_invisible(ocr_layer_pdf):
 
 
 def test_text_stays_visible_when_matching_is_given_up(ocr_layer_pdf, monkeypatch):
-    """照合を諦めたページで見えない側へ倒すと、文字が全部消えて白紙になる。"""
+    """照合を諦めたページで見えない側へ倒すと、文字が全部消えて白紙になる。描かない文字だけは、
+    文字そのものの透明度で分かる。"""
     monkeypatch.setattr(pdf_engine, "_SEQNO_MAX_CANDIDATES", 1)
     texts = _texts(_extract(ocr_layer_pdf))
-    assert set(texts) == {"Header Text", "Body line one", "visible text"}
-    assert all(not e.invisible for e in texts.values())
+    shown = {s: not e.invisible for s, e in texts.items()}
+    assert shown == {"Header Text": False, "Body line one": False, "visible text": True}
+
+
+@pytest.mark.parametrize(
+    "paint, color, invisible",
+    [
+        (b"/Pattern cs /P scn", "#000000", False),  # グラデーションで塗った文字
+        (b"/G gs", "#00000000", True),  # 透明にして隠した文字
+    ],
+    ids=["pattern", "transparent"],
+)
+def test_text_with_zero_alpha(tmp_path, paint, color, invisible):
+    shading = (
+        "/ShadingType 2/ColorSpace/DeviceRGB/Coords[0 0 200 0]"
+        "/Function<</FunctionType 2/Domain[0 1]/C0[1 0 0]/C1[0 0 1]/N 1>>"
+    )
+    resources = (
+        "<</Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>"
+        f"/Pattern<</P<</PatternType 2/Shading<<{shading}>>>>>>"
+        "/ExtGState<</G<</ca 0>>>>>>"
+    )
+    path = tmp_path / "zero_alpha.pdf"
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=200, height=200)
+        doc.xref_set_key(page.xref, "Resources", resources)
+        xref = doc.get_new_xref()
+        doc.update_object(xref, "<<>>")
+        doc.update_stream(xref, paint + b" BT /F 20 Tf 50 100 Td (Title) Tj ET")
+        doc.xref_set_key(page.xref, "Contents", f"{xref} 0 R")
+        doc.save(str(path))
+    (el,) = _of(_extract(path), TextElement)
+    assert (el.text, el.color, el.invisible) == ("Title", color, invisible)
 
 
 # ---- 空白を詰めた文字 ----
@@ -349,7 +382,9 @@ def test_which_clip_is_used(clips, start):
         {"type": "clip", "scissor": _CLIP_BOX, "items": items, "level": level}
         for level, items in clips
     ]
-    d = pdf_engine._clip_path_for(pdf_engine._clip_index(drawings), Rect(0, 0, 10, 10))
+    d, _even_odd = pdf_engine._clip_path_for(
+        pdf_engine._clip_index(drawings), Rect(0, 0, 10, 10)
+    )
     assert d.startswith(start) and bool(d) == bool(start)
 
 
@@ -490,3 +525,37 @@ def test_too_large_image_is_kept_and_reported(monkeypatch, limit):
     reader = pdf_engine._ImageReader(page, {})
     img = reader.element({**block, "bbox": (0, 0, 10, 10)}, 0)
     assert (img.img_bytes, img.ext, page.unshown_images) == (b"x", "jpx", True)
+
+
+# ---- 図形の描き方 ----
+
+
+@pytest.mark.parametrize(
+    "dashes, dash",
+    [
+        ("[ 6 2 ] 2", Dash((6, 2), 2, 1)),
+        ("[] 0", None),
+        (None, None),
+        ("[ 0 0 ] 0", None),
+        ("[ 3 -1 ] 0", None),
+        ("[ x ] 0", None),
+        (f"[ {'1 ' * 33}] 0", None),
+    ],
+)
+def test_dash_pattern(dashes, dash):
+    assert pdf_engine._dash_of({"dashes": dashes, "lineCap": (0, 1, 0)}) == dash
+
+
+@pytest.mark.parametrize("limit, behind", [(1, True), (0, False)])
+def test_multiplied_band_goes_under_the_text(tmp_path, monkeypatch, limit, behind):
+    """掛け合わせて塗る図形が多すぎるページでは、下げるのを諦める。"""
+    monkeypatch.setattr(pdf_engine, "_MAX_MULTIPLY", limit)
+    path = tmp_path / "band.pdf"
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=200, height=200)
+        page.insert_text((50, 100), "Title", fontsize=20)
+        page.add_highlight_annot((40, 80, 110, 105))
+        doc.save(str(path))
+    order = [type(e) for e in _extract(path).live_elements()]
+    expected = [PathElement, TextElement]
+    assert order == (expected if behind else expected[::-1])

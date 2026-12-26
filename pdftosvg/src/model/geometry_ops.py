@@ -118,8 +118,11 @@ def path_outlines(d: str) -> List[List[Step]]:
     return [line for line in outlines if len(line) > 1]
 
 
-def path_contains(d: str, x: float, y: float) -> bool:
-    """点 (x, y) が path の塗りの中にあるか (nonzero)。曲線は端点を結ぶ直線で近似する。"""
+def path_contains(d: str, x: float, y: float, *, even_odd: bool = False) -> bool:
+    """点 (x, y) が path の塗りの中にあるか。曲線は端点を結ぶ直線で近似する。
+
+    既定は nonzero。`even_odd` なら、内側の輪郭の中を穴とみなす。
+    """
 
     def edge(a: Point, b: Point) -> int:
         if (a[1] <= y) == (b[1] <= y):
@@ -129,12 +132,14 @@ def path_contains(d: str, x: float, y: float) -> bool:
             return 0
         return 1 if b[1] > a[1] else -1
 
-    winding = 0
+    crossings: List[int] = []
     for line in path_outlines(d):
         # 開いた図形も、塗りでは閉じたものとして扱う (終点から始点へ戻る)
         ends = [step[-1] for step in line]
-        winding += sum(edge(a, b) for a, b in zip(ends, [*ends[1:], ends[0]]))
-    return winding != 0
+        crossings += [edge(a, b) for a, b in zip(ends, [*ends[1:], ends[0]])]
+    if even_odd:
+        return sum(map(abs, crossings)) % 2 == 1
+    return sum(crossings) != 0
 
 
 def map_path_d(d: str, m: AxisMap) -> str:

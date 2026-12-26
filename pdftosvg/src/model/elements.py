@@ -309,6 +309,15 @@ def revert_info_of(el: TextElement, extras: Sequence[Element]) -> DictRevertInfo
     return DictRevertInfo(extra_ids=[e.id for e in extras], **now)
 
 
+@dataclass(frozen=True)
+class Dash:
+    """破線の形。拡大縮小しても、線の太さと同じく変えない。"""
+
+    pattern: Tuple[float, ...]  # 描く長さと空ける長さを交互に並べたもの (pt)
+    offset: float = 0.0  # `pattern` の途中から描き始めるときの長さ
+    cap: int = 0  # 切れ目の形。0 = 切り落とし、1 = 丸 (丸い点線に使う)、2 = 四角
+
+
 @dataclass
 class LineElement(Element):
     kind: str = "line"
@@ -318,6 +327,7 @@ class LineElement(Element):
     y1: float = 0.0
     width: float = 1.0
     color: str = "#000000"
+    dash: Optional[Dash] = None  # None = 実線
 
 
 @dataclass
@@ -331,6 +341,7 @@ class RectElement(Element):
     # 対象をこれで特定する (PDF 由来の矩形は False のまま = 後編集の対象にしない)。
     # 手動の上書き (`TextElement.manual_cover`) と同じ流儀。
     manual_border: bool = False
+    dash: Optional[Dash] = None
 
 
 @dataclass
@@ -341,6 +352,8 @@ class PathElement(Element):
     stroke: Optional[str] = "#000000"
     fill: Optional[str] = None
     stroke_width: float = 1.0
+    dash: Optional[Dash] = None
+    even_odd: bool = False  # 重なった所を穴にする塗り方 (PDF の `f*`) か
 
 
 @dataclass
@@ -354,6 +367,7 @@ class ImageElement(Element):
     # 空文字列はクリップ無し。シェーディングを螺旋等の形へ切り抜いて描く PDF では、
     # これが無いと bbox の矩形がそのまま貼られ、下の図形を覆い隠す。
     clip_d: str = ""
+    clip_even_odd: bool = False  # `clip_d` の重なった所を穴にするか (PDF の `W*`)
     # 画像の画素空間 (x 右・y 下、0〜1 に正規化) から表示上の向きへの線形部分 (a, b, c, d)。
     # 画素の点 (u, v) は表示上で (u*a + v*c, u*b + v*d) の向きへ伸びる (行ベクトルに右から
     # 掛ける PyMuPDF / SVG の matrix と同じ並び)。成分は -1/0/1 で、90° 単位の回転・反転の

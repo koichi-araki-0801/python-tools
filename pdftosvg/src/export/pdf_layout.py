@@ -160,18 +160,19 @@ def _element_ops(el, color_fn: _ColorFn, image_fn: _ImageFn) -> List[Op]:
         color = _paint(el.color, color_fn)
         if color is None:
             return []
-        return [LineOp(el.x0, el.y0, el.x1, el.y1, el.width, color)]
+        return [LineOp(el.x0, el.y0, el.x1, el.y1, el.width, color, el.dash)]
     if isinstance(el, RectElement):
         # 幅か高さが 0 以下の <rect> は SVG でも描かれない。
         if el.rect.w <= 0 or el.rect.h <= 0:
             return []
         fill = _paint(el.fill, color_fn)
         stroke = _paint(el.stroke, color_fn)
-        return [RectOp(el.rect, fill, stroke, el.stroke_width)]
+        return [RectOp(el.rect, fill, stroke, el.stroke_width, el.dash)]
     if isinstance(el, PathElement):
         fill = _paint(el.fill, color_fn)
         stroke = _paint(el.stroke, color_fn)
-        return [PathOp(_parse_d(el.d), fill, stroke, el.stroke_width)]
+        width, d = el.stroke_width, _parse_d(el.d)
+        return [PathOp(d, fill, stroke, width, el.dash, el.even_odd)]
     if isinstance(el, ImageElement):
         return [_image_op(el, image_fn)]
     return []
@@ -252,7 +253,7 @@ def _image_op(el: ImageElement, image_fn: _ImageFn) -> ImageOp:
     if turn is None:
         data = _flip_pixels(data, _ORIENT_FLIPS.get(orient))
         turn = 0
-    return ImageOp(el.rect, data, turn, clip)
+    return ImageOp(el.rect, data, turn, clip, el.clip_even_odd)
 
 
 def _flip_pixels(data: bytes, op: Optional[Image.Transpose]) -> bytes:

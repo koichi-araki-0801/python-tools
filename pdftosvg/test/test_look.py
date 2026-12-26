@@ -94,6 +94,35 @@ def _stencil_masked() -> pymupdf.Document:
     return _raw(_DRAW % 1, (mask, b"\xf0" * 8), (image, bytes(_RED)))
 
 
+def _holed_picture() -> pymupdf.Document:
+    """偶奇規則で切り抜いて、真ん中に穴を開けた画像。"""
+    image = _IMAGE % (1, 1, 8, "/ColorSpace/DeviceRGB")
+    hole = b"50 50 100 100 re 75 75 50 50 re W* n q 100 0 0 100 50 50 cm /Im0 Do Q"
+    return _raw(hole, (image, bytes(_RED)))
+
+
+_TRANSLUCENT = "/G<</ca 0.3/CA 0.5>>"
+
+
+def _translucent_group() -> pymupdf.Document:
+    """不透明な四角を、まとまりごと半透明にして置いた PDF。"""
+    form = "<</Type/XObject/Subtype/Form/BBox[0 0 200 200]/Group<</S/Transparency>>>>"
+    square = b"1 0 0 rg 50 50 100 100 re f"
+    return _raw(b"/G gs /Im0 Do", (form, square), states=_TRANSLUCENT)
+
+
+def _letter(highlight: bool, **kw) -> pymupdf.Document:
+    """太い縦棒の字「I」を 1 つ置いた PDF。`highlight` なら蛍光ペンの注釈を重ねる。"""
+    doc = pymupdf.open()
+    page = doc.new_page(width=_SIZE, height=_SIZE)
+    if "cell" in kw:
+        page.draw_rect((30, 30, 170, 170), color=None, fill=kw.pop("cell"))
+    page.insert_text((50, 150), "I", fontsize=160, fontname="hebo", **kw)
+    if highlight:
+        page.add_highlight_annot((40, 60, 110, 140))
+    return doc
+
+
 @dataclass(frozen=True)
 class _Look:
     name: str
@@ -101,6 +130,7 @@ class _Look:
     points: Tuple[Tuple[int, int], ...]  # 色を比べる点 (紙の左上からの pt)
 
 
+_STEM = (72, 100)  # `_letter` の縦棒の真ん中
 _CORNER_AND_CENTER = ((60, 60), (100, 100), (20, 20))
 
 LOOKS = [
@@ -128,6 +158,37 @@ LOOKS = [
         lambda: _picture(_encoded(Image.new("RGB", (100, 100), _GREEN), "JPEG2000")),
         _CORNER_AND_CENTER,
     ),
+    _Look(
+        "even-odd hole",
+        lambda: _raw(b"0 0 1 rg 50 50 100 100 re 75 75 50 50 re f*"),
+        ((60, 60), (100, 100)),
+    ),
+    _Look("even-odd clip", _holed_picture, ((60, 60), (100, 100))),
+    _Look(
+        "translucent fill and stroke",
+        lambda: _raw(
+            b"/G gs 1 0 0 rg 0 0 1 RG 20 w 50 50 100 100 re f 20 180 m 180 180 l S",
+            states=_TRANSLUCENT,
+        ),
+        ((100, 100), (100, 20)),
+    ),
+    _Look("translucent group", _translucent_group, ((100, 100),)),
+    _Look("translucent text", lambda: _letter(False, fill_opacity=0.2), (_STEM,)),
+    _Look(
+        "dashed line",
+        lambda: _raw(b"4 w [20 20] 10 d 20 100 m 180 100 l S"),
+        ((25, 100), (40, 100), (60, 100)),
+    ),
+    _Look(
+        "dotted line",
+        lambda: _raw(b"10 w 1 J [0 20] 0 d 20 100 m 180 100 l S"),
+        ((40, 100), (50, 100)),
+    ),
+    # 蛍光ペンの帯は「乗算」で塗られるので、文字の下へ移して同じ見た目にする。帯の下の字が
+    # ページの最初の要素であることが要る (重なり順の境目になる)
+    _Look("highlighted text", lambda: _letter(True), (_STEM, (100, 100))),
+    # 帯の地の色はセルの色と混ざらないので、字の上だけを比べる
+    _Look("highlight on a cell", lambda: _letter(True, cell=(0.6, 0.8, 1)), (_STEM,)),
     _Look("stretched image", lambda: _wide_picture(0), ((30, 95), (170, 95), (95, 30))),
     _Look("turned page", lambda: _wide_picture(90), ((105, 30), (105, 170), (30, 105))),
 ]

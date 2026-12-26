@@ -28,6 +28,7 @@ from model import fonts
 from model.document import Document, Page, RasterBackground
 from model.elements import (
     UPRIGHT_ORIENT,
+    Dash,
     Element,
     ImageElement,
     LineElement,
@@ -52,7 +53,7 @@ from model.pdf_ops import (
 )
 
 from engine import classify, image_bytes, symbol_maps, sys_fonts
-from engine.colors import int_to_hex, rgbf_to_hex
+from engine.colors import int_to_hex, rgbf_to_hex, with_opacity
 
 _log = logging.getLogger("pdftosvg")
 
@@ -461,16 +462,71 @@ def _extract_page(
         if img is not None:
             sink.add(img)
 
-    for drawing in drawings:
+    shapes = list(_shapes(drawings))
+    lower = sum(s.multiply for s in shapes) <= _MAX_MULTIPLY
+    letters = [e for e in p.elements if _is_visible_text(e)]
+    for shape in shapes:
         if sink.full:
             break
-        if drawing.get("type") not in ("f", "s", "fs"):
-            continue  # clip / group は要素ではない (クリップは画像へ紐づけ済み)
-        z = sink.z(int(drawing.get("seqno") or 0))
-        for el in _drawing_elements(drawing, z, rot):
+        z = sink.z(int(shape.drawing.get("seqno") or 0))
+        for el in _drawing_elements(shape.drawing, z, rot, shape.opacity):
+            if shape.multiply and lower:
+                el.z = _z_under_text(el, letters)
             sink.add(el)
 
     return p
+
+
+class _Shape(NamedTuple):
+    """`get_drawings` の図形 1 つと、それを囲むまとまり (group) から決まる描き方。"""
+
+    drawing: dict
+    opacity: float
+    multiply: bool  # 下の色に掛け合わせて塗るか (蛍光ペンの帯がこの塗り方)
+
+
+def _shapes(drawings: List[dict]) -> "Iterator[_Shape]":
+    """描画の並びから図形だけを取り出す。clip は画像へ紐づけるので、ここでは飛ばす。
+
+    まとまりの中身は、`level` がまとまりより深いことで分かる:
+
+        group level=1 / f level=2 / f level=2 / f level=1   -> 中身は前の 2 つ
+    """
+    groups: List[Tuple[int, float, bool]] = []  # (level, 不透明度の積, 掛け合わせるか)
+    for drawing in drawings:
+        level = drawing.get("level") or 0
+        while groups and groups[-1][0] >= level:
+            groups.pop()
+        _level, opacity, multiply = groups[-1] if groups else (0, 1.0, False)
+        kind = drawing.get("type")
+        if kind == "group":
+            opacity *= drawing.get("opacity", 1.0)
+            multiply = multiply or drawing.get("blendmode") == "Multiply"
+            groups.append((level, opacity, multiply))
+        elif kind in ("f", "s", "fs"):
+            yield _Shape(drawing, opacity, multiply)
+
+
+# 文字の下へ移す「掛け合わせる図形」の、1 ページの数の上限。図形ごとに全部の文字と比べるので、
+# 全部をこの塗り方で描いたページでは諦める (重なり順は元の PDF のままになる)。
+_MAX_MULTIPLY = 200
+
+
+def _is_visible_text(el: Element) -> bool:
+    return isinstance(el, TextElement) and not el.invisible
+
+
+def _z_under_text(el: Element, letters: List[TextElement]) -> int:
+    """掛け合わせて塗る図形の重なり順。重なる文字のうち、一番下のもののすぐ下にする。
+
+    SVG と PDF へは普通の塗りで書くので、元の順のままだと文字を覆い隠す。`- 1` は、文字の順
+    (`_PageElements.z`) がその段の先頭のとき、同じ値になって上に残るのを防ぐ。
+    """
+    under = [t.z for t in letters if t.bbox.intersects(el.bbox)]
+    if not under:
+        return el.z
+    lowest = min(under)
+    return min(el.z, lowest - lowest % _Z_TIER - 1)
 
 
 # 1 ページ内の要素数を超える十分大きな tier 幅 (z = seqno * tier + 連番)
@@ -613,6 +669,21 @@ def _render_background(
     return RasterBackground(png_bytes=png, rect=Rect(0, 0, r.width, r.height))
 
 
+# `char_flags` のうち、文字の形で切り抜いて描いたことを示す印。
+_CHAR_CLIPPED = 1 << 6
+
+
+def _text_alpha(span: dict) -> int:
+    """文字の不透明度 (0〜255)。描かない文字 (描画モード 3) は 0 で返る。
+
+    模様やグラデーションで塗った文字は、文字の形で切り抜いて描かれ、見えているのに 0 で返る。
+    透明とみなすと本物の文字が消えるので、不透明として扱う。
+    """
+    if span.get("char_flags", 0) & _CHAR_CLIPPED:
+        return 255
+    return span.get("alpha", 255)
+
+
 def _text_element(
     span: dict,
     z: int,
@@ -644,6 +715,7 @@ def _text_element(
     bbox = _map_xyxy(bbox, rot)
     if rot is not None:
         origin = tuple(_to_display(pymupdf.Point(origin), rot))
+    alpha = _text_alpha(span)
     return TextElement(
         bbox=Rect.from_xyxy(*bbox),
         z=z,
@@ -652,10 +724,11 @@ def _text_element(
         font_size=float(span.get("size", 12.0)),
         weight=weight,
         italic=bool(flags & _FLAG_ITALIC) or mapped.italic,
-        color=int_to_hex(span.get("color", 0)),
+        color=with_opacity(int_to_hex(span.get("color", 0)), alpha / 255),
         origin_x=origin[0],
         origin_y=origin[1],
-        invisible=invisible,
+        # 透明度で隠した OCR の文字も、描かない文字と同じに扱う (置き換えたときに見えるように)
+        invisible=invisible or alpha == 0,
         rotation=rotation,
     )
 
@@ -1176,6 +1249,7 @@ class _ImageReader:
             return None
         data, ext = self._shown(block)
         box = Rect.from_xyxy(*block["bbox"])
+        clip_d, clip_even_odd = _clip_path_for(self._clips, box, self._rot)
         rect = Rect.from_xyxy(*_map_xyxy(block["bbox"], self._rot))
         return ImageElement(
             bbox=rect,
@@ -1183,7 +1257,8 @@ class _ImageReader:
             rect=rect,
             img_bytes=data,
             ext=ext,
-            clip_d=_clip_path_for(self._clips, box, self._rot),
+            clip_d=clip_d,
+            clip_even_odd=clip_even_odd,
             orient=_image_orient(block.get("transform"), self._rot),
         )
 
@@ -1243,15 +1318,46 @@ def _image_orient(
     return (u[0], u[1], v[0], v[1])
 
 
+# 破線として読む数の並びの長さの上限。超えるものは実線にする。
+_MAX_DASH_ITEMS = 32
+_DASHES = re.compile(r"^\s*\[([^\]]*)\]\s*(\S+)\s*$")
+
+
+def _dash_of(drawing: dict) -> Optional[Dash]:
+    """破線の形。`dashes` は `"[ 6 2 ] 2"` のように返る。実線と、読めない値は `None`。"""
+    found = _DASHES.match(drawing.get("dashes") or "")
+    if found is None:
+        return None
+    try:
+        pattern = tuple(float(v) for v in found.group(1).split())
+        offset = float(found.group(2))
+    except ValueError:
+        return None
+    if len(pattern) > _MAX_DASH_ITEMS or not all(0 <= v < math.inf for v in pattern):
+        return None
+    if sum(pattern) == 0 or not math.isfinite(offset):
+        return None
+    # `lineCap` は (線の始め, 切れ目, 線の終わり) の形
+    cap = (drawing.get("lineCap") or (0, 0, 0))[1]
+    return Dash(pattern, offset, int(cap))
+
+
 def _drawing_elements(
-    drawing: dict, z: int, rot: "pymupdf.Matrix | None" = None
+    drawing: dict,
+    z: int,
+    rot: "pymupdf.Matrix | None" = None,
+    opacity: float = 1.0,
 ) -> List[Element]:
     """get_drawings() の 1 描画を要素へ変換する。単一の線/矩形は編集しやすい
     専用要素 (Line/Rect) に、それ以外は path d 文字列の PathElement に落とす。
-    ``rot`` はページの回転行列で、座標はすべて表示上へ写す。"""
+    ``rot`` はページの回転行列で、座標はすべて表示上へ写す。``opacity`` は図形自身の不透明度に
+    掛ける値 (`_Shape`)。"""
     dtype = drawing.get("type", "s")  # "s" stroke / "f" fill / "fs" both
     stroke = rgbf_to_hex(drawing.get("color")) if dtype in ("s", "fs") else None
     fill = rgbf_to_hex(drawing.get("fill")) if dtype in ("f", "fs") else None
+    stroke = with_opacity(stroke, _times(drawing.get("stroke_opacity"), opacity))
+    fill = with_opacity(fill, _times(drawing.get("fill_opacity"), opacity))
+    dash = _dash_of(drawing) if stroke else None
     width = float(drawing.get("width", 1.0) or 1.0)
     items = drawing.get("items", [])
     rect_b = drawing.get("rect")
@@ -1278,6 +1384,7 @@ def _drawing_elements(
                     y1=p1.y,
                     width=width,
                     color=stroke or "#000000",
+                    dash=dash,
                 )
             ]
         if it[0] == "re":
@@ -1290,6 +1397,7 @@ def _drawing_elements(
                     stroke=stroke,
                     fill=fill,
                     stroke_width=width,
+                    dash=dash,
                 )
             ]
 
@@ -1304,8 +1412,14 @@ def _drawing_elements(
             stroke=stroke,
             fill=fill,
             stroke_width=width,
+            dash=dash,
+            even_odd=bool(drawing.get("even_odd")),
         )
     ]
+
+
+def _times(own: Optional[float], opacity: float) -> float:
+    return (1.0 if own is None else own) * opacity
 
 
 def _items_to_path_d(
@@ -1392,8 +1506,11 @@ def _clip_index(drawings: list) -> dict:
     return index
 
 
-def _clip_path_for(index: dict, bbox: Rect, rot: "pymupdf.Matrix | None" = None) -> str:
-    """画像 bbox に一致するクリップの SVG path `d` を返す。無ければ空文字列。
+def _clip_path_for(
+    index: dict, bbox: Rect, rot: "pymupdf.Matrix | None" = None
+) -> Tuple[str, bool]:
+    """画像 bbox に一致するクリップの SVG path `d` と、重なった所を穴にするかを返す。
+    無ければ空文字列。
 
     ``bbox`` と索引は回転前の空間で引き当て、返す `d` だけを ``rot`` で表示上へ写す。
 
@@ -1410,15 +1527,15 @@ def _clip_path_for(index: dict, bbox: Rect, rot: "pymupdf.Matrix | None" = None)
     key = (round(bbox.x, 1), round(bbox.y, 1), round(bbox.x1, 1), round(bbox.y1, 1))
     cands = index.get(key)
     if not cands:
-        return ""
+        return "", False
     for cand in sorted(cands, key=lambda c: c.get("level") or 0, reverse=True):
         items = cand.get("items") or []
         if len(items) > MAX_CLIP_ITEMS:
             continue
         d = _items_to_path_d(items, True, rot)
         if d:
-            return d
-    return ""
+            return d, bool(cand.get("even_odd"))
+    return "", False
 
 
 # --- 描画命令 (`model.pdf_ops`) から PDF を書く ---------------------------------------------
@@ -1526,14 +1643,24 @@ class _SpecPage:
         for op in ops:
             if isinstance(op, LineOp):
                 shape.draw_line(self._at(op.x0, op.y0), self._at(op.x1, op.y1))
-                _finish(shape, None, op.color, op.width, close=False)
+                _finish(shape, None, op.color, op.width, op.dash, closePath=False)
             elif isinstance(op, RectOp):
                 r = op.rect
                 shape.draw_rect(pymupdf.Rect(self._at(r.x, r.y), self._at(r.x1, r.y1)))
-                _finish(shape, op.fill, op.stroke, op.stroke_width, close=True)
+                _finish(
+                    shape, op.fill, op.stroke, op.stroke_width, op.dash, closePath=True
+                )
             elif isinstance(op, PathOp):
                 self._path(shape, op.segments)
-                _finish(shape, op.fill, op.stroke, op.stroke_width, close=False)
+                _finish(
+                    shape,
+                    op.fill,
+                    op.stroke,
+                    op.stroke_width,
+                    op.dash,
+                    closePath=False,
+                    even_odd=op.even_odd,
+                )
         shape.commit(overlay=False)
 
     def _path(self, shape: "pymupdf.Shape", segments: Segments) -> None:
@@ -1616,11 +1743,11 @@ class _SpecPage:
         if op.clip is None:
             return
         added = [x for x in self._page.get_contents() if x not in before]
-        clip = self._clip_ops(op.clip)
+        clip = self._clip_ops(op.clip) + (b" W* n\n" if op.clip_even_odd else b" W n\n")
         doc = self._writer._doc
         for xref in added:
             body = doc.xref_stream(xref)
-            doc.update_stream(xref, b"q\n" + clip + b" W n\n" + body + b"\nQ\n")
+            doc.update_stream(xref, b"q\n" + clip + body + b"\nQ\n")
 
     def _clip_ops(self, segments: Segments) -> bytes:
         """パスを内容ストリームの命令 (PDF の空間) にする。"""
@@ -1676,10 +1803,10 @@ def _finish(
     fill: Optional[Rgba],
     stroke: Optional[Rgba],
     width: float,
-    *,
-    close: bool,
+    dash: Optional[Dash],
+    **how,
 ) -> None:
-    """描いた形を塗る・線を引く。どちらも無い (線の幅が 0 以下を含む) なら何も描かない
+    """描いた形を塗る・線を引く。`how` は `Shape.finish` へそのまま渡す。どちらも無い (線の幅が 0 以下を含む) なら何も描かない
     (`finish` は色が無くても既定の黒で線を引くため、描いた分を捨てる)。"""
     if stroke is not None and width <= 0:
         stroke = None
@@ -1691,10 +1818,18 @@ def _finish(
         width=width if stroke is not None else 0,
         color=stroke[:3] if stroke is not None else None,
         fill=fill[:3] if fill is not None else None,
-        closePath=close,
+        dashes=_dash_text(dash),
+        lineCap=dash.cap if dash is not None else 0,
         fill_opacity=fill[3] if fill is not None else 1,
         stroke_opacity=stroke[3] if stroke is not None else 1,
+        **how,
     )
+
+
+def _dash_text(dash: Optional[Dash]) -> Optional[str]:
+    if dash is None:
+        return None
+    return f"[{' '.join(fmt_num(v) for v in dash.pattern)}] {fmt_num(dash.offset)}"
 
 
 # ToUnicode (CMap) の bfchar / bfrange の区画と、その中の 1 項目。

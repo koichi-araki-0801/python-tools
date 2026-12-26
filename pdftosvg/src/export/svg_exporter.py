@@ -19,6 +19,7 @@ from model.document import Page, RasterBackground
 from model.elements import (
     CLOCKWISE_TURNS,
     UPRIGHT_ORIENT,
+    Dash,
     Element,
     ImageElement,
     LineElement,
@@ -83,14 +84,20 @@ def _clip_id(rect: Rect) -> str:
     return re.sub(r"[^0-9A-Za-z_-]", "_", raw)
 
 
-def _image_clip_id(d: str) -> str:
+def _image_clip_id(el: ImageElement) -> str:
     """画像のクリップ形状ごとに決定的な ``<clipPath>`` id を作る。
 
     同じ形状は同じ id になるので、複数の画像が同じ切り抜きを共有しても定義は 1 個で済む。
     座標を id へ並べる ``_clip_id`` と違い、path の ``d`` は任意長になりうるのでダイジェストを使う
     (id の長さを一定に保つため。値そのものは決定的で、同一モデルからは常に同じ id が出る)。
     """
-    return "imgclip-" + hashlib.sha1(d.encode("utf-8")).hexdigest()[:16]
+    shape = f"evenodd {el.clip_d}" if el.clip_even_odd else el.clip_d
+    return "imgclip-" + hashlib.sha1(shape.encode("utf-8")).hexdigest()[:16]
+
+
+def _rule(name: str, even_odd: bool) -> Tuple[str, Optional[str]]:
+    """重なった所を穴にする塗り方の属性。既定 (nonzero) なら書かない。"""
+    return name, "evenodd" if even_odd else None
 
 
 # 既知拡張子だけの固定表 (`web/server.py` の `_MIME` と同型)。PDF から抽出した画像の ext は
@@ -154,7 +161,7 @@ def _image_clip_defs(live: List[Element], select: Rect) -> List[str]:
     差し込むので、要素の直列化が <defs> で始まると data-el が <defs> に付いてしまう)。
     """
     shapes = {
-        _image_clip_id(el.clip_d): el.clip_d
+        _image_clip_id(el): el
         for el in live
         if isinstance(el, ImageElement) and el.clip_d
         if intersects_export(el.bbox, select)
@@ -162,8 +169,10 @@ def _image_clip_defs(live: List[Element], select: Rect) -> List[str]:
     if not shapes:
         return []
     paths = "".join(
-        f"<clipPath {_attr('id', cid)}><path {_attr('d', d)}/></clipPath>"
-        for cid, d in shapes.items()
+        f"<clipPath {_attr('id', cid)}>"
+        f"<path {_attrs(('d', el.clip_d), _rule('clip-rule', el.clip_even_odd))}/>"
+        "</clipPath>"
+        for cid, el in shapes.items()
     )
     return [f"<defs>{paths}</defs>"]
 
@@ -453,7 +462,9 @@ def _fill_covers(el, x: float, y: float) -> bool:
     r = el.bbox
     if not (r.x <= x <= r.x1 and r.y <= y <= r.y1):
         return False
-    return isinstance(el, RectElement) or path_contains(el.d, x, y)
+    if isinstance(el, RectElement):
+        return True
+    return path_contains(el.d, x, y, even_odd=el.even_odd)
 
 
 # 書き出しで 1 本の <path> へまとめる塗り矩形の並びの条件。狙いは 1 セルを 1 矩形で描いた QR で、
@@ -466,8 +477,7 @@ MERGE_MIN_RUN = 16
 _MERGE_MAX_CELL = 5.0
 
 # 半透明の塗り (#rgba / #rrggbbaa) はまとめない。重なった矩形を 1 本のパスにすると重なり部分の
-# 塗りが 1 回分になり、見た目の濃さが変わる。`pdf_engine` は PDF の塗りの不透明度を読まず常に
-# 6 桁 hex を作るので、ここで弾かれるのは RPC 経由で入った色だけである。
+# 塗りが 1 回分になり、見た目の濃さが変わる。
 _TRANSLUCENT_HEX = re.compile(r"^#(?:[0-9a-fA-F]{4}|[0-9a-fA-F]{8})$")
 
 
@@ -503,7 +513,7 @@ def _merged_rects_svg(run: List[RectElement], color_fn: _ColorFn) -> str:
         f"M{fmt_num(r.rect.x)},{fmt_num(r.rect.y)}H{fmt_num(r.rect.x1)}V{fmt_num(r.rect.y1)}H{fmt_num(r.rect.x)}Z"
         for r in run
     )
-    paint = _paint("fill", run[0].fill, color_fn), _paint("stroke", None, color_fn)
+    paint = _paint("fill", run[0].fill, color_fn) + _paint("stroke", None, color_fn)
     return f"<path {_attrs(('d', d), *paint)}/>"
 
 
@@ -518,8 +528,9 @@ def _element_to_svg(
             ("y1", fmt_num(el.y0)),
             ("x2", fmt_num(el.x1)),
             ("y2", fmt_num(el.y1)),
-            ("stroke", color_fn(el.color)),
+            *_paint("stroke", el.color, color_fn),
             ("stroke-width", fmt_num(el.width)),
+            *_dash_attrs(el.dash),
         )
         return f"<line {attrs}/>"
     if isinstance(el, (RectElement, PathElement)):
@@ -527,14 +538,16 @@ def _element_to_svg(
         shape = _box_attrs(el.rect) if is_rect else (("d", el.d),)
         attrs = _attrs(
             *shape,
-            _paint("fill", el.fill, color_fn),
-            _paint("stroke", el.stroke, color_fn),
+            *_paint("fill", el.fill, color_fn),
+            _rule("fill-rule", not is_rect and el.even_odd),
+            *_paint("stroke", el.stroke, color_fn),
             ("stroke-width", fmt_num(el.stroke_width)),
+            *_dash_attrs(el.dash),
         )
         return f"<{'rect' if is_rect else 'path'} {attrs}/>"
     if isinstance(el, ImageElement):
         data, ext = image_fn(el.img_bytes, el.ext)
-        clip_id = _image_clip_id(el.clip_d) if el.clip_d else None
+        clip_id = _image_clip_id(el) if el.clip_d else None
         if el.orient != UPRIGHT_ORIENT:
             return _oriented_image_tag(el, data, ext, clip_id)
         return _image_tag(el.rect, data, ext, clip_id)
@@ -557,12 +570,37 @@ def _attrs(*pairs: Tuple[str, object]) -> str:
     return " ".join(_attr(name, v) for name, v in pairs if v is not None)
 
 
-def _paint(name: str, color, color_fn: _ColorFn = sanitize_color) -> Tuple[str, str]:
-    """塗り・線の色の属性。**出口側の関門**で、入口 (``_rpc_addBorder``) を迂回して
+def _paint(
+    name: str, color, color_fn: _ColorFn = sanitize_color
+) -> Tuple[Tuple[str, object], ...]:
+    """塗り・線の色と、その不透明度の属性。**出口側の関門**で、入口 (``_rpc_addBorder``) を迂回して
     モデルへ直接不正な色を入れられても、ここで ``ValueError`` になる。
     ``color_fn`` はグレー化のための差し替え点で、``to_gray_color`` も内部で
     ``sanitize_color`` を通すので関門は緩まない。"""
-    return name, color_fn(color) if color else "none"
+    return _color_attrs(name, color_fn(color) if color else "none")
+
+
+def _color_attrs(name: str, color: Optional[str]) -> Tuple[Tuple[str, object], ...]:
+    """色を、6 桁の色と `*-opacity` に分けて書く。末尾に不透明度の付いた 8 桁の色を、Office は
+    黒とみなす (線なら消える)。"""
+    if color is None or not _TRANSLUCENT_HEX.match(color):
+        return ((name, color),)
+    digits = color[1:] if len(color) == 9 else "".join(c * 2 for c in color[1:])
+    opacity = fmt_num(int(digits[6:], 16) / 255)
+    return (name, f"#{digits[:6]}"), (f"{name}-opacity", opacity)
+
+
+_LINE_CAPS = {1: "round", 2: "square"}
+
+
+def _dash_attrs(dash: Optional[Dash]) -> Tuple[Tuple[str, Optional[str]], ...]:
+    if dash is None:
+        return ()
+    return (
+        ("stroke-dasharray", " ".join(fmt_num(v) for v in dash.pattern)),
+        ("stroke-dashoffset", fmt_num(dash.offset) if dash.offset else None),
+        ("stroke-linecap", _LINE_CAPS.get(dash.cap)),
+    )
 
 
 def _box_attrs(box: Rect) -> Tuple[Tuple[str, str], ...]:
@@ -758,6 +796,7 @@ def _text_body_svg(
     """横書きの文字の `<text>`。2 行以上なら、行ごとの `<tspan>` を中に並べる。`paint` は文字の色。"""
     layout = text_layout(el, is_edited)
     weight = draw_weight(el)
+    color, *opacity = _color_attrs("fill", paint)
     central = ("dominant-baseline", "central" if layout.central else None)
     first, single = layout.lines[0], len(layout.lines) == 1
     attrs = _attrs(
@@ -768,8 +807,8 @@ def _text_body_svg(
         # 代わりの書体でも崩れないよう、和文の補完と汎用名を後ろに並べる
         ("font-family", fonts.fallback_css(draw_family(el), el.text)),
         ("font-size", fmt_num(layout.size)),
-        ("fill", paint),
-        ("fill-opacity", 0 if transparent else None),
+        color,
+        *((("fill-opacity", 0),) if transparent else opacity),
         ("font-weight", weight if weight != 400 else None),
         ("font-style", "italic" if el.italic else None),
         *(_fit_attrs(first) if single else ()),

@@ -233,6 +233,32 @@ def test_page_clip_and_image_clip_combine():
     assert "clip-path" not in plain
 
 
+# ---- 半透明 ----
+
+
+@pytest.mark.parametrize("gray", [False, True])
+def test_opacity_is_written_apart_from_the_color(gray):
+    """8 桁の色を Office は黒とみなすので、色と不透明度を別の属性で書く。"""
+    svg = page_to_svg(
+        _page(
+            _rect(10, 10, 50, 50, fill="#ff000080", stroke="#00f8"),
+            _line(10, 80, 60, 80, "#ff000080"),
+            text("薄い字", 10, 120, color="#ff000080"),
+        ),
+        grayscale=gray,
+    )
+    assert not re.search(r'"#(?:[0-9a-f]{4}|[0-9a-f]{8})"', svg)
+    assert svg.count('fill-opacity="0.502"') == 2
+    assert svg.count('stroke-opacity="0.502"') == 1
+    assert svg.count('stroke-opacity="0.533"') == 1
+
+
+def test_invisible_translucent_text_is_valid_xml():
+    el = text("OCR", 10, 20, color="#00000080", invisible=True)
+    (node,) = ET.fromstring(page_to_svg(_page(el), annotate=True))
+    assert (node.get("fill"), node.get("fill-opacity")) == ("#000000", "0")
+
+
 # ---- 属性の書き方 (書き出した SVG に、別の要素を差し込ませない) ----
 
 # 属性を閉じて要素を差し込む形

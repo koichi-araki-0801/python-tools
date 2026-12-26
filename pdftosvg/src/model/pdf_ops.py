@@ -11,7 +11,7 @@ from typing import List, Optional, Tuple, Union
 
 from engine import sys_fonts
 
-from model.elements import Rect
+from model.elements import Dash, Rect
 
 # 色 (R, G, B, 不透明度)。各成分は 0〜1。
 Rgba = Tuple[float, float, float, float]
@@ -55,6 +55,7 @@ class LineOp:
     y1: float
     width: float
     color: Rgba
+    dash: Optional[Dash] = None
 
 
 @dataclass(frozen=True)
@@ -65,16 +66,19 @@ class RectOp:
     fill: Optional[Rgba]
     stroke: Optional[Rgba]
     stroke_width: float
+    dash: Optional[Dash] = None
 
 
 @dataclass(frozen=True)
 class PathOp:
-    """パス。塗りは SVG の既定と同じ nonzero で塗る。"""
+    """パス。塗りは SVG の既定と同じ nonzero で、`even_odd` なら重なった所を穴にする。"""
 
     segments: Segments
     fill: Optional[Rgba]
     stroke: Optional[Rgba]
     stroke_width: float
+    dash: Optional[Dash] = None
+    even_odd: bool = False
 
 
 @dataclass(frozen=True)
@@ -89,6 +93,7 @@ class ImageOp:
     data: bytes
     rotate: int
     clip: Optional[Segments]
+    clip_even_odd: bool = False
 
 
 @dataclass(frozen=True)
