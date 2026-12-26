@@ -257,11 +257,6 @@ class _Lines:
             i = j
 
 
-def find_cell(page: Page, text: TextElement) -> Optional[Cell]:
-    """`text` を上下左右から囲む、切り出せる 4 本の罫線。そろわなければ None。"""
-    return _cell_in(_PageRules.of(page, set()), text, set(), {text.id})
-
-
 def _frame_for(el: Element) -> FrozenSet[int]:
     return getattr(el, "frame_for", None) or frozenset()
 
