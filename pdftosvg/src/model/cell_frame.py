@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import dataclasses
+import itertools
 from dataclasses import dataclass
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
@@ -43,10 +44,11 @@ RULE_MIN_ASPECT = 4.0
 _DRAWN_RULE_MAX_PT = 3.0
 
 _COVER_SLACK_PT = 1.0  # 罫線が文字の幅 (高さ) を覆うとみなす、端の足りなさの許し
-_SAME_EDGE_PT = (
-    2.0  # 一番近い罫線からこの距離までの罫線は、同じ辺の候補として短い方を採る
+_CORNER_PT = 0.5  # 線の端が、直交する線の太さの半分からこの長さまでにあれば、角で終わる
+_REACH_PT = (
+    0.5  # 直交する線が、辺の太さの半分の先へこの長さを超えて続けば、辺の外側へ伸びる
 )
-_REACH_PT = 0.5  # 直交する罫線が、辺の外側へこの長さ (太さの半分の先) を超えて続けば、向こうにセルがある
+_TIE_PT = 0.01  # 距離の差がこれ以下なら同じ距離とみなす
 _MIN_PIECE_PT = 0.1  # これより短い片は作らない
 _EPS = 1e-6
 
@@ -156,17 +158,20 @@ def _thickness(rule: Element) -> float:
 
 @dataclass(frozen=True)
 class Cell:
-    """文字を囲む 4 本の罫線と、罫線の中心で囲んだ箱。"""
+    """文字を囲む 4 本の罫線と、罫線の中心で囲んだ箱。`shared` は、向こう側にも別のセルがある辺。"""
 
     top: Element
     bottom: Element
     left: Element
     right: Element
     box: Rect
+    shared: Tuple[str, ...] = ()
 
 
 # ページの罫線の候補: (要素, 縦線か, 線の箱)
 _Line = Tuple[Element, bool, Rect]
+# ある側で文字を覆う罫線: (文字の中心からの距離, 長さの向きの始まり, 終わり, 要素)
+_Hit = Tuple[float, float, float, Element]
 
 
 def _page_lines(page: Page) -> List[_Line]:
@@ -180,12 +185,17 @@ def _page_lines(page: Page) -> List[_Line]:
 
 def find_cell(page: Page, text: TextElement) -> Optional[Cell]:
     """`text` を上下左右から囲む、切り出せる 4 本の罫線。そろわなければ None。"""
-    return _cell_in(_page_lines(page), text.bbox)
+    return _cell_in(_page_lines(page), text.bbox, set())
 
 
-def _cell_in(lines: Sequence[_Line], box: Rect) -> Optional[Cell]:
-    """上下左右それぞれ、文字の幅 (高さ) を覆う一番近い罫線を採り、セルを閉じているか確かめる。"""
-    picked = {side: _nearest(lines, box, side) for side in _SIDES}
+def _cell_in(lines: Sequence[_Line], box: Rect, moving_ids: Set[int]) -> Optional[Cell]:
+    """文字の箱 `box` を囲むセル。辺ごとの罫線の採り方は `_pick`。
+
+    採った 4 本がセルを閉じていなければ (下線だけ・縦線が途中で切れている) None。
+    """
+    hits = {side: _hits(lines, box, side) for side in _SIDES}
+    frame = _tight_frame(hits)
+    picked = {side: _pick(hits[side], moving_ids, frame, side) for side in _SIDES}
     if any(el is None or not is_cuttable(el) for el in picked.values()):
         return None
     top, bottom, left, right = (picked[side] for side in _SIDES)
@@ -194,27 +204,106 @@ def _cell_in(lines: Sequence[_Line], box: Rect) -> Optional[Cell]:
     )
     if not all(_closes(picked[side], cell_box) for side in _SIDES):
         return None
-    return Cell(top, bottom, left, right, cell_box)
+    tight = frame is not None and all(picked[k] is frame[k] for k in _SIDES)
+    shared = tuple(
+        side
+        for side in _SIDES
+        if _has_neighbor(lines, picked[side], side, cell_box, tight=tight)
+    )
+    return Cell(top, bottom, left, right, cell_box, shared)
 
 
-def _nearest(lines: Sequence[_Line], box: Rect, side: str) -> Optional[Element]:
-    """`side` の側で文字を覆う罫線のうち、一番近いもの。
-
-    一番近いものから `_SAME_EDGE_PT` までに何本かあれば、短い方を採る。少し動かした直後は、
-    切り出した辺のすぐそばに元の共有の辺が残っていて、長い共有の辺を採ると隣のセルまで切ってしまう。
-    """
+def _hits(lines: Sequence[_Line], box: Rect, side: str) -> List[_Hit]:
+    """`side` の側で文字を覆う罫線を、近い順に。"""
     found = [hit for line in lines if (hit := _distance(line, box, side)) is not None]
-    if not found:
+    return sorted(found, key=lambda h: h[0])
+
+
+def _pick(
+    hits: List[_Hit],
+    moving_ids: Set[int],
+    frame: Optional[Dict[str, Element]],
+    side: str,
+) -> Optional[Element]:
+    """`side` の辺にする罫線。次の順に採る。
+
+    1. 動かす対象に入っている罫線 (前の移動で付いてきて、選択に加わった枠)
+    2. 文字をぴったり囲む独立した 4 本 (`_tight_frame`) の 1 本
+    3. 一番近い罫線 (同じ距離なら短い方)
+
+    1 と 2 は、それより近くに元の共有の罫線があっても採る。動かした枠のすぐそばには元の表の線が
+    残っていて、近い方を採ると隣のセルまで切ってしまう。
+    """
+    if not hits:
         return None
-    best = min(d for d, _length, _el in found)
-    near = [h for h in found if h[0] <= best + _SAME_EDGE_PT]
-    return min(near, key=lambda h: (h[1], h[0]))[2]
+    mine = [h for h in hits if h[3].id in moving_ids]
+    if mine:
+        return mine[0][3]
+    if frame is not None:
+        return frame[side]
+    best = hits[0][0]
+    ties = [h for h in hits if h[0] <= best + _TIE_PT]
+    return min(ties, key=lambda h: h[2] - h[1])[3]
 
 
-def _distance(
-    line: _Line, box: Rect, side: str
-) -> Optional[Tuple[float, float, Element]]:
-    """罫線が `side` の側で文字を覆っていれば (文字の中心からの距離, 線の長さ, 要素)。"""
+def _tight_frame(hits: Dict[str, List[_Hit]]) -> Optional[Dict[str, Element]]:
+    """文字を囲む、端が互いの角で終わる切り出せる 4 本の組 (近い順に探して最初のもの)。
+
+    前の移動で切り出した枠と、1 セルずつの線分で描いた表のセルがこれに当たる。表をまたぐ線で
+    描いた表の外枠もこの形になるが、内側に仕切り (`_divided`) があるので採らない。
+    """
+    rules = {side: [h[3] for h in hits[side] if is_cuttable(h[3])] for side in _SIDES}
+    for top in rules["top"]:
+        lo, hi = _span(top)
+        lefts = [v for v in rules["left"] if _ends_at(lo, v)]
+        rights = [v for v in rules["right"] if _ends_at(hi, v)]
+        for left, right, bottom in itertools.product(lefts, rights, rules["bottom"]):
+            frame = {"top": top, "bottom": bottom, "left": left, "right": right}
+            if _is_tight(frame) and not _divided(frame, hits):
+                return frame
+    return None
+
+
+def _ends_at(coord: float, rule: Element) -> bool:
+    """長さの向きの端 `coord` が、直交する罫線 `rule` の太さの中 (と少しの余り) にあるか。"""
+    return abs(coord - _center(rule)) <= _thickness(rule) / 2 + _CORNER_PT
+
+
+def _is_tight(f: Dict[str, Element]) -> bool:
+    """4 本の端が、すべて互いの角で終わるか。"""
+    (t0, t1), (b0, b1) = _span(f["top"]), _span(f["bottom"])
+    (l0, l1), (r0, r1) = _span(f["left"]), _span(f["right"])
+    return all(
+        (
+            _ends_at(t0, f["left"]),
+            _ends_at(t1, f["right"]),
+            _ends_at(b0, f["left"]),
+            _ends_at(b1, f["right"]),
+            _ends_at(l0, f["top"]),
+            _ends_at(l1, f["bottom"]),
+            _ends_at(r0, f["top"]),
+            _ends_at(r1, f["bottom"]),
+        )
+    )
+
+
+def _divided(frame: Dict[str, Element], hits: Dict[str, List[_Hit]]) -> bool:
+    """枠の内側に、文字との間を仕切る罫線があるか (枠より文字に近く、長さが枠の辺に収まる線)。
+
+    枠を動かした直後に、枠の中を通る元の表の線は、枠の外まで伸びているので仕切りに数えない。
+    """
+    for side, rule in frame.items():
+        lo, hi = _span(rule)
+        gap = next(h[0] for h in hits[side] if h[3] is rule)
+        for d, a, b, el in hits[side]:
+            inside = a >= lo - _COVER_SLACK_PT and b <= hi + _COVER_SLACK_PT
+            if el is not rule and d < gap - _TIE_PT and inside:
+                return True
+    return False
+
+
+def _distance(line: _Line, box: Rect, side: str) -> Optional[_Hit]:
+    """罫線が `side` の側で文字を覆っていれば、その `_Hit`。"""
     el, vertical, r = line
     if vertical != (side in ("left", "right")):
         return None
@@ -230,7 +319,42 @@ def _distance(
     # 文字の箱の真ん中の半分を通る線 (取り消し線など) は、辺とみなさない
     if gap < size / 4:
         return None
-    return gap, hi - lo, el
+    return gap, lo, hi, el
+
+
+def _has_neighbor(
+    lines: Sequence[_Line], rule: Element, side: str, box: Rect, *, tight: bool
+) -> bool:
+    """辺の向こうにも別のセルがあるか。辺の両端の角から、辺の外側へ伸びる直交の線があれば、ある。
+
+    表をまたぐ線の表では、隣の線は角を通り抜ける。1 セルずつの線分の表では、隣のセルの線分が角で
+    始まる。ぴったり囲む枠 (`tight`) では、角で始まる線だけを数える: 少し動かした枠の角には元の表の
+    線が通り抜けていることがあるが、その向こうは元のセルで、この枠の隣ではない。
+    """
+    edge = _center(rule)
+    margin = _thickness(rule) / 2 + _REACH_PT
+    edge_vertical = side in ("left", "right")
+    corners = (box.y, box.y1) if edge_vertical else (box.x, box.x1)
+    outward_neg = side in ("top", "left")  # 外側が座標の小さい向き
+    for el, vertical, r in lines:
+        if vertical == edge_vertical or el is rule:
+            continue
+        across, half = (
+            (r.x + r.w / 2, r.w / 2) if vertical else (r.y + r.h / 2, r.h / 2)
+        )
+        if not any(abs(across - c) <= half + _CORNER_PT for c in corners):
+            continue
+        a, b = (r.y, r.y1) if vertical else (r.x, r.x1)
+        out, inner = (a, b) if outward_neg else (b, a)  # 外側の端と、辺に近い側の端
+        if abs(out - edge) <= margin:
+            continue  # 外側へ伸びていない
+        if (out < edge) != outward_neg:
+            continue
+        starts_here = abs(inner - edge) <= margin
+        passes = (inner > edge) if outward_neg else (inner < edge)
+        if starts_here or (passes and not tight):
+            return True
+    return False
 
 
 def _closes(rule: Element, box: Rect) -> bool:
@@ -253,7 +377,7 @@ def cells_for(page: Page, moving: Sequence[Element]) -> List[Cell]:
     for el in moving:
         if not isinstance(el, TextElement):
             continue
-        cell = _cell_in(lines, el.bbox)
+        cell = _cell_in(lines, el.bbox, moving_ids)
         if cell is not None:
             key = tuple(getattr(cell, side).id for side in _SIDES)
             cells.setdefault(key, cell)
@@ -314,7 +438,7 @@ def _rule_cuts(entries: List[Tuple[float, float, str, Cell]]) -> List[Cut]:
             used.add(j)
             cuts.append((min(lo, entries[j][0]), max(hi, entries[j][1]), False))
             continue
-        cuts.append((lo, hi, _reaches_out(cell, side)))
+        cuts.append((lo, hi, side in cell.shared))
     return cuts
 
 
@@ -327,25 +451,6 @@ def _facing(entries: List[Tuple[float, float, str, Cell]], i: int) -> Optional[i
         if min(hi, b) - max(lo, a) >= min(hi - lo, b - a) / 2:
             return j
     return None
-
-
-def _reaches_out(cell: Cell, side: str) -> bool:
-    """辺の向こうにもセルがあるか。辺の両端で直交する罫線のどちらかが、辺の外側へ続いていれば、ある。"""
-    rule = getattr(cell, side)
-    edge = _center(rule)
-    margin = _thickness(rule) / 2 + _REACH_PT
-    ends = (
-        (cell.left, cell.right)
-        if side in ("top", "bottom")
-        else (cell.top, cell.bottom)
-    )
-    for end in ends:
-        lo, hi = _span(end)
-        if side in ("top", "left") and lo < edge - margin:
-            return True
-        if side in ("bottom", "right") and hi > edge + margin:
-            return True
-    return False
 
 
 # ── 切り出し ──

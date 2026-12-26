@@ -217,22 +217,29 @@ _XS = (50, 110, 170, 230)  # 3x3 の表の列の境
 _YS = (50, 80, 110, 140)  # 行の境
 # 動かす前の罫線 (向き, 中心, 始まり, 終わり)。"-" は横線、"|" は縦線
 _GRID = sorted([("-", y, 50, 230) for y in _YS] + [("|", x, 50, 140) for x in _XS])
+# 1 セルずつの線分で描いた表 (Excel や Word の表を PDF にしたもの) の罫線
+_SEGMENTS = sorted(
+    [("-", y, a, b) for y in _YS for a, b in zip(_XS, _XS[1:])]
+    + [("|", x, a, b) for x in _XS for a, b in zip(_YS, _YS[1:])]
+)
+
+
+def _line(orient, c, a, b):
+    if orient == "-":
+        return LineElement(bbox=Rect(a, c, b - a, 0), x0=a, y0=c, x1=b, y1=c)
+    return LineElement(bbox=Rect(c, a, 0, b - a), x0=c, y0=a, x1=c, y1=b)
 
 
 def _table(rules="line", cells=None):
-    """400x300 のページの 3x3 の表。罫線は線 (`line`) か細い塗り (`thin`) で、太さはどちらも
-    線 1pt・塗り 0.5pt。`cells` は {(行, 列): [要素]} で、省略したセルには文字を 1 つ置く。"""
-    if rules == "line":
-        hs = [
-            LineElement(bbox=Rect(50, y, 180, 0), x0=50, y0=y, x1=230, y1=y)
-            for y in _YS
-        ]
-        vs = [
-            LineElement(bbox=Rect(x, 50, 0, 90), x0=x, y0=50, x1=x, y1=140) for x in _XS
-        ]
-    else:
+    """400x300 のページの 3x3 の表。罫線は表をまたぐ線 (`line`)・1 セルずつの線分 (`segments`)・
+    細い塗り (`thin`) で、太さは線 1pt・塗り 0.5pt。`cells` は {(行, 列): [要素]} で、省略した
+    セルには文字を 1 つ置く。"""
+    if rules == "thin":
         hs = [_rule(50, y - 0.25, 180, 0.5) for y in _YS]
         vs = [_rule(x - 0.25, 50, 0.5, 90) for x in _XS]
+    else:
+        hs = [_line(*seg) for seg in (_GRID if rules == "line" else _SEGMENTS)]
+        vs = []
     content = {
         (r, c): [text(f"{r}{c}", _XS[c] + 10, _YS[r] + 20)]
         for r in range(3)
@@ -264,13 +271,13 @@ def _segs(pg, ids=None):
     return sorted(out)
 
 
-def _center_frame(half, dx):
-    """真ん中のセルの枠を横に dx 動かした 4 本。角は、直交する罫線の太さの半分 `half` だけ伸びる。"""
+def _center_frame(half, dx, dy=0):
+    """真ん中のセルの枠を (dx, dy) 動かした 4 本。角は、直交する罫線の太さの半分 `half` だけ伸びる。"""
     return [
-        ("-", 80, 110 - half + dx, 170 + half + dx),
-        ("-", 110, 110 - half + dx, 170 + half + dx),
-        ("|", 110 + dx, 80 - half, 110 + half),
-        ("|", 170 + dx, 80 - half, 110 + half),
+        ("-", 80 + dy, 110 - half + dx, 170 + half + dx),
+        ("-", 110 + dy, 110 - half + dx, 170 + half + dx),
+        ("|", 110 + dx, 80 - half + dy, 110 + half + dy),
+        ("|", 170 + dx, 80 - half + dy, 110 + half + dy),
     ]
 
 
@@ -376,6 +383,60 @@ def test_move_twice_by_1pt(with_frame):
     call(s, "moveElements", elIds=ids, dx=1, dy=0)
     assert len(pg.elements) == count
     assert _segs(pg) == sorted(_GRID + _center_frame(0.5, 2))
+
+
+@pytest.mark.parametrize(
+    "dx,dy,with_frame",
+    [(5, 0, True), (0, 5, True), (5, 0, False)],
+    ids=["right-frame", "down-frame", "right-text-only"],
+)
+def test_move_frame_twice_by_5pt(dx, dy, with_frame):
+    """5pt ずつ 2 回: 元の共有の辺が、動いた枠より文字に近くなっても、2 回目は動いた枠を採る
+    (元の場所の罫線は 1 回目の後と同じで、本数も増えない)。"""
+    s, cells = _table()
+    pg = s.docs[0].pages[0]
+    r1 = _move_els(s, cells[1, 1], dx, dy)
+    count = len(pg.elements)
+    ids = [cells[1, 1][0].id] + (r1["elIds"] if with_frame else [])
+    call(s, "moveElements", elIds=ids, dx=dx, dy=dy)
+    assert len(pg.elements) == count
+    assert _segs(pg) == sorted(_GRID + _center_frame(0.5, 2 * dx, 2 * dy))
+
+
+def test_move_cell_of_segmented_table():
+    """1 セルずつの線分で描いた表でも、隣のセルと共有する辺は元の場所に残す。"""
+    s, cells = _table("segments")
+    pg = s.docs[0].pages[0]
+    _move_els(s, cells[1, 1], 100, 0)
+    moved = [
+        ("-", 80, 210, 270),
+        ("-", 110, 210, 270),
+        ("|", 210, 80, 110),
+        ("|", 270, 80, 110),
+    ]
+    assert _segs(pg) == sorted(_SEGMENTS + moved)
+
+    s, cells = _table("segments")
+    pg = s.docs[0].pages[0]
+    _move_els(s, cells[0, 0], 100, 0)
+    gone = [("-", 50, 50, 110), ("|", 50, 50, 80)]  # 外周の上辺と左辺
+    moved = [
+        ("-", 50, 150, 210),
+        ("-", 80, 150, 210),
+        ("|", 150, 50, 80),
+        ("|", 210, 50, 80),
+    ]
+    stay = [seg for seg in _SEGMENTS if seg not in gone]
+    assert _segs(pg) == sorted(stay + moved)
+
+
+def test_move_without_frame_when_page_is_full(monkeypatch):
+    """片を足すとページの要素数の上限を超えるなら、枠は切らずに文字だけを動かす。"""
+    s, cells = _table()
+    pg = s.docs[0].pages[0]
+    monkeypatch.setattr(pdf_engine, "MAX_PAGE_ELEMENTS", len(pg.elements) + 3)
+    r = _move_els(s, cells[1, 1], 100, 0)
+    assert r["elIds"] == [] and _segs(pg) == _GRID
 
 
 @pytest.mark.parametrize(
