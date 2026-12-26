@@ -45,7 +45,6 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import dev_projects  # noqa: E402
 
-_PYTHON_VERSION = "3.13"
 _HOOKS_PATH = "scripts/hooks"
 
 # 導入対象の requirements (リポジトリルートからの相対パス)。git の管理対象から動的に
@@ -88,37 +87,16 @@ def _run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
 
 
 # ── 1. 前提ツールの確認 ──
-def resolve_base_python() -> list[str]:
-    """venv の基になる Python (`py -3.13`、無ければ `python`) を解決し、3.13 系であることを確かめる。"""
-    launcher = build_venv.resolve_python_launcher()
-    if launcher is None:
-        raise RuntimeError(
-            "Python が見つかりません。Python 3.13 を導入し PATH を通してください。"
-        )
-    probe = subprocess.run(
-        [*launcher, "--version"],
-        capture_output=True,
-        text=True,
-        # `--version` の出力は ASCII のみだが、`text=True` かつ `encoding` 未指定は Windows 既定
-        # ロケール依存で decode されるため、他の subprocess 呼び出しと同じ規約 (UTF-8 固定) へ揃える。
-        encoding="utf-8",
-        errors="replace",
-    )
-    version = ((probe.stdout or "") + (probe.stderr or "")).strip()
-    if probe.returncode != 0 or not version.startswith(f"Python {_PYTHON_VERSION}."):
-        raise RuntimeError(
-            f"Python {_PYTHON_VERSION} が必要です ({' '.join(launcher)} → {version or '起動できません'})。"
-        )
-    print(f"[setup] Python: {version}")
-    return launcher
-
-
 def _running_inside_dev_venv(project: str) -> bool:
     return Path(sys.prefix).resolve() == dev_venv.venv_dir(ROOT, project).resolve()
 
 
 def check_edge() -> None:
-    """pdftosvg / graph-editor は Edge シェル UI 前提のため、起動可否を先に確認する。"""
+    """pdftosvg / graph-editor は Edge で画面を開くので、見つからなければ知らせる (止めない)。
+
+    ユーザーごとに入れた Edge など、ここでは見つからなくてもアプリ (`app.py` の `_find_edge`)
+    には見つかることがある。
+    """
     program_files = [
         os.environ.get("PROGRAMFILES", r"C:\Program Files"),
         os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"),
@@ -130,17 +108,17 @@ def check_edge() -> None:
     found = any(c.is_file() for c in candidates) or shutil.which("msedge") is not None
     if not found:
         print(
-            "[error] Microsoft Edge (msedge.exe) が見つかりません。pdftosvg / graph-editor は "
-            "Edge シェル UI 前提のため、先に Edge を導入してください。",
+            "[setup] Microsoft Edge (msedge.exe) が見つかりません。入っていなければ導入して"
+            "ください (アプリの画面と E2E のテストに使います)。",
             file=sys.stderr,
         )
-        sys.exit(1)
+        return
     print("[setup] Edge: 検出しました")
 
 
 # ── 2. requirements ──
-def list_requirements(rels: tuple[str, ...] = REQUIREMENTS) -> list[Path]:
-    """導入対象の requirements を `REQUIREMENTS` (明示リスト) から解決する。
+def list_files(rels: tuple[str, ...]) -> list[Path]:
+    """導入対象の requirements か pin の場所を、明示リスト (`REQUIREMENTS`・`PINS`) から解決する。
 
     列挙を git (`ls-files`) へ委ねない。導入対象が「作業コピーが git repo か」
     「そのファイルが追跡済みか」に左右されると、未追跡・未 clone の状態で対象が
@@ -155,18 +133,7 @@ def list_requirements(rels: tuple[str, ...] = REQUIREMENTS) -> list[Path]:
     missing = [rel for rel in rels if not (ROOT / rel).is_file()]
     if missing:
         raise RuntimeError(
-            "REQUIREMENTS に列挙したファイルが見つかりません "
-            f"(移動・改名したら scripts/lib/dev_projects.py の表も更新してください): {', '.join(missing)}"
-        )
-    return [ROOT / rel for rel in rels]
-
-
-def _list_pins(rels: tuple[str, ...] = PINS) -> list[Path]:
-    """導入対象の pin ファイルを `PINS` (明示リスト) から解決する。無いものがあれば止める。"""
-    missing = [rel for rel in rels if not (ROOT / rel).is_file()]
-    if missing:
-        raise RuntimeError(
-            "PINS に列挙したファイルが見つかりません "
+            "導入の対象に挙げたファイルが見つかりません "
             f"(移動・改名したら scripts/lib/dev_projects.py の表も更新してください): {', '.join(missing)}"
         )
     return [ROOT / rel for rel in rels]
@@ -175,15 +142,9 @@ def _list_pins(rels: tuple[str, ...] = PINS) -> list[Path]:
 def run_isolation_check(venv_python: Path, project: str) -> None:
     """作った venv の Python で分離の検査を流し、落ちたら `RuntimeError`。"""
     p = dev_projects.get(project)
-    cmd = [
-        str(venv_python),
-        str(Path(__file__).resolve().parent / "lib" / "venv_isolation.py"),
-    ]
-    cmd += ["--requirements", *(str(ROOT / r) for r in p.requirements)]
-    if p.pins:
-        cmd += ["--pins", *(str(ROOT / pin) for pin in p.pins)]
-    print(f"[setup] $ {' '.join(cmd)}")
-    if subprocess.run(cmd, cwd=ROOT).returncode != 0:
+    requirements = [ROOT / rel for rel in p.requirements]
+    pins = [ROOT / rel for rel in p.pins]
+    if not build_venv.is_isolated(venv_python, requirements, pins):
         raise RuntimeError(
             f"{p.venv} の依存が requirements と一致しません (上の [isolation] の行を参照)。"
         )
@@ -252,13 +213,11 @@ def main(argv: list[str] | None = None) -> int:
     pin_rels = project.pins
 
     if args.list_requirements:
-        for req in list_requirements(
-            REQUIREMENTS if args.project is None else req_rels
-        ):
+        for req in list_files(REQUIREMENTS if args.project is None else req_rels):
             print(req.relative_to(ROOT).as_posix())
         return 0
     if args.list_pins:
-        for pin in _list_pins(PINS if args.project is None else pin_rels):
+        for pin in list_files(PINS if args.project is None else pin_rels):
             print(pin.relative_to(ROOT).as_posix())
         return 0
 
@@ -270,11 +229,12 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
 
-    base = resolve_base_python()
+    base = build_venv.resolve_python_launcher()
+    print(f"[setup] Python: {' '.join(base)}")
     if not args.ci and project.needs_edge:
         check_edge()
 
-    requirements = list_requirements(req_rels)
+    requirements = list_files(req_rels)
     if not requirements:
         print(
             "[error] requirements.txt が 1 件も列挙されていません (REQUIREMENTS が空)。",
@@ -282,7 +242,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
 
-    pins = _list_pins(pin_rels)
+    pins = list_files(pin_rels)
     check_requirements(requirements)
     for pin in pins:
         assert_pin_file(pin)

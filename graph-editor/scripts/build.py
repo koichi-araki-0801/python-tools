@@ -46,7 +46,7 @@ def _pause(message: str = "続行するには Enter キーを押してくださ�
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "action", nargs="?", default=None, help="`clean` を渡すと venv を作り直す"
+        "action", nargs="?", choices=["clean"], help="venv を作り直してからビルドする"
     )
     parser.add_argument(
         "--no-pause",

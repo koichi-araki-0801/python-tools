@@ -246,7 +246,6 @@ def test_resolve_python_launcher_finds_py_or_python():
     # フルパス(例 `/opt/hostedtoolcache/python/3.13.15/x64/bin/python`)を返すため、
     # 判定はフルパスそのものでなく basename(`.exe` 有無を問わない)で行う。
     launcher = build_venv.resolve_python_launcher()
-    assert launcher is not None
     exe_name = pathlib.Path(launcher[0]).name.lower()
     assert exe_name in ("py", "python", "py.exe", "python.exe")
 
@@ -268,9 +267,14 @@ def test_build_venv_checks_requirements_before_pip_install(monkeypatch, tmp_path
     venv_python.parent.mkdir(parents=True)
     venv_python.write_bytes(b"dummy")
 
+    monkeypatch.setattr(build_venv, "resolve_python_launcher", lambda: ["py"])
+    isolation = {"code": 0}
+
     def fake_run(cmd, **kwargs):
         if str(venv_python) in cmd and "--version" in cmd:
             calls.append("venv_probe")
+        elif "venv_isolation.py" in cmd[1]:
+            return subprocess.CompletedProcess(cmd, isolation["code"])
         elif "pip" in cmd:
             calls.append("pip_install")
             pip_cmds.append(list(cmd))
@@ -294,6 +298,11 @@ def test_build_venv_checks_requirements_before_pip_install(monkeypatch, tmp_path
     assert "--find-links" not in pip_cmds[0]
     assert pip_cmds[0][-2:] == ["-r", str(requirements_path)]
 
+    # 使い回した venv に、requirements から消した依存が残っていたら止める
+    isolation["code"] = 1
+    with pytest.raises(RuntimeError, match="clean"):
+        build_venv.build_venv(project_dir, requirements_path)
+
 
 def test_venv_python_path_uses_scripts_on_windows(tmp_path):
     assert (
@@ -309,14 +318,31 @@ def test_venv_python_path_uses_bin_on_posix(tmp_path):
     )
 
 
-def test_resolve_python_launcher_prefers_py_313(monkeypatch):
+@pytest.mark.parametrize(
+    "versions, launcher",
+    [
+        ({"/x/py": "3.13.9", "/x/python": "3.13.1"}, ["/x/py", "-3.13"]),
+        ({"/x/python": "3.13.1"}, ["/x/python"]),
+        ({"/x/python": "3.12.9"}, None),  # 別の版で exe を作らない
+        ({}, None),
+    ],
+    ids=["py", "python", "other version", "missing"],
+)
+def test_resolve_python_launcher_requires_313(monkeypatch, versions, launcher):
+    """setup-dev と exe のビルドの両方が、この関数で版を確かめる。"""
+
+    def run(cmd, **_kw):
+        version = versions.get(cmd[0])
+        code = 0 if version else 1
+        return subprocess.CompletedProcess(cmd, code, f"Python {version}\n", "")
+
     monkeypatch.setattr(build_venv.shutil, "which", lambda exe: f"/x/{exe}")
-    monkeypatch.setattr(
-        build_venv.subprocess,
-        "run",
-        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0),
-    )
-    assert build_venv.resolve_python_launcher() == ["/x/py", "-3.13"]
+    monkeypatch.setattr(build_venv.subprocess, "run", run)
+    if launcher is None:
+        with pytest.raises(RuntimeError, match="3.13"):
+            build_venv.resolve_python_launcher()
+    else:
+        assert build_venv.resolve_python_launcher() == launcher
 
 
 def test_install_pins_uses_no_deps_after_format_check(monkeypatch, tmp_path):
@@ -353,6 +379,8 @@ def _fake_healthy_build_venv(monkeypatch, tmp_path):
     venv_python = project_dir / ".venv-build" / "Scripts" / "python.exe"
     venv_python.parent.mkdir(parents=True)
     venv_python.write_bytes(b"dummy")
+    monkeypatch.setattr(build_venv, "resolve_python_launcher", lambda: ["py"])
+    monkeypatch.setattr(build_venv, "is_isolated", lambda *_: True)
 
     def fake_run(cmd, **kwargs):
         if "pip" in cmd:
@@ -765,7 +793,7 @@ def test_list_requirements_returns_the_explicit_constant(monkeypatch):
         raise AssertionError(f"list_requirements が外部プロセスを起動した: {args}")
 
     monkeypatch.setattr(subprocess, "run", _no_subprocess)
-    files = setup_dev.list_requirements()
+    files = setup_dev.list_files(setup_dev.REQUIREMENTS)
     rel = [p.relative_to(REPO_ROOT).as_posix() for p in files]
     assert rel == list(setup_dev.REQUIREMENTS)
 
@@ -775,7 +803,7 @@ def test_list_requirements_rejects_missing_file(tmp_path, monkeypatch):
     # requirements が install されないまま「成功」で終わる。必ず止める。
     monkeypatch.setattr(setup_dev, "ROOT", tmp_path)
     with pytest.raises(RuntimeError):
-        setup_dev.list_requirements()
+        setup_dev.list_files(setup_dev.REQUIREMENTS)
 
 
 def _own_files_matching(pattern: str) -> set[str]:
@@ -955,7 +983,9 @@ def _fake_setup(monkeypatch, tmp_path, *, check_result):
     calls: list[str] = []
     root = _fake_root(tmp_path, with_python=False)
     monkeypatch.setattr(setup_dev, "ROOT", root)
-    monkeypatch.setattr(setup_dev, "resolve_base_python", lambda: ["py", "-3.13"])
+    monkeypatch.setattr(
+        setup_dev.build_venv, "resolve_python_launcher", lambda: ["py", "-3.13"]
+    )
     monkeypatch.setattr(setup_dev, "check_edge", lambda: calls.append("check_edge"))
     monkeypatch.setattr(
         setup_dev, "assert_pin_file", lambda p: calls.append("assert_pin_file")
@@ -1095,19 +1125,12 @@ def test_setup_dev_inside_project_venv_names_that_project(
     assert "pdftosvg\\setup-dev.bat" in err
 
 
-def test_resolve_base_python_rejects_non_313(monkeypatch):
-    monkeypatch.setattr(
-        setup_dev.build_venv, "resolve_python_launcher", lambda: ["python"]
-    )
-    monkeypatch.setattr(
-        setup_dev.subprocess,
-        "run",
-        lambda cmd, **kw: subprocess.CompletedProcess(
-            cmd, 0, stdout="Python 3.12.9\n", stderr=""
-        ),
-    )
-    with pytest.raises(RuntimeError):
-        setup_dev.resolve_base_python()
+def test_missing_edge_is_only_a_warning(monkeypatch, capsys):
+    """ユーザーごとに入れた Edge は、アプリには見つかってもここでは見つからないことがある。"""
+    monkeypatch.setattr(setup_dev.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(setup_dev.Path, "is_file", lambda _self: False)
+    setup_dev.check_edge()
+    assert "Edge" in capsys.readouterr().err
 
 
 # ── check_requirements: assert_requirements_file と同じ契約 (RuntimeError) ──
@@ -1390,6 +1413,7 @@ def _run_pre_push(monkeypatch, *, changed=None, stale=frozenset(), fail_at=None)
         lambda root, project="root": "stamp が古い" if project in stale else None,
     )
     monkeypatch.setattr(pre_push, "changed_files", lambda text: changed)
+    monkeypatch.setattr(pre_push, "_warn_if_dirty", lambda: None)
     monkeypatch.setattr(
         pre_push,
         "_check_scripts",
@@ -1448,6 +1472,26 @@ def test_pre_push_stops_when_target_venv_is_stale(monkeypatch, capsys, stale, hi
     )
     assert (code, calls) == (1, [])
     assert hint in capsys.readouterr().err
+
+
+def test_pre_push_prints_the_command_before_its_output():
+    """出力をファイルへ流しても、どの段の出力かが分かる順に並ぶ。"""
+    code = (
+        "import sys; sys.path.insert(0, 'scripts/hooks'); import pre_push;"
+        "pre_push._run([sys.executable, '-c', 'print(\"chi\" + \"ld\")'])"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", code], cwd=REPO_ROOT, capture_output=True, text=True
+    ).stdout
+    assert out.index("[pre-push] $") < out.index("child") < out.index("(exit 0)")
+
+
+@pytest.mark.parametrize(
+    "status, warned", [(" M scripts/a.py\n", True), ("", False)], ids=["dirty", "clean"]
+)
+def test_pre_push_warns_about_uncommitted_changes(capsys, status, warned):
+    pre_push._warn_if_dirty(git=lambda cmd: _completed(0, status))
+    assert ("作業ツリー" in capsys.readouterr().err) == warned
 
 
 def test_pre_push_check_scripts_include_local_ones(tmp_path):
@@ -1671,6 +1715,21 @@ def test_auto_push_does_not_raise_on_non_fast_forward(capsys):
     assert "force" not in err  # 相手の変更を消す手順は案内しない
     assert all(c != ["git", "push", "--force"] for c in runner.calls)
     assert all("--force" not in c and "-f" not in c for c in runner.calls)
+
+
+@pytest.mark.parametrize(
+    "stdout, stderr",
+    [
+        ("test_foreign_origin_is_rejected FAILED", "error: failed to push some refs"),
+        ("", "! [remote rejected] main -> main (pre-receive hook declined)"),
+    ],
+    ids=["test name", "declined by the server"],
+)
+def test_auto_push_explains_divergence_only_when_it_happened(capsys, stdout, stderr):
+    failed = _post_commit_completed(returncode=1, stdout=stdout, stderr=stderr)
+    runner = _FakeRunner([_post_commit_completed(returncode=0), failed])
+    post_commit.auto_push(runner=runner)
+    assert "git pull --rebase" not in capsys.readouterr().err
 
 
 # ── auto_push: 失敗時は stderr に加えて stdout の末尾も見せる(pre-push 連鎖の結果は
@@ -2004,7 +2063,7 @@ _BASE_PY_LINES = (
 )
 def test_base_python_bat_falls_back_to_python_without_py(rel, call):
     # py ランチャが無い端末でも動くよう、py -3.13 が起動できなければ PATH の python で起動する
-    # (版の確認は setup_dev.resolve_base_python が行う)
+    # (版の確認は build_venv.resolve_python_launcher が行う)
     lines = [
         ln.strip() for ln in (REPO_ROOT / rel).read_text(encoding="utf-8").splitlines()
     ]
@@ -2333,3 +2392,18 @@ def test_pip_check_problems(code, stdout, stderr, problems):
     """pip check そのものが落ちたときに、合格にしない。"""
     done = _completed(code, stdout, stderr)
     assert venv_isolation.pip_check_problems(done, {"pymupdf"}) == problems
+
+
+@pytest.mark.parametrize("project", ["graph-editor", "pdftosvg"])
+def test_build_rejects_a_misspelled_action(project):
+    """綴りを間違えた `clean` を、ふつうのビルドとして始めない。"""
+    script = REPO_ROOT / project / "scripts" / "build.py"
+    done = subprocess.run(
+        [sys.executable, str(script), "claen", "--no-pause"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=20,
+    )
+    assert done.returncode == 2 and "claen" in done.stderr

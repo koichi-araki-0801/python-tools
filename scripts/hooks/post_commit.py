@@ -26,6 +26,7 @@ stdout の末尾も併せて出す。
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -41,6 +42,10 @@ _Runner = Callable[..., subprocess.CompletedProcess]
 # auto-push 失敗時に stderr へ添える stdout の末尾行数。pre-push 連鎖の pytest 各段の
 # 結果はここに収まる程度の行数で出るため、末尾だけ見せれば落ちた段が分かる。
 STDOUT_TAIL_LINES = 30
+
+# ほかの人が先に push していたときに git が出す行。テストの名前にも rejected が入りうるので、
+# 語だけでは決めない。
+_DIVERGED_RE = re.compile(r"! \[rejected\].*\((?:non-fast-forward|fetch first)\)")
 
 
 def _default_runner(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
@@ -91,10 +96,7 @@ def auto_push(*, runner: _Runner = _default_runner) -> None:
         tail = "\n".join(stdout.splitlines()[-STDOUT_TAIL_LINES:])
         output += f"\n--- stdout (末尾 {STDOUT_TAIL_LINES} 行) ---\n{tail}"
     print(output, file=sys.stderr)
-    if any(
-        k in (stderr + stdout).lower()
-        for k in ("non-fast-forward", "rejected", "fetch first")
-    ):
+    if _DIVERGED_RE.search(stderr):
         print(
             "[post-commit] リモートと分岐しています。ほかの人が先に push しています。"
             "`git pull --rebase` で取り込んでから、`git push` を実行してください。",

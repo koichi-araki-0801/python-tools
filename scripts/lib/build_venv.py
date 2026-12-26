@@ -36,20 +36,33 @@ from check_requirements import assert_pin_file, assert_requirements_file  # noqa
 _PYTHON_VERSION = "3.13"
 
 
-def resolve_python_launcher() -> list[str] | None:
-    """`py -3.13` (Windows ランチャ) を優先し、無ければ `python`。
+def resolve_python_launcher() -> list[str]:
+    """venv の基になる Python 3.13 の起動のしかた。`py -3.13` (Windows ランチャ) を優先し、
+    無ければ `python`。
 
-    CI (ubuntu) には `py` ランチャが無いので `python` へ落ちる。双方とも起動しなければ
-    `None` を返す (呼び出し側で中断させる)。
+    CI (ubuntu) には `py` ランチャが無いので `python` へ落ちる。どちらも 3.13 でなければ
+    `RuntimeError`。別の版で作ると、開発機と exe の動きが変わる。
     """
+    found = []
     for exe, base_args in (("py", [f"-{_PYTHON_VERSION}"]), ("python", [])):
         launcher = shutil.which(exe)
         if launcher is None:
             continue
-        probe = subprocess.run([launcher, *base_args, "--version"], capture_output=True)
-        if probe.returncode == 0:
+        probe = subprocess.run(
+            [launcher, *base_args, "--version"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        version = ((probe.stdout or "") + (probe.stderr or "")).strip()
+        if probe.returncode == 0 and version.startswith(f"Python {_PYTHON_VERSION}."):
             return [launcher, *base_args]
-    return None
+        found.append(f"{exe} -> {version or '起動できません'}")
+    detail = "、".join(found) or "Python が見つかりません"
+    raise RuntimeError(
+        f"Python {_PYTHON_VERSION} が必要です ({detail})。導入し PATH を通してください。"
+    )
 
 
 def venv_python_path(venv_dir: Path, *, windows: bool | None = None) -> Path:
@@ -114,6 +127,18 @@ def install_pins(venv_python: Path, pins: Sequence[Path]) -> None:
             raise RuntimeError(f"pin の導入に失敗しました: {pin}")
 
 
+def is_isolated(
+    venv_python: Path, requirements: Sequence[Path], pins: Sequence[Path]
+) -> bool:
+    """作った venv の中身が requirements と pin のとおりか (`venv_isolation.py`)。"""
+    script = Path(__file__).resolve().parent / "venv_isolation.py"
+    cmd = [str(venv_python), str(script)]
+    cmd += ["--requirements", *map(str, requirements)]
+    if pins:
+        cmd += ["--pins", *map(str, pins)]
+    return subprocess.run(cmd).returncode == 0
+
+
 def build_venv(
     project_dir: Path,
     requirements_path: Path,
@@ -129,17 +154,17 @@ def build_venv(
     `pin_path` を渡すと、requirements の後に PyMuPDF を `--no-deps` で入れる。
     """
     launcher = resolve_python_launcher()
-    if launcher is None:
-        raise RuntimeError(
-            "Python が見つかりません。Python を導入し PATH を通して再実行してください。"
-        )
-
     venv_python = ensure_venv(project_dir / ".venv-build", launcher, clean=clean)
 
     print("=" * 44)
     print(" [1/2] 依存ライブラリをインストール (隔離 venv 内)")
     print("=" * 44)
     install_requirements(venv_python, [requirements_path])
-    if pin_path is not None:
-        install_pins(venv_python, [pin_path])
+    pins = [pin_path] if pin_path is not None else []
+    install_pins(venv_python, pins)
+    if not is_isolated(venv_python, [requirements_path], pins):
+        raise RuntimeError(
+            "ビルド用の環境に requirements と合わない物があります (上の [isolation] の行)。"
+            "`build.bat clean` で作り直してください。"
+        )
     return venv_python

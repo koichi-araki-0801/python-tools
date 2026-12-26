@@ -99,11 +99,25 @@ def _check_scripts(local_dir: Path = _LOCAL_CHECKS_DIR) -> list[Path]:
 
 def _run(cmd: list[str], *, cwd: Path = _ROOT) -> int:
     """`cmd` を実行し、所要と終了コードを出力する。"""
-    print(f"[pre-push] $ {' '.join(cmd)}")
+    # すぐ書き出す。溜めておくと、ファイルへ流したときに中の出力と順番が入れ替わる
+    print(f"[pre-push] $ {' '.join(cmd)}", flush=True)
     started = time.monotonic()
     code = subprocess.run(cmd, cwd=cwd).returncode
-    print(f"[pre-push]   -> {time.monotonic() - started:.1f}s (exit {code})")
+    print(
+        f"[pre-push]   -> {time.monotonic() - started:.1f}s (exit {code})", flush=True
+    )
     return code
+
+
+def _warn_if_dirty(git: _GitRunner = dev_projects.run_git) -> None:
+    """コミットしていない変更があれば知らせる (止めない)。"""
+    if git(["status", "--porcelain", "--untracked-files=no"]).stdout.strip():
+        print(
+            "[pre-push] コミットしていない変更があります。検査するのは作業ツリーで、push する"
+            "コミットとは違うことがあります。",
+            file=sys.stderr,
+            flush=True,
+        )
 
 
 def main(stdin_text: str | None = None) -> int:
@@ -120,6 +134,7 @@ def main(stdin_text: str | None = None) -> int:
     if not all(dev_venv.venv_ready("pre-push", name) for name in projects):
         return 1
 
+    _warn_if_dirty()
     started = time.monotonic()
     commands = [[sys.executable, str(script)] for script in _check_scripts()]
     for name, extra in plan_steps(projects):
