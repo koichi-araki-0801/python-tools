@@ -255,7 +255,7 @@ def test_shutdown_rules_match():
     import app as ours
 
     other = _graph_editor_app()
-    for name, mine in (("request_quit", server), ("_idle_watchdog", ours)):
+    for name, mine in (("_request_quit", server), ("_idle_watchdog", ours)):
         assert inspect.getsource(getattr(mine, name)) == inspect.getsource(
             getattr(other, name)
         )

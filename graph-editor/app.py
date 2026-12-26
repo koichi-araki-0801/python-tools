@@ -536,7 +536,7 @@ _MAX_CONNECTIONS = 32
 _QUIT_GRACE = 5
 
 
-def request_quit(server):
+def _request_quit(server):
     """終了の合図を受けた。`_QUIT_GRACE` 秒のあいだ画面から何も届かなければ終わる。"""
     seen = server.last_seen
 
@@ -670,7 +670,7 @@ class _Handler(_GuardedHandler):
         path = urlsplit(self.path).path
         if path == "/quit":
             self._send(204)
-            request_quit(self.server)
+            _request_quit(self.server)
         elif (
             path == "/ping"
         ):  # 生存ハートビート (`/ping`。フォールバック経路の watchdog 用)
