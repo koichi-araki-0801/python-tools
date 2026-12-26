@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 import bisect
+import functools
+import io
 import logging
 import math
 import re
@@ -42,6 +44,7 @@ from model.geometry_ops import fmt_num
 from model.pdf_ops import (
     FontFace,
     ImageOp,
+    Ink,
     LineOp,
     Op,
     PathOp,
@@ -51,6 +54,7 @@ from model.pdf_ops import (
     Segments,
     TextOp,
 )
+from PIL import Image
 
 from engine import classify, image_bytes, symbol_maps, sys_fonts
 from engine.colors import int_to_hex, rgbf_to_hex, with_opacity
@@ -1570,11 +1574,17 @@ _FontBytes = Callable[[FontFace], bytes]
 # 書体の名前ごとの「字形番号 -> 書いた文字の ToUnicode の宛先 (16 進)」。
 _Written = Dict[str, Dict[int, str]]
 _RIGHT_ANGLE = 90
+# 墨 (K) の段階: 0〜100 % を 1 % 刻みで持つ。
+_K_STEPS = 100
+_BYTE_MAX = 255
 
 
 class PdfWriter:
     """描画命令のページを 1 つの PDF に書く。文書を開いたまま `add_pages` で何回かに分けて
     ページを足し、`finish` で 1 回だけフォントをサブセットして保存する。
+
+    `ink` が "k" なら、色 (書き出し側でグレーにしたもの) を墨 (K) だけの CMYK で書く
+    (`_device`・`_SpecPage._k_image`)。"rgb" (既定) は RGB のまま書く。
 
     書体は `FontFace` ごとに 1 個だけ PyMuPDF のフォントにする (バイト列は `font_bytes` から
     受け取る。このモジュールは `export/` を読まない)。同じ書体は何ページに使っても PDF の
@@ -1583,8 +1593,9 @@ class PdfWriter:
     スレッド安全ではない。1 つの書き手は 1 つのスレッドだけが使う (大域の状態は持たない)。
     """
 
-    def __init__(self, font_bytes: _FontBytes) -> None:
+    def __init__(self, font_bytes: _FontBytes, *, ink: Ink = "rgb") -> None:
         self._font_bytes = font_bytes
+        self._ink: Ink = ink
         self._fonts: Dict[FontFace, "pymupdf.Font"] = {}
         self._doc: "pymupdf.Document" = pymupdf.open()
         self._written: _Written = {}
@@ -1666,15 +1677,22 @@ class _SpecPage:
     def _shapes(self, ops: List[Op]) -> None:
         """続く図形を 1 つの `Shape` に描いて確定させる。"""
         shape = self._page.new_shape()
+        ink = self._writer._ink
         for op in ops:
             if isinstance(op, LineOp):
                 shape.draw_line(self._at(op.x0, op.y0), self._at(op.x1, op.y1))
-                _finish(shape, None, op.color, op.width, op.dash, closePath=False)
+                _finish(shape, None, op.color, op.width, op.dash, ink, closePath=False)
             elif isinstance(op, RectOp):
                 r = op.rect
                 shape.draw_rect(pymupdf.Rect(self._at(r.x, r.y), self._at(r.x1, r.y1)))
                 _finish(
-                    shape, op.fill, op.stroke, op.stroke_width, op.dash, closePath=True
+                    shape,
+                    op.fill,
+                    op.stroke,
+                    op.stroke_width,
+                    op.dash,
+                    ink,
+                    closePath=True,
                 )
             elif isinstance(op, PathOp):
                 self._path(shape, op.segments)
@@ -1684,6 +1702,7 @@ class _SpecPage:
                     op.stroke,
                     op.stroke_width,
                     op.dash,
+                    ink,
                     closePath=False,
                     even_odd=op.even_odd,
                 )
@@ -1747,7 +1766,7 @@ class _SpecPage:
         tw.used_fonts.clear()
         tw.write_text(
             self._page,
-            color=first.color[:3],
+            color=_device(first.color, self._writer._ink),
             opacity=_opacity(first.color),
             morph=(big_p, mat),
             overlay=False,
@@ -1759,13 +1778,17 @@ class _SpecPage:
         r = op.rect
         rect = pymupdf.Rect(self._at(r.x, r.y), self._at(r.x1, r.y1))
         before = set(self._page.get_contents())
-        self._page.insert_image(
-            rect,
-            stream=op.data,
-            rotate=-op.rotate % (4 * _RIGHT_ANGLE),
-            keep_proportion=False,
-            overlay=False,
-        )
+        rotate = -op.rotate % (4 * _RIGHT_ANGLE)
+        if self._writer._ink == "k":
+            self._k_image(rect, op.data, rotate)
+        else:
+            self._page.insert_image(
+                rect,
+                stream=op.data,
+                rotate=rotate,
+                keep_proportion=False,
+                overlay=False,
+            )
         if op.clip is None:
             return
         added = [x for x in self._page.get_contents() if x not in before]
@@ -1774,6 +1797,33 @@ class _SpecPage:
         for xref in added:
             body = doc.xref_stream(xref)
             doc.update_stream(xref, b"q\n" + clip + body + b"\nQ\n")
+
+    def _k_image(self, rect: "pymupdf.Rect", data: bytes, rotate: int) -> None:
+        """画像を墨 (K) だけの CMYK にして貼る。透明度は別のマスクにする。
+
+        PyMuPDF の CMYK の Pixmap はアルファを乗算済みで要し、`insert_image` は `pixmap=` と
+        `mask=` を併用できない。そこで Pillow で K だけの CMYK の TIFF と、アルファの PNG を
+        作って `stream=` と `mask=` に渡す。貼った画像の色空間は ICCBased になるので、
+        DeviceCMYK へ書き換える (ICC のままだと印刷側で 4 色に分かれうるため)。
+        """
+        im = Image.open(io.BytesIO(data))
+        mask = None
+        if _has_alpha(im):
+            im = im.convert("RGBA")
+            mask = _png(im.getchannel("A"))
+        k = im.convert("L").point(_k_lut())
+        zero = Image.new("L", im.size, 0)
+        buf = io.BytesIO()
+        Image.merge("CMYK", (zero, zero, zero, k)).save(buf, format="TIFF")
+        xref = self._page.insert_image(
+            rect,
+            stream=buf.getvalue(),
+            mask=mask,
+            rotate=rotate,
+            keep_proportion=False,
+            overlay=False,
+        )
+        self._writer._doc.xref_set_key(xref, "ColorSpace", "/DeviceCMYK")
 
     def _clip_ops(self, segments: Segments) -> bytes:
         """パスを内容ストリームの命令 (PDF の空間) にする。"""
@@ -1824,12 +1874,72 @@ def _opacity(color: Rgba) -> float:
     return color[3] if color[3] < 1 else -1
 
 
+def _luma(r: int, g: int, b: int) -> int:
+    # Pillow の convert("L") と同じ固定小数点式 (ITU-R 601-2)。`export/grayscale.luma` と同じ式で、
+    # このモジュールは `export/` を読まないので複製して置く。
+    return (r * 19595 + g * 38470 + b * 7471 + 0x8000) >> 16
+
+
+@functools.lru_cache(maxsize=None)
+def _k_table() -> Tuple[float, ...]:
+    """墨 K = 0〜100 % の各値を、PyMuPDF が RGB にしたときの輝度の表 (添字が K の %)。
+
+    K100 は RGB で (35, 31, 32) になり黒 (0) ではないので、RGB の明るさから K を逆算するには
+    単純な 1 - 輝度 ではなくこの表を引く (K100 の黒が K87 に薄まらないように)。
+    """
+    lumas = []
+    for step in range(_K_STEPS + 1):
+        pm = pymupdf.Pixmap(pymupdf.csCMYK, pymupdf.IRect(0, 0, 1, 1), False)
+        pm.set_pixel(0, 0, (0, 0, 0, round(step * _BYTE_MAX / _K_STEPS)))
+        lumas.append(float(_luma(*pymupdf.Pixmap(pymupdf.csRGB, pm).pixel(0, 0))))
+    return tuple(lumas)
+
+
+def _k_of_luma(luma: float) -> float:
+    """輝度に最も近い表の K (0〜1、1/100 刻み)。"""
+    table = _k_table()
+    step = min(range(len(table)), key=lambda i: abs(table[i] - luma))
+    return step / _K_STEPS
+
+
+def _k_from_rgb(r: float, g: float, b: float) -> float:
+    """RGB (各 0〜1) の色を、同じ明るさに見える墨 K (0〜1) にする。"""
+    return _k_of_luma(_luma(*(round(v * _BYTE_MAX) for v in (r, g, b))))
+
+
+@functools.lru_cache(maxsize=None)
+def _k_lut() -> Tuple[int, ...]:
+    """灰色の画素 (0〜255) を K の画素 (0〜255) にする `Image.point` の表。"""
+    return tuple(round(_k_of_luma(v) * _BYTE_MAX) for v in range(_BYTE_MAX + 1))
+
+
+def _device(color: Rgba, ink: Ink) -> tuple:
+    """`Shape.finish`・`write_text` に渡す色。"rgb" は (R, G, B)、"k" は (0, 0, 0, K)。"""
+    if ink == "rgb":
+        return color[:3]
+    return (0, 0, 0, _k_from_rgb(*color[:3]))
+
+
+def _has_alpha(im: "Image.Image") -> bool:
+    # `export/grayscale.has_alpha_channel` と同じ判定 (このモジュールは `export/` を読まない)。
+    return im.mode in ("RGBA", "LA", "PA") or (
+        im.mode == "P" and "transparency" in im.info
+    )
+
+
+def _png(im: "Image.Image") -> bytes:
+    buf = io.BytesIO()
+    im.save(buf, format="PNG")
+    return buf.getvalue()
+
+
 def _finish(
     shape: "pymupdf.Shape",
     fill: Optional[Rgba],
     stroke: Optional[Rgba],
     width: float,
     dash: Optional[Dash],
+    ink: Ink,
     **how,
 ) -> None:
     """描いた形を塗る・線を引く。`how` は `Shape.finish` へそのまま渡す。
@@ -1845,8 +1955,8 @@ def _finish(
         return
     shape.finish(
         width=width if stroke is not None else 0,
-        color=stroke[:3] if stroke is not None else None,
-        fill=fill[:3] if fill is not None else None,
+        color=_device(stroke, ink) if stroke is not None else None,
+        fill=_device(fill, ink) if fill is not None else None,
         dashes=_dash_text(dash),
         lineCap=dash.cap if dash is not None else 0,
         fill_opacity=fill[3] if fill is not None else 1,

@@ -218,7 +218,9 @@ def _rpc_exportPdfAdd(s: WebSession, args: dict) -> dict:
             page_to_pdf_spec(pg, grayscale=job.grayscale, clip=clip, report=report)
         )
     if job.writer is None:
-        job.writer = PdfWriter(pdf_fonts.font_bytes)
+        job.writer = PdfWriter(
+            pdf_fonts.font_bytes, ink="k" if job.grayscale else "rgb"
+        )
         job.file_index = fi
         job.used_files.add(fi)
     path = job.folder / f"{len(job.done)}.pdf"

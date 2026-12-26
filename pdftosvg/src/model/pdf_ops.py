@@ -7,12 +7,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import List, Optional, Tuple, Union
+from typing import List, Literal, Optional, Tuple, Union
 
 from model.elements import Dash, Rect
 
 # 色 (R, G, B, 不透明度)。各成分は 0〜1。
 Rgba = Tuple[float, float, float, float]
+# PDF に書く色の種類。"rgb" は RGB のまま、"k" はグレーを墨 (K) だけの CMYK にする。
+Ink = Literal["rgb", "k"]
 # パスの区間の列。命令は "M" (x, y) / "L" (x, y) / "C" (x1, y1, x2, y2, x, y) / "Z" () だけで、
 # 座標はすべて絶対値 (ページ座標)。
 Segments = List[Tuple[str, Tuple[float, ...]]]

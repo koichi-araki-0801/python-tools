@@ -7,6 +7,7 @@
 
 import dataclasses
 import io
+import re
 
 import pymupdf
 import pytest
@@ -199,9 +200,9 @@ def _face(text="abcdefgh"):
     return face
 
 
-def _write(tmp_path, ops, size=(300.0, 300.0), origin=(0.0, 0.0)):
+def _write(tmp_path, ops, size=(300.0, 300.0), origin=(0.0, 0.0), **kw):
     out = tmp_path / "ops.pdf"
-    writer = PdfWriter(pdf_fonts.font_bytes)
+    writer = PdfWriter(pdf_fonts.font_bytes, **kw)
     try:
         writer.add_pages([PdfPageSpec(size[0], size[1], origin, ops)])
         writer.finish(out)
@@ -210,14 +211,14 @@ def _write(tmp_path, ops, size=(300.0, 300.0), origin=(0.0, 0.0)):
     return pymupdf.open(str(out))
 
 
-def _text_op(text, x, y, scale, rotation=0, pivot=None):
+def _text_op(text, x, y, scale, rotation=0, pivot=None, color=_BLACK):
     face = _face(text)
     return TextOp(
         [(text, face)],
         x,
         y,
         20.0,
-        (0.0, 0.0, 0.0, 1.0),
+        color,
         scale,
         rotation,
         pivot if pivot is not None else (x, y),
@@ -514,3 +515,102 @@ def test_written_chars_read_back_as_written(tmp_path):
     ((_, face),) = pdf_fonts.pick_runs("Noto Serif JP", 400, False, _SHARED_GLYPHS)
     assert face.path.endswith("NotoSerifJP-VF.ttf")
     assert _written_text(tmp_path, _SHARED_GLYPHS, face) == _SHARED_GLYPHS
+
+
+# --- ink="k": グレーを墨 (K) だけの CMYK で書く ---------------------------------------------
+
+_NUM = rb"(-?(?:\d+\.?\d*|\.\d+))"
+_CMYK_OP = re.compile(rb"(?<![\w.])" + rb" ".join([_NUM] * 4) + rb" ([kK])\b")
+_RGB_OP = re.compile(rb"(?<![\w/])(rg|RG)\b")
+_FILL_ALPHA = re.compile(r"/ca\s+(-?(?:\d+\.?\d*|\.\d+))")
+_K100 = (0x23 / 255, 0x1F / 255, 0x20 / 255, 1.0)  # #231f20 (K100 を RGB にした色)
+_K50 = (0x93 / 255, 0x95 / 255, 0x98 / 255, 1.0)  # #939598 (K50 を RGB にした色)
+_GRAY_LEVEL = 100
+_HALF_ALPHA = 128
+_COLOR_TOL = 3
+_WHITE = (255, 255, 255)
+
+
+def _cmyk_ops(pdf):
+    """内容ストリームの k / K 命令を (C, M, Y, K, 命令) の列で返す。"""
+    found = _CMYK_OP.findall(pdf[0].read_contents())
+    return [(*(float(v) for v in m[:4]), m[4].decode()) for m in found]
+
+
+def test_k_ink_writes_k_only(tmp_path):
+    ops = [
+        LineOp(10, 10, 100, 10, 2.0, _K100),
+        _text_op("abcdefgh", 10, 60, 1.0, color=_K100),
+        RectOp(Rect(10, 100, 50, 50), _K50, None, 0.0),
+    ]
+    pdf = _write(tmp_path, ops, ink="k")
+    cmyk = _cmyk_ops(pdf)
+    assert cmyk and all(c == m == y == 0 for c, m, y, _k, _op in cmyk)
+    assert {k for *_cmy, k, _op in cmyk} == {1.0, 0.5}
+    assert {op for *_v, op in cmyk} == {"k", "K"}
+    assert not _RGB_OP.search(pdf[0].read_contents())
+    pdf.close()
+
+
+def test_k_ink_keeps_opacity(tmp_path):
+    fill = (_K50[0], _K50[1], _K50[2], 0.5)
+    pdf = _write(tmp_path, [RectOp(Rect(10, 10, 50, 50), fill, None, 0.0)], ink="k")
+    assert (0.0, 0.0, 0.0, 0.5, "k") in _cmyk_ops(pdf)
+    alphas = {
+        float(v)
+        for x in range(1, pdf.xref_length())
+        for v in _FILL_ALPHA.findall(pdf.xref_object(x))
+    }
+    assert 0.5 in alphas
+    pdf.close()
+
+
+def _only_image(pdf):
+    ((xref, *_rest),) = pdf[0].get_images()
+    return xref
+
+
+def test_k_ink_image_k_only(tmp_path):
+    image = Image.new("L", (2, 2), _GRAY_LEVEL)
+    image.putpixel((1, 1), 0)
+    op = ImageOp(Rect(20, 20, 40, 40), png(image), 0, None)
+    pdf = _write(tmp_path, [op], size=(100.0, 100.0), ink="k")
+    xref = _only_image(pdf)
+    assert pdf.xref_get_key(xref, "ColorSpace") == ("name", "/DeviceCMYK")
+    pix = pymupdf.Pixmap(pdf, xref)
+    assert pix.n == 4
+    data = bytes(pix.samples)
+    assert all(data[i : i + 3] == b"\0\0\0" for i in range(0, len(data), 4))
+    pdf.close()
+
+
+def test_k_ink_image_half_alpha(tmp_path):
+    # 左は灰 100 を半分の不透明度で、右は透明。白の上に重ねた色になる。
+    image = Image.new("LA", (2, 1), (0, 0))
+    image.putpixel((0, 0), (_GRAY_LEVEL, _HALF_ALPHA))
+    op = ImageOp(Rect(20, 20, 40, 20), png(image), 0, None)
+    pdf = _write(tmp_path, [op], size=(100.0, 100.0), ink="k")
+    pix = pdf[0].get_pixmap()
+    a = _HALF_ALPHA / 255
+    want = 255 * (1 - a) + _GRAY_LEVEL * a
+    assert all(abs(v - want) <= _COLOR_TOL for v in pix.pixel(30, 30))
+    assert pix.pixel(50, 30) == _WHITE
+    pdf.close()
+
+
+def test_rgb_ink_unchanged(tmp_path):
+    ops = [
+        LineOp(10, 10, 100, 10, 2.0, _BLUE_F),
+        _text_op("abcdefgh", 10, 60, 1.0),
+        RectOp(Rect(10, 100, 50, 50), _RED_F, None, 0.0),
+        ImageOp(Rect(10, 160, 20, 20), _RED_PNG, 0, None),
+    ]
+    default = _write(tmp_path, ops)
+    body = default[0].read_contents()
+    default.close()
+    rgb = _write(tmp_path, ops, ink="rgb")
+    assert rgb[0].read_contents() == body
+    assert b"0 0 1 RG" in body and b"1 0 0 rg" in body and b"0 0 0 rg" in body
+    assert not _CMYK_OP.search(body)
+    assert pymupdf.Pixmap(rgb, _only_image(rgb)).colorspace.n == 3
+    rgb.close()
