@@ -12,7 +12,7 @@ import re
 import pymupdf
 import pytest
 from dictionary.store import DictionaryStore
-from engine import sys_fonts
+from engine import pdf_engine, sys_fonts
 from engine.pdf_engine import PdfWriter, _remap_cmap, load_document
 from export import pdf_fonts
 from export.pdf_layout import page_to_pdf_spec
@@ -598,7 +598,28 @@ def test_k_ink_image_half_alpha(tmp_path):
     pdf.close()
 
 
-def test_rgb_ink_unchanged(tmp_path):
+def test_k_ink_broken_image_falls_back(tmp_path):
+    # Pillow が開けない画像 (PAM。PyMuPDF は読める) は、その 1 枚だけ元の色のまま貼る。
+    pm = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 2, 2), False)
+    pm.set_rect(pm.irect, _RED)
+    op = ImageOp(Rect(20, 20, 40, 40), pm.tobytes("pam"), 0, None)
+    pdf = _write(tmp_path, [op], size=(100.0, 100.0), ink="k")
+    assert pdf[0].get_pixmap().pixel(40, 40) == _RED
+    pdf.close()
+
+
+def test_k_ink_huge_image_falls_back(tmp_path, monkeypatch):
+    # 画素数が上限を超える画像はデコードせず、元の画像のまま貼る。
+    monkeypatch.setattr(pdf_engine, "_MAX_K_IMAGE_PIXELS", 3)
+    op = ImageOp(Rect(20, 20, 40, 40), png(Image.new("RGB", (2, 2), _RED)), 0, None)
+    pdf = _write(tmp_path, [op], size=(100.0, 100.0), ink="k")
+    assert pymupdf.Pixmap(pdf, _only_image(pdf)).colorspace.n == 3
+    assert pdf[0].get_pixmap().pixel(40, 40) == _RED
+    pdf.close()
+
+
+def test_default_ink_is_rgb(tmp_path):
+    """`ink` を渡さない書き出しは ink="rgb" と同じで、RGB のまま書く (墨の命令が無い)。"""
     ops = [
         LineOp(10, 10, 100, 10, 2.0, _BLUE_F),
         _text_op("abcdefgh", 10, 60, 1.0),

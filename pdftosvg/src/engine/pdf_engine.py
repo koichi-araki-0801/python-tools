@@ -1577,6 +1577,9 @@ _RIGHT_ANGLE = 90
 # 墨 (K) の段階: 0〜100 % を 1 % 刻みで持つ。
 _K_STEPS = 100
 _BYTE_MAX = 255
+# 墨の画像を作る画素数の上限。`export/grayscale.MAX_GRAY_IMAGE_PIXELS` と同じ値
+# (このモジュールは `export/` を読まないので複製する)。
+_MAX_K_IMAGE_PIXELS = 16_000_000
 
 
 class PdfWriter:
@@ -1779,8 +1782,9 @@ class _SpecPage:
         rect = pymupdf.Rect(self._at(r.x, r.y), self._at(r.x1, r.y1))
         before = set(self._page.get_contents())
         rotate = -op.rotate % (4 * _RIGHT_ANGLE)
-        if self._writer._ink == "k":
-            self._k_image(rect, op.data, rotate)
+        k_image = _k_image_streams(op.data) if self._writer._ink == "k" else None
+        if k_image is not None:
+            self._k_image(rect, k_image, rotate)
         else:
             self._page.insert_image(
                 rect,
@@ -1798,26 +1802,13 @@ class _SpecPage:
             body = doc.xref_stream(xref)
             doc.update_stream(xref, b"q\n" + clip + body + b"\nQ\n")
 
-    def _k_image(self, rect: "pymupdf.Rect", data: bytes, rotate: int) -> None:
-        """画像を墨 (K) だけの CMYK にして貼る。透明度は別のマスクにする。
-
-        PyMuPDF の CMYK の Pixmap はアルファを乗算済みで要し、`insert_image` は `pixmap=` と
-        `mask=` を併用できない。そこで Pillow で K だけの CMYK の TIFF と、アルファの PNG を
-        作って `stream=` と `mask=` に渡す。貼った画像の色空間は ICCBased になるので、
-        DeviceCMYK へ書き換える (ICC のままだと印刷側で 4 色に分かれうるため)。
-        """
-        im = Image.open(io.BytesIO(data))
-        mask = None
-        if _has_alpha(im):
-            im = im.convert("RGBA")
-            mask = _png(im.getchannel("A"))
-        k = im.convert("L").point(_k_lut())
-        zero = Image.new("L", im.size, 0)
-        buf = io.BytesIO()
-        Image.merge("CMYK", (zero, zero, zero, k)).save(buf, format="TIFF")
+    def _k_image(self, rect: "pymupdf.Rect", k_image: "_KImage", rotate: int) -> None:
+        """`_k_image_streams` が作った墨の画像を貼る。貼った画像の色空間は ICCBased になるので、
+        DeviceCMYK へ書き換える (ICC のままだと印刷側で 4 色に分かれうるため)。"""
+        cmyk, mask = k_image
         xref = self._page.insert_image(
             rect,
-            stream=buf.getvalue(),
+            stream=cmyk,
             mask=mask,
             rotate=rotate,
             keep_proportion=False,
@@ -1918,6 +1909,38 @@ def _device(color: Rgba, ink: Ink) -> tuple:
     if ink == "rgb":
         return color[:3]
     return (0, 0, 0, _k_from_rgb(*color[:3]))
+
+
+# 墨の画像: (K だけの CMYK の TIFF, アルファの PNG か None)。
+_KImage = Tuple[bytes, Optional[bytes]]
+
+
+def _k_image_streams(data: bytes) -> Optional[_KImage]:
+    """画像を墨 (K) だけの CMYK の TIFF と、透明度のマスクの PNG にする。
+
+    PyMuPDF の CMYK の Pixmap はアルファを乗算済みで要し、`insert_image` は `pixmap=` と
+    `mask=` を併用できないので、Pillow で 2 つのバイト列に分けて作る。
+    作れないとき (Pillow が開けない・変換で失敗する・画素数が上限を超える) は `None` を返し、
+    呼び手はその 1 枚だけ元の画像のまま貼る。1 枚の画像で書き出し全体を止めないため
+    (`export/grayscale.to_gray_image` も同じ画像を原本のまま渡してくる)。上限はデコードの
+    前に寸法で切る (`Image.open` はヘッダしか読まない)。
+    """
+    try:
+        with Image.open(io.BytesIO(data)) as im:
+            if im.width * im.height > _MAX_K_IMAGE_PIXELS:
+                return None
+            mask = None
+            src = im
+            if _has_alpha(im):
+                src = im.convert("RGBA")
+                mask = _png(src.getchannel("A"))
+            k = src.convert("L").point(_k_lut())
+            zero = Image.new("L", im.size, 0)
+            buf = io.BytesIO()
+            Image.merge("CMYK", (zero, zero, zero, k)).save(buf, format="TIFF")
+            return buf.getvalue(), mask
+    except Exception:  # noqa: BLE001 - 作れない画像は元の画像のまま貼る (上記 docstring)
+        return None
 
 
 def _has_alpha(im: "Image.Image") -> bool:
