@@ -4,7 +4,7 @@
 
 import { CONFIG, WHITE, BLACK, DEFAULT_LEADER_STYLE, INSPECTOR_ACTIONS } from "./constants.js";
 import { clampPointToBox } from "./geom.js";
-import { parsePieGeometry, fallbackPieGeometry, labelBox, labelCenter, isOutsidePie, computeDefaultLeaderPts } from "./pie-rules.js";
+import { parsePieGeometry, fallbackPieGeometry, labelBox, labelCenter, isOutsidePie, computeDefaultLeaderPts, nextLeader } from "./pie-rules.js";
 import { safeGetBBox, stateEquals } from "./utils.js";
 import { showToast } from "./icons.js";
 // 描画 (オーバーレイ / インスペクタ / レール) は editor-render.js、ファイル I/O (読込 /
@@ -182,18 +182,22 @@ class Editor {
     s.leaderPts[n - 1] = clampPointToBox(s.leaderPts[n - 2], labelBox(bbox, s.textTx));
   }
 
-  /** ラベル移動後の leader 追従。既存 leader を持ち円外なら端点を外枠上へ
-   *  再スナップ(アンカー/曲げ点は保持)、それ以外は位置駆動ルール。
-   *  `basePts` 指定時はそれを基準に復元 (ドラッグ中の連続適用用)。 */
-  followLeaderAfterMove(s, bbox, basePts) {
-    const pts = basePts || s.leaderPts;
-    if (pts.length >= 2 && this.isOutsideRim(s, bbox)) {
-      s.leaderPts = pts.map((q) => ({ ...q })); // アンカー/曲げ点を保持
-      this.snapEndpointToFrame(s, bbox);
-      if (s.whiteType) { s.fill = BLACK; }
-    } else {
-      this.applyRimLeaderRule(s, bbox);
-    }
+  /** 引出線の今の状態 (`nextLeader` の `start`) */
+  leaderOf(s) {
+    return { pts: s.leaderPts.map((p) => ({ ...p })), visible: s.leaderVisible, auto: s._auto };
+  }
+
+  /** ラベルを動かした後に、引出線と文字色を合わせる。`start` は動かし始めの引出線の状態
+   *  (`leaderOf`)。決まりは `pie-rules.js` の `nextLeader` にある。 */
+  followLeaderAfterMove(s, bbox, start) {
+    const outside = this.isOutsideRim(s, bbox);
+    const next = nextLeader(start, outside, () => this.defaultLeaderPts(s, bbox));
+    s.leaderPts = next.pts.map((p) => ({ ...p }));
+    s.leaderVisible = next.visible;
+    s._auto = next.auto;
+    if (outside) { this.snapEndpointToFrame(s, bbox); }
+    // 元が白文字のラベルは、円の外で黒、中で白にする。手で選んだ色は変えない
+    if (s.whiteType && !s.fillPinned) { s.fill = outside ? BLACK : WHITE; }
   }
 
   /** ラベル(`text` bbox)の中心点 (`textTx` 反映)。`bbox` 省略時は `getBBox`。 */
@@ -211,33 +215,6 @@ class Editor {
     const c = this.labelCenterPoint(s, bbox);
     if (!c) { return false; }
     return isOutsidePie(c, this.getPieGeometry());
-  }
-
-  // leader 状態モデル:
-  //   `_auto=true`  … 位置駆動で生成された leader。円外で生成/端点追従し、円内で除去する。
-  //   `_auto=false` … ユーザー管理の leader (ファイル由来 / 手動追加 / 頂点や曲げ点を手動編集)。
-  //                   位置ルールは削除も可視性の強制もしない (ユーザーの意思を保持)。
-  /** 位置駆動の leader ルール: 円外なら自動 leader を確保・円内なら自動分のみ除去。
-   *  白文字タイプは円外で黒・円内で白に切替 (視認性)。`bbox` 省略時は `getBBox`。 */
-  applyRimLeaderRule(s, bbox) {
-    if (this.isOutsideRim(s, bbox)) {
-      if (s.leaderPts.length === 0 || s._auto) {
-        // 自動 leader を (再)生成。生成分だけ可視を強制する。
-        s.leaderPts = this.defaultLeaderPts(s, bbox);
-        s._auto = true;
-        s.leaderVisible = true;
-      }
-      // 手動 leader (_auto=false) は pts も可視性も触れない。
-      if (s.whiteType) { s.fill = BLACK; }
-    } else {
-      if (s._auto) {
-        // 自動生成分のみ除去。手動 leader は保持する。
-        s.leaderPts = [];
-        s.leaderVisible = false;
-        s._auto = false;
-      }
-      if (s.whiteType) { s.fill = WHITE; }
-    }
   }
 
   // ── 5. 描画スケジューラ ──
@@ -345,15 +322,13 @@ class Editor {
     evt.stopPropagation();
     this.selectLabel(s);
     const txStart = { ...s.textTx };
-    // ドラッグ開始時の leader 状態 (円外で元から leader を持つ場合の追従/復元に使用)
-    const startPts = s.leaderPts.map((p) => ({ ...p }));
+    const startLeader = this.leaderOf(s);
     // bbox は transform 非依存 (= ドラッグ中不変) なので開始時に 1 回だけ取得し reflow を避ける
     const bbox = safeGetBBox(s.text, null);
 
     this.onDrag(evt, (dx, dy) => {
       s.textTx = { x: txStart.x + dx, y: txStart.y + dy };
-      // `startPts` 基準でアンカー/曲げ点を保持しつつ端点を毎フレーム外枠へ再スナップ
-      this.followLeaderAfterMove(s, bbox, startPts);
+      this.followLeaderAfterMove(s, bbox, startLeader);
       this.markDirty({ dom: true, overlay: true, inspector: true });
     });
   }
@@ -441,7 +416,7 @@ class Editor {
     if (!coalesceHistory) { this.pushHistory(); }
     s.textTx = { x: s.textTx.x + dx, y: s.textTx.y + dy };
     // 端点を外枠へ再スナップ。円周を跨いだ場合の自動生成/削除も内包。
-    this.followLeaderAfterMove(s, safeGetBBox(s.text, null));
+    this.followLeaderAfterMove(s, safeGetBBox(s.text, null), this.leaderOf(s));
     this.markDirty({ dom: true, overlay: true, inspector: true });
   }
 

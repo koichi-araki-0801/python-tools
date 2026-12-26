@@ -175,3 +175,32 @@ def test_parsepiegeometry_long_digit_run_does_not_grow_quadratically(rules):
     # 二次だと 16 倍の入力で 256 倍。線形なら 16 倍程度に収まる。
     assert result["large"] < max(50, result["small"] * 100)
     assert result["large"] < 1000
+
+
+# ── nextLeader (動かした後の引出線) ──
+
+_NONE = {"pts": [], "visible": False, "auto": False}
+_MADE = {"pts": [9], "visible": True, "auto": True}
+_AUTO = {"pts": [1, 2], "visible": True, "auto": True}
+_MANUAL = {"pts": [1, 2, 3], "visible": False, "auto": False}
+
+
+@pytest.mark.parametrize(
+    "start, outside, expected",
+    [
+        (_NONE, True, _MADE),
+        (_NONE, False, _NONE),
+        (_AUTO, True, _AUTO),
+        (_AUTO, False, _NONE),
+        (_MANUAL, True, _MANUAL),
+        (_MANUAL, False, _MANUAL),
+    ],
+    ids=["none-out", "none-in", "auto-out", "auto-in", "manual-out", "manual-in"],
+)
+def test_next_leader(rules, start, outside, expected):
+    """位置と、動かし始めの状態だけで決まる (途中で円の中を通ったかには左右されない)。"""
+    got = rules.evaluate(
+        "([start, outside]) => window.__rules.nextLeader(start, outside, () => [9])",
+        [start, outside],
+    )
+    assert got == expected

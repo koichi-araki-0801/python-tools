@@ -178,6 +178,7 @@ const STATE_FIELDS = {
   },
   leaderVisible: { copy: (v) => v, equals: (a, b) => a === b },
   fill: { copy: (v) => v, equals: (a, b) => a === b },
+  fillPinned: { copy: (v) => v, equals: (a, b) => a === b },   // 文字色を手で選んだか
   lineCount: { copy: (v) => v, equals: (a, b) => a === b },    // 1 | 2 (1行化/2行化)
   nameScaleX: { copy: (v) => v, equals: (a, b) => a === b },   // 名前の横圧縮率 (長体)。1=圧縮なし
   // 自動 leader (位置駆動で生成・円内で除去) か手動 leader かの区別。`leaderPts` と対で

@@ -28,6 +28,10 @@ class LabelState {
     this.leaderVisible = !!path;
     this.originalFill = text.getAttribute("fill");
     this.fill = this.originalFill;
+    this.fillPinned = false; // 文字色を手で選んだか (選んだら、動かしても変えない)
+    // 文字と同じ色の縁 (太く見せるため) が付いているか。付いていれば、色を一緒に替える
+    const stroke = text.getAttribute("stroke");
+    this.outlined = !!stroke && normColor(stroke) === normColor(this.originalFill);
     // 行数 / 長体 / 名前・パーセント文字列を SVG から復元 (1行化・2行化・長体の編集に使う)。
     // パーセントは**実際に表示されている文字列**を保持する (理由は `utils.js` の
     // `extractPercentText`)。行数や長体を変えると `rebuildTextContent` が `tspan` を組み直すが、
@@ -185,7 +189,10 @@ class LabelState {
       this.text.setAttribute("transform", `translate(${this.textTx.x},${this.textTx.y})`);
     }
     // `fill` が無い `text` (`originalFill=null`) は属性を触らない ("null" 焼き込み防止)
-    if (this.fill != null && this.fill !== "") { this.text.setAttribute("fill", this.fill); }
+    if (this.fill != null && this.fill !== "") {
+      this.text.setAttribute("fill", this.fill);
+      if (this.outlined) { this.text.setAttribute("stroke", this.fill); }
+    }
     if (this.leaderPts.length >= 2) {
       // 円側端点は常にスライス中心角リム点へロック (生成/編集経路を問わず固定)
       const a = this.editor.sliceMidAnchor(this.name);

@@ -77,10 +77,10 @@ const INSPECTOR_ACTIONS = {
   // で寸法を確定させてから leader 末尾端点を外枠上へ引き戻す。
   lines1:       { guard: (s) => s.lineCount !== 1, run: (e, s) => { s.lineCount = 1; }, resnapLeader: true },
   lines2:       { guard: (s) => s.lineCount !== 2, run: (e, s) => { s.lineCount = 2; }, resnapLeader: true },
-  insideOn:     { guard: (s) => s.fill !== WHITE, run: (e, s) => { s.fill = WHITE; } },
+  insideOn:     { guard: (s) => s.fill !== WHITE, run: (e, s) => { s.fill = WHITE; s.fillPinned = true; } },
   insideOff:    { guard: (s) => s.fill === WHITE,
                   // 元が白文字なら黒へ、それ以外は元の色へ戻す (元色が無ければ黒)
-                  run: (e, s) => { s.fill = s.whiteType ? BLACK : (s.originalFill != null ? s.originalFill : BLACK); } },
+                  run: (e, s) => { s.fill = s.whiteType ? BLACK : (s.originalFill != null ? s.originalFill : BLACK); s.fillPinned = true; } },
   resetOne:     { guard: (s) => true, run: (e, s) => { s.apply(s.initial); } },
 };
 

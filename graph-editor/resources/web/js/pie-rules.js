@@ -69,4 +69,22 @@ function computeDefaultLeaderPts(pie, box, anchor, eps) {
   return [anchor, endpoint];
 }
 
-export { parsePieGeometry, fallbackPieGeometry, labelBox, labelCenter, isOutsidePie, computeDefaultLeaderPts };
+/** ラベルを動かした後の引出線の状態 { pts, visible, auto } を返す。
+ *
+ *  `start` は動かし始めの状態。途中の状態から決めると、円の中を通ったときに消した引出線を、
+ *  外へ出たときに戻せない。
+ *
+ *    始めの状態        円の外                  円の中
+ *    none              make a new one (auto)   none
+ *    auto              keep                    remove
+ *    manual            keep                    keep
+ *
+ *  none = 引出線なし、auto = アプリが作った線、manual = ファイルにあった線か手で決めた線。
+ *  `makePts` は新しい線の点列を作る関数。 */
+function nextLeader(start, outside, makePts) {
+  if (!start.pts.length && outside) { return { pts: makePts(), visible: true, auto: true }; }
+  if (!start.pts.length || (start.auto && !outside)) { return { pts: [], visible: false, auto: false }; }
+  return { pts: start.pts.slice(), visible: start.visible, auto: start.auto };
+}
+
+export { parsePieGeometry, nextLeader, fallbackPieGeometry, labelBox, labelCenter, isOutsidePie, computeDefaultLeaderPts };

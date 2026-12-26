@@ -228,3 +228,72 @@ def test_label_frame_change_by_line_count_and_condense_endpoint_returns_to_frame
         ]
         assert nums[-2] == pytest.approx(endpoint["x"], abs=0.05)
         assert nums[-1] == pytest.approx(endpoint["y"], abs=0.05)
+
+
+def _drag_label(page, name, *steps):
+    """ラベルを掴み、SVG の座標で `steps` の分ずつ動かして離す (1 回のドラッグ)。"""
+    box = page.locator(f'#labels g[data-name="{name}"] .label-hit').bounding_box()
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    for dx, dy in steps:
+        x, y = x + dx, y + dy
+        page.mouse.move(x, y, steps=4)
+    page.mouse.up()
+
+
+def _state(page, name):
+    return page.evaluate(
+        """(name) => {
+            const s = window.__editor.labels.find((l) => l.name === name);
+            return { points: s.leaderPts.length, visible: s.leaderVisible, auto: s._auto, fill: s.fill };
+        }""",
+        name,
+    )
+
+
+def test_auto_leader_survives_a_drag_through_the_pie(e2e_page):
+    """1 回のドラッグで円の外 → 中 → 外と動かしても、引出線が消えない。"""
+    page = e2e_page
+    _drag_label(page, "Beta", (0, 190))
+    before = _state(page, "Beta")
+    assert (before["points"], before["visible"], before["auto"]) == (2, True, True)
+    _drag_label(page, "Beta", (0, -190), (0, 190))
+    assert _state(page, "Beta") == before
+    saved = page.evaluate("() => window.__editor.bakeSvg()")
+    beta = saved[saved.index('class="label" data-name="Beta"') :]
+    assert beta.count("<path") == 1
+
+
+def _load_white_beta(page, extra=""):
+    svg = SVG.replace(
+        '<text x="281" y="231" font-size="15" fill="#111111"',
+        f'<text x="281" y="231" font-size="15" fill="#ffffff"{extra}',
+    )
+    page.evaluate(
+        "async (svg) => { await window.__editor.load({ name: 'white', id: 2, content: svg }); }",
+        svg,
+    )
+
+
+def test_hand_picked_color_is_not_changed_by_moving(e2e_page):
+    page = e2e_page
+    _load_white_beta(page)
+    page.locator('#labels g[data-name="Beta"] .label-hit').click()
+    page.click('button[data-act="insideOff"]')
+    _drag_label(page, "Beta", (2, 0))
+    assert _state(page, "Beta")["fill"] == "#111111"
+    page.click('button[data-act="resetOne"]')
+    _drag_label(page, "Beta", (0, 190))
+    assert _state(page, "Beta")["fill"] == "#111111"
+    _drag_label(page, "Beta", (0, -190))
+    assert _state(page, "Beta")["fill"] == "#ffffff"
+
+
+def test_outline_of_the_same_color_follows_the_text(e2e_page):
+    """文字に同じ色の縁を付けて太く見せた SVG では、縁の色も一緒に替える。"""
+    page = e2e_page
+    _load_white_beta(page, ' stroke="#FFF" stroke-width="0.5"')
+    _drag_label(page, "Beta", (0, 190))
+    text = page.locator('#labels g[data-name="Beta"] text')
+    assert text.get_attribute("fill") == text.get_attribute("stroke") == "#111111"

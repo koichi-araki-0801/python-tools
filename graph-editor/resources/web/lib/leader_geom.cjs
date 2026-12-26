@@ -11,7 +11,7 @@
   "use strict";
 
   const WHITE = "#ffffff";
-  const BLACK = "#000000";
+  const PURE_BLACK = "#000000";
 
   /** 点 p を矩形 box={left,top,right,bottom} へクランプ = 外枠上(矩形内なら点自身)の最近点。
    *  leader 端点を必ずラベル外枠上へ載せるための核となる演算。 */
@@ -55,7 +55,7 @@
     if (c == null) { return c; }
     const v = String(c).trim().toLowerCase();
     if (v === "white" || v === "#fff") { return WHITE; }
-    if (v === "black" || v === "#000") { return BLACK; }
+    if (v === "black" || v === "#000") { return PURE_BLACK; }
     return v;
   }
 
