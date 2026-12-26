@@ -11,8 +11,9 @@
 import { errText, toast } from "./dom.js";
 import { pageArgs, allParsed } from "./state.js";
 
-// { rpc, afterEdit, pageOf, selectedIds, reselect, selectionMark, textIds, isActive, waitParsed } を app.js が注入する。
-// `selectedIds` は、移動で付いてきたセルの枠を除いた選択 (`move.js` の `textFormIds`)
+// { rpc, afterEdit, pageOf, selectedIds, refreshSel, selectionMark, textIds, isActive, waitParsed } を app.js が注入する。
+// `selectedIds` は、移動で付いてきたセルの枠を除いた選択 (`move.js` の `textFormIds`)。`refreshSel` は
+// 枠も含めた今の選択を引き直す
 var ui = null;
 var formId = null;    // 欄に値を映している要素の id
 var formKey = "";     // `formId` のページ ("fi:pi")
@@ -213,7 +214,7 @@ async function send(method, extra) {
   touched = {};
   await ui.afterEdit();
   // 行の数や箱が変わることがあるので、選択 (分け直せるか・枠の幅) を引き直す
-  if (key === curKey()) { ui.reselect(ui.selectedIds(), mark); }
+  if (key === curKey()) { ui.refreshSel(mark); }
 }
 
 async function applyEdit(scope) {

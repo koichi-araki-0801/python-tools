@@ -25,7 +25,7 @@ import {
 } from "./rect-overlay.js";
 import { initTextEdit, syncTextForm, hasPendingText } from "./text-edit.js";
 import {
-  initMove, drawMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, selectAll, clickSelect, reselect, reserve, selectionMark, selectedIds, textFormIds, pendingIds, turnSel,
+  initMove, drawMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, selectAll, clickSelect, reselect, reserve, selectionMark, selectedIds, textFormIds, refreshSel, pendingIds, turnSel,
   editableTextIds, isMoveActive, afterMoves, resetPercent, clearMoveSel, handleMoveKey,
   cutSel, copySel, pasteHere, dropClipboard, paintCutMarks, handleClipKey, syncClipButtons,
 } from "./move.js";
@@ -1447,7 +1447,7 @@ import {
     syncCoverBox();
     initTextEdit({
       rpc: rpc, afterEdit: afterEdit, pageOf: function () { return S.PAGES[S.page]; },
-      selectedIds: textFormIds, reselect: reselect, selectionMark: selectionMark, textIds: editableTextIds, isActive: isMoveActive,
+      selectedIds: textFormIds, refreshSel: refreshSel, selectionMark: selectionMark, textIds: editableTextIds, isActive: isMoveActive,
       waitParsed: waitParsed,
     }).then(syncPanel); // 書体の一覧が届いて文字の欄が出たら、パネルも合わせる
     wireStatic();

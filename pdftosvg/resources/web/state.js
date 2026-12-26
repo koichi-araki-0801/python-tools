@@ -40,7 +40,7 @@ var S = {
   cropAll: false,       // 範囲削除ツールで線や図形も消すか (false = 文字だけ。ページ・手順の移動では保つ)
   borderSel: null,      // 枠線ツールで選んでいる要素 id (null = 未選択。入力欄は次に置く値)
   borderDrag: null,     // 枠線の移動・伸縮中の状態 (`rect-overlay.js` が使う)
-  moveSel: null,        // 「選んで編集」の選択 {elIds, bbox, limit, reflow, pinned} (null = 未選択。意味は `move.js` の冒頭)
+  moveSel: null,        // 「選んで編集」の選択 {elIds, bbox, limit, reflow, pinned, frames} (null = 未選択。意味は `move.js` の冒頭)
   moveBlocked: [],      // ページごとの「移動できない」判定 (`state` の `moveBlocked[]`。スキャン・OCR 文字層のページ)
   clipboard: null,      // 切り取り・コピーの置き場 (`state` の `clipboard`。null = 空 / {kind:"cut"|"copy", fileIndex, pageInFile, elIds})
   expMode: "all",       // 書き出しモード: page/all/spec

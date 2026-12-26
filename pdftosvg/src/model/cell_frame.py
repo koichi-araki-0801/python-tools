@@ -66,10 +66,9 @@ _REACH_PT = (
 # 幅か高さがページのこの割合を超える囲みはセルとみなさない。ページ全体を囲む外枠の中の文字を
 # 選んで動かすと、外枠ごと動いてしまう
 _MAX_CELL_RATIO = 0.5
-# 解析したパスの罫線を覚えておく数。移動のたびにページの全パスの `d` を解析し直すと、パスの多い
-# ページ (曲線 400 本のパス 2,000 個) では移動 1 回に 10 秒近くかかった。密なページのパスの数
-# (1〜2 千) より多くする
+# 解析したパスの罫線を覚えておく数と、覚える `d` の長さの上限 (文字)。理由は `_path_lines`
 _PATH_CACHE_SIZE = 4096
+_PATH_CACHE_MAX_CHARS = 4000
 _TIE_PT = 0.01  # 距離の差がこれ以下なら同じ距離とみなす
 _MIN_PIECE_PT = 0.1  # これより短い片は作らない
 _EPS = 1e-6
@@ -111,8 +110,22 @@ def rule_lines(el: Element, vertical: bool) -> List[Rect]:
     return [r for r in lines if _is_thin(r, vertical)]
 
 
-@functools.lru_cache(maxsize=_PATH_CACHE_SIZE)
 def _path_lines(d: str, stroked: bool) -> Tuple[Rect, ...]:
+    """パスの `d` が描く罫線の候補。解析した結果は覚えておく (`_remembered_lines`)。
+
+    移動のたびにページの全パスを解析し直すと、パスの多いページ (曲線 100 本のパス 1,000 個) で
+    文字 1 つを 10 回動かすのに約 7 秒かかった (今は 0.5 秒ほど)。数の上限 (`_PATH_CACHE_SIZE`)
+    は密なページのパスの数 (1〜2 千) より多くする。覚えた `d` は、要素が消えた後も追い出される
+    まで抱えるので、長い `d` (`_PATH_CACHE_MAX_CHARS` 超。地図の輪郭など、1 ページに少ない) は
+    覚えずに毎回解析し、抱える量を 4096 x 4000 文字までに抑える。
+    """
+    if len(d) > _PATH_CACHE_MAX_CHARS:
+        return _thin_sides(path_outlines(d), stroked)
+    return _remembered_lines(d, stroked)
+
+
+@functools.lru_cache(maxsize=_PATH_CACHE_SIZE)
+def _remembered_lines(d: str, stroked: bool) -> Tuple[Rect, ...]:
     return _thin_sides(path_outlines(d), stroked)
 
 

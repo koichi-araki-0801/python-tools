@@ -1619,20 +1619,70 @@ def _pick_table_text(page, tmp_path):
     return page.locator("#trim-stage svg [data-el]").count()
 
 
+def _move_table_text_right(page, el_id):
+    """選んでいる表の文字を矢印キーで右へ動かし、付いてきた枠 4 本が選択に入り、描き直すまで待つ。"""
+    x = _el_x(page, el_id)
+    page.keyboard.press("ArrowRight")
+    _wait_sel(page, 5)
+    _wait_el_x(page, el_id, x, changed=True)
+
+
+def _wait_reselected(page, action):
+    """`action` のあと、選択が引き直されるまで待つ。"""
+    page.evaluate("() => { window.__oldSel = window.__state.moveSel; }")
+    action()
+    page.wait_for_function(
+        "() => window.__state.moveSel && window.__state.moveSel !== window.__oldSel",
+        timeout=10_000,
+    )
+
+
 def test_moving_a_table_text_keeps_the_text_form(e2e_page, tmp_path):
     """表の文字を 1 つ選んで動かすと、セルの枠 4 本が付いてきて選択に加わる。それでも文字の欄は
-    出たままで、打ちかけの入力も残る。"""
+    出たままで、打ちかけの入力も残る。適用したあとも、枠は選択に残り、欄も出たまま。"""
     page = e2e_page
     _pick_table_text(page, tmp_path)
+    [el_id] = _sel_ids(page)
     expect(page.locator("#textedit-opts")).to_be_visible()
     page.fill("#te-text", "typed")
     page.evaluate("() => document.activeElement.blur()")
-    page.keyboard.press("ArrowRight")
-    _wait_sel(page, 5)
-    page.wait_for_timeout(500)  # 描き直しと欄の取り直しを待つ
+    _move_table_text_right(page, el_id)
     expect(page.locator("#textedit-opts")).to_be_visible()
     expect(page.locator("#te-text")).to_have_value("typed")
     expect(page.locator("#sel-head")).to_have_text("選んだ文字")
+
+    _wait_reselected(page, lambda: page.click("#te-apply-one"))
+    expect(page.locator("#trim-stage svg")).to_contain_text("typed")
+    assert len(_sel_ids(page)) == 5
+    expect(page.locator("#textedit-opts")).to_be_visible()
+
+
+def _boxes(page, ids):
+    return page.evaluate(
+        """(ids) => ids.map((id) => {
+            const r = document.querySelector('#trim-stage svg [data-el="' + id + '"]').getBoundingClientRect();
+            return [r.x, r.y, r.width, r.height];
+        })""",
+        ids,
+    )
+
+
+def test_alt_leaves_frames_that_came_before(e2e_page, tmp_path):
+    """先の移動で付いてきた枠が選択に入っていても、Alt を押しながら動かすと文字だけが動き、
+    枠は選択から外れてその場に残る。"""
+    page = e2e_page
+    count = _pick_table_text(page, tmp_path)
+    [el_id] = _sel_ids(page)
+    _move_table_text_right(page, el_id)
+    frames = [i for i in _sel_ids(page) if i != el_id]
+    before = _boxes(page, frames)
+    x = _el_x(page, el_id)
+    page.keyboard.press("Alt+ArrowRight")
+    _wait_el_x(page, el_id, x, changed=True)
+    _wait_sel(page, 1)
+    assert _sel_ids(page) == [el_id]
+    assert _boxes(page, frames) == before
+    expect(page.locator("#trim-stage svg [data-el]")).to_have_count(count + 4)
 
 
 @pytest.mark.parametrize("how", ["key", "drag"])

@@ -118,9 +118,7 @@ def _rpc_deleteRegion(s: WebSession, args: dict) -> dict:
     rect = parse_rect_arg(args, "rect", pg, inside_page=False)
     if rect is None:
         raise ValueError("範囲を指定してください。")
-    text_only = args.get("textOnly", True)
-    if not isinstance(text_only, bool):
-        raise ValueError("textOnly は true か false で指定してください。")
+    text_only = _bool_arg(args, "textOnly", default=True)
     els = [
         e
         for e in pg.live_elements()
@@ -208,7 +206,7 @@ def _clamp_move(u: Rect, pg: Page, dx: float, dy: float) -> Tuple[float, float]:
 def _rpc_moveElements(s: WebSession, args: dict) -> dict:
     """選んだ要素を平行移動する (Undo 可)。ページ外へ出る分は丸め、実際の量を返す。
 
-    表の中の文字なら、囲むセルの枠も切り出して一緒に動かす (`_detach_frames`)。`frames: false`
+    表の中の文字なら、囲むセルの枠も切り出して一緒に動かす (`_detach_frames`)。`noFrames: true`
     (Alt を押しながらの移動) なら枠は付けない。`elIds` は一緒に動いた枠の id (画面が選択へ
     加える)、`bbox` は動いた後の全体の箱。
     """
@@ -216,7 +214,8 @@ def _rpc_moveElements(s: WebSession, args: dict) -> dict:
     dx = _num_arg(args.get("dx"))
     dy = _num_arg(args.get("dy"))
     els = _selected_elements(pg, args)
-    plan = _plan_frames(pg, els) if _bool_arg(args, "frames", default=True) else []
+    no_frames = _bool_arg(args, "noFrames", default=False)
+    plan = [] if no_frames else _plan_frames(pg, els)
     # 丸めは切り出す前に、切り出す予定の枠も含めて求める (0 になったら、枠も切らない)
     dx, dy = _clamp_move(_union_bbox(els + _moving_pieces(plan)), pg, dx, dy)
     if dx == 0 and dy == 0:

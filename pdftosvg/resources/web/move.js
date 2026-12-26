@@ -20,7 +20,9 @@
 // だけなので、各経路で解除を足すより、選択を読む所 (`currentSel`) で突き合わせる方が漏れない。
 //
 // 表の中の文字を動かすと、サーバがセルの枠も切り出して一緒に動かし、画面はその枠を選択へ加える
-// (`commitMove`)。Alt を押しながらの移動 (Alt+矢印キー・Alt+ドラッグ) では枠を付けない。
+// (`commitMove`)。付いてきた枠の id は `frames` にも覚える (文字の欄の判定 `textFormIds` に使う)。
+// Alt を押しながらの移動 (Alt+矢印キー・Alt+ドラッグ) では枠を付けず、前に付いてきた枠も選択から
+// 外して、文字だけを動かす。
 //
 // 選択は矩形を 2 つ持つ。`bbox` は画面に描かれた大きさで、選択枠の位置に使う。`limit` はモデルの
 // 箱の和で、ページ内へ収める丸めに使う (サーバと同じ箱で丸めないと、プレビューと確定後がずれる)。
@@ -281,8 +283,9 @@ function drawnIdsInRect(svgEl, rect) {
   });
 }
 
-/** `selectRegion` を引いて選択にする。0 件なら選択を解いて false */
-async function requestSel(args) {
+/** `selectRegion` を引いて選択にする。0 件なら選択を解いて false。`frames` は引き直す前の選択の
+ *  付いてきた枠の覚えで、引き直した選択に残っている分だけ引き継ぐ (`refreshSel`) */
+async function requestSel(args, frames) {
   var pg = S.PAGES[S.page];
   var key = pkey(), seq = ++selSeq;
   var sent = wantedIds;
@@ -301,7 +304,8 @@ async function requestSel(args) {
   }
   if (!res.elIds.length) { clearMoveSel(); return false; }
   if (wantedIds === sent) { wantedIds = null; } // 待つ間に次を予約していたら、その分は残す
-  S.moveSel = { elIds: res.elIds, bbox: null, limit: res.bbox, reflow: res.reflow };
+  var kept = (frames || []).filter(function (id) { return res.elIds.indexOf(id) >= 0; });
+  S.moveSel = { elIds: res.elIds, bbox: null, limit: res.bbox, reflow: res.reflow, frames: kept };
   selKey = key;
   drawMoveOverlay();
   return true;
@@ -370,18 +374,25 @@ function textFormIds() {
   return s.elIds.filter(function (id) { return frames.indexOf(id) < 0; });
 }
 
+/** 今の選択を、付いてきた枠の覚えごと引き直す (文字の欄で直して、行の数や箱が変わったとき)。
+ *  `mark` は `reselect` と同じ */
+function refreshSel(mark) {
+  var s = currentSel();
+  if (s) { reselect(s.elIds.slice(), mark, s.frames); }
+}
+
 /** 選択を変えた回数。描き直しを待つ前に控え、待った後の `reselect` に渡す */
 function selectionMark() { return selSeq; }
 
 /** id の並びを選択にする。矢印キーの残りが新しい選択に当たらないよう、同じ待ち行列に載せる。
- *  `mark` を渡すと、控えた後に利用者が選び直していたら何もしない */
-function reselect(ids, mark) {
+ *  `mark` を渡すと、控えた後に利用者が選び直していたら何もしない。`frames` は `requestSel` へ渡す */
+function reselect(ids, mark, frames) {
   if (!ids.length || !isMoveActive() || (mark !== undefined && mark !== selSeq)) { return; }
   reserve(ids);
   // 番号は予約した時点で採る。待っている間に選択を解いたり、別の選択を始めたりしたら引かない
   var key = pkey(), seq = ++selSeq;
   afterMoves(function () {
-    if (seq === selSeq && key === pkey() && isMoveActive()) { return requestSel({ drawnIds: ids }); }
+    if (seq === selSeq && key === pkey() && isMoveActive()) { return requestSel({ drawnIds: ids }, frames); }
     if (wantedIds === ids) { wantedIds = null; } // ページや道具が変わった。使わない予約を残さない
   });
 }
@@ -443,15 +454,19 @@ async function sendEdit(method, args, failed) {
  *  動いたら true。失敗・量が 0 のときは false (呼び出し側がプレビューを戻す)。
  *  表の中の文字なら、サーバがセルの枠も一緒に動かして `elIds` で返すので、選択へ加える
  *  (加えないと、続けて削除や拡大縮小をしたときに枠が置き去りになる)。ドラッグ中のプレビューは
- *  選んでいた要素だけで、枠は離したときに付いてくる。`textOnly` (Alt を押しながら) なら枠を付けない */
-async function commitMove(dx, dy, textOnly) {
+ *  選んでいた要素だけで、枠は離したときに付いてくる。`noFrames` (Alt を押しながら) なら枠を付けず、
+ *  前に付いてきた枠 (`frames`) も動かさずに選択から外す */
+async function commitMove(dx, dy, noFrames) {
   var sel = currentSel(); if (!sel) { return false; }
-  var args = { elIds: sel.elIds, dx: dx, dy: dy, frames: !textOnly };
+  var ids = noFrames ? textFormIds() : sel.elIds;
+  if (!ids.length) { ids = sel.elIds; } // 付いてきた枠だけを選んでいるときは、それを動かす
+  var args = { elIds: ids, dx: dx, dy: dy, noFrames: !!noFrames };
   var res = await sendEdit("moveElements", args, "移動できませんでした");
   if (!res) { return false; }
   if (!res.dx && !res.dy) { return false; }
   // 待つ間に選択が解かれていなければ、選択を保ったまま枠を動いた先へ
   if (S.moveSel === sel) {
+    if (ids !== sel.elIds) { sel.elIds = ids; sel.frames = []; }
     var frames = res.elIds.filter(function (id) { return sel.elIds.indexOf(id) < 0; });
     if (frames.length) {
       sel.elIds = sel.elIds.concat(frames);
@@ -728,7 +743,7 @@ function handleMoveKey(e) {
 
 export {
   MOVE_STEP_PT, MOVE_STEP_SHIFT_PT, clampDelta, arrowDelta, straightDelta,
-  initMove, turnSel, drawMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, selectAll, clickSelect, reselect, reserve, selectionMark, selectedIds, textFormIds, pendingIds,
+  initMove, turnSel, drawMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, selectAll, clickSelect, reselect, reserve, selectionMark, selectedIds, textFormIds, refreshSel, pendingIds,
   editableTextIds, isMoveActive, afterMoves, resetPercent, clearMoveSel, handleMoveKey,
   cutSel, copySel, pasteHere, dropClipboard, paintCutMarks, handleClipKey, syncClipButtons,
 };

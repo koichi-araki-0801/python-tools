@@ -594,31 +594,39 @@ def test_move_skips_cell_with_other_element(extra):
 
 
 def test_move_text_only_when_asked():
-    """Alt を押しながらの移動 (`frames: false`) では、枠は付けずに文字だけ動く。"""
+    """Alt を押しながらの移動 (`noFrames: true`) では、枠は付けずに文字だけ動く。"""
     s, cells = _table()
     pg = s.docs[0].pages[0]
-    r = call(s, "moveElements", elIds=[cells[1, 1][0].id], dx=100, dy=0, frames=False)
+    r = call(s, "moveElements", elIds=[cells[1, 1][0].id], dx=100, dy=0, noFrames=True)
     assert r["elIds"] == [] and _segs(pg) == _GRID
+
+
+def test_move_rejects_no_frames_that_is_not_a_bool(s, body):
     with pytest.raises(ValueError):
-        call(s, "moveElements", elIds=[cells[1, 1][0].id], dx=1, dy=0, frames="false")
+        call(s, "moveElements", elIds=[body.id], dx=1, dy=0, noFrames="true")
 
 
 @pytest.mark.parametrize(
-    "box",
-    [(10, 10, 390, 290), (10, 100, 390, 130), (180, 10, 220, 290)],
-    ids=["page", "wide", "tall"],
+    "box,framed",
+    [
+        ((10, 10, 390, 290), False),
+        ((10, 100, 390, 130), False),
+        ((180, 10, 220, 290), False),
+        ((100, 100, 300, 130), True),
+    ],
+    ids=["page", "wide", "tall", "just-half"],
 )
-def test_move_keeps_a_frame_larger_than_half_the_page(box):
+def test_move_keeps_a_frame_larger_than_half_the_page(box, framed):
     """幅か高さがページの半分を超える 4 本の囲み (ページ全体を囲む外枠など) はセルとみなさない。
-    中の文字を全部選んで動かしても、囲みは動かない。"""
+    中の文字を全部選んで動かしても、囲みは動かない。ちょうど半分 (`just-half`) はセルとみなす。"""
     x0, y0, x1, y1 = box
     frame = [_line("-", y, x0, x1) for y in (y0, y1)]
     frame += [_line("|", x, y0, y1) for x in (x0, x1)]
     texts = [text("a", x0 + 5, y0 + 20, size=8, w=10)]
     s = open_session(Page(0, 400, 300, elements=[*frame, *texts]))
     before = _segs(s.docs[0].pages[0])
-    assert _move_els(s, texts, 5, 0)["elIds"] == []
-    assert _segs(s.docs[0].pages[0]) == before
+    assert len(_move_els(s, texts, 5, 0)["elIds"]) == (4 if framed else 0)
+    assert (_segs(s.docs[0].pages[0]) == before) != framed
 
 
 def test_move_no_frame_without_four_rules():
@@ -653,8 +661,8 @@ def test_move_many_texts_in_large_table_is_fast(pick):
     """40x25 の線分の表で文字を全部 (または Ctrl+A で全要素を) 動かしても、5 秒以内に終わる。
     矢印キー 1 回ごとにサーバを止めないため (文字ごとにページの全罫線を探すと 30 秒近くかかった)。
     今は 0.3 秒ほど。上限を広く取るのは、混んだ端末の pre-push でも落ちないようにするため。
-    `paths` は、表の外に曲線 200 本のパスが 2,000 個あるページで、矢印キーのように 3 回続けて
-    動かす (移動のたびにパスを解析し直すと 15 秒ほどかかった。今は 2 秒ほどで、ほぼ 1 回目の解析)。"""
+    `paths` は、表の外に曲線 100 本のパスが 1,000 個あるページで、文字 1 つを矢印キーのように
+    10 回続けて動かす (移動のたびにパスを解析し直すと約 7 秒かかった。今は 0.5 秒ほど)。"""
     rows, cols, cw, ch = 40, 25, 10, 8
     rules = [
         _line("-", r * ch, c * cw, (c + 1) * cw)
@@ -670,11 +678,11 @@ def test_move_many_texts_in_large_table_is_fast(pick):
         for r in range(rows)
         for c in range(cols)
     ]
-    paths = [_curvy_path(i, 200) for i in range(2000)] if pick == "paths" else []
+    paths = [_curvy_path(i, 100) for i in range(1000)] if pick == "paths" else []
     s = open_session(Page(0, 400, 450, elements=rules + texts + paths))
-    moving = rules + texts if pick == "all" else texts
+    moving = {"texts": texts, "all": rules + texts, "paths": texts[:1]}[pick]
     start = time.perf_counter()
-    for _ in range(3 if pick == "paths" else 1):
+    for _ in range(10 if pick == "paths" else 1):
         _move_els(s, moving, 1, 0)
     assert time.perf_counter() - start < 5.0
 
