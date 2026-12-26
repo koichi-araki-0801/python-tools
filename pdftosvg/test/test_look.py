@@ -76,6 +76,13 @@ def _raw(
     return doc
 
 
+def _wide_picture(rotation: int) -> pymupdf.Document:
+    """正方形の画像を横長に伸ばして貼り、ページごと回した PDF。"""
+    doc = _picture(png(Image.new("RGB", (100, 100), _RED)), (20, 75, 180, 115))
+    doc[0].set_rotation(rotation)
+    return doc
+
+
 _IMAGE = "<</Type/XObject/Subtype/Image/Width %d/Height %d/BitsPerComponent %d%s>>"
 _DRAW = b"0 1 0 rg 0 0 200 200 re f q 100 0 0 100 50 50 cm /Im%d Do Q"
 
@@ -121,6 +128,8 @@ LOOKS = [
         lambda: _picture(_encoded(Image.new("RGB", (100, 100), _GREEN), "JPEG2000")),
         _CORNER_AND_CENTER,
     ),
+    _Look("stretched image", lambda: _wide_picture(0), ((30, 95), (170, 95), (95, 30))),
+    _Look("turned page", lambda: _wide_picture(90), ((105, 30), (105, 170), (30, 105))),
 ]
 
 _looks = pytest.mark.parametrize("look", LOOKS, ids=lambda look: look.name)

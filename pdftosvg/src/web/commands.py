@@ -263,8 +263,6 @@ def _plan_element(changes: List[_Change], el: Element, m: AxisMap, done: set) ->
         _add(changes, el, "rect", m.rect(el.rect))
         if el.clip_d:
             _add(changes, el, "clip_d", map_path_d(el.clip_d, m))
-        if m.sx != m.sy:
-            _add(changes, el, "stretched", True)
 
 
 _STRETCH_EPS = 1e-9

@@ -257,15 +257,14 @@ def test_scanned_page_is_refused():
         call(s, "rotateElements", elIds=[box.id])
 
 
-def test_stretched_image_and_orient_turn_together():
+def test_image_and_orient_turn_together():
     img = ImageElement(
         bbox=Rect(10, 20, 40, 30),
         rect=Rect(10, 20, 40, 30),
         orient=(-1, 0, 0, 1),
         clip_d="M10,20 H50 V50 Z",
-        stretched=True,
     )
     s, _page = _open(img)
     call(s, "rotatePage", turn=90)
-    assert img.rect == Rect(250, 10, 30, 40) and img.stretched
+    assert img.rect == Rect(250, 10, 30, 40)
     assert (img.orient, img.clip_d) == ((0, -1, -1, 0), "M280,10 V50 H250 Z")

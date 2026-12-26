@@ -480,7 +480,7 @@ def test_scale_each_kind_keeps_line_widths():
     assert rc.stroke_width == 1.0
     assert pa.d == "M-10,-20 L10,-20 Z" and pa.stroke_width == 2
     _near(im.rect, 30, 40, 20, 30)
-    assert im.clip_d == "M30,40 L50,70 Z" and im.stretched
+    assert im.clip_d == "M30,40 L50,70 Z"
 
 
 @pytest.mark.parametrize(
@@ -536,9 +536,9 @@ def test_scaling_back_restores_the_plain_drawing():
 
 
 def test_uniform_scale_does_not_stretch():
-    t, im = _el("wrap", manual_style=ManualStyle(size=9.0)), _image()
-    _scale(_page(t, im), [t, im], 0, 0, 1.5, 1.5)
-    assert t.stretch_x == 1.0 and not im.stretched
+    t = _el("wrap", manual_style=ManualStyle(size=9.0))
+    _scale(_page(t), [t], 0, 0, 1.5, 1.5)
+    assert t.stretch_x == 1.0
     assert t.font_size == pytest.approx(15)
     assert t.line_pitch == pytest.approx(18)
     assert t.manual_style.size == pytest.approx(13.5)

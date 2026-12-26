@@ -537,7 +537,7 @@ def _element_to_svg(
         clip_id = _image_clip_id(el.clip_d) if el.clip_d else None
         if el.orient != UPRIGHT_ORIENT:
             return _oriented_image_tag(el, data, ext, clip_id)
-        return _image_tag(el.rect, data, ext, clip_id, stretched=el.stretched)
+        return _image_tag(el.rect, data, ext, clip_id)
     return ""
 
 
@@ -858,9 +858,7 @@ def _oriented_image_tag(
     e = cx - a * cx - c * cy
     f = cy - b * cx - d * cy
     matrix = f"matrix({' '.join(fmt_num(v) for v in (a, b, c, d, e, f))})"
-    tag = _image_tag(
-        image_local_rect(el), data, ext, transform=matrix, stretched=el.stretched
-    )
+    tag = _image_tag(image_local_rect(el), data, ext, transform=matrix)
     if not clip_id:
         return tag
     return f"<g {_attr('clip-path', _url(clip_id))}>{tag}</g>"
@@ -872,15 +870,13 @@ def _image_tag(
     ext: str,
     clip_id: Optional[str] = None,
     transform: Optional[str] = None,
-    *,
-    stretched: bool = False,
 ) -> str:
     b64 = base64.b64encode(data).decode("ascii")
     attrs = _attrs(
         *_box_attrs(rect),
         ("xlink:href", f"data:{_mime(ext)};base64,{b64}"),
-        # 既定では画素の縦横比を保って余白が出るので、比を変えた画像だけ箱いっぱいに描かせる
-        ("preserveAspectRatio", "none" if stretched else None),
+        # 既定では画素の縦横の比を保って余白が出る。PDF は画像を箱いっぱいに伸ばして描く
+        ("preserveAspectRatio", "none"),
         ("clip-path", _url(clip_id) if clip_id else None),
         ("transform", transform),
     )

@@ -360,5 +360,3 @@ class ImageElement(Element):
     # 8 通りのどれか。`/Rotate` 付きページのスキャン画像は画素が縦長のまま保存されていて、
     # 表示上の向きと食い違う。
     orient: Tuple[int, int, int, int] = UPRIGHT_ORIENT
-    # 縦横を別々の比で拡大縮小したか。真なら、画素の縦横比を保たずに `rect` いっぱいへ描く。
-    stretched: bool = False

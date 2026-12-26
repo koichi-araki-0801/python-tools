@@ -6,7 +6,6 @@
 import io
 import re
 import xml.etree.ElementTree as ET
-from dataclasses import replace
 
 import pymupdf
 import pytest
@@ -542,8 +541,5 @@ def test_clipped_image_on_rotated_page(tmp_path):
 
 
 @pytest.mark.parametrize("orient", [(1, 0, 0, 1), (0, 1, -1, 0)])
-def test_only_stretched_image_ignores_aspect_ratio(orient):
-    img = _image(orient)
-    assert "preserveAspectRatio" not in page_to_svg(_page(img))
-    stretched = page_to_svg(_page(replace(img, stretched=True)))
-    assert 'preserveAspectRatio="none"' in stretched
+def test_image_fills_its_box(orient):
+    assert 'preserveAspectRatio="none"' in page_to_svg(_page(_image(orient)))
