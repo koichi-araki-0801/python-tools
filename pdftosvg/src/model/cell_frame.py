@@ -77,7 +77,7 @@ _SIDES = ("top", "bottom", "left", "right")
 _OPPOSITE = {"top": "bottom", "bottom": "top", "left": "right", "right": "left"}
 
 # 切り出す区間: (長さの向きの始まり, 終わり, 元の場所に残すか, 枠を持っていく文字の id の集まり)
-Cut = Tuple[float, float, bool, FrozenSet[int]]
+_Cut = Tuple[float, float, bool, FrozenSet[int]]
 
 
 # ── 罫線の見分け方 ──
@@ -203,7 +203,7 @@ def _thickness(rule: Element) -> float:
 
 
 @dataclass(frozen=True)
-class Cell:
+class _Cell:
     """文字を囲む 4 本の罫線と、罫線の中心で囲んだ箱。
 
     `owners` は枠を持っていく、このセルの文字の id (動かした片の `frame_for` に書く)。`shared` は
@@ -313,7 +313,7 @@ class _PageRules:
 
 def _cell_in(
     rules: _PageRules, text: TextElement, text_ids: Set[int]
-) -> Optional[Cell]:
+) -> Optional[_Cell]:
     """文字 `text` を囲むセル。辺ごとの罫線の採り方は `_pick`。`text_ids` は一緒に動かす文字の id。
 
     採った 4 本がセルを閉じていなければ (下線だけ・縦線が途中で切れている)、または幅か高さが
@@ -341,7 +341,7 @@ def _cell_in(
         if _has_neighbor(lines, picked[side], side, cell_box, carried=bool(carried))
     )
     owners = frozenset({text.id})
-    return Cell(top, bottom, left, right, cell_box, owners, shared, carried)
+    return _Cell(top, bottom, left, right, cell_box, owners, shared, carried)
 
 
 def _hits(lines: _Lines, box: Rect, side: str) -> Iterator[_Hit]:
@@ -462,7 +462,7 @@ def _closes(rule: Element, box: Rect) -> bool:
     return lo <= want_lo + slack and hi >= want_hi - slack
 
 
-def cells_for(page: Page, moving: Sequence[Element]) -> List[Cell]:
+def cells_for(page: Page, moving: Sequence[Element]) -> List[_Cell]:
     """動かす文字ごとのセル。同じ 4 本の組は 1 つにまとめる。
 
     セルの中に動かさない要素 (罫線を除く) があるセルは捨てる。枠だけ動かすと、残した要素が枠の外に
@@ -472,7 +472,7 @@ def cells_for(page: Page, moving: Sequence[Element]) -> List[Cell]:
     texts = [e for e in moving if isinstance(e, TextElement)]
     text_ids = {e.id for e in texts}
     rules = _PageRules.of(page, moving_ids)
-    cells: Dict[Tuple[int, ...], Cell] = {}
+    cells: Dict[Tuple[int, ...], _Cell] = {}
     owners: Dict[Tuple[int, ...], Set[int]] = {}
     for el in texts:
         cell = _cell_in(rules, el, text_ids)
@@ -495,7 +495,7 @@ def cells_for(page: Page, moving: Sequence[Element]) -> List[Cell]:
 
 
 def _kept_sides(
-    cell: Cell, framed: _Lines, staying: Sequence[TextElement]
+    cell: _Cell, framed: _Lines, staying: Sequence[TextElement]
 ) -> Tuple[str, ...]:
     """元の場所に残す辺。ほかの辺は、向こう側にセルがあれば残す。
 
@@ -537,7 +537,7 @@ def _holds_any(box: Rect, els: Iterable[Element]) -> bool:
 # ── 切り出す区間 ──
 
 
-def plan_cuts(cells: List[Cell], moving_ids: Set[int]) -> Dict[int, List[Cut]]:
+def plan_cuts(cells: List[_Cell], moving_ids: Set[int]) -> Dict[int, List[_Cut]]:
     """罫線の id ごとの、切り出す区間と、元の場所に残すか。
 
     区間はセルの角で、直交する罫線の太さの半分ずつ外へ広げる (広げないと角が欠ける)。
@@ -545,7 +545,7 @@ def plan_cuts(cells: List[Cell], moving_ids: Set[int]) -> Dict[int, List[Cut]]:
     切り出しにまとめ、元の場所には残さない。既に動かす対象に入っている罫線は切り出さない。
     前の移動で付いてきた片の辺 (`carried`) は、切らずに全長を持っていく。
     """
-    by_rule: Dict[int, List[Tuple[float, float, str, Cell]]] = {}
+    by_rule: Dict[int, List[Tuple[float, float, str, _Cell]]] = {}
     for cell in cells:
         for side in _SIDES:
             rule = getattr(cell, side)
@@ -556,7 +556,7 @@ def plan_cuts(cells: List[Cell], moving_ids: Set[int]) -> Dict[int, List[Cut]]:
     return {rule_id: _rule_cuts(entries) for rule_id, entries in by_rule.items()}
 
 
-def _cut_span(cell: Cell, side: str) -> Tuple[float, float]:
+def _cut_span(cell: _Cell, side: str) -> Tuple[float, float]:
     """`side` の辺の、長さの向きの区間 (角で直交する罫線の太さの半分ずつ広げる)。"""
     if side in cell.carried:
         return _span(getattr(cell, side))
@@ -567,9 +567,9 @@ def _cut_span(cell: Cell, side: str) -> Tuple[float, float]:
     return _center(a) - _thickness(a) / 2, _center(b) + _thickness(b) / 2
 
 
-def _rule_cuts(entries: List[Tuple[float, float, str, Cell]]) -> List[Cut]:
+def _rule_cuts(entries: List[Tuple[float, float, str, _Cell]]) -> List[_Cut]:
     """1 本の罫線に挙がった区間を、切り出しの並びにする。向かい合う側から挙がった区間は 1 つにまとめる。"""
-    cuts: List[Cut] = []
+    cuts: List[_Cut] = []
     used: Set[int] = set()
     for i, (lo, hi, side, cell) in enumerate(entries):
         if i in used:
@@ -584,7 +584,7 @@ def _rule_cuts(entries: List[Tuple[float, float, str, Cell]]) -> List[Cut]:
     return cuts
 
 
-def _facing(entries: List[Tuple[float, float, str, Cell]], i: int) -> Optional[int]:
+def _facing(entries: List[Tuple[float, float, str, _Cell]], i: int) -> Optional[int]:
     """i 番目と向かい合う側 (自分の下辺に対する相手の上辺) から挙がり、半分以上重なる区間の番号。"""
     lo, hi, side, _cell = entries[i]
     for j, (a, b, other, _c) in enumerate(entries):
@@ -599,7 +599,7 @@ def _facing(entries: List[Tuple[float, float, str, Cell]], i: int) -> Optional[i
 
 
 def split_rule(
-    rule: Element, cuts: List[Cut], new_id: Callable[[], int]
+    rule: Element, cuts: List[_Cut], new_id: Callable[[], int]
 ) -> Tuple[List[Element], List[Element]]:
     """罫線 1 本を (元の場所に残る片, 動かす片) に分ける。`rule` は書き換えない。
 
