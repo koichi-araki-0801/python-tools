@@ -10,6 +10,7 @@ import time
 
 import pytest
 from engine import pdf_engine
+from model import cell_frame
 from model.document import Document, Page
 from model.elements import (
     DictMatch,
@@ -656,13 +657,11 @@ def _curvy_path(i, steps):
     )
 
 
-@pytest.mark.parametrize("pick", ["texts", "all", "paths"])
+@pytest.mark.parametrize("pick", ["texts", "all"])
 def test_move_many_texts_in_large_table_is_fast(pick):
     """40x25 の線分の表で文字を全部 (または Ctrl+A で全要素を) 動かしても、5 秒以内に終わる。
     矢印キー 1 回ごとにサーバを止めないため (文字ごとにページの全罫線を探すと 30 秒近くかかった)。
-    今は 0.3 秒ほど。上限を広く取るのは、混んだ端末の pre-push でも落ちないようにするため。
-    `paths` は、表の外に曲線 100 本のパスが 1,000 個あるページで、文字 1 つを矢印キーのように
-    10 回続けて動かす (移動のたびにパスを解析し直すと約 7 秒かかった。今は 0.5 秒ほど)。"""
+    今は 0.3 秒ほど。上限を広く取るのは、混んだ端末の pre-push でも落ちないようにするため。"""
     rows, cols, cw, ch = 40, 25, 10, 8
     rules = [
         _line("-", r * ch, c * cw, (c + 1) * cw)
@@ -678,13 +677,30 @@ def test_move_many_texts_in_large_table_is_fast(pick):
         for r in range(rows)
         for c in range(cols)
     ]
-    paths = [_curvy_path(i, 100) for i in range(1000)] if pick == "paths" else []
-    s = open_session(Page(0, 400, 450, elements=rules + texts + paths))
-    moving = {"texts": texts, "all": rules + texts, "paths": texts[:1]}[pick]
+    s = open_session(Page(0, 400, 450, elements=rules + texts))
+    moving = texts if pick == "texts" else rules + texts
     start = time.perf_counter()
-    for _ in range(10 if pick == "paths" else 1):
-        _move_els(s, moving, 1, 0)
+    _move_els(s, moving, 1, 0)
     assert time.perf_counter() - start < 5.0
+
+
+def test_move_parses_each_path_once(monkeypatch):
+    """表の外にパスが 100 個あるページで文字を 10 回続けて動かしても、パスの解析は 1 個につき
+    1 回だけ。移動のたびにページの全パスを解析し直すと、パスの多いページ (曲線 100 本のパス
+    1,000 個) で矢印キー 10 回に約 7 秒かかった。時間でなく回数で見るのは、混んだ端末の
+    pre-push でも結果が揺れないようにするため。"""
+    parsed = []
+    real = cell_frame.path_outlines
+    monkeypatch.setattr(
+        cell_frame, "path_outlines", lambda d: parsed.append(d) or real(d)
+    )
+    cell_frame._remembered_lines.cache_clear()
+    s, cells = _table()
+    pg = s.docs[0].pages[0]
+    pg.elements.extend(_curvy_path(i, 20) for i in range(100))
+    for _ in range(10):
+        _move_els(s, [cells[0, 0][0]], 1, 0)
+    assert 100 <= len(parsed) <= 100 + len(_GRID)
 
 
 def test_move_frame_one_undo():
