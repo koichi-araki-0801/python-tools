@@ -259,7 +259,9 @@ def test_apply_all_pages_button(e2e_page, vector_two_page_pdf):
     stage.filter(has_text="見出し").first.click()
     apply_all = page.locator("#te-apply-all")
     # 全ページの解析が済むと件数が出る
-    expect(apply_all).to_have_text("すべてのページの同じ文字 2 か所に適用", timeout=15_000)
+    expect(apply_all).to_have_text(
+        "すべてのページの同じ文字 2 か所に適用", timeout=15_000
+    )
     page.fill("#te-text", "新見出し")
     apply_all.click()
     expect(page.locator("#trim-stage svg")).to_contain_text("新見出し", timeout=15_000)
@@ -270,7 +272,9 @@ def test_apply_all_pages_button(e2e_page, vector_two_page_pdf):
     expect(page.locator("#trim-stage svg")).to_contain_text("見出し", timeout=15_000)
     expect(page.locator("#trim-stage svg")).not_to_contain_text("新見出し")
     page.click('#pagenav-3 .pg-row2[data-g="0"]')
-    expect(page.locator("#trim-stage svg")).not_to_contain_text("新見出し", timeout=15_000)
+    expect(page.locator("#trim-stage svg")).not_to_contain_text(
+        "新見出し", timeout=15_000
+    )
 
     # 置換していない文字には出さない
     stage.filter(has_text="Value 123").first.click()
