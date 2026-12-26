@@ -3,14 +3,15 @@
 コマンドは `redo()` / `undo()` を持つ任意のオブジェクト (`commands.py` 参照)。`push` は
 追加したときに `redo()` を実行する。
 
-マクロ: `beginMacro`〜`endMacro` の間の push を 1 つの複合コマンドへまとめ、
+マクロ: `with stack.macro():` の中の push を 1 つの複合コマンドへまとめ、
 undo/redo の 1 ステップとして扱う。これにより「辞書の全ファイルへの適用」
 (N 件置換) が 1 回の undo で戻る。
 """
 
 from __future__ import annotations
 
-from typing import List, Optional
+from contextlib import contextmanager
+from typing import Iterator, List, Optional
 
 # 保持する Undo 段数の上限。各コマンドは置換前後の要素状態を握るため、無制限に積むと
 # 長時間の編集セッションでメモリが単調増加する。超過時は最古を捨てる (分類 B: degrade。
@@ -19,7 +20,7 @@ MAX_UNDO_DEPTH = 200
 
 
 class _Macro:
-    """`beginMacro`〜`endMacro` でまとめた複合コマンド。"""
+    """`UndoStack.macro` でまとめた複合コマンド。"""
 
     def __init__(self):
         self.cmds: list = []
@@ -62,10 +63,17 @@ class UndoStack:
         self._pos += 1
         self._trim()
 
-    def beginMacro(self) -> None:  # noqa: N802
+    @contextmanager
+    def macro(self) -> Iterator[None]:
+        """中の push を 1 段にまとめる。途中で例外が出ても、そこまでの分を 1 段にして閉じる
+        (閉じないと、後の操作がまとめに入り続けて戻せなくなる)。"""
         self._macro = _Macro()
+        try:
+            yield
+        finally:
+            self._close_macro()
 
-    def endMacro(self) -> None:  # noqa: N802
+    def _close_macro(self) -> None:
         m = self._macro
         self._macro = None
         if m is None or not m.cmds:

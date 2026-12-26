@@ -1247,10 +1247,12 @@ import {
     var res = await rpc(kind);
     await afterEdit();
     if (key === pkey()) { reselect(ids, mark); }
-    var other = (res.pages || []).filter(function (p) {
+    var others = (res.pages || []).filter(function (p) {
       return !cur || p.fileIndex !== cur.fileIndex || p.pageInFile !== cur.pageInFile;
-    })[0];
-    if (other) { toast("ページ " + (other.pageInFile + 1) + " の操作を" + UNDO_DONE_MSG[kind]); }
+    });
+    if (!others.length) { return; }
+    var more = others.length > 1 ? "ほか " + (others.length - 1) + " ページ" : "";
+    toast("ページ " + (others[0].pageInFile + 1) + " " + more + "の操作を" + UNDO_DONE_MSG[kind]);
   }
 
   /** 表示中のページを中身ごと、時計回りに `turn` 度回す。横倒しの行は起こすと辞書に当たることが

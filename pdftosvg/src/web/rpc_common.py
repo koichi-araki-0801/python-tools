@@ -366,7 +366,7 @@ def hidden_lines(pg: Page, el: TextElement) -> List[TextElement]:
 
 def unfold_command(pg: Page, el: TextElement) -> RevertDictMatchCommand:
     """`el` を、置換する前か行をつなぐ前へ戻すコマンド。"""
-    return RevertDictMatchCommand(el, hidden_lines(pg, el))
+    return RevertDictMatchCommand(pg, el, hidden_lines(pg, el))
 
 
 def page_location(s: WebSession, file_id: int, page: Page) -> Optional[Tuple[int, int]]:

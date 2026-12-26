@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
-from typing import List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from model.document import Page
 from model.elements import (
@@ -38,13 +38,17 @@ class ChangeCommand:
     `pages` は、取り消したときに画面が「ページ n の操作を取り消しました」と知らせるページ。
     """
 
-    def __init__(self, *pages: Page):
-        self.pages: tuple = pages
+    def __init__(self, page: Page, *more: Page):
+        self.pages: tuple = (page, *more)
         self._changes: List[_Change] = []
 
     def _set(self, obj: object, **values) -> None:
         for name, value in values.items():
             self._changes.append((obj, name, getattr(obj, name), value))
+
+    def changes_nothing(self) -> bool:
+        """書き換える値が、どれも今と同じか。"""
+        return all(before == after for _obj, _name, before, after in self._changes)
 
     def redo(self) -> None:
         _apply(self._changes)
@@ -62,8 +66,8 @@ def _apply(changes: List[_Change]) -> None:
 class DeleteCommand(ChangeCommand):
     """要素を消す (リストには残し、``deleted`` を立てる)。"""
 
-    def __init__(self, elements: Sequence[Element]):
-        super().__init__()
+    def __init__(self, page: Page, elements: Sequence[Element]):
+        super().__init__(page)
         for el in elements:
             self._set(el, deleted=True)
 
@@ -71,8 +75,8 @@ class DeleteCommand(ChangeCommand):
 class RestoreCommand(ChangeCommand):
     """消した要素を再び出す。一覧の行ごとの「戻す」が使い、指定した要素だけを対象にする。"""
 
-    def __init__(self, elements: Sequence[Element]):
-        super().__init__()
+    def __init__(self, page: Page, elements: Sequence[Element]):
+        super().__init__(page)
         for el in elements:
             self._set(el, deleted=False)
 
@@ -105,17 +109,22 @@ class ReplaceTextCommand(ChangeCommand):
 
     def __init__(
         self,
+        page: Page,
         el: TextElement,
         match: DictMatch,
         extras: Sequence[TextElement] = (),
         layout: Optional[dict] = None,
     ):
-        super().__init__()
+        super().__init__(page)
         self._set(el, text=match.target, dict_match=match, **(layout or {}))
         # 既に復元情報があるなら上書きしない。A→B→C と辞書が連鎖したとき、上書きすると
         # 「戻す」の行き先が途中の B になり、原文 A にも、隠した後続行にも戻れなくなる。
-        if el.dict_revert is None:
+        # 新しく隠す後続行だけは足す (足さないと、「戻す」で出てこない)。
+        info = el.dict_revert
+        if info is None:
             self._set(el, dict_revert=revert_info_of(el, extras))
+        else:
+            self._set(info, extra_ids=[*info.extra_ids, *(e.id for e in extras)])
         for ex in extras:
             self._set(ex, deleted=True)
 
@@ -126,8 +135,8 @@ class RevertDictMatchCommand(ChangeCommand):
     戻す先は要素の `dict_revert`。`extras` は一緒に隠していた後続行で、再び表示する。
     """
 
-    def __init__(self, el: TextElement, extras: Sequence[TextElement]):
-        super().__init__()
+    def __init__(self, page: Page, el: TextElement, extras: Sequence[TextElement]):
+        super().__init__(page)
         if el.dict_revert is None:
             raise ValueError("dict_revert が無い要素は戻せない")
         self._set(el, dict_match=None, dict_revert=None, **el.dict_revert.values())
@@ -157,9 +166,14 @@ class UpdateCoverCommand(ChangeCommand):
     """
 
     def __init__(
-        self, el: TextElement, rect: Optional[Rect], text: Optional[str], size: float
+        self,
+        page: Page,
+        el: TextElement,
+        rect: Optional[Rect],
+        text: Optional[str],
+        size: float,
     ):
-        super().__init__()
+        super().__init__(page)
         self._set(el, font_size=size)
         if rect is not None:
             x, y = cover_origin(rect, el.rotation)
@@ -178,18 +192,43 @@ class UpdateBorderCommand(ChangeCommand):
 
     def __init__(
         self,
+        page: Page,
         el: RectElement,
         rect: Optional[Rect],
         color: Optional[str],
         width: Optional[float],
     ):
-        super().__init__()
+        super().__init__(page)
         if rect is not None:
             self._set(el, bbox=rect, rect=rect)
         if color is not None:
             self._set(el, stroke=color)
         if width is not None:
             self._set(el, stroke_width=width)
+
+
+def with_followers(
+    picked: Sequence[Element], page_elements: Sequence[Element]
+) -> List[Element]:
+    """選んだ要素それぞれの直後に、まとめて置き換えたときに隠した後続行を並べる。
+
+    後続行がさらに自分の後続行を持つこともある (1 行ずつ置き換えた後に、まとめて置き換えた)。
+    """
+    by_id = {e.id: e for e in page_elements}
+    out: Dict[int, Element] = {}
+
+    def add(el: Element) -> None:
+        if el.id in out:
+            return
+        out[el.id] = el
+        info = el.dict_revert if isinstance(el, TextElement) else None
+        for follower in info.extra_ids if info is not None else ():
+            if follower in by_id:
+                add(by_id[follower])
+
+    for el in picked:
+        add(el)
+    return list(out.values())
 
 
 def _plan_map(
@@ -202,22 +241,14 @@ def _plan_map(
     Path / Image の座標列が写せなければ ValueError を投げる (何も書き換えない)。
     """
     changes: List[_Change] = []
-    by_id = {e.id: e for e in page_elements}
-    done: set = set()
     rules = set() if m.sx == m.sy == 1.0 else _rule_ids(picked)
-    for el in picked:
+    for el in with_followers(picked, page_elements):
         if el.id in rules:
-            _plan_rule(changes, el, m, done)
+            _plan_rule(changes, el, m)
             continue
-        _plan_element(changes, el, m, done)
-        info = el.dict_revert if isinstance(el, TextElement) else None
-        if info is None:
-            continue
-        _plan_revert(changes, info, m, el.rotation)
-        for ex_id in info.extra_ids:
-            ex = by_id.get(ex_id)
-            if ex is not None:
-                _plan_element(changes, ex, m, done)
+        _plan_element(changes, el, m)
+        if isinstance(el, TextElement) and el.dict_revert is not None:
+            _plan_revert(changes, el.dict_revert, m, el.rotation)
     return changes
 
 
@@ -243,10 +274,7 @@ def _plan_revert(
         )
 
 
-def _plan_element(changes: List[_Change], el: Element, m: AxisMap, done: set) -> None:
-    if el.id in done:
-        return
-    done.add(el.id)
+def _plan_element(changes: List[_Change], el: Element, m: AxisMap) -> None:
     _add(changes, el, "bbox", m.rect(el.bbox))
     if isinstance(el, TextElement):
         _plan_text(changes, el, m)
@@ -368,8 +396,7 @@ def pinned_axes(els: Sequence[Element], u: Rect) -> Tuple[bool, bool]:
     )
 
 
-def _plan_rule(changes: List[_Change], el: RectElement, m: AxisMap, done: set) -> None:
-    done.add(el.id)
+def _plan_rule(changes: List[_Change], el: RectElement, m: AxisMap) -> None:
     _add(changes, el, "bbox", _map_rule(el, el.bbox, m))
     _add(changes, el, "rect", _map_rule(el, el.rect, m))
 
@@ -395,8 +422,9 @@ class MoveCommand(ChangeCommand):
         super().__init__(page)
         picked = sorted(elements, key=lambda e: e.z)
         self._changes = _plan_map(picked, page.elements, AxisMap(tx=dx, ty=dy))
+        # 隠した後続行も上げる (「戻す」で出したときに、塗りの下へ隠れないように)
         top = max((e.z for e in page.elements), default=0)
-        for i, el in enumerate(picked, start=1):
+        for i, el in enumerate(with_followers(picked, page.elements), start=1):
             self._set(el, z=top + i)
 
 
@@ -436,30 +464,12 @@ class TransferCommand(ChangeCommand):
         self._dst = dst
         picked = sorted(elements, key=lambda e: e.z)
         self._changes = _plan_map(picked, src.elements, AxisMap(tx=dx, ty=dy))
-        # 移す集合 = 選んだ要素 + その後続行 (変更表に出た要素のうち重複を除いた順)
-        moved: List[Element] = list(picked)
-        for ex in (
-            o
-            for o, a, _o, _n in self._changes
-            if a == "bbox" and isinstance(o, Element)
-        ):
-            if all(ex is not m for m in moved):
-                moved.append(ex)
-        self._moved = moved
+        self._moved = with_followers(picked, src.elements)
         pos = {id(e): i for i, e in enumerate(src.elements)}
-        self._src_index = sorted((pos[id(e)], e) for e in moved if id(e) in pos)
+        self._src_index = sorted((pos[id(e)], e) for e in self._moved if id(e) in pos)
+        # 後続行も上げる (貼り先の要素の下に残らないように)
         top = max((e.z for e in dst.elements), default=0)
-        # z は「親 → その後続行」の順に振る (後続行が貼り先の既存要素より下に残らないように)
-        followers = {e.id: e for e in moved[len(picked) :]}
-        order: List[Element] = []
-        for el in picked:
-            order.append(el)
-            revert = getattr(el, "dict_revert", None)
-            for fid in revert.extra_ids if revert else ():
-                if fid in followers:
-                    order.append(followers.pop(fid))
-        order.extend(followers.values())
-        for i, el in enumerate(order, start=1):
+        for i, el in enumerate(self._moved, start=1):
             self._set(el, z=top + i)
 
     def redo(self) -> None:

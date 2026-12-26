@@ -373,21 +373,20 @@ def _rpc_setSuggestJoin(s: WebSession, args: dict) -> dict:
     return {"suggestJoin": s.suggest_join}
 
 
-def _apply_plans(s: WebSession, plans) -> dict:
-    """plans を 1 Undo マクロで適用し {count, warnings} を返す (全ファイル/1ページ共有)。"""
-    if not plans:
-        return {"count": 0, "warnings": 0}
+def _apply_plans(s: WebSession, plans: List[tuple]) -> dict:
+    """(ページ, 置換) の並びを 1 Undo マクロで適用し {count, warnings} を返す。"""
     warnings = 0
-    s.undo.beginMacro()
-    for rep in plans:
-        match = DictMatch(source=rep.source, target=rep.target)
-        s.undo.push(ReplaceTextCommand(rep.element, match, rep.extras, rep.layout))
-        if rep.warning:  # 置換語が元の枠 (幅・高さ) を超える恐れ
-            warnings += 1
-            _log.warning(
-                "辞書置換 枠超過 (%s): %r → %r", rep.warning, rep.source, rep.target
+    with s.undo.macro():
+        for pg, rep in plans:
+            match = DictMatch(source=rep.source, target=rep.target)
+            s.undo.push(
+                ReplaceTextCommand(pg, rep.element, match, rep.extras, rep.layout)
             )
-    s.undo.endMacro()
+            if rep.warning:  # 置換語が元の枠 (幅・高さ) を超える恐れ
+                warnings += 1
+                _log.warning(
+                    "辞書置換 枠超過 (%s): %r → %r", rep.warning, rep.source, rep.target
+                )
     return {"count": len(plans), "warnings": warnings}
 
 
@@ -396,7 +395,7 @@ def _rpc_reapplyDict(s: WebSession, _args: dict) -> dict:
     plans = []
     for _fi, _pi, pg in s.all_pages():
         dict_apply.detect_headers(pg)  # 確認一覧の「ヘッダ/本文」表示 (loc) 用
-        plans.extend(dict_apply.plan_replacements(pg, s.store))
+        plans += [(pg, rep) for rep in dict_apply.plan_replacements(pg, s.store)]
     return _apply_plans(s, plans)
 
 
@@ -404,7 +403,7 @@ def _rpc_reapplyDictPage(s: WebSession, args: dict) -> dict:
     """指定ページにのみ辞書を適用 (Undo 可・1 マクロ)。置換件数を返す。"""
     pg = s.page(int_arg(args["fileIndex"]), int_arg(args["pageInFile"]))
     dict_apply.detect_headers(pg)  # 確認一覧の「ヘッダ/本文」表示 (loc) 用
-    plans = dict_apply.plan_replacements(pg, s.store)
+    plans = [(pg, rep) for rep in dict_apply.plan_replacements(pg, s.store)]
     return _apply_plans(s, plans)
 
 
@@ -424,7 +423,7 @@ def _rpc_applyDictMatch(s: WebSession, args: dict) -> dict:
     pg = s.page(int_arg(args["fileIndex"]), int_arg(args["pageInFile"]))
     el_id = int_arg(args["elId"])
     plans = [
-        rep
+        (pg, rep)
         for rep in dict_apply.plan_replacements(pg, s.store)
         if rep.element.id == el_id
     ]

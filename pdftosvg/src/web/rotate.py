@@ -20,7 +20,7 @@ from model.elements import (
 )
 from model.geometry_ops import QuarterTurn
 
-from web.commands import ChangeCommand, fit_move
+from web.commands import ChangeCommand, fit_move, with_followers
 
 _FIT_SLACK_PT = 0.5  # 紙と同じ長さの罫線を、計算の誤差で断らないための余裕
 
@@ -30,16 +30,11 @@ class RotateCommand(ChangeCommand):
 
     def __init__(self, page: Page, elements: Sequence[Element], q: QuarterTurn):
         super().__init__(page)
-        by_id = {e.id: e for e in page.elements}
-        targets = {e.id: e for e in elements}
-        for el in elements:
+        for el in with_followers(elements, page.elements):
             info = el.dict_revert if isinstance(el, TextElement) else None
             if info is not None:
                 x, y = q.point(info.origin_x, info.origin_y)
                 self._set(info, bbox=q.rect(info.bbox), origin_x=x, origin_y=y)
-                hidden = (by_id[i] for i in info.extra_ids if i in by_id)
-                targets.update((e.id, e) for e in hidden)
-        for el in targets.values():
             self._turn(el, q)
 
     def _turn(self, el: Element, q: QuarterTurn) -> None:

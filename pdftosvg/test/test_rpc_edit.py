@@ -239,7 +239,8 @@ def test_cover_inherits_the_rotation_of_the_text_below(s):
 def _replaced(src, dst, x, oy, **kw):
     """辞書で src → dst に置換済みの文字 (`ReplaceTextCommand` で作り、戻し情報も持つ)。"""
     el = text(src, x, oy, **kw)
-    ReplaceTextCommand(el, DictMatch(source=src, target=dst)).redo()
+    page = Page(0, 300, 300, elements=[el])
+    ReplaceTextCommand(page, el, DictMatch(source=src, target=dst)).redo()
     return el
 
 

@@ -193,7 +193,8 @@ def test_undo_restores_everything_and_redo_repeats(s, prepare, method, args):
     call(s, method, **args(s))
     after = state()
     assert after != before
-    call(s, "undo")
+    # 別のページにいる利用者へ、どのページの操作を取り消したかを知らせる
+    assert call(s, "undo")["pages"]
     assert state() == before
     call(s, "redo")
     assert state() == after
@@ -231,10 +232,9 @@ def test_push_runs_the_command_and_undo_redo_return_it():
 
 def test_macro_collapses_to_single_step():
     st, log = UndoStack(), []
-    st.beginMacro()
-    for name in "abc":
-        st.push(_Cmd(name, log))
-    st.endMacro()
+    with st.macro():
+        for name in "abc":
+            st.push(_Cmd(name, log))
     assert log == ["+a", "+b", "+c"]
     st.undo()  # 1 回で、逆の順に全部戻る
     assert log[-3:] == ["-c", "-b", "-a"]
@@ -245,9 +245,21 @@ def test_macro_collapses_to_single_step():
 
 def test_empty_macro_not_pushed():
     st = UndoStack()
-    st.beginMacro()
-    st.endMacro()
+    with st.macro():
+        pass
     assert not st.canUndo()
+
+
+def test_macro_is_closed_when_an_operation_fails():
+    """途中で失敗しても、後の操作をまとめに入れ続けない。"""
+    st, log = UndoStack(), []
+    with pytest.raises(ValueError), st.macro():
+        st.push(_Cmd("a", log))
+        raise ValueError
+    st.push(_Cmd("b", log))
+    st.undo()
+    st.undo()
+    assert log == ["+a", "+b", "-b", "-a"]
 
 
 def test_new_push_truncates_redo_branch():
@@ -266,10 +278,9 @@ def test_new_push_truncates_redo_branch():
 def test_macro_pages_concatenate_without_duplicates():
     p, q, r = object(), object(), object()
     st = UndoStack()
-    st.beginMacro()
-    for pages in ((p, q), (q, r), ()):
-        st.push(_Cmd("a", pages=pages))
-    st.endMacro()
+    with st.macro():
+        for pages in ((p, q), (q, r), ()):
+            st.push(_Cmd("a", pages=pages))
     assert st.undo().pages == (p, q, r)
 
 
@@ -293,6 +304,7 @@ def _wrapped_pair(x=50, z=(0, 0)):
     top = text("商品", x, 40, w=20, z=z[0])
     bottom = text("名称", x, 52, w=20, z=z[1])
     ReplaceTextCommand(
+        _page(top, bottom),
         top,
         DictMatch(source="商品名称", target="Product"),
         extras=[bottom],
@@ -331,7 +343,7 @@ def test_revert_undo_keeps_an_extra_that_was_not_deleted():
     bottom.deleted = False
     top.dict_revert.original_text = None  # 控えに無ければ、元の文言の項目には触らない
     top.original_text = "控えに無い"
-    cmd = RevertDictMatchCommand(top, [bottom])
+    cmd = RevertDictMatchCommand(_page(top, bottom), top, [bottom])
     cmd.redo()
     assert not bottom.deleted and top.original_text == "控えに無い"
     cmd.undo()
@@ -344,16 +356,90 @@ def test_chained_replace_reverts_to_the_first_text():
     2 回目の置換で控えを上書きすると、戻し先が途中の訳語になり、原文に戻れなくなる。
     """
     top, bottom = _wrapped_pair()
-    ReplaceTextCommand(top, DictMatch(source="Product", target="製品")).redo()
+    page = _page(top, bottom)
+    ReplaceTextCommand(page, top, DictMatch(source="Product", target="製品")).redo()
     assert top.dict_revert.text == "商品"
     assert top.dict_revert.extra_ids == [bottom.id]
     assert _wrap_info(top) == (12, 2)
 
-    RevertDictMatchCommand(top, [bottom]).redo()
+    RevertDictMatchCommand(_page(top, bottom), top, [bottom]).redo()
     assert (top.text, top.dict_match, top.dict_revert) == ("商品", None, None)
     assert (top.bbox, top.origin_y) == (Rect(50, 28, 20, 12), 40)
     assert _wrap_info(top) == (None, None)
     assert not bottom.deleted
+
+
+# 2 行を別々に置き換えてから、もう一度まとめて置き換えたときの「戻す」
+
+
+def _twice_replaced():
+    """「外国債券」「投資信託」を 1 行ずつ置き換え、続けて 2 行を 1 語にまとめたページ。"""
+    lines = [text("外国債券", 40, 100, w=80), text("投資信託", 40, 112, w=80)]
+    s = open_session(Page(0, 300, 300, elements=list(lines)), Page(1, 300, 300))
+    for source, target in (("外国債券", "外債"), ("投資信託", "投信")):
+        s.store.add(source, target)
+    call(s, "reapplyDictPage")
+    s.store.add("外債投信", "Funds", joined=True)
+    call(s, "reapplyDictPage")
+    assert (lines[0].text, lines[1].deleted) == ("Funds", True)
+    return s, lines
+
+
+def test_revert_brings_back_a_line_hidden_by_the_second_replace():
+    s, (first, second) = _twice_replaced()
+    call(s, "revertDictMatch", elId=first.id)
+    assert (first.text, first.deleted) == ("外国債券", False)
+    assert (second.text, second.deleted) == ("投信", False)
+    assert call(s, "removedList")["removed"] == []
+    call(s, "undo")
+    assert (first.text, second.deleted) == ("Funds", True)
+
+
+def _cut_and_paste(s, ids):
+    call(s, "cutElements", elIds=ids)
+    call(s, "pasteElements", page=1)
+
+
+@pytest.mark.parametrize(
+    "operate",
+    [
+        lambda s, ids: call(s, "moveElements", elIds=ids, dx=30, dy=20),
+        lambda s, ids: call(s, "scaleElements", elIds=ids, ox=0, oy=0, sx=1.5, sy=1.2),
+        lambda s, ids: call(s, "rotateElements", elIds=ids),
+        lambda s, ids: call(s, "rotatePage", turn=90),
+        _cut_and_paste,
+    ],
+    ids=["move", "scale", "rotate", "rotate page", "cut and paste"],
+)
+def test_reverting_line_by_line_after_moving(operate):
+    """まとめた文字を動かした後に 1 行ずつ戻すと、初めの 2 行を動かしたのと同じ所に出る。"""
+    s, replaced = _twice_replaced()
+    operate(s, [replaced[0].id])
+    page = next(i for i, p in enumerate(s.docs[0].pages) if replaced[0] in p.elements)
+    for el in replaced:
+        call(s, "revertDictMatch", page=page, elId=el.id)
+
+    plain = [text("外国債券", 40, 100, w=80), text("投資信託", 40, 112, w=80)]
+    other = open_session(Page(0, 300, 300, elements=list(plain)), Page(1, 300, 300))
+    operate(other, [e.id for e in plain])
+
+    def place(e):
+        return e.origin_x, e.origin_y, e.bbox.x, e.bbox.y, e.bbox.w, e.bbox.h
+
+    for got, want in zip(replaced, plain, strict=True):
+        assert got.text == want.text
+        assert place(got) == pytest.approx(place(want))
+
+
+def test_moved_lines_stay_above_a_fill_after_revert():
+    box = Rect(0, 0, 300, 300)
+    fill = RectElement(bbox=box, rect=box, fill="#cccccc", stroke=None, z=50)
+    s, lines = _twice_replaced()
+    page = s.docs[0].pages[0]
+    page.elements.append(fill)
+    call(s, "moveElements", elIds=[lines[0].id], dx=5, dy=5)
+    call(s, "revertDictMatch", elId=lines[0].id)
+    assert page.live_elements() == [fill, *lines]
 
 
 # ---- 移動 ----
@@ -386,7 +472,7 @@ def test_move_raises_z_keeping_order():
 def test_move_then_revert_stays_at_moved_place():
     top, bottom = _wrapped_pair()
     MoveCommand(_page(top, bottom), [top], 5, 7).redo()
-    RevertDictMatchCommand(top, [bottom]).redo()
+    RevertDictMatchCommand(_page(top, bottom), top, [bottom]).redo()
     assert (top.bbox, top.origin_x, top.origin_y) == (Rect(55, 35, 20, 12), 55, 47)
     assert bottom.bbox == Rect(55, 47, 20, 12)
     assert (bottom.origin_x, bottom.origin_y) == (55, 59)
@@ -598,7 +684,7 @@ def test_revert_after_scale_restores_the_scaled_original():
     top, bottom = _wrapped_pair()
     left = top.origin_x
     _scale(_page(top, bottom), [top], 0, 0, 2, 3)
-    RevertDictMatchCommand(top, [bottom]).redo()
+    RevertDictMatchCommand(_page(top, bottom), top, [bottom]).redo()
     assert top.text == "商品" and not bottom.deleted
     _near(top.bbox, 100, 84, 40, 36)
     _near(bottom.bbox, 100, 120, 40, 36)
@@ -611,7 +697,7 @@ def test_revert_after_scale_restores_the_scaled_original():
 def test_redrawing_a_cover_drops_the_stretch():
     t = _el("cover")
     _scale(_page(t), [t], 0, 0, 3, 1)
-    cmd = UpdateCoverCommand(t, Rect(0, 0, 50, 20), None, 14.0)
+    cmd = UpdateCoverCommand(_page(t), t, Rect(0, 0, 50, 20), None, 14.0)
     cmd.redo()
     assert t.stretch_x == 1.0
     cmd.undo()
@@ -648,3 +734,22 @@ def test_map_path_d(d, axis_map, want):
 def test_map_path_d_rejects_relative_or_arc(d):
     with pytest.raises(ValueError):
         map_path_d(d, AxisMap(tx=1, ty=1))
+
+
+# ---- 何も変わらない編集 ----
+
+
+@pytest.mark.parametrize(
+    "method, args",
+    [
+        ("editText", lambda s: {"elId": _ids(s, 2)[0], "changes": {"text": "合計"}}),
+        ("updateCover", lambda s: {"elId": _ids(s, 7)[0], "text": "追加した文字"}),
+        ("updateCover", lambda s: {"elId": _ids(s, 7)[0], "rect": _BOX}),
+        ("updateBorder", lambda s: {"elId": _ids(s, 4)[0], "width": 1.0}),
+    ],
+    ids=["text", "cover text", "cover rect", "border"],
+)
+def test_unchanged_edit_is_not_recorded(s, method, args):
+    """積むと、次の Ctrl+Z が何も起きないように見える。"""
+    call(s, method, scope="one", **args(s))
+    assert not s.undo.canUndo()

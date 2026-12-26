@@ -29,6 +29,7 @@ from model.text_wrap import cover_line_count, normalize_newlines
 
 from web.commands import (
     AddElementsCommand,
+    ChangeCommand,
     DeleteCommand,
     EditTextCommand,
     MoveCommand,
@@ -63,9 +64,15 @@ def _rpc_applyDelete(s: WebSession, args: dict) -> dict:
     ids = id_set_arg(args)
     els = [e for e in pg.elements if e.id in ids and not e.deleted]
     if els:
-        s.undo.push(DeleteCommand(els))
+        s.undo.push(DeleteCommand(pg, els))
         _drop_cut(s, pg)
     return {}
+
+
+def _push_if_changed(s: WebSession, cmd: ChangeCommand) -> None:
+    """値が 1 つも変わらない編集は積まない。積むと、次の Ctrl+Z が何も起きないように見える。"""
+    if not cmd.changes_nothing():
+        s.undo.push(cmd)
 
 
 def _drop_cut(s: WebSession, pg: Page) -> None:
@@ -87,7 +94,7 @@ def _rpc_restoreElements(s: WebSession, args: dict) -> dict:
     ids = id_set_arg(args)
     els = [e for e in pg.elements if e.id in ids and e.deleted]
     if els:
-        s.undo.push(RestoreCommand(els))
+        s.undo.push(RestoreCommand(pg, els))
     return {}
 
 
@@ -117,7 +124,7 @@ def _rpc_deleteRegion(s: WebSession, args: dict) -> dict:
         if _bbox_hits(e.bbox, rect) and (not text_only or isinstance(e, TextElement))
     ]
     if els:
-        s.undo.push(DeleteCommand(els))
+        s.undo.push(DeleteCommand(pg, els))
         _drop_cut(s, pg)
     return {"deleted": len(els)}
 
@@ -322,12 +329,9 @@ def _rpc_rotatePage(s: WebSession, args: dict) -> dict:
     if isinstance(turn, bool) or turn not in (90, 180, 270):
         raise ValueError(f"回す角度の指定が正しくありません: {turn!r}")
     pg = _movable_page(s, args)
-    s.undo.beginMacro()
-    try:
+    with s.undo.macro():
         for _ in range(int(turn) // 90):
             s.undo.push(RotatePageCommand(pg))
-    finally:  # 回せない図形で止まっても、まとめを閉じないと後の操作が積まれない
-        s.undo.endMacro()
     return {"turn": pg.turn}
 
 
@@ -516,7 +520,7 @@ def _rpc_updateBorder(s: WebSession, args: dict) -> dict:
     width = _border_width(args) if "width" in args else None
     if rect is None and color is None and width is None:
         raise ValueError("範囲・色・太さのいずれかを指定してください。")
-    s.undo.push(UpdateBorderCommand(el, rect, color, width))
+    _push_if_changed(s, UpdateBorderCommand(pg, el, rect, color, width))
     return {}
 
 
@@ -673,7 +677,7 @@ def _rpc_updateCover(s: WebSession, args: dict) -> dict:
         # 枠を引き直したら伸び率は捨てる (`UpdateCoverCommand`)
         el.stretch_x if rect is None else 1.0,
     )
-    s.undo.push(UpdateCoverCommand(el, rect, text, font_size))
+    _push_if_changed(s, UpdateCoverCommand(pg, el, rect, text, font_size))
     return {}
 
 
@@ -833,18 +837,17 @@ def _rpc_revertText(s: WebSession, args: dict) -> dict:
     el = _edit_target(pg, args.get("elId"))
     if not text_style.is_raw_edited(el):
         raise ValueError(_NOT_REVERTABLE)
-    s.undo.beginMacro()
-    hidden = []
-    if text_style.is_joined_raw(el):
-        hidden = hidden_lines(pg, el)
-        s.undo.push(unfold_command(pg, el))
-    # つないでいたら、つなぐ前に手で直していた後続行も元へ戻す
-    edits = [
-        (e, {"text": e.original_text, "manual_style": None, "cover_box": None})
-        for e in (el, *hidden)
-    ]
-    s.undo.push(EditTextCommand(pg, edits))
-    s.undo.endMacro()
+    with s.undo.macro():
+        hidden = []
+        if text_style.is_joined_raw(el):
+            hidden = hidden_lines(pg, el)
+            s.undo.push(unfold_command(pg, el))
+        # つないでいたら、つなぐ前に手で直していた後続行も元へ戻す
+        edits = [
+            (e, {"text": e.original_text, "manual_style": None, "cover_box": None})
+            for e in (el, *hidden)
+        ]
+        s.undo.push(EditTextCommand(pg, edits))
     return {}
 
 
@@ -868,7 +871,7 @@ def _rpc_editText(s: WebSession, args: dict) -> dict:
             part = {k: v for k, v in ch.items() if k != "coverBox"}
         if part:
             edits.append((t, _text_edit(t, part)))
-    s.undo.push(EditTextCommand(pg, edits))
+    _push_if_changed(s, EditTextCommand(pg, edits))
     return {"count": len(edits)}
 
 
