@@ -18,6 +18,7 @@ function groupByName(elements) {
   const map = new Map();
   for (const el of elements) {
     const name = el.getAttribute("data-name");
+    if (!name) { continue; } // 名前の無いもの同士を組にしない
     if (!map.has(name)) { map.set(name, []); }
     map.get(name).push(el);
   }
@@ -43,6 +44,7 @@ class Editor {
     this.zoom = 1;
     this.baseW = 0;
     this.baseH = 0;
+    this.sizeAttrs = [];     // 開いたときの大きさの属性 (`readSize` が控え、保存で戻す)
     this._pie = null;        // パイ中心・半径のキャッシュ {cx,cy,r}
     this._leaderStyle = null;// 新規 leader 用 stroke 属性のキャッシュ
     this._byName = null;     // 名前 → 同名のスライスとラベル (`sliceFor` が作る)
@@ -248,6 +250,7 @@ class Editor {
     if (d.dom && this.selected) { this.selected.renderToDom(); }
     if (d.overlay) { render.syncOverlay(this); }
     if (d.inspector) { render.renderInspector(this); }
+    if (d.dom || d.inspector) { render.syncRail(this); }
   }
 
   /** 保留中の描画を同期的に確定させる (保存前の DOM 読出しや、即時反映が要る操作で使用) */
@@ -370,7 +373,8 @@ class Editor {
   // ── 9. 選択 & インスペクタ ──
 
   selectLabel(s) {
-    if (this.selected === s) { return; }
+    // ドラッグの途中で外すと、続きの移動が描かれず、保存にも入らない
+    if (this.selected === s || this._dragging) { return; }
     this.flushNow(); // 描き直しの対象は選択中のラベルなので、替える前に済ませる
     // 予約 `data-editor-sel`(class ではなく)を使う: `class` は出口 `sanitizeSvg` が
     // 値無検査で通す許可属性なので、素のクラス名だと列挙漏れが検知網の外へ出る。

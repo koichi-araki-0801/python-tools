@@ -11,7 +11,8 @@
 - 辞書には「Header A → 見出し A」を入れておく
 - ファイル選択は File System Access API を無効化し、隠し <input type=file> 経由で set_files
 - 出力 PNG: 色モード = step1_select / step2_replace / step2b_dict / step2c_dict_share /
-  step3_edit / step3d_move / step3e_textedit / step3c_region / step3b_border / step4_export。
+  step3_edit / step3d_move / step3e_textedit / step3c_region / step3b_border / step4_export /
+  step4d_export_pdf。
   グレーモード = step1b_gray_check（グレーの書き出し方を選んだ状態 + 手順 2・3 省略の注記）/
   step4b_gray_figure（3 ペインの図の選択画面）/ step4c_gray_panel（右ペインの拡大）。
 """

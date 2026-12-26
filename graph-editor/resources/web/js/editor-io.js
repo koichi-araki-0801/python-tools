@@ -323,16 +323,15 @@ async function handleDrop(ed, dt) {
   await addAndOpen(ed, dropped);
 }
 
-/** ファイルの中身を読む。読めなかったものは除き、名前を知らせる */
-async function readFiles(ed, files) {
+/** ファイルの中身を読む。読めなかったものは、知らせる文を `failed` に入れる */
+async function readFiles(files) {
   const read = [];
   const failed = [];
   for (const file of files) {
     try { read.push({ name: file.name, content: await file.text() }); }
     catch { failed.push(`${file.name}: ファイルを読み取れませんでした`); }
   }
-  if (failed.length) { ed.setStatus(failed.join(" / "), "err"); }
-  return read;
+  return { read, failed };
 }
 
 /** 一覧の `item` を開いて手順 2 へ進む。読めず、ほかに開いているものも無ければ手順 1 へ戻る
@@ -344,16 +343,19 @@ async function openItem(ed, item) {
 
 /** 選んだファイルを読んで items へ登録し、先頭を開く (openFiles / D&D 共通) */
 async function addAndOpen(ed, picked) {
-  const files = await readFiles(ed, picked);
-  if (!files.length) { return; }
+  const { read, failed } = await readFiles(picked);
   // 同名でも別ファイルとして区別したいので `name` で重複排除せず、各々へ一意 `id` を振る。
-  const added = files.map((f) => {
+  const added = read.map((f) => {
     const it = { ...f, id: ++ed._itemSeq };
     ed.items.push(it);
     return it;
   });
-  ed.renderList();
-  await openItem(ed, added[0]);
+  if (added.length) {
+    ed.renderList();
+    await openItem(ed, added[0]);
+  }
+  // 開いた知らせで上書きされないよう、最後に知らせる
+  if (failed.length) { ed.setStatus(failed.join(" / "), "err"); }
 }
 
 /** `<input type=file>` で SVG を選ぶ (複数可)。選ばなければ空の配列 */

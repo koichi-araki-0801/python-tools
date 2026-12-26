@@ -87,7 +87,7 @@ function handleCircle(ed, x, y, r, color) {
 // ── 2. インスペクタ (右パネル) — 構造変化時のみ再構築、毎回 座標表示のみ更新 ──
 
 /** 選択中ラベルの右パネル本体 HTML (モック「案A」準拠のセグメント UI)。
- *  **補間を 1 箇所も含まない静的スケルトン**であること。値は `fillInspector` が
+ *  **補間を 1 箇所も含まない静的スケルトン**であること。値は `fillValues` と `fillButtons` が
  *  `textContent` / `setAttribute` / `style` プロパティ代入で流し込む。
  *  ここへ `${...}` を戻すと「1 箇所だけエスケープを忘れる」形が復活する
  *  (スライス色だけが素通しで、選択しただけで任意 JS が走った事例)。
@@ -142,13 +142,12 @@ ${LEGEND_HTML}
   <button class="btn outline" data-act="resetOne" style="width:100%;justify-content:center"><i data-ic="reset"></i>このラベルをリセット</button>
 </div>`;
 
-/** 選択ラベル `s` の値を静的スケルトン `box` へ流し込む (文字列連結を経由しない)。
+/** パネルの値 (名前・色・長体) を入れる。作り直さないときも毎回呼ぶ (元に戻す・リセットの後に、
+ *  スライダと % が古いまま残らないように)。
  *  スライス色は入力 SVG 由来なので `safeCssColor` で文法検証したうえで
  *  `style.backgroundColor` へ**プロパティ代入**する。`setAttribute("style", ...)` は
  *  不可 — markup 脱出は防げても `red;background-image:url(https://…)` で宣言を継ぎ足され
  *  外部フェッチが立つ (CSSOM のプロパティ代入なら不正値が黙って無視される)。 */
-/** パネルの値 (名前・色・長体) を入れる。作り直さないときも毎回呼ぶ (元に戻す・リセットの後に、
- *  スライダと % が古いまま残らないように) */
 function fillValues(ed, box, s) {
   const sw = box.querySelector(".selname .sw");
   if (sw) { sw.style.backgroundColor = safeCssColor(ed.sliceColor(s.slice)) ?? "var(--sunk)"; }
@@ -208,7 +207,6 @@ function renderInspector(ed) {
   } else if (ed.selected) {
     fillValues(ed, ed.dom.inspectorBody, ed.selected);
   }
-  syncRail(ed);
 }
 
 function buildInspector(ed) {
@@ -257,7 +255,7 @@ function buildInspector(ed) {
 // ── 3. レール (左) / トップバー等のクローム ──
 
 /** 一覧の行 `row` の右端に、保存済みか編集中かの印を付ける。変わったときだけ書き換える */
-function markSaved(ed, row, item) {
+function showFileMark(ed, row, item) {
   const state = ed.isSaved(item) ? "saved" : item.id === ed.currentId ? "editing" : "";
   if (row.dataset.state === state) { return; }
   row.dataset.state = state;
@@ -285,7 +283,7 @@ function buildRail(ed) {
     item.className = "fileitem" + (isCur ? " cur" : "");
     item.dataset.id = it.id;
     item.innerHTML = `<span class="rp"></span><span class="rn">${escapeHtml(it.name.replace(/\.svg$/i, ""))}</span><span class="rs"></span>`;
-    markSaved(ed, item, it);
+    showFileMark(ed, item, it);
     item.addEventListener("click", (e) => {
       if (e.target.closest(".lblrow")) { return; }
       if (it.id !== ed.currentId) { ed.openItem(it); }
@@ -349,7 +347,7 @@ function syncRail(ed) {
   if (!list) { return; }
   const row = list.querySelector(".fileitem.cur");
   const item = ed.items.find((i) => i.id === ed.currentId);
-  if (row && item) { markSaved(ed, row, item); }
+  if (row && item) { showFileMark(ed, row, item); }
   list.querySelectorAll(".lblrow").forEach((r) => {
     const s = ed.labels[+r.dataset.idx];
     r.classList.toggle("on", s === ed.selected);
@@ -359,4 +357,4 @@ function syncRail(ed) {
   updateChrome(ed);
 }
 
-export { syncOverlay, renderInspector, buildRail, renderOpenList, updateChrome };
+export { syncOverlay, renderInspector, syncRail, buildRail, renderOpenList, updateChrome };

@@ -521,6 +521,14 @@ def _same_names(labels):
     return svg
 
 
+def test_leader_start_is_left_alone_without_names(e2e_page):
+    """名前の無いラベルを、名前の無いスライスと組にしない。"""
+    page = e2e_page
+    svg = SVG.replace('class="label" data-name="Alpha"', 'class="label"')
+    _load(page, svg.replace('class="slice" data-name="Beta"', 'class="slice"'))
+    assert _starts(page)[0] == [405, 129]
+
+
 def test_same_names_are_matched_in_order(e2e_page):
     """同名が 2 つずつあるとき、2 つ目の引出線の根元が 1 つ目のスライスへ飛ばない。"""
     page = e2e_page
@@ -596,6 +604,23 @@ def test_moving_then_selecting_another_label_keeps_the_move(e2e_page):
     assert 'x="559"' in saved
 
 
+def test_escape_is_ignored_while_dragging(e2e_page):
+    """途中で選択を外すと、続きの移動が画面にも保存にも出ない。"""
+    page = e2e_page
+    box = page.locator('#labels g[data-name="Alpha"] .label-hit').bounding_box()
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x - 20, y, steps=2)
+    page.keyboard.press("Escape")
+    page.mouse.move(x - 40, y, steps=2)
+    page.mouse.up()
+    page.evaluate("() => window.__editor.flushNow()")
+    drawn = page.locator('#labels g[data-name="Alpha"] text').get_attribute("transform")
+    moved = page.evaluate("() => window.__editor.labels[0].textTx.x")
+    assert moved != 0 and f"translate({round(moved)}" in drawn.replace(".0", "")
+
+
 def test_undo_is_ignored_while_dragging(e2e_page):
     page = e2e_page
     box = page.locator('#labels g[data-name="Alpha"] .label-hit').bounding_box()
@@ -663,6 +688,7 @@ def test_file_can_be_dropped_anywhere(e2e_page, selector):
 
 def test_file_that_cannot_be_read_is_reported(e2e_page):
     page = e2e_page
+    _open_two(page)
     page.evaluate(
         """async (svg) => {
             const bad = { name: "locked.svg", type: "", text: () => Promise.reject(new Error("x")) };
@@ -670,11 +696,14 @@ def test_file_that_cannot_be_read_is_reported(e2e_page):
         }""",
         SVG,
     )
-    toast = page.locator("#toast").inner_text()
-    assert "locked.svg: ファイルを読み取れませんでした" in toast
-    assert page.evaluate("() => window.__editor.items.map((i) => i.name)") == [
-        "good.svg"
-    ]
+    # 読めたほうを開いた知らせで、上書きされない
+    for shown in ("#toast", "#status"):
+        assert (
+            "locked.svg: ファイルを読み取れませんでした"
+            in page.locator(shown).inner_text()
+        ), shown
+    assert page.evaluate("() => window.__editor.items.length") == 3
+    assert page.evaluate("() => window.__editor.name") == "good.svg"
 
 
 def test_saved_mark_follows_the_edits(e2e_page):
@@ -698,6 +727,45 @@ def test_saved_mark_follows_the_edits(e2e_page):
     _answer_dialogs(page, accept=True)
     page.click("#btnResetAll")
     page.wait_for_function("() => !document.querySelector('.fileitem.cur .rok')")
+
+
+def _drag_handle(page):
+    """選んだラベルの引出線の端点 (緑の丸) を動かす。"""
+    box = page.locator("#editor-overlay circle").last.bounding_box()
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + 20, y + 20, steps=2)
+    page.mouse.up()
+
+
+@pytest.mark.parametrize("how", ["slider", "handle"])
+def test_saved_mark_goes_away_without_moving_the_label(e2e_page, how):
+    page = e2e_page
+    _open_two(page)
+    slider = _select_alpha(page)
+    with page.expect_download():
+        page.evaluate("() => window.__editor.save()")
+    assert page.locator(".fileitem.cur .rok").count() == 1
+    if how == "slider":
+        slider.focus()
+        page.keyboard.press("Home")
+    else:
+        _drag_handle(page)
+    assert page.evaluate("() => window.__editor.hasUnsavedEdits()")
+    page.wait_for_function(
+        "() => !document.querySelector('.fileitem.cur .rok')", timeout=3000
+    )
+    assert page.locator(".lblrow .ld.ed").count() == 1
+
+
+def test_choosing_the_color_back_is_not_an_edit(e2e_page):
+    page = e2e_page
+    _select_alpha(page)
+    page.click('button[data-act="insideOn"]')
+    assert page.evaluate("() => window.__editor.hasUnsavedEdits()")
+    page.click('button[data-act="insideOff"]')
+    assert not page.evaluate("() => window.__editor.hasUnsavedEdits()")
 
 
 def test_broken_file_in_the_list_goes_back_to_step_1(e2e_page):

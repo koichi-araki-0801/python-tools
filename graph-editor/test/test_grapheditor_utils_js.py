@@ -55,7 +55,6 @@ const VARIANTS = [
   ["leaderPts が空", mutate({ leaderPts: [] })],
   ["leaderVisible", mutate({ leaderVisible: false })],
   ["fill", mutate({ fill: "#ffffff" })],
-  ["fillPinned (色を手で選んだか)", mutate({ fillPinned: true })],
   ["lineCount", mutate({ lineCount: 2 })],
   ["nameScaleX", mutate({ nameScaleX: 0.85 })],
   ["_auto (自動 leader か)", mutate({ _auto: true })],

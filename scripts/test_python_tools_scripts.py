@@ -2395,15 +2395,14 @@ def test_pip_check_problems(code, stdout, stderr, problems):
 
 
 @pytest.mark.parametrize("project", ["graph-editor", "pdftosvg"])
-def test_build_rejects_a_misspelled_action(project):
+def test_build_rejects_a_misspelled_action(project, monkeypatch, capsys):
     """綴りを間違えた `clean` を、ふつうのビルドとして始めない。"""
-    script = REPO_ROOT / project / "scripts" / "build.py"
-    done = subprocess.run(
-        [sys.executable, str(script), "claen", "--no-pause"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=20,
+    spec = importlib.util.spec_from_file_location(
+        "misspelled_build", REPO_ROOT / project / "scripts" / "build.py"
     )
-    assert done.returncode == 2 and "claen" in done.stderr
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    monkeypatch.setattr(mod, "build_venv", lambda *_a, **_k: pytest.fail("始まった"))
+    with pytest.raises(SystemExit) as stopped:
+        mod.main(["claen", "--no-pause"])
+    assert stopped.value.code == 2 and "claen" in capsys.readouterr().err
