@@ -110,7 +110,7 @@ def test_remove_file_during_parsing(e2e_page, big_pdf, small_pdf):
     expect(page.locator("#filelist-count")).to_contain_text(
         "2 ファイル", timeout=10_000
     )
-    page.click('[data-removefile="0"]')
+    page.locator("[data-removefile]").first.click()
     expect(page.locator("#filelist-count")).to_contain_text(
         "1 ファイル", timeout=10_000
     )
@@ -130,6 +130,25 @@ def test_page_parsed_by_display_does_not_stall_progress(e2e_page, big_pdf):
         f"async () => {{ await window.rpc('pageSvg', {{fileIndex: 0, pageInFile: {_PAGES - 1}}}); }}"
     )
     expect(page.locator("#parse-progress")).to_be_hidden(timeout=120_000)
+
+
+def test_confirm_list_appears_once_the_shown_page_is_counted(e2e_page, big_pdf):
+    """未解析のページを見ている間に解析が追いついたら、ページは作り直さずに一覧だけを出す。"""
+    page = e2e_page
+    _fresh(page)
+    page.evaluate("() => window.rpc('dictAdd', { source: 'Alpha', target: 'あ' })")
+    page.evaluate(_HOLD_PARSE_JS, 1)
+    pick_files(page, big_pdf)
+    next_step(page, 2)
+    jump = page.locator("#pgnav-2 .pj-num")
+    jump.fill(str(_PAGES))
+    jump.press("Enter")
+    expect(page.locator("#doc-master svg")).to_contain_text(f"of page {_PAGES}")
+    expect(page.locator("#confirm-dyn")).to_contain_text("一致する語はありません")
+    page.evaluate("() => { window.__svg = document.querySelector('#doc-master svg'); }")
+    page.evaluate("() => window.__releaseParse()")
+    expect(page.locator("#confirm-dyn")).to_contain_text("Alpha", timeout=60_000)
+    assert page.evaluate("() => window.__svg.isConnected")
 
 
 # 解析の応答を遅らせる時間。画面の描き直しの間隔 (app.js の PARSE_RENDER_INTERVAL_MS = 1000)

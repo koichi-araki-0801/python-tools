@@ -53,8 +53,10 @@ const TOAST_MIN_MS = 3200;
 const TOAST_PER_CHAR_MS = 80;
 const TOAST_MAX_MS = 10000;
 let toastTimer = null;
+let waitingInfo = null; // 失敗の通知を閉じるまで待たせている、最後のお知らせ
 export function toast(msg, kind) {
   var t = document.getElementById("toast");
+  if (kind !== "error" && t.classList.contains("sticky")) { waitingInfo = msg; return; }
   t.querySelector(".toast-body").textContent = msg;
   t.classList.add("on");
   clearTimeout(toastTimer);
@@ -71,6 +73,9 @@ export function toast(msg, kind) {
 export function closeToast() {
   clearTimeout(toastTimer);
   document.getElementById("toast").classList.remove("on", "sticky");
+  var next = waitingInfo;
+  waitingInfo = null;
+  if (next !== null) { toast(next); }
 }
 
 // ── 要素を示す枠 ──
@@ -98,6 +103,7 @@ export function pickViaInput(accept, multiple) {
     var inp = document.createElement("input");
     inp.type = "file"; inp.accept = accept; inp.multiple = !!multiple;
     inp.addEventListener("change", function () { resolve([].slice.call(inp.files)); });
+    inp.addEventListener("cancel", function () { resolve([]); });
     inp.click();
   });
 }

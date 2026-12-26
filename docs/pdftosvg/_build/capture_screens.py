@@ -181,7 +181,7 @@ def _clear_session_files(page):
         for (let i = 0; i < 20; i++) {
             const st = await w.rpc("state");
             if (!st.files.length) return;
-            await w.rpc("removeFile", { fileIndex: 0 });
+            await w.rpc("removeFile", { fileId: st.files[0].fileId });
         }
     }""")
 

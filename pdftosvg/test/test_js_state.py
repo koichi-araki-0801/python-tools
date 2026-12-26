@@ -334,6 +334,13 @@ def test_seed_fig_sel_adopts_candidates_only_once(st):
     assert st.evaluate("st.S.figCand['0:0']") == [_A]
 
 
+def test_seed_fig_sel_keeps_a_range_drawn_before_the_candidates(st):
+    """候補が届く前に手で引いた範囲を、届いたときに消さない。"""
+    st.evaluate("(r) => { st.figSelOf(0).push(r); }", _A)
+    st.evaluate("(r) => st.seedFigSel(0, [r])", _B)
+    assert st.evaluate("st.figSelOf(0)") == [_A, _B]
+
+
 def test_figure_lists(st):
     assert st.evaluate("st.adoptedFigures()") == []
     st.evaluate(

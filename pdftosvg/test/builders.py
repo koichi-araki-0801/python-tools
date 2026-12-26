@@ -22,6 +22,11 @@ def open_session(*pages: Page) -> WebSession:
     return s
 
 
+def remove_file(s: WebSession, index: int = 0) -> None:
+    """一覧の `index` 番目のファイルを外す。"""
+    call(s, "removeFile", fileId=s.docs[index].file_id)
+
+
 def by_id(s: WebSession, el_id: int, page: int = 0):
     """最初のファイルの `page` ページ目 (0 始まり) から、id で要素を引く。"""
     return next(e for e in s.docs[0].pages[page].elements if e.id == el_id)

@@ -97,14 +97,37 @@ def _clipboard_payload(s: WebSession) -> Optional[dict]:
     }
 
 
+_PAGE_INFO_NAMES = ("matches2", "edits3", "scanned", "moveBlocked")
+
+
+def _page_info(s: WebSession, pg: Page) -> dict:
+    """1 ページについて画面へ伝えること。`state` は項目ごとに全ページ分を並べ、`parsePages` は
+    ページごとに返す。項目を足すときは `_PAGE_INFO_NAMES` と、`state.js` の `setPage` にも足す。
+
+    画面はページの確認状態を持たず、レール・右パネル・まとめをこの数から描く。
+    """
+    if not pg.parsed:
+        # 件数 0 として返す (ここで解析すると大きな PDF で待たせる)
+        return dict(zip(_PAGE_INFO_NAMES, ([0, 0], [0, 0, 0, 0, 0], False, False)))
+    return {
+        # 手順 2: 置換済み・未置換の件数
+        "matches2": list(s.match_counts(pg)),
+        # 手順 3: 削除・枠線・文字追加・文字修正の件数と、回した角度
+        "edits3": list(_page_edit_counts(pg)),
+        # 文字を持たない純スキャンページ。辞書が当たらないので、画面は手順 2 の一覧から外す。
+        # 不可視の OCR 文字のページは辞書が当たりうるので含めない。
+        "scanned": bool(pg.is_scanned),
+        # 手順 3 の「選んで編集」を使えないページ (スキャン画像・OCR 層つき)
+        "moveBlocked": is_move_blocked(pg),
+    }
+
+
 def _rpc_state(s: WebSession, _args: dict) -> dict:
     """ファイル・ページ一覧と、各ページの置換・編集の件数を返す。"""
     files = []
     pages = []
-    matches2: List[List[int]] = []
-    edits3: List[List[int]] = []
-    scanned: List[bool] = []
-    move_blocked: List[bool] = []
+    # `_page_info` の項目ごとの、全ページ分の並び (`pages` と同じ順)
+    columns: Dict[str, list] = {name: [] for name in _PAGE_INFO_NAMES}
     parsed: List[bool] = []
     for fi, d in enumerate(s.docs):
         files.append(
@@ -121,24 +144,8 @@ def _rpc_state(s: WebSession, _args: dict) -> dict:
         for pi, pg in enumerate(d.pages):
             pages.append({"fileIndex": fi, "pageInFile": pi})
             parsed.append(pg.parsed)
-            if not pg.parsed:
-                # 未解析のページは件数 0 として返す (ここで解析すると大きな PDF で待たせる)。
-                # 画面は `parsePages` の応答でこの位置を書き換える。
-                matches2.append([0, 0])
-                edits3.append([0, 0, 0, 0, 0])
-                scanned.append(False)
-                move_blocked.append(False)
-                continue
-            # 手順 2: ページごとの置換済み・未置換の件数。手順 3: 削除・枠線・
-            # 文字追加・文字修正の件数。
-            # クライアントはページの確認状態を持たず、レール・右パネル・まとめをこの数から描く。
-            matches2.append(list(s.match_counts(pg)))
-            edits3.append(list(_page_edit_counts(pg)))
-            # 手順2 の「置換対象外」: 文字要素を持たない純スキャンページ。辞書は構造的に
-            # 当たらないので、クライアントはレールから外し全ページ該当なら手順 2 ごと省略する。
-            # 不可視 OCR 文字のページは `is_scanned` ではない (辞書が当たりうる) ので含めない。
-            scanned.append(bool(pg.is_scanned))
-            move_blocked.append(is_move_blocked(pg))
+            for name, value in _page_info(s, pg).items():
+                columns[name].append(value)
     total = len(pages)
     # suggestJoin は state には含めない (クライアントの読者は
     # files/pages/total/matches2/edits3/scanned のみ。辞書設定は dictList 側ペイロードが正)。
@@ -147,11 +154,7 @@ def _rpc_state(s: WebSession, _args: dict) -> dict:
         "pages": pages,
         # 切り取り・コピーの置き場 (無ければ None)。位置は今の並びで引き直した値。
         "clipboard": _clipboard_payload(s),
-        "matches2": matches2,
-        "edits3": edits3,
-        "scanned": scanned,
-        # 手順 3 の「選んで編集」を使えないページ (スキャン画像・OCR 層つき)。`pages` と同じ順。
-        "moveBlocked": move_blocked,
+        **columns,
         # ページごとの解析済みの印 (`pages` と同じ順)。
         "parsed": parsed,
         "total": total,
@@ -431,10 +434,10 @@ def _rpc_applyDictMatch(s: WebSession, args: dict) -> dict:
 
 
 def _rpc_removeFile(s: WebSession, args: dict) -> dict:
-    """追加済み PDF を 1 つ一覧から取り除く。Undo 履歴は外した文書の要素を参照する
+    """追加済み PDF を 1 つ一覧から取り除く。既に無ければ何もしない (続けて 2 回押したとき)。Undo 履歴は外した文書の要素を参照する
     ため無効化する (アップロードと同方針)。クライアントは直後に state を取り直す。"""
-    fi = int_arg(args["fileIndex"])
-    if 0 <= fi < len(s.docs):
+    fi, doc = _find_doc_by_id(s, int_arg(args.get("fileId")))
+    if doc is not None:
         s.undo.clear()
         s.remove_document(fi)
     return {}
@@ -488,17 +491,6 @@ def _find_doc_by_id(s: WebSession, file_id: int) -> Tuple[int, Optional[Document
     return -1, None
 
 
-def _parsed_page_info(s: WebSession, pi: int, pg: Page) -> dict:
-    """`parsePages` の応答の 1 ページ分。`state` の各列の同じ位置と同じ値を返す。"""
-    return {
-        "pageInFile": pi,
-        "matches2": list(s.match_counts(pg)),
-        "edits3": list(_page_edit_counts(pg)),
-        "scanned": bool(pg.is_scanned),
-        "moveBlocked": is_move_blocked(pg),
-    }
-
-
 def _rpc_parsePages(s: WebSession, args: dict) -> dict:
     """未解析のページを先頭から順に、時間の予算か件数の上限まで解析し、その件数を返す。
 
@@ -520,7 +512,8 @@ def _rpc_parsePages(s: WebSession, args: dict) -> dict:
             or time.perf_counter() - start >= _PARSE_BUDGET_SEC
         ):
             break
-        infos.append(_parsed_page_info(s, pi, s.ensure_parsed(d, pi)))
+        info = _page_info(s, s.ensure_parsed(d, pi))
+        infos.append({"pageInFile": pi, **info})
     return {
         "fileId": file_id,
         "fileIndex": fi,

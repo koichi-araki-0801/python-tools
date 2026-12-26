@@ -19,7 +19,7 @@ from model.elements import (
     RectElement,
 )
 
-from .builders import by_id, call, open_session, sample_page, text
+from .builders import by_id, call, open_session, remove_file, sample_page, text
 
 
 @pytest.fixture
@@ -379,7 +379,7 @@ def test_copy_paste_takes_element_budget(s, body):
     call(s, "copyElements", elIds=[body.id])
     call(s, "pasteElements", page=1)
     assert s.element_budget.remaining == before - 1
-    call(s, "removeFile")
+    remove_file(s)
     assert s.element_budget.remaining == before
 
 
@@ -414,7 +414,7 @@ def test_clipboard_follows_file_id_after_remove_file(s):
     other = Document(source_path="図面.pdf", pages=[sample_page()], file_id=2)
     s.docs.append(other)
     call(s, "cutElements", fileIndex=1, elIds=[other.pages[0].elements[1].id])
-    call(s, "removeFile")
+    remove_file(s)
     assert call(s, "state")["clipboard"]["fileIndex"] == 0
-    call(s, "removeFile")
+    remove_file(s)
     assert s.clipboard is None

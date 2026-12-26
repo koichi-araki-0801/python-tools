@@ -22,7 +22,7 @@ from PIL import Image
 from web import rpc_methods
 from web.rpc_export import _pdf_file_name
 
-from .builders import call, open_session, sample_page, text
+from .builders import call, open_session, remove_file, sample_page, text
 
 
 def _unzip(data: str) -> dict:
@@ -284,7 +284,7 @@ def test_cover_fallback_count(s, monkeypatch):
     [
         lambda s, job: call(s, "exportPdfAbort", jobId=job),
         lambda s, job: _begin(s),
-        lambda s, job: call(s, "removeFile", fileIndex=1),
+        lambda s, job: remove_file(s, 1),
         lambda s, job: s.add_document(_doc("c.pdf", 1)),
         lambda s, job: s.close(),
     ],

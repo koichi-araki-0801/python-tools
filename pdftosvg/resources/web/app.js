@@ -165,6 +165,12 @@ import {
     }
   }
 
+  /** 表示中のページの件数が分かったときに、件数で中身の決まる右のパネルだけを描き直す。 */
+  function renderPageSide() {
+    if (S.phase === 2) { renderConfirm(); }
+    if (S.phase === 3) { syncSelection(); renderHowto(); }
+  }
+
   async function runParseLoop() {
     if (parseLoopRunning) { return; }
     parseLoopRunning = true;
@@ -172,6 +178,7 @@ import {
     var lastRender = 0;
     try {
       for (var fileId = nextUnparsedFileId(); fileId !== null; fileId = nextUnparsedFileId()) {
+        var counted = S.parsed[S.page];
         var res = await rpc("parsePages", { fileId: fileId });
         if (res.missing) {
           // 解析の途中でファイルが一覧から外れた。並びを取り直して続ける。
@@ -185,6 +192,7 @@ import {
         } else {
           applyParsed(res);
         }
+        if (!counted && S.parsed[S.page]) { renderPageSide(); }
         renderParseProgress();
         wakeParseWaiters();
         if (Date.now() - lastRender >= PARSE_RENDER_INTERVAL_MS) {
@@ -272,11 +280,11 @@ import {
       return '<div class="file-card"><div class="fic">' + svg(fileIcon, 20) +
         '</div><div class="fmeta"><div class="fname">' + esc(f.name) + '</div><div class="fsub"><span>' +
         f.pages + " ページ" + (f.size ? " ・ " + f.size : "") + "</span>" + chip + "</div></div>" +
-        '<button class="iconbtn" data-removefile="' + i + '" title="一覧から削除">' + svg(xIcon, 16) + "</button></div>";
+        '<button class="iconbtn" data-removefile="' + f.fileId + '" title="一覧から削除">' + svg(xIcon, 16) + "</button></div>";
     }).join("");
     document.getElementById("file-cards").querySelectorAll("[data-removefile]").forEach(function (b) {
       b.addEventListener("click", async function () {
-        await rpc("removeFile", { fileIndex: +b.dataset.removefile });
+        await rpc("removeFile", { fileId: +b.dataset.removefile });
         await reloadState();
         renderFileCards();
         render();
@@ -624,7 +632,7 @@ import {
   var TURN_LABELS = Object.freeze({ 90: "右へ 90°", 180: "180°", 270: "左へ 90°" });
 
   /** 編集の一覧の 1 行。`act` は右のボタンの働き ("restore" / "revert" / "turn" は戻す、"del" は削除) で、
-   *  `elId` は相手の要素の id ("turn" では元の向きに戻す角度)。 */
+   *  `elId` は相手の要素の id ("turn" では使わない)。 */
   function editRow(kind, title, label, act, elId) {
     return '<div class="edit-row" data-kind="' + kind + '"><span class="k">' + title + '</span><span class="rlabel">' + label +
       '</span><button class="row-btn" data-' + act + '="' + elId + '">' + (act === "del" ? "削除" : "戻す") + "</button></div>";
@@ -654,7 +662,7 @@ import {
       borders.map(function (b) { return editRow("border", "枠線", esc(b.color + " ・ " + b.width + " pt"), "del", b.elId); }),
       covers.map(function (c) { return editRow("cover", "文字追加", c.text ? "「" + esc(c.text) + "」" : "（四角のみ）", "del", c.elId); }),
       edited.map(function (t) { return editRow("edited", "文字修正", editedLabel(t), "revert", t.elId); }),
-      turn ? [editRow("turn", "向き", TURN_LABELS[turn], "turn", 360 - turn)] : []
+      turn ? [editRow("turn", "向き", TURN_LABELS[turn], "turn", "")] : []
     ).join("");
     el.innerHTML = '<div class="field-label">このページの編集</div>' +
       (rows ? '<div class="change-list">' + rows + "</div>" : '<div class="edit-empty">このページに編集はありません</div>');
@@ -675,7 +683,7 @@ import {
       });
     });
     el.querySelectorAll("[data-turn]").forEach(function (b) {
-      b.addEventListener("click", function () { afterMoves(function () { return turnPage(+b.dataset.turn); }); });
+      b.addEventListener("click", function () { afterMoves(turnBack); });
     });
     el.querySelectorAll("[data-del]").forEach(function (b) {
       b.addEventListener("click", async function () {
@@ -1240,6 +1248,7 @@ import {
    *  番号は「ページへ移動」の欄と同じファイル内の番号。移動の選択は解く (要素が元の位置へ
    *  戻っても選択枠は動いた先に残ってしまうため)、描き直したあとに同じ要素を選び直す。 */
   async function undoRedo(kind) {
+    if (!S.TOTAL) { return; }
     var cur = S.PAGES[S.page], key = pkey(), ids = pendingIds();
     clearMoveSel();
     if (ids.length) { reserve(ids); } // 描き直しを待つ間の Esc・Delete・続けての Ctrl+Z にも、同じ選択を使う
@@ -1266,6 +1275,13 @@ import {
     reselect(ids, mark);
     var pending = S.matches2[g].pending;
     if (pending) { toast("まだ置き換えていない言葉が " + pending + " か所あります。手順 2 で確かめてください"); }
+  }
+
+  /** 表示中のページを元の向きへ戻す。角度は順番が来たときに求める (続けて 2 回押すと、2 回目には
+   *  もう戻っている) */
+  async function turnBack() {
+    var turn = S.edits3[S.page].turn;
+    if (turn) { await turnPage(360 - turn); }
   }
 
   /** 手順2 パネルタブ・手順3 ツール切替・選択削除 */

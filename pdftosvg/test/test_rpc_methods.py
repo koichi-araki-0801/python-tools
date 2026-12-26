@@ -12,7 +12,7 @@ from model.document import Document, Page, RasterBackground
 from model.elements import DictMatch, DictRevertInfo, ImageElement, ManualStyle, Rect
 from web import loader, rpc_common, rpc_methods
 
-from .builders import call, open_session, sample_page, text
+from .builders import call, open_session, remove_file, sample_page, text
 from .test_figure_detect import make_stewardship_page
 
 _CHROMATIC = re.compile(r'="#(?!([0-9a-f]{2})\1\1")[0-9a-f]{6}"')
@@ -76,10 +76,10 @@ def test_state_counts_removed_borders_and_covers(s):
 
 
 def test_remove_file(s):
-    s.docs.append(Document(source_path="図面.pdf", pages=[sample_page()]))
-    call(s, "removeFile", fileIndex=0)
+    s.docs.append(Document(source_path="図面.pdf", pages=[sample_page()], file_id=5))
+    remove_file(s)
     assert [d.source_path for d in s.docs] == ["図面.pdf"]
-    call(s, "removeFile", fileIndex=9)  # 範囲外は無視する
+    call(s, "removeFile", fileId=0)  # もう無いファイルは無視する
     assert len(s.docs) == 1
 
 
@@ -177,7 +177,7 @@ def test_remove_file_closes_and_gives_back_budget(empty):
     lazy = _open(empty, 3).lazy
     call(empty, "pageSvg")
     assert empty.element_budget.remaining < before
-    call(empty, "removeFile")
+    remove_file(empty)
     assert empty.element_budget.remaining == before
     assert empty.docs == [] and lazy._pdf.is_closed
 
@@ -192,7 +192,7 @@ def test_pdf_closed_after_all_pages_parsed(empty):
     assert lazy._pdf.is_closed and doc.lazy is None
     # 閉じた後も、解析済みのページは使える。ファイルも外せる。
     assert "Line 2" in call(empty, "pageSvg", page=1)["svg"]
-    call(empty, "removeFile")
+    remove_file(empty)
     assert empty.docs == []
 
 
@@ -247,7 +247,7 @@ def test_parse_pages_with_nothing_to_do(empty):
 def test_parse_pages_finds_the_file_after_another_is_removed(empty):
     a, b = _open(empty, 1, "a.pdf"), _open(empty, 2, "b.pdf")
     assert a.file_id != b.file_id
-    call(empty, "removeFile")
+    remove_file(empty)
     res = call(empty, "parsePages", fileId=b.file_id)
     assert (res["fileIndex"], res["total"]) == (0, 2)
     assert all(pg.parsed for pg in b.pages)

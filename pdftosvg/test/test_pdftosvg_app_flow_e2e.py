@@ -42,7 +42,7 @@ def reset_session(page):
         for (let i = 0; i < 20; i++) {
             const st = await w.rpc("state");
             if (!st.files.length) break;
-            await w.rpc("removeFile", { fileIndex: 0 });
+            await w.rpc("removeFile", { fileId: st.files[0].fileId });
         }
         const dict = await w.rpc("dictList");
         for (const e of dict.entries) await w.rpc("dictDelete", { id: e.id });
@@ -1316,14 +1316,18 @@ def test_failed_operation_is_reported(e2e_page):
     expect(page.locator("#toast.sticky")).to_contain_text("保存できません")
 
 
-def test_info_toast_replaces_sticky_error(e2e_page):
+def test_info_waits_until_the_error_is_closed(e2e_page):
+    """裏の解析のお知らせで、読んでいる途中の失敗の理由を消さない。"""
     page = e2e_page
     page.goto(f"/?token={TOKEN}")
     toast = page.locator("#toast")
     page.evaluate("() => window.__toast('失敗', 'error')")
     expect(toast).to_have_class(re.compile(r"\bsticky\b"))
-    page.evaluate("() => window.__toast('知らせ')")
-    expect(toast).to_contain_text("知らせ")
+    page.evaluate("() => { window.__toast('古い知らせ'); window.__toast('知らせ'); }")
+    expect(toast).to_have_class(re.compile(r"\bsticky\b"))
+    expect(toast).to_contain_text("失敗")
+    page.click("#toast .toast-close")
+    expect(toast.locator(".toast-body")).to_have_text("知らせ")
     expect(toast).not_to_have_class(re.compile(r"\bsticky\b"))
     expect(toast).not_to_have_class(re.compile(r"\bon\b"), timeout=10_000)
 
@@ -3572,6 +3576,48 @@ def test_export_asks_format_then_range_then_shows_the_summary(e2e_page, vector_p
     ]
     assert tops == sorted(tops)
     expect(page.locator("#export-summary")).to_contain_text("ページの編集")
+
+
+# ── 続けて押す ──
+
+
+def _double_click(page, selector):
+    """描き直しを待たずに、同じボタンを 2 回押す。"""
+    page.eval_on_selector(selector, "(b) => { b.click(); b.click(); }")
+
+
+def test_removing_twice_drops_only_one_file(e2e_page):
+    page = e2e_page
+    with open(FIXTURE, "rb") as f:
+        body = f.read()
+    load(page, *(_file(f"{name}.pdf", body) for name in "abc"))
+    _double_click(page, "[data-removefile]")
+    names = page.locator("#file-cards .fname")
+    expect(names).to_have_text(["b.pdf", "c.pdf"])
+    page.wait_for_timeout(300)
+    expect(names).to_have_text(["b.pdf", "c.pdf"])
+
+
+def test_undo_without_files_does_nothing(e2e_page):
+    page = e2e_page
+    open_home(page)
+    page.click("#btn-undo")
+    page.click("#btn-redo")
+    page.wait_for_timeout(300)
+    expect(page.locator("#toast")).not_to_have_class(re.compile(r"\bon\b"))
+
+
+def test_turning_back_twice_stops_upright(e2e_page):
+    page = e2e_page
+    load(page, FIXTURE)
+    next_step(page, 2)
+    next_step(page, 3)
+    page.click("#turn-right")
+    expect(page.locator("[data-turn]")).to_be_visible()
+    _double_click(page, "[data-turn]")
+    expect(page.locator("[data-turn]")).to_have_count(0)
+    page.wait_for_timeout(500)
+    assert page.evaluate("() => window.__state.edits3[0].turn") == 0
 
 
 # ── 再読み込み ──

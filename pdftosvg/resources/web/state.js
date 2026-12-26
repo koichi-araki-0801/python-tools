@@ -90,8 +90,8 @@ function seedFigSel(g, rects) {
   var k = figKey(pg);
   var firstTime = !Array.isArray(S.figCand[k]);
   S.figCand[k] = rects.map(function (r) { return { x: r.x, y: r.y, w: r.w, h: r.h }; });
-  if (firstTime) {
-    S.figSel[k] = rects.map(function (r) { return { x: r.x, y: r.y, w: r.w, h: r.h }; });
+  if (firstTime) { // 候補が届く前に手で引いた範囲は残す
+    S.figSel[k] = (S.figSel[k] || []).concat(S.figCand[k].map(function (r) { return Object.assign({}, r); }));
   }
 }
 
@@ -117,17 +117,10 @@ function samePageList(oldPages, newPages) {
 function applyState(st) {
   var samePages = samePageList(S.PAGES, st.pages);
   S.FILES = st.files; S.PAGES = st.pages; S.TOTAL = st.total;
-  // `parsed` を返さない古い応答 (テストの固定データ) は全ページ解析済みとみなす。
-  S.parsed = S.PAGES.map(function (_pg, g) { return st.parsed ? !!st.parsed[g] : true; });
-  S.scanned = S.PAGES.map(function (_pg, g) { return !!(st.scanned && st.scanned[g]); });
-  S.moveBlocked = S.PAGES.map(function (_pg, g) { return !!(st.moveBlocked && st.moveBlocked[g]); });
   S.clipboard = st.clipboard || null;
-  S.matches2 = S.PAGES.map(function (_pg, g) {
-    var m = st.matches2 && st.matches2[g];
-    return { applied: m ? (m[0] | 0) : 0, pending: m ? (m[1] | 0) : 0 };
-  });
   var before = S.edits3;
-  S.edits3 = S.PAGES.map(function (_pg, g) { return toEdits(st.edits3 && st.edits3[g]); });
+  S.parsed = []; S.matches2 = []; S.edits3 = []; S.scanned = []; S.moveBlocked = [];
+  S.PAGES.forEach(function (_pg, g) { setPage(g, pageInfoAt(st, g)); });
   if (!samePages) { S.collapsed = {}; S.figCand = {}; S.figSel = {}; }
   else {
     // 図の範囲は採用したときの座標なので、向きが変わったページ (Undo・Redo を含む) の分は捨てる
@@ -140,6 +133,26 @@ function applyState(st) {
   S.FILES.forEach(function (f, i) { S.FILE_START[i] = s; s += f.pages; });
   S.svgCache = {};
   if (S.page >= S.TOTAL) { S.page = 0; }
+}
+
+/** `state` の応答から通しページ g の分を取り出し、`parsePages` の 1 ページ分と同じ形にする。
+ *  `parsed` を返さない古い応答 (テストの固定データ) は、全ページ解析済みとみなす。 */
+function pageInfoAt(st, g) {
+  function at(name) { return st[name] && st[name][g]; }
+  return {
+    parsed: st.parsed ? !!at("parsed") : true,
+    matches2: at("matches2"), edits3: at("edits3"), scanned: at("scanned"), moveBlocked: at("moveBlocked"),
+  };
+}
+
+/** サーバから届いた 1 ページ分 (`rpc_methods.py` の `_page_info`) を写す。無い項目は 0 と偽 */
+function setPage(g, info) {
+  var m = info.matches2 || [];
+  S.parsed[g] = info.parsed !== false;
+  S.matches2[g] = { applied: m[0] | 0, pending: m[1] | 0 };
+  S.edits3[g] = toEdits(info.edits3);
+  S.scanned[g] = !!info.scanned;
+  S.moveBlocked[g] = !!info.moveBlocked;
 }
 
 /** 応答の `edits3` の 1 ページ分 `[削除, 枠線, 文字追加, 文字修正, 回した角度]` を読む。無い列は 0 */
@@ -247,13 +260,7 @@ function syncParsed(st) {
   if (!samePageList(S.PAGES, st.pages)) { applyState(st); return; }
   S.FILES = st.files;
   S.PAGES.forEach(function (_pg, g) {
-    if (S.parsed[g] || !st.parsed[g]) { return; }
-    var m = st.matches2[g];
-    S.parsed[g] = true;
-    S.matches2[g] = { applied: m[0] | 0, pending: m[1] | 0 };
-    S.edits3[g] = toEdits(st.edits3[g]);
-    S.scanned[g] = !!st.scanned[g];
-    S.moveBlocked[g] = !!st.moveBlocked[g];
+    if (!S.parsed[g] && st.parsed[g]) { setPage(g, pageInfoAt(st, g)); }
   });
 }
 
@@ -265,14 +272,7 @@ function applyParsed(res) {
   var fi = S.FILES.findIndex(function (f) { return f.fileId === res.fileId; });
   if (fi < 0) { return; }
   var base = S.FILE_START[fi];
-  res.pages.forEach(function (p) {
-    var g = base + p.pageInFile;
-    S.parsed[g] = true;
-    S.matches2[g] = { applied: p.matches2[0] | 0, pending: p.matches2[1] | 0 };
-    S.edits3[g] = toEdits(p.edits3);
-    S.scanned[g] = !!p.scanned;
-    S.moveBlocked[g] = !!p.moveBlocked;
-  });
+  res.pages.forEach(function (p) { setPage(base + p.pageInFile, p); });
 }
 /** 手順 3 の「戻る」の行き先。手順 2 を省略していれば手順 1 へ */
 function phaseBeforeTrim() { return skipsPhase2() ? 1 : 2; }
