@@ -584,8 +584,11 @@ def test_holding_an_arrow_key_on_the_slider_is_one_step(e2e_page):
     page.keyboard.up("ArrowLeft")
     assert _scale(page) == pytest.approx(0.95)
     assert page.evaluate("() => window.__editor.history.length") == before + 1
-    # スライダの矢印キーで、ラベルは動かない
+    # スライダの矢印キーで、ラベルは動かない。文字を押し直すと、ラベルが動く
     assert _alpha(page)["x"] == 0
+    _select_alpha(page)
+    page.keyboard.press("ArrowRight")
+    assert _alpha(page)["x"] == 1
 
 
 # ── 描き直しの前の操作 ──

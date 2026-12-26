@@ -341,6 +341,7 @@ class Editor {
   startTextDrag(evt, s) {
     evt.preventDefault();
     evt.stopPropagation();
+    document.activeElement.blur(); // スライダに触った後でも、矢印キーで文字を動かせるようにする
     this.selectLabel(s);
     const txStart = { ...s.textTx };
     const startLeader = this.leaderOf(s);
