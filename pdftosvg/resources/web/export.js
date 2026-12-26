@@ -87,7 +87,8 @@ function syncExportName(list, jobs) {
   expName.def = stemOf(fi) + (pdf ? "_抽出" + (outGray() ? "_gray" : "") : single ? svgNameTail(list[0]) : "");
   if (!expName.edited) { input.value = expName.def; }
   suffix.textContent = pdf ? ".pdf" : single ? ".svg"
-    : outGray() ? svgNameTail(list[0]) + ".svg …（ZIP は _gray_svg.zip）" : "_p1.svg, _p2.svg …（ZIP は _svg.zip）";
+    : S.gray ? svgNameTail(list[0]) + ".svg …（ZIP は _gray_svg.zip）"
+    : outGray() ? "_p1_gray.svg, _p2_gray.svg …（ZIP は _gray_svg.zip）" : "_p1.svg, _p2.svg …（ZIP は _svg.zip）";
 }
 
 // SVG の書き出しに使う、利用者が決めた名前。既定のままなら `null` (今までの名前の付け方に任せる)

@@ -890,6 +890,16 @@ def test_edit_text_all_skips_raw_text():
     assert raw.text == "売上高"
 
 
+def test_edit_text_all_empty_word_is_only_itself():
+    """空に上書きした文字は、ほかの空の文字と同じ語とみなさない (ページ内の一括と同じ)。"""
+    s, els = _two_files()
+    for e in els:
+        e.text = ""
+    assert call(s, "editableText", elId=els[0].id)["allCount"] == 1
+    assert _all(s, els[0], text="売上") == {"count": 1}
+    assert [e.text for e in els] == ["売上", "", "", ""]
+
+
 def test_edit_text_all_rejects_non_dict():
     raw = text("売上高", 10, 20)
     s = _page(raw)

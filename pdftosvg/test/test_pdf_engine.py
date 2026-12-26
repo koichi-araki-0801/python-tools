@@ -20,7 +20,7 @@ from engine.pdf_engine import (
     load_document,
     open_lazy,
 )
-from export.grayscale import MAX_GRAY_IMAGE_PIXELS
+from export.grayscale import MAX_GRAY_IMAGE_PIXELS, luma
 from export.svg_exporter import page_to_svg
 from model.document import Page
 from model.elements import (
@@ -451,8 +451,15 @@ def test_seqno_index_gives_up_on_too_many_candidates(monkeypatch):
 
 
 def test_pixel_limits_are_the_same():
-    # `grayscale.py` は PyMuPDF を読み込めないので、同じ値を 2 か所に書いてある
-    assert MAX_RASTER_PIXELS == MAX_GRAY_IMAGE_PIXELS
+    # `grayscale.py` は PyMuPDF を読み込めず、`pdf_engine.py` は `export/` を読まないので、
+    # 同じ値を 3 か所に書いてある
+    assert MAX_RASTER_PIXELS == MAX_GRAY_IMAGE_PIXELS == pdf_engine._MAX_K_IMAGE_PIXELS
+
+
+def test_luma_is_the_same_as_grayscale():
+    """PDF の K の画像と SVG のグレーが同じ明るさになるよう、複製した式を同じに保つ。"""
+    for rgb in [(0, 0, 0), (255, 255, 255), (0, 255, 0), (241, 91, 102), (35, 31, 32)]:
+        assert pdf_engine._luma(*rgb) == luma(*rgb), rgb
 
 
 def _backgrounds(width, height, budget, count=1) -> list:

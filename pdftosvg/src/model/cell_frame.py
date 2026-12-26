@@ -16,13 +16,16 @@
 
 from __future__ import annotations
 
+import bisect
 import dataclasses
+import itertools
 from dataclasses import dataclass
 from typing import (
     Callable,
     Dict,
     FrozenSet,
     Iterable,
+    Iterator,
     List,
     Optional,
     Sequence,
@@ -190,6 +193,12 @@ class Cell:
 _Line = Tuple[Element, bool, Rect]
 # ある側で文字を覆う罫線: (文字の中心からの距離, 長さの向きの始まり, 終わり, 要素)
 _Hit = Tuple[float, float, float, Element]
+# 並べた罫線の候補: (太さの向きの中心, ページの並びでの番号, 候補)
+_Row = Tuple[float, int, _Line]
+
+# 角を通る直交の線を探す幅。線の太さの半分 (`rule_lines` の太さは `_DRAWN_RULE_MAX_PT` まで) と
+# `_CORNER_PT` を足した所まで (`_has_neighbor`)
+_CORNER_REACH_PT = _DRAWN_RULE_MAX_PT / 2 + _CORNER_PT + _EPS
 
 
 def _page_lines(page: Page) -> List[_Line]:
@@ -201,26 +210,89 @@ def _page_lines(page: Page) -> List[_Line]:
     ]
 
 
+class _Lines:
+    """罫線の候補を、向きごとに太さの向きの中心 (横線なら y) で並べたもの。
+
+    文字の近くから `bisect` で探す。文字ごとにページの全罫線を走査すると、文字と線の多い表
+    (40x25 の線分の表で文字 1,000 個) では、移動 1 回に数秒かかった。
+    """
+
+    def __init__(self, rows: Iterable[Tuple[int, _Line]]) -> None:
+        self._rows: Dict[bool, List[_Row]] = {False: [], True: []}
+        for i, line in rows:
+            _el, vertical, r = line
+            c = r.x + r.w / 2 if vertical else r.y + r.h / 2
+            self._rows[vertical].append((c, i, line))
+        for found in self._rows.values():
+            found.sort(key=lambda row: row[:2])
+        self._keys = {v: [row[0] for row in found] for v, found in self._rows.items()}
+
+    def only(self, wanted: Callable[[Element], bool]) -> "_Lines":
+        """`wanted` に当たる要素の候補だけ (ページの並びでの番号は元のまま)。"""
+        rows = self._rows[False] + self._rows[True]
+        return _Lines((i, line) for _c, i, line in rows if wanted(line[0]))
+
+    def around(self, vertical: bool, lo: float, hi: float) -> List[_Line]:
+        """中心が lo..hi にある候補。"""
+        keys = self._keys[vertical]
+        a, b = bisect.bisect_left(keys, lo), bisect.bisect_right(keys, hi)
+        return [line for _c, _i, line in self._rows[vertical][a:b]]
+
+    def outward(self, vertical: bool, edge: float, down: bool) -> Iterator[_Line]:
+        """中心が `edge` から遠ざかる順 (`down` なら小さくなる向き) の候補。
+
+        中心が同じ候補は、ページの並びの順に出す (近い順に並べた `_hits` と同じ順になる)。
+        """
+        keys, rows = self._keys[vertical], self._rows[vertical]
+        if down:
+            i, step = bisect.bisect_right(keys, edge + _EPS) - 1, -1
+        else:
+            i, step = bisect.bisect_left(keys, edge - _EPS), 1
+        while 0 <= i < len(rows):
+            j = i
+            while 0 <= j < len(rows) and keys[j] == keys[i]:
+                j += step
+            group = rows[i:j] if step == 1 else rows[j + 1 : i + 1]
+            yield from (line for _c, _i, line in group)
+            i = j
+
+
 def find_cell(page: Page, text: TextElement) -> Optional[Cell]:
     """`text` を上下左右から囲む、切り出せる 4 本の罫線。そろわなければ None。"""
-    return _cell_in(_page_lines(page), text, set(), {text.id})
+    return _cell_in(_PageRules.of(page, set()), text, set(), {text.id})
 
 
 def _frame_for(el: Element) -> FrozenSet[int]:
     return getattr(el, "frame_for", None) or frozenset()
 
 
+@dataclass(frozen=True)
+class _PageRules:
+    """ページの罫線の候補。`moving` は動かす対象に入っている罫線、`framed` は印 (`frame_for`) の
+    付いた罫線 (`_pick` の 1 と 2 は、この少ない方から探す)。"""
+
+    all: _Lines
+    moving: _Lines
+    framed: _Lines
+
+    @classmethod
+    def of(cls, page: Page, moving_ids: Set[int]) -> "_PageRules":
+        lines = _Lines(enumerate(_page_lines(page)))
+        moving = lines.only(lambda el: el.id in moving_ids)
+        return cls(lines, moving, lines.only(lambda el: bool(_frame_for(el))))
+
+
 def _cell_in(
-    lines: Sequence[_Line], text: TextElement, moving_ids: Set[int], text_ids: Set[int]
+    rules: _PageRules, text: TextElement, moving_ids: Set[int], text_ids: Set[int]
 ) -> Optional[Cell]:
     """文字 `text` を囲むセル。辺ごとの罫線の採り方は `_pick`。`text_ids` は一緒に動かす文字の id。
 
     採った 4 本がセルを閉じていなければ (下線だけ・縦線が途中で切れている) None。
     """
+    lines = rules.all
     picked = {}
     for side in _SIDES:
-        hits = _hits(lines, text.bbox, side)
-        picked[side] = _pick(hits, moving_ids, text.id, text_ids)
+        picked[side] = _pick(rules, text.bbox, side, moving_ids, text.id, text_ids)
     if any(el is None or not is_cuttable(el) for el in picked.values()):
         return None
     top, bottom, left, right = (picked[side] for side in _SIDES)
@@ -239,14 +311,28 @@ def _cell_in(
     return Cell(top, bottom, left, right, cell_box, owners, shared, carried)
 
 
-def _hits(lines: Sequence[_Line], box: Rect, side: str) -> List[_Hit]:
-    """`side` の側で文字を覆う罫線を、近い順に。"""
-    found = [hit for line in lines if (hit := _distance(line, box, side)) is not None]
-    return sorted(found, key=lambda h: h[0])
+def _hits(lines: _Lines, box: Rect, side: str) -> Iterator[_Hit]:
+    """`side` の側で文字を覆う罫線を、近い順に (同じ距離ならページの並びの順に)。
+
+    文字の箱の真ん中の半分より外 (`_distance` の条件) の所から、外へ向かって探す。
+    """
+    vertical = side in ("left", "right")
+    mid, size = (box.x + box.w / 2, box.w) if vertical else (box.y + box.h / 2, box.h)
+    down = side in ("top", "left")
+    edge = mid - size / 4 if down else mid + size / 4
+    for line in lines.outward(vertical, edge, down):
+        hit = _distance(line, box, side)
+        if hit is not None:
+            yield hit
 
 
 def _pick(
-    hits: List[_Hit], moving_ids: Set[int], text_id: int, text_ids: Set[int]
+    rules: _PageRules,
+    box: Rect,
+    side: str,
+    moving_ids: Set[int],
+    text_id: int,
+    text_ids: Set[int],
 ) -> Optional[Element]:
     """辺にする罫線。次の順に採る (それぞれ、当たるものの中で一番近いもの)。
 
@@ -258,19 +344,20 @@ def _pick(
     1 と 2 は、それより近くに元の表の罫線があっても採る。動かした枠のそばには元の表の線が残って
     いて、近い方を採ると隣のセルまで切ってしまう。
     """
-    if not hits:
-        return None
-    for wanted in (
-        lambda el: el.id in moving_ids,
-        lambda el: text_id in _frame_for(el),
-        lambda el: bool(_frame_for(el) & text_ids),
+    for lines, wanted in (
+        (rules.moving, lambda el: el.id in moving_ids),
+        (rules.framed, lambda el: text_id in _frame_for(el)),
+        (rules.framed, lambda el: bool(_frame_for(el) & text_ids)),
     ):
-        mine = [h for h in hits if wanted(h[3])]
-        if mine:
-            return mine[0][3]
-    best = hits[0][0]
-    ties = [h for h in hits if h[0] <= best + _TIE_PT]
-    return min(ties, key=lambda h: h[2] - h[1])[3]
+        mine = next((h for h in _hits(lines, box, side) if wanted(h[3])), None)
+        if mine is not None:
+            return mine[3]
+    hits = _hits(rules.all, box, side)
+    first = next(hits, None)
+    if first is None:
+        return None
+    near = itertools.takewhile(lambda h: h[0] <= first[0] + _TIE_PT, hits)
+    return min([first, *near], key=lambda h: h[2] - h[1])[3]
 
 
 def _distance(line: _Line, box: Rect, side: str) -> Optional[_Hit]:
@@ -294,7 +381,7 @@ def _distance(line: _Line, box: Rect, side: str) -> Optional[_Hit]:
 
 
 def _has_neighbor(
-    lines: Sequence[_Line], rule: Element, side: str, box: Rect, *, carried: bool
+    lines: _Lines, rule: Element, side: str, box: Rect, *, carried: bool
 ) -> bool:
     """辺の向こうにも別のセルがあるか。辺の両端の角から、辺の外側へ伸びる直交の線があれば、ある。
 
@@ -307,8 +394,15 @@ def _has_neighbor(
     edge_vertical = side in ("left", "right")
     corners = (box.y, box.y1) if edge_vertical else (box.x, box.x1)
     outward_neg = side in ("top", "left")  # 外側が座標の小さい向き
-    for el, vertical, r in lines:
-        if vertical == edge_vertical or el is rule:
+    near = [
+        line
+        for c in corners
+        for line in lines.around(
+            not edge_vertical, c - _CORNER_REACH_PT, c + _CORNER_REACH_PT
+        )
+    ]
+    for el, vertical, r in near:
+        if el is rule:
             continue
         across, half = (
             (r.x + r.w / 2, r.w / 2) if vertical else (r.y + r.h / 2, r.h / 2)
@@ -345,11 +439,11 @@ def cells_for(page: Page, moving: Sequence[Element]) -> List[Cell]:
     moving_ids = {e.id for e in moving}
     texts = [e for e in moving if isinstance(e, TextElement)]
     text_ids = {e.id for e in texts}
-    lines = _page_lines(page)
+    rules = _PageRules.of(page, moving_ids)
     cells: Dict[Tuple[int, ...], Cell] = {}
     owners: Dict[Tuple[int, ...], Set[int]] = {}
     for el in texts:
-        cell = _cell_in(lines, el, moving_ids, text_ids)
+        cell = _cell_in(rules, el, moving_ids, text_ids)
         if cell is not None:
             key = tuple(getattr(cell, side).id for side in _SIDES)
             cells.setdefault(key, cell)
@@ -361,7 +455,7 @@ def cells_for(page: Page, moving: Sequence[Element]) -> List[Cell]:
     for key, cell in cells.items():
         if _holds_any(cell.box, others):
             continue
-        shared = _kept_sides(cell, lines, staying)
+        shared = _kept_sides(cell, rules.framed, staying)
         out.append(
             dataclasses.replace(cell, owners=frozenset(owners[key]), shared=shared)
         )
@@ -369,13 +463,14 @@ def cells_for(page: Page, moving: Sequence[Element]) -> List[Cell]:
 
 
 def _kept_sides(
-    cell: Cell, lines: Sequence[_Line], staying: Sequence[TextElement]
+    cell: Cell, framed: _Lines, staying: Sequence[TextElement]
 ) -> Tuple[str, ...]:
     """元の場所に残す辺。ほかの辺は、向こう側にセルがあれば残す。
 
     付いてきた片の辺 (`carried`) は、印に入っている文字のうち今回動かさないものが、まだ自分の枠の
-    中にいれば残し (その文字の枠でもある)、いなければ全長を持っていく。消えた・別のページへ
-    移った・枠の外 (隣のセルなど) へ動いた文字は数えない。
+    中にいて、その辺が今の枠の 1 本なら残し (その文字の枠でもある)、ほかは全長を持っていく。
+    消えた・別のページへ移った・枠の外 (隣のセルなど) へ動いた文字は数えない。その文字が前に
+    いた所の古い枠 (印が残っている) も数えない。
     """
     kept = []
     for side in _SIDES:
@@ -385,15 +480,17 @@ def _kept_sides(
                 kept.append(side)
             continue
         marks = _frame_for(rule)
-        if any(t.id in marks and _in_own_frame(lines, t) for t in staying):
+        if any(t.id in marks and rule.id in _own_frame(framed, t) for t in staying):
             kept.append(side)
     return tuple(kept)
 
 
-def _in_own_frame(lines: Sequence[_Line], text: TextElement) -> bool:
-    """文字の上下左右のどの側にも、印 (`frame_for`) にその文字が入る罫線があるか。"""
-    mine = [line for line in lines if text.id in _frame_for(line[0])]
-    return all(_hits(mine, text.bbox, side) for side in _SIDES)
+def _own_frame(framed: _Lines, text: TextElement) -> Set[int]:
+    """文字を囲む自分の枠の id: 上下左右それぞれで一番近い、印 (`frame_for`) にその文字が入る
+    罫線。どれかの側に無ければ (枠の外にいる) 空。"""
+    mine = framed.only(lambda el: text.id in _frame_for(el))
+    found = [next(_hits(mine, text.bbox, side), None) for side in _SIDES]
+    return set() if None in found else {hit[3].id for hit in found}
 
 
 def _holds_any(box: Rect, els: Iterable[Element]) -> bool:

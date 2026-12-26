@@ -2559,6 +2559,11 @@ def test_export_gray_checkbox(e2e_page, stewardship_pdf):
     _goto_step4(page, stewardship_pdf)
     box = page.locator("#exp-gray-check")
     expect(box).to_be_visible()
+    box.check()  # 複数ページの案内は、カラーの案内に `_gray` を挟んだ形
+    expect(page.locator("#exp-name-suffix")).to_have_text(
+        "_p1_gray.svg, _p2_gray.svg …（ZIP は _gray_svg.zip）"
+    )
+    box.uncheck()
     page.click("#exp-spec-btn")
     page.fill("#exp-spec", "2")
     plain = _export(page)

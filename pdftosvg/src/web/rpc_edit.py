@@ -245,8 +245,14 @@ def _plan_frames(pg: Page, els: List[Element]) -> _FramePlan:
     """
     if not any(isinstance(e, TextElement) for e in els):
         return []
+    ids = {e.id for e in els}
+    # 切り出せる罫線が全部選択に入っていれば (Ctrl+A など)、切るものは無い。セルを探すと重い
+    if not any(
+        cell_frame.is_cuttable(e) and e.id not in ids for e in pg.live_elements()
+    ):
+        return []
     cells = cell_frame.cells_for(pg, els)
-    cuts = cell_frame.plan_cuts(cells, {e.id for e in els})
+    cuts = cell_frame.plan_cuts(cells, ids)
     rules = {e.id: e for e in pg.live_elements()}
     plan = [
         (rules[i], *cell_frame.split_rule(rules[i], c, new_element_id))
@@ -792,11 +798,16 @@ def _same_dict_word(
     pages: Iterable[Page], el: TextElement
 ) -> List[Tuple[Page, List[TextElement]]]:
     """各ページの、`el` と文言が同じ辞書置換の文字 (編集できるものだけ)。空のページは入れない。
+    空の上書きは自分だけ (`_same_word` と同じ)。
 
     全ページの走査を軽くするため、先に文言だけで探し、当たったページだけ `edit_filter` を作る。
     """
     out: List[Tuple[Page, List[TextElement]]] = []
     for pg in pages:
+        if not el.text:
+            if any(e is el for e in pg.elements):
+                out.append((pg, [el]))
+            continue
         hits = [
             e
             for e in pg.elements

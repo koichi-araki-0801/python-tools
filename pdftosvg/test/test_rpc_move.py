@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import math
+import time
 
 import pytest
 from engine import pdf_engine
@@ -523,6 +524,22 @@ def test_move_rest_of_two_lines_in_a_cell(rules, gone, how):
     assert _crossing(pg, 95) == sorted({50, 110, 170, 230, 120, 180})
 
 
+@pytest.mark.parametrize("rules", ["line", "segments"])
+def test_move_rest_after_other_line_left_with_two_frames(rules):
+    """1 セルの 2 行を一緒に動かし、片方だけを右隣のセルへ、さらにもう 1 回動かす (その行は印の
+    付いた枠を 2 組持つ)。そのあと残った行を遠くへ動かすと、前の枠を全部持っていき、元の場所に
+    辺を残さない (要素が増えない)。"""
+    top, low = text("上", 120, 92, size=8, w=30), text("下", 120, 104, size=8, w=30)
+    s, _cells = _table(rules, cells={(1, 1): [top, low], (2, 1): [], (1, 2): []})
+    pg = s.docs[0].pages[0]
+    _move_els(s, [top, low], 5, 0)
+    _move_els(s, [top], 60, 0)
+    _move_els(s, [top], 3, 0)
+    count = len(pg.live_elements())
+    assert len(_move_els(s, [low], 0, 150)["elIds"]) == 4
+    assert len(pg.live_elements()) == count
+
+
 def test_move_cell_of_segmented_table():
     """1 セルずつの線分で描いた表でも、隣のセルと共有する辺は元の場所に残す。"""
     s, cells = _table("segments")
@@ -590,6 +607,32 @@ def test_move_no_frame_without_four_rules():
         assert _move_els(s, [t], 100, 0)["elIds"] == []
     assert _segs(pg) == [("-", 42, 10, 80)]
     assert path.d == grid.strip() and len(pg.elements) == 4
+
+
+@pytest.mark.parametrize("pick", ["texts", "all"])
+def test_move_many_texts_in_large_table_is_fast(pick):
+    """40x25 の線分の表で文字を全部 (または Ctrl+A で全要素を) 動かしても、1 秒以内に終わる。
+    矢印キー 1 回ごとにサーバを止めないため (文字ごとにページの全罫線を探すと数秒かかった)。"""
+    rows, cols, cw, ch = 40, 25, 10, 8
+    rules = [
+        _line("-", r * ch, c * cw, (c + 1) * cw)
+        for r in range(rows + 1)
+        for c in range(cols)
+    ] + [
+        _line("|", c * cw, r * ch, (r + 1) * ch)
+        for c in range(cols + 1)
+        for r in range(rows)
+    ]
+    texts = [
+        text("x", c * cw + 2, r * ch + 6, size=4, w=6)
+        for r in range(rows)
+        for c in range(cols)
+    ]
+    s = open_session(Page(0, 400, 450, elements=rules + texts))
+    moving = texts if pick == "texts" else rules + texts
+    start = time.perf_counter()
+    _move_els(s, moving, 1, 0)
+    assert time.perf_counter() - start < 1.0
 
 
 def test_move_frame_one_undo():
