@@ -13,6 +13,17 @@ import * as render from "./editor-render.js";
 import * as io from "./editor-io.js";
 import { bindEvents as bindEditorEvents } from "./editor-events.js";
 
+/** `data-name` ごとに、出現順の要素の配列へまとめる */
+function groupByName(elements) {
+  const map = new Map();
+  for (const el of elements) {
+    const name = el.getAttribute("data-name");
+    if (!map.has(name)) { map.set(name, []); }
+    map.get(name).push(el);
+  }
+  return map;
+}
+
 // ── 1. エディタ本体 (セッション状態 + ライフサイクル + 描画オーケストレーション) ──
 
 class Editor {
@@ -34,8 +45,8 @@ class Editor {
     this.baseH = 0;
     this._pie = null;        // パイ中心・半径のキャッシュ {cx,cy,r}
     this._leaderStyle = null;// 新規 leader 用 stroke 属性のキャッシュ
-    this._sliceByName = null;// data-name → スライス<path> の Map (遅延構築)
-    this._sliceAnchor = null;// data-name → 中心角リム点 {x,y}|null のキャッシュ
+    this._byName = null;     // 名前 → 同名のスライスとラベル (`sliceFor` が作る)
+    this._sliceAnchor = null;// スライスの <path> → 中心角リム点 {x,y}|null のキャッシュ
     this.items = [];         // 読み込んだファイル群 (メモリ保持) … {id, name, content, edited?}
     this._itemSeq = 0;       // items に振る一意 id の採番 (同名でも区別する)
     this._loadSeq = 0;       // load() 再入の後勝ち判定 (fonts.ready 待ちのレース回避)
@@ -112,29 +123,32 @@ class Editor {
     return geom;
   }
 
-  /** `data-name` → スライス `<path>` の `Map` を一度だけ構築 (属性エスケープ回避のため走査) */
-  _sliceMap() {
-    if (this._sliceByName) { return this._sliceByName; }
-    const map = new Map();
-    const slices = this.svg ? this.svg.querySelectorAll("#slices g.slice") : [];
-    slices.forEach((g) => {
-      const name = g.getAttribute("data-name");
-      const path = g.querySelector("path");
-      if (name != null && path && !map.has(name)) { map.set(name, path); }
-    });
-    this._sliceByName = map;
-    return map;
+  /** ラベル `<g>` に対応するスライスの `<path>`。同じ名前が複数あれば、出現順で対応付ける。
+   *  数が合わず決められなければ `null` (引出線の根元を動かさない)。 */
+  sliceFor(g) {
+    if (!this._byName) {
+      this._byName = {
+        slices: groupByName(this.svg.querySelectorAll("#slices g.slice")),
+        labels: groupByName(this.svg.querySelectorAll("#labels > g.label")),
+      };
+    }
+    const name = g.getAttribute("data-name");
+    const slices = this._byName.slices.get(name) || [];
+    const labels = this._byName.labels.get(name) || [];
+    let slice = null;
+    if (slices.length === 1) { slice = slices[0]; }
+    else if (slices.length === labels.length) { slice = slices[labels.indexOf(g)]; }
+    return slice ? slice.querySelector("path") : null;
   }
 
-  /** 指定ラベル名のスライスの「中心角リム点」を返す。leader 円側アンカーの固定先。
+  /** スライスの `<path>` の「中心角リム点」を返す。leader 円側アンカーの固定先。
    *  楔形パス (M中心 L始点 A終点 Z) は両直線脚が半径 r で等長のため、円弧中点 =
    *  パス全長の中央 = 中心角リム点になる (`getPointAtLength(total/2)`)。
    *  スライス未発見/楔形でない (例: 100% 単一スライスは L 無し+2連 A) 場合は `null`。 */
-  sliceMidAnchor(name) {
+  sliceMidAnchor(path) {
     if (!this._sliceAnchor) { this._sliceAnchor = new Map(); }
-    if (this._sliceAnchor.has(name)) { return this._sliceAnchor.get(name); }
+    if (this._sliceAnchor.has(path)) { return this._sliceAnchor.get(path); }
     let anchor = null;
-    const path = this._sliceMap().get(name);
     const d = path && (path.getAttribute("d") || "");
     // 楔形 (M…L…A…) のみ対象。それ以外は中心角が定義できないので退避。
     if (path && /M[^A-Za-z]*L[^A-Za-z]*A/.test(d)) {
@@ -146,7 +160,7 @@ class Editor {
         }
       } catch { anchor = null; }
     }
-    this._sliceAnchor.set(name, anchor);
+    this._sliceAnchor.set(path, anchor);
     return anchor;
   }
 
@@ -171,7 +185,7 @@ class Editor {
   defaultLeaderPts(s, bbox) {
     const pie = this.getPieGeometry();
     if (!bbox) { bbox = safeGetBBox(s.text, { x: pie.cx, y: pie.cy, width: 0, height: 0 }); }
-    return computeDefaultLeaderPts(pie, labelBox(bbox, s.textTx), this.sliceMidAnchor(s.name), CONFIG.vecEpsilon);
+    return computeDefaultLeaderPts(pie, labelBox(bbox, s.textTx), this.sliceMidAnchor(s.slice), CONFIG.vecEpsilon);
   }
 
   /** leader 末尾(端点)を必ずラベル外枠上へ置く。アンカー/曲げ点は保持。
@@ -362,13 +376,12 @@ class Editor {
     this.flushNow();
   }
 
-  /** スライス(扇形)の塗り色を `data-name` から引く。見つからなければ既定。
+  /** スライス(扇形)の `<path>` の塗り色。無ければ既定。
    *  戻り値は**未検証の文字列**で、入力 SVG の `fill` 属性そのまま。画面へ出す側が
    *  `safeCssColor` で文法検証する (検証済み専用にすると他用途で使いにくいため、
    *  検証は使う側に置く)。`path.style.fill` の分岐は、インライン `style` 属性を
    *  サニタイザが通さないので実質エディタ内部由来の値しか拾わない。 */
-  sliceColor(name) {
-    const path = this._sliceMap().get(name);
+  sliceColor(path) {
     const c = path && (path.getAttribute("fill") || (path.style && path.style.fill));
     return c && c !== "none" ? c : "var(--sunk)";
   }

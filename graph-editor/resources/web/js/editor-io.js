@@ -83,6 +83,23 @@ function parseOrAbort(ed, item) {
   return res;
 }
 
+// 表示の大きさのために書き換える属性。保存するときに元の値へ戻す
+const SIZE_ATTRS = ["viewBox", "width", "height"];
+
+/** 図の大きさを読み、書き換える前の属性を控える。`viewBox` が無ければ `width` / `height` から補う
+ *  (無いと、拡大しても中身の大きさが変わらない)。 */
+function readSize(ed, svg) {
+  ed.sizeAttrs = SIZE_ATTRS.map((name) => svg.getAttribute(name));
+  const [viewBox, width, height] = ed.sizeAttrs;
+  const plain = /^\s*\d+(?:\.\d+)?(?:px)?\s*$/;
+  if (!viewBox && plain.test(width || "") && plain.test(height || "")) {
+    svg.setAttribute("viewBox", `0 0 ${parseFloat(width)} ${parseFloat(height)}`);
+  }
+  const vb = (svg.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
+  ed.baseW = vb[2] || CONFIG.defaultViewBox.w;
+  ed.baseH = vb[3] || CONFIG.defaultViewBox.h;
+}
+
 function buildLabels(ed, svg) {
   // 各ラベルにヒット領域を付与 + 状態構築。
   // **測定 (`getBBox`) と DOM 変更を交互にしない**: ヒット矩形を 1 個挿しては次のラベルを
@@ -115,7 +132,7 @@ async function load(ed, item) {
   ed.zoom = 1;
   ed._pie = null;
   ed._leaderStyle = null;
-  ed._sliceByName = null;
+  ed._byName = null;
   ed._sliceAnchor = null;
   // 別ファイルへ切替えるので構造シグネチャ / 参照キャッシュをリセット
   ed._inspSig = null;
@@ -128,10 +145,7 @@ async function load(ed, item) {
   const svg = res.root;
   ed.svg = svg;
 
-  // ベースサイズを `viewBox` から取得
-  const vb = (svg.getAttribute("viewBox") || `0 0 ${CONFIG.defaultViewBox.w} ${CONFIG.defaultViewBox.h}`).split(/\s+/).map(Number);
-  ed.baseW = vb[2] || CONFIG.defaultViewBox.w;
-  ed.baseH = vb[3] || CONFIG.defaultViewBox.h;
+  readSize(ed, svg);
   ed.applyZoom();
 
   // 編集画面(手順2)を表示してから `getBBox` を測る。非表示(`display:none`)のままだと
@@ -251,9 +265,11 @@ function bakeSvg(ed) {
   // 参照)ので、ここでの除去は性能上の先回りに過ぎない。
   clone.querySelectorAll("[data-editor-sel]").forEach((el) => el.removeAttribute("data-editor-sel"));
 
-  // 表示用に付けた width/height (ズーム) を元サイズへ戻す
-  clone.setAttribute("width", `${ed.baseW}px`);
-  clone.setAttribute("height", `${ed.baseH}px`);
+  // 表示用に書き換えた大きさ (ズーム) を、開いたときの値へ戻す
+  SIZE_ATTRS.forEach((name, i) => {
+    if (ed.sizeAttrs[i] === null) { clone.removeAttribute(name); }
+    else { clone.setAttribute(name, ed.sizeAttrs[i]); }
+  });
 
   // 各ラベル: `text` の transform を `x`/`y` へ焼き込み、非表示 leader を除去
   clone.querySelectorAll("#labels > g.label").forEach((g) => {
@@ -267,6 +283,7 @@ function bakeSvg(ed) {
         text.setAttribute("y", round(y));
         text.querySelectorAll("tspan").forEach((ts) => {
           if (ts.hasAttribute("x")) { ts.setAttribute("x", round(parseFloat(ts.getAttribute("x")) + t.x)); }
+          if (ts.hasAttribute("y")) { ts.setAttribute("y", round(parseFloat(ts.getAttribute("y")) + t.y)); }
           // `dy` は相対値なので不変
         });
         text.removeAttribute("transform");

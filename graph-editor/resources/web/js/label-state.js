@@ -6,6 +6,11 @@ import { CONFIG, WHITE } from "./constants.js";
 import { parseTranslate, parsePath, buildPath, normColor } from "./geom.js";
 import { createSvgEl, extractPercentText, safeGetBBox, STATE_FIELDS, stateEquals } from "./utils.js";
 
+/** `whole` の末尾の `tail` を除き、前後の空白を落とす */
+function withoutTail(whole, tail) {
+  return (tail && whole.endsWith(tail) ? whole.slice(0, -tail.length) : whole).trim();
+}
+
 // ── 1. ラベル状態 (1 ラベル分の状態と実 DOM 同期) ──
 
 class LabelState {
@@ -17,12 +22,14 @@ class LabelState {
     this.g = g;
     this.text = text;
     this.path = path;
-    this.name = g.getAttribute("data-name") || "(no name)";
+    const ownName = g.getAttribute("data-name") || "";
+    this.name = ownName || "(no name)"; // 画面に出す名前
+    this.slice = editor.sliceFor(g);
     this.textTx = { ...tx };
     this.leaderPts = path ? parsePath(path.getAttribute("d")) : [];
     // 読込時から円側端点をスライス中心角リム点へ固定 (`initial` スナップショットにも反映)
     if (this.leaderPts.length >= 2) {
-      const a = editor.sliceMidAnchor(this.name);
+      const a = editor.sliceMidAnchor(this.slice);
       if (a) { this.leaderPts[0] = { x: a.x, y: a.y }; }
     }
     this.leaderVisible = !!path;
@@ -39,9 +46,11 @@ class LabelState {
     const tspans = [...text.querySelectorAll("tspan")];
     this.percentText = extractPercentText(
       tspans.map((t) => ({ hasX: t.hasAttribute("x"), text: t.textContent })),
-      this.name,
+      ownName,
       g.getAttribute("data-percent"),
     );
+    // `tspan` を組み直すときに書く名前。`data-name` が無ければ、元の文字から % を除いたもの
+    this.nameText = ownName || withoutTail(text.textContent.trim(), this.percentText);
     const lc = parseInt(g.getAttribute("data-line-count"), 10);
     // `data-line-count` 優先。無ければ `x` 指定を持つ `tspan` 数 (=行頭の数) で推定。
     this.lineCount = lc === 2 ? 2 : lc === 1 ? 1
@@ -130,7 +139,7 @@ class LabelState {
       nameT.appendChild(inner);
       nameTarget = inner;
     }
-    nameTarget.textContent = this.name;
+    nameTarget.textContent = this.nameText;
 
     const pctT = createSvgEl("tspan");
     if (two) {
@@ -195,7 +204,7 @@ class LabelState {
     }
     if (this.leaderPts.length >= 2) {
       // 円側端点は常にスライス中心角リム点へロック (生成/編集経路を問わず固定)
-      const a = this.editor.sliceMidAnchor(this.name);
+      const a = this.editor.sliceMidAnchor(this.slice);
       if (a) { this.leaderPts[0] = { x: a.x, y: a.y }; }
       this.ensurePath();
       this.path.setAttribute("d", buildPath(this.leaderPts));

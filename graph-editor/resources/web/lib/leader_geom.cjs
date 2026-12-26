@@ -42,12 +42,11 @@
   function parseTranslate(transform) {
     if (!transform) { return { x: 0, y: 0 }; }
     // 数値トークンは重なりのない形にする (`\d*\.?\d+` は省略可能な数字列と必須の数字列が
-    // 重なり、閉じ括弧に至れない未信頼 SVG の transform で二次バックトラックする)。捕捉する
-    // 座標は不変 ( `-?\d+(?:\.\d+)?|-?\.\d+` は `-?\d*\.?\d+` と同じ数値集合を採る)。
-    const m = transform.match(
-      /translate\(\s*(-?\d+(?:\.\d+)?|-?\.\d+)[ ,]+(-?\d+(?:\.\d+)?|-?\.\d+)\s*\)/,
-    );
-    return m ? { x: parseFloat(m[1]), y: parseFloat(m[2]) } : { x: 0, y: 0 };
+    // 重なり、閉じ括弧に至れない未信頼 SVG の transform で二次バックトラックする)。
+    const num = "(-?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:[eE][-+]?\\d+)?)";
+    const m = transform.match(new RegExp(`translate\\(\\s*${num}(?:[ ,]+${num})?\\s*\\)`));
+    // 値が 1 つなら横だけの移動
+    return m ? { x: parseFloat(m[1]), y: m[2] === undefined ? 0 : parseFloat(m[2]) } : { x: 0, y: 0 };
   }
 
   /** 色文字列を比較用に正規化 (trim + 小文字化 + 短縮形/英名を6桁へ)。 */

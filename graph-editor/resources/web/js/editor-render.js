@@ -152,7 +152,7 @@ function fillInspector(ed, box, s) {
   const hasBend = s.leaderPts.length >= 3;
 
   const sw = box.querySelector(".selname .sw");
-  if (sw) { sw.style.backgroundColor = safeCssColor(ed.sliceColor(s.name)) ?? "var(--sunk)"; }
+  if (sw) { sw.style.backgroundColor = safeCssColor(ed.sliceColor(s.slice)) ?? "var(--sunk)"; }
   const nm = box.querySelector(".selname .nm");
   if (nm) { nm.textContent = s.percentText ? `${s.name} ${s.percentText}` : s.name; }
 

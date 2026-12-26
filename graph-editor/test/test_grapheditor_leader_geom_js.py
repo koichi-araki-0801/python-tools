@@ -48,6 +48,11 @@ _CASES = {
         "G.parseTranslate('translate(.5,-.25)')",
         {"x": 0.5, "y": -0.25},
     ),
+    "translate one value": ("G.parseTranslate('translate(5)')", {"x": 5, "y": 0}),
+    "translate exponent": (
+        "G.parseTranslate('translate(1e1,-2.5e-1)')",
+        {"x": 10, "y": -0.25},
+    ),
     "translate empty": ("G.parseTranslate('')", {"x": 0, "y": 0}),
     "translate null": ("G.parseTranslate(null)", {"x": 0, "y": 0}),
     "translate other": ("G.parseTranslate('rotate(10)')", {"x": 0, "y": 0}),

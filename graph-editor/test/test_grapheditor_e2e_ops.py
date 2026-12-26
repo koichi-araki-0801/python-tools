@@ -99,8 +99,8 @@ def test_save_bake_burns_in_transform_removes_editor_elements_restores_original_
     assert 'y="88"' in out
     assert "translate(30" not in out
     # ズーム表示ではなく元サイズへ復元
-    assert 'width="600px"' in out
-    assert 'height="450px"' in out
+    assert 'width="600"' in out
+    assert 'height="450"' in out
     # Beta の非表示 leader は除去される (path は Alpha の leader と slices のみ)
     beta_group = re.search(
         r'<g[^>]*data-name="Beta"[^>]*class="label"[\s\S]*?</g>', out
@@ -417,3 +417,121 @@ def test_reload_keeps_the_app_alive(edge_browser, monkeypatch):
     page.close()
     srv.shutdown()
     srv.server_close()
+
+
+# ── 読み込んで保存したときに、元と変わらないこと ──
+
+
+def _load(page, svg):
+    page.evaluate(
+        "async (svg) => { await window.__editor.load({ name: 'x.svg', id: 9, content: svg }); }",
+        svg,
+    )
+
+
+def _nudge(page, index, dx, dy):
+    page.evaluate(
+        """([i, dx, dy]) => {
+            const ed = window.__editor;
+            ed.selectLabel(ed.labels[i]);
+            ed.nudge(dx, dy);
+            ed.flushNow();
+        }""",
+        [index, dx, dy],
+    )
+
+
+def _root_tag(page):
+    """保存する SVG の、`<svg ...>` の開きタグ。"""
+    saved = page.evaluate("() => window.__editor.bakeSvg()")
+    return re.search(r"<svg[^>]*>", saved).group(0)
+
+
+@pytest.mark.parametrize(
+    "size",
+    [
+        'viewBox="0,0,1200,900" width="1200" height="900"',
+        'width="1200" height="900"',
+        'viewBox="0 0 600 450" width="100%"',
+        'viewBox="0 0 600 450"',
+    ],
+    ids=["commas", "no viewBox", "percent", "no size"],
+)
+def test_saved_size_is_the_original_one(e2e_page, size):
+    page = e2e_page
+    _load(page, SVG.replace('viewBox="0 0 600 450" width="600" height="450"', size))
+    _nudge(page, 0, 1, 1)
+    root = _root_tag(page)
+    for name in ("viewBox", "width", "height"):
+        want = re.search(rf'{name}="([^"]*)"', size)
+        got = re.search(rf'\b{name}="([^"]*)"', root)
+        assert (got and got.group(1)) == (want and want.group(1)), name
+
+
+def test_size_without_viewbox_is_read_from_the_attributes(e2e_page):
+    page = e2e_page
+    size = 'viewBox="0 0 600 450" width="600" height="450"'
+    _load(page, SVG.replace(size, 'width="1200" height="900"'))
+    assert page.evaluate("() => [window.__editor.baseW, window.__editor.baseH]") == [
+        1200,
+        900,
+    ]
+
+
+def test_tspan_with_its_own_y_moves_too(e2e_page):
+    page = e2e_page
+    _load(page, SVG.replace('<tspan x="529" dy="0em">', '<tspan x="529" y="68">'))
+    _nudge(page, 0, 0, 50)
+    saved = page.evaluate("() => window.__editor.bakeSvg()")
+    assert re.search(r'<tspan x="529" y="118"', saved)
+
+
+def test_label_without_a_name_keeps_its_text(e2e_page):
+    page = e2e_page
+    _load(page, SVG.replace('class="label" data-name="Alpha"', 'class="label"'))
+    page.evaluate("""() => {
+        const ed = window.__editor;
+        ed.selectLabel(ed.labels[0]);
+        ed.inspectorAction("lines2");
+        ed.flushNow();
+    }""")
+    text = page.locator("#labels g.label text").first.text_content()
+    assert "".join(text.split()) == "Alpha50%"
+
+
+def _starts(page):
+    """全ラベルの引出線の根元 (整数に丸める)。"""
+    return page.evaluate(
+        "() => window.__editor.labels.map((s) => s.leaderPts.length"
+        " ? [Math.round(s.leaderPts[0].x), Math.round(s.leaderPts[0].y)] : null)"
+    )
+
+
+_SECOND_LEADER = '<path d="M165,225 L60,400" fill="none" stroke="#111111"/>'
+
+
+def _same_names(labels):
+    """2 つのスライスを同じ名前にし、同名のラベルを `labels` 個にした SVG。"""
+    svg = SVG.replace('data-name="Beta"', 'data-name="Alpha"')
+    svg = svg.replace('<text x="281"', _SECOND_LEADER + '<text x="281"')
+    if labels == 3:
+        third = '<g class="label" data-name="Alpha"><path d="M10,10 L20,20" fill="none" stroke="#111"/><text x="20" y="20">Alpha</text></g>'
+        svg = svg.replace("</svg>", "").rstrip()
+        svg = svg[: svg.rindex("</g>")] + third + "</g></svg>"
+    return svg
+
+
+def test_same_names_are_matched_in_order(e2e_page):
+    """同名が 2 つずつあるとき、2 つ目の引出線の根元が 1 つ目のスライスへ飛ばない。"""
+    page = e2e_page
+    _load(page, _same_names(2))
+    before = _starts(page)
+    assert before[0] != before[1]
+    _nudge(page, 1, 1, 0)
+    assert _starts(page) == before
+
+
+def test_leader_start_is_left_alone_when_names_do_not_match_up(e2e_page):
+    page = e2e_page
+    _load(page, _same_names(3))
+    assert _starts(page) == [[405, 129], [165, 225], [10, 10]]
