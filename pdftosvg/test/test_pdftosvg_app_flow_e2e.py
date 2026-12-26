@@ -2414,7 +2414,7 @@ def test_pdf_name_follows_the_source_file_after_removal(
 
     page.click('#stepbar .step[data-step="1"]')
     on_step(page, 1)
-    page.click('[data-removefile="0"]')
+    page.locator("[data-removefile]").first.click()
     expect(page.locator("#filelist-count")).to_contain_text("1 ファイル")
     next_step(page, 2)
     next_step(page, 3)
