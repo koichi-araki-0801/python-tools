@@ -8,6 +8,7 @@ import pathlib
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import build_all  # noqa: E402
 import md2html  # noqa: E402
 
 
@@ -87,3 +88,38 @@ def test_toc_drops_markdown_marks(tmp_path):
         "## 3.1 `a.py` の **表**", 0, tmp_path, [], "x"
     )
     assert [text for *_rest, text in toc] == ["3.1 a.py の 表"]
+
+
+def _callout(body, tmp_path, warnings=None):
+    warnings = [] if warnings is None else warnings
+    html, _toc = md2html._render_markdown(body, 0, tmp_path, warnings, "x.md")
+    return html
+
+
+def test_callout_renders_tables_and_code_like_the_body(tmp_path):
+    table = "| a | b |\n|---|---|\n| 1 | 2 |"
+    code = "```bat\nrun.bat\n```"
+    for block in (table, code):
+        plain = _callout(block, tmp_path)
+        quoted = "\n".join(
+            f"> {line}" for line in ["[!INFO] 次のとおり。", "", *block.split("\n")]
+        )
+        assert plain in _callout(quoted, tmp_path)
+
+
+def test_indented_code_is_shown(tmp_path):
+    assert "run.bat" in _callout("説明\n\n    run.bat\n", tmp_path)
+
+
+def test_unsupported_markup_is_reported(tmp_path):
+    """黙って消すと、原稿の一部が無いことに気付けない。"""
+    warnings = []
+    _callout("[手順](https://example.com/)", tmp_path, warnings)
+    assert warnings == ["x.md: 扱わない書式 link"]
+    _callout("ふつうの文", tmp_path, warnings)
+    assert len(warnings) == 1
+
+
+def test_unknown_project_is_an_error(capsys):
+    assert build_all.main(["--project", "editor"]) == 1
+    assert "graph-editor" in capsys.readouterr().out

@@ -225,6 +225,17 @@ _BLOCK_CLOSE = {
 }
 
 
+_INLINE_TYPES = frozenset({"text", "softbreak", "hardbreak", "image"})
+
+
+def _warn_unsupported(tokens, supported, env) -> None:
+    """扱わない書式があれば知らせる。黙って飛ばすと、原稿の一部が消えたことに気付けない。"""
+    for t in tokens:
+        if t.type not in supported and not t.type.endswith("_close"):
+            kind = t.type.removesuffix("_open")
+            env["warnings"].append(f"{env['src_name']}: 扱わない書式 {kind}")
+
+
 def _render_inline(children, env) -> str:
     """インライン子トークン列 → HTML。emphasis/backticks 無効のため現れるのは text/softbreak/image。
 
@@ -232,6 +243,7 @@ def _render_inline(children, env) -> str:
     空白連結してから装飾を当てることで、`**bold**` が軟改行をまたぐ場合も 1 度で拾う。
     """
     children = children or []
+    _warn_unsupported(children, _INLINE_TYPES, env)
     if not any(c.type == "image" for c in children):
         text = "".join(
             " " if c.type in ("softbreak", "hardbreak") else c.content
@@ -283,22 +295,6 @@ def _lone_image(inline_token):
     return imgs[0] if (len(imgs) == 1 and not extra) else None
 
 
-def _callout_body(tokens, env) -> str:
-    """注意書きの中身。段落は空白でつなぎ、箇条書きはそのまま箇条書きにする。"""
-    out = ""
-    for t in tokens:
-        if t.type == "inline":
-            text = _render_inline(t.children, env).strip()
-            out += (" " if text and out and not out.endswith(">") else "") + text
-        elif t.type == "ordered_list_open":
-            out += "<ol>"
-        elif t.type in ("bullet_list_open", "list_item_open"):
-            out += _BLOCK_OPEN[t.type]
-        elif t.type in _BLOCK_CLOSE:
-            out += _BLOCK_CLOSE[t.type]
-    return out
-
-
 def _callout_html(tokens, start, end, env) -> str:
     """blockquote 範囲 → callout div。先頭 `[!TAG]` で種別、無ければ INFO（バッジ無し）。"""
     inlines = [t for t in tokens[start:end] if t.type == "inline"]
@@ -313,7 +309,7 @@ def _callout_html(tokens, start, end, env) -> str:
                 break
             if c.type != "softbreak":
                 break
-    body = _callout_body(tokens[start:end], env)
+    body = "".join(_render_tokens(tokens[start:end], env, in_callout=True))
     tagkey = tag if tag in _CALLOUT_TAGS else _CALLOUT_DEFAULT
     badge = f'<span class="callout-tag">{_esc(tagkey)}</span>' if tag else ""
     return f'<div class="callout callout-{tagkey}">{badge}{body}</div>'
@@ -329,32 +325,9 @@ def _fence_html(tok) -> str:
     return f'<div class="code">{label}<pre><code>{_esc(src)}</code></pre></div>'
 
 
-def _render_markdown(
-    body: str,
-    doc_idx: int,
-    img_dir: pathlib.Path,
-    warnings,
-    src_name: str,
-    shift: int = 1,
-):
-    """Markdown 本文 → (html 断片, toc エントリ list)。
-
-    見出しは `shift` 段シフトして id を付与する（既定 +1: `#`→h2）。spec 冊子の従文書
-    （設計正典・デプロイ運用手順書）は +2 で章見出し h2 の下へ格納する。h4 で頭打ち。
-    toc エントリは (nav 階層 1..3, id, テキスト)。解析は markdown-it-py に委譲する。
-    """
-    env = {
-        "doc_idx": doc_idx,
-        "shift": shift,
-        "img_dir": img_dir,
-        "warnings": warnings,
-        "src_name": src_name,
-        "hseq": 0,
-        "toc": [],
-    }
-    tokens = _MD.parse(
-        _strip_comments(body)
-    )  # HTML コメントは出力しない（フェンス内は保持）
+def _render_tokens(tokens, env, *, in_callout=False) -> list:
+    """ブロックのトークン列 → HTML 断片の列。注意書きの中身も同じ関数で組む。"""
+    doc_idx, shift = env["doc_idx"], env["shift"]
     parts = []
     i, n = 0, len(tokens)
     while i < n:
@@ -373,7 +346,11 @@ def _render_markdown(
             i += 3  # heading_open, inline, heading_close
         elif tt == "paragraph_open":
             inline = tokens[i + 1]
-            if tok.hidden:  # tight list 内の段落はタグを出さず中身だけ
+            if in_callout:  # 注意書きの段落はタグを出さず、空白でつなぐ
+                text = _render_inline(inline.children, env).strip()
+                joint = " " if text and parts and not parts[-1].endswith(">") else ""
+                parts.append(joint + text)
+            elif tok.hidden:  # tight list 内の段落はタグを出さず中身だけ
                 parts.append(_render_inline(inline.children, env))
             else:
                 img = _lone_image(inline)
@@ -403,7 +380,7 @@ def _render_markdown(
                 j += 1
             parts.append(_callout_html(tokens, i + 1, j - 1, env))
             i = j
-        elif tt == "fence":
+        elif tt in ("fence", "code_block"):
             parts.append(_fence_html(tok))
             i += 1
         elif tt == "inline":
@@ -432,9 +409,38 @@ def _render_markdown(
             parts.append(_BLOCK_CLOSE[tt])
             i += 1
         else:
-            i += 1  # 未対応トークンは無視（html:False では html_block 等は現れない）
+            _warn_unsupported([tok], (), env)
+            i += 1
+    return parts
 
-    return "".join(parts), env["toc"]
+
+def _render_markdown(
+    body: str,
+    doc_idx: int,
+    img_dir: pathlib.Path,
+    warnings,
+    src_name: str,
+    shift: int = 1,
+):
+    """Markdown 本文 → (html 断片, toc エントリ list)。
+
+    見出しは `shift` 段シフトして id を付与する（既定 +1: `#`→h2）。spec 冊子の従文書
+    （設計正典・デプロイ運用手順書）は +2 で章見出し h2 の下へ格納する。h4 で頭打ち。
+    toc エントリは (nav 階層 1..3, id, テキスト)。解析は markdown-it-py に委譲する。
+    """
+    env = {
+        "doc_idx": doc_idx,
+        "shift": shift,
+        "img_dir": img_dir,
+        "warnings": warnings,
+        "src_name": src_name,
+        "hseq": 0,
+        "toc": [],
+    }
+    tokens = _MD.parse(
+        _strip_comments(body)
+    )  # HTML コメントは出力しない（フェンス内は保持）
+    return "".join(_render_tokens(tokens, env)), env["toc"]
 
 
 # HTML パーサの script 終端検出は大小文字非依存（`</SCRIPT>` も終端になる）。`re.sub` で

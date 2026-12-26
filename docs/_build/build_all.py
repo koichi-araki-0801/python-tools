@@ -12,7 +12,7 @@ Mermaid 図の描画は `docs/_build/vendor/mermaid.min.js`（あれば）を HT
 
 使い方:
   python docs/_build/build_all.py                 全プロジェクト
-  python docs/_build/build_all.py --project editor 指定プロジェクトのみ
+  python docs/_build/build_all.py --project graph-editor 指定プロジェクトのみ
 """
 
 from __future__ import annotations
@@ -41,11 +41,17 @@ def main(argv=None):
     ap.add_argument("--project", help="対象プロジェクト名（docs 直下のフォルダ名）")
     args = ap.parse_args(argv)
 
+    projects = list(_discover_projects())
+    if args.project:
+        names = "、".join(p.name for p in projects)
+        projects = [p for p in projects if p.name == args.project]
+        if not projects:
+            print(f"プロジェクト {args.project} がありません。選べる名前: {names}")
+            return 1
+
     warnings: list[str] = []
     built = failed = 0
-    for proj in _discover_projects():
-        if args.project and proj.name != args.project:
-            continue
+    for proj in projects:
         try:
             for out_path in md2html.build_project(proj, warnings=warnings):
                 built += 1
