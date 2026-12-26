@@ -511,6 +511,24 @@ def test_pip_entrypoint_guard_detects_setup_dev_itself():
     assert "scripts/setup_dev.py" in found
 
 
+@pytest.mark.parametrize(
+    "rel, text",
+    [
+        ("a.py", 'run(["pip", "--isolated", "install", "x"])'),
+        ("a.bat", "pip --no-cache-dir install x"),
+        ("a.py", 'run(["-m", "pip", "wheel", "x"])'),
+        ("a.sh", "pip install x"),
+        ("a.cmd", "pip install x"),
+        ("scripts/hooks/pre-commit", "pip install x"),
+    ],
+)
+def test_find_pip_call_files_detects_other_forms(tmp_path, rel, text):
+    path = tmp_path / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text + "\n", encoding="utf-8")
+    assert check_requirements.find_pip_call_files(tmp_path) == {rel}
+
+
 def test_find_pip_call_files_detects_bat_launcher(tmp_path):
     # `.bat` を走査対象へ含めないと、bat から直接 pip を呼ぶ入口を検出できない
     # (未検査の pip 入口が実在するのに無風で通る)。
@@ -1152,6 +1170,14 @@ def test_staged_files_excludes_deleted_entries(tmp_path, monkeypatch):
     assert staged == frozenset({"b.py"})
 
 
+def test_staged_files_includes_renamed_entries(tmp_path, monkeypatch):
+    (tmp_path / "a.py").write_text("x = 1\n" * 20, encoding="utf-8")
+    _init_git_repo(tmp_path)
+    subprocess.run(["git", "mv", "a.py", "b.py"], cwd=tmp_path, check=True)
+    monkeypatch.setattr(check_comments, "ROOT", tmp_path)
+    assert check_comments._staged_files() == frozenset({"b.py"})
+
+
 def test_repo_files_lists_only_repository_files(tmp_path, monkeypatch):
     # 全ツリー検査は git が知っているファイル (追跡中 + 無視されない未追跡) だけを読む。
     # 無視されたフォルダ (ネットワークドライブ上の大きな資料置き場など) は読まない。
@@ -1214,6 +1240,8 @@ def test_find_ps1_files_skips_ignored_folders(tmp_path, monkeypatch):
     # ps1 では除外しない設定なので、無視されていなければ見つける。
     (tmp_path / ".gitignore").write_text("big/\n", encoding="utf-8")
     (tmp_path / "a.ps1").write_text("", encoding="utf-8")
+    (tmp_path / "d.PS1").write_text("", encoding="utf-8")
+    (tmp_path / "e.psm1").write_text("", encoding="utf-8")
     _init_git_repo(tmp_path)
     (tmp_path / "big").mkdir()
     (tmp_path / "big" / "b.ps1").write_text("", encoding="utf-8")
@@ -1226,6 +1254,8 @@ def test_find_ps1_files_skips_ignored_folders(tmp_path, monkeypatch):
     assert sorted(f.relative_to(tmp_path).as_posix() for f in found) == [
         "a.ps1",
         "build/c.ps1",
+        "d.PS1",
+        "e.psm1",
     ]
 
 
@@ -1245,6 +1275,46 @@ def test_check_finding_ids_flags_finding_reference_in_python_comment():
     )
     assert len(errors) == 1
     assert "scripts/example.py:1" in errors[0]
+
+
+def test_check_finding_ids_reads_a_docstring_that_starts_with_a_hash():
+    """docstring の 1 行目に # があっても、中を見て、閉じた後のコードはコメントとみなさない。"""
+    errors: list[str] = []
+    text = f'"""説明 # 補足\n{_SAMPLE_FINDING_REF} の話\n"""\nx = "{_SAMPLE_FINDING_REF}"\n'
+    check_comments._check_finding_ids(
+        errors, "scripts/example.py", text, "py", check_comments.FINDING_ID_CODE
+    )
+    assert [e.split(": ")[0] for e in errors] == ["scripts/example.py:2"]
+
+
+@pytest.mark.parametrize(
+    "rel, text, found",
+    [
+        ("scripts/a.bat", f"rem {_SAMPLE_FINDING_REF}\n", True),
+        ("scripts/a.bat", f":: {_SAMPLE_FINDING_REF}\n", True),
+        ("pdftosvg/resources/web/a.css", f"/* {_SAMPLE_FINDING_REF} */\n", True),
+        ("pdftosvg/resources/web/a.html", f"<!-- {_SAMPLE_FINDING_REF} -->\n", True),
+        ("docs/pdftosvg/a.html", f"<!-- {_SAMPLE_FINDING_REF} -->\n", False),
+    ],
+    ids=["rem", "colons", "css", "html", "generated html"],
+)
+def test_finding_ids_in_other_kinds_of_files(tmp_path, monkeypatch, rel, text, found):
+    path = tmp_path / rel
+    path.parent.mkdir(parents=True)
+    path.write_text(text, encoding="utf-8")
+    monkeypatch.setattr(check_comments, "ROOT", tmp_path)
+    errors: list[str] = []
+    check_comments._check_finding_ids_all(errors, [path])
+    assert bool(errors) == found
+
+
+def test_file_that_is_not_utf8_is_an_error(tmp_path, monkeypatch):
+    path = tmp_path / "a.py"
+    path.write_bytes("# 説明".encode("cp932"))
+    monkeypatch.setattr(check_comments, "ROOT", tmp_path)
+    errors: list[str] = []
+    check_comments._check_finding_ids_all(errors, [path])
+    assert len(errors) == 1 and "UTF-8" in errors[0]
 
 
 def test_check_finding_ids_allows_ordinary_comment():
@@ -1461,6 +1531,10 @@ def _block_lines(src: str) -> list[int]:
         ("do step(); while (go());\n", [1]),
         ("if (f(a, (b))) x();\n", [1]),
         ("x();\nif (a) {\n} else if (b) y();\n", [3]),
+        # テンプレートの ${} の中の正規表現やコメントに引用符があっても、後ろを読み飛ばさない
+        ('const a = `${s.replace(/"/g, "\'")}`;\nif (z) q();\nfor (;;) x();\n', [2, 3]),
+        ("const a = `${b /* don't */}`;\nif (z) q();\n", [2]),
+        ("const a = `${b // don't\n}`;\nif (z) q();\n", [3]),
     ],
 )
 def test_check_blocks_detects_unbraced_bodies(src, lines):
@@ -1507,6 +1581,12 @@ def test_check_blocks_main_reports_and_fails(tmp_path, capsys):
     assert check_blocks.main([], root=tmp_path) == 1
     out = capsys.readouterr().out
     assert "ng.js:2" in out and "ok.js" not in out
+
+
+def test_check_blocks_main_fails_when_nothing_is_checked(tmp_path, capsys):
+    """フォルダを移したときに、何も見ずに合格しない。"""
+    assert check_blocks.main([], root=tmp_path) == 1
+    assert "0 件" in capsys.readouterr().out
 
 
 def test_check_blocks_main_passes_on_clean_tree(tmp_path):
@@ -2228,3 +2308,28 @@ def test_pre_push_changed_files_uses_shared_diff(tmp_path):
     stdin = f"refs/heads/main {head} refs/heads/main {base}\n"
     files = pre_push.changed_files(stdin, git=_git_runner_in(tmp_path))
     assert "pdftosvg/src/x.py" in files and "docs/graph-editor/src/設計正典.md" in files
+
+
+_PIN_LINE = "pymupdf 2.0 requires pymupdf4llm, which is not installed."
+
+
+@pytest.mark.parametrize(
+    "code, stdout, stderr, problems",
+    [
+        (0, "No broken requirements found.\n", "", []),
+        (1, _PIN_LINE + "\n", "", []),  # pin は依存を入れないので、この行は必ず出る
+        (1, "", "boom", ["boom"]),
+        (1, "", "", ["pip check が終了コード 1 で終わりました"]),
+        (
+            1,
+            "pymupdf 2.0 is not supported on this platform\n",
+            "",
+            ["pymupdf 2.0 is not supported on this platform"],
+        ),
+    ],
+    ids=["ok", "pin", "crashed", "silent", "unsupported"],
+)
+def test_pip_check_problems(code, stdout, stderr, problems):
+    """pip check そのものが落ちたときに、合格にしない。"""
+    done = _completed(code, stdout, stderr)
+    assert venv_isolation.pip_check_problems(done, {"pymupdf"}) == problems

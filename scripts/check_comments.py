@@ -142,7 +142,7 @@ def _find_ps1_files() -> list[Path]:
     if files is None:
         files = []
         _walk(ROOT, files, is_skip)
-    return [f for f in files if f.suffix == ".ps1"]
+    return [f for f in files if f.suffix.lower() in (".ps1", ".psm1")]
 
 
 def _check_ps1(errors: list[str], restrict_to: frozenset[str] | None = None) -> None:
@@ -225,6 +225,9 @@ _COMMENT_SYNTAX = {
     "ps1": {"line": ["#"], "block": [("<#", "#>")]},
     "sh": {"line": ["#"], "block": []},
     "sql": {"line": ["--"], "block": [("/*", "*/")]},
+    "bat": {"line": ["rem ", "REM ", "::"], "block": []},
+    "css": {"line": [], "block": [("/*", "*/")]},
+    "html": {"line": [], "block": [("<!--", "-->")]},
 }
 _EXT_SYNTAX = {
     ".ts": "ts",
@@ -238,7 +241,13 @@ _EXT_SYNTAX = {
     ".psm1": "ps1",
     ".sh": "sh",
     ".sql": "sql",
+    ".bat": "bat",
+    ".cmd": "bat",
+    ".css": "css",
+    ".html": "html",
 }
+# 原稿から作った HTML (元の原稿の側で見る)
+_GENERATED_HTML_RE = re.compile(r"^docs/[^/]+/[^/]+\.html$")
 _IS_TEST_FILE_RE = re.compile(r"(\.test\.|\.e2e\.|\.spec\.|/test_[^/]*\.py$)")
 
 
@@ -247,6 +256,8 @@ def _is_test_file(r: str) -> bool:
 
 
 def _syntax_key_for(r: str, ext: str) -> str | None:
+    if _GENERATED_HTML_RE.match(r):
+        return None
     if ext in _EXT_SYNTAX:
         return _EXT_SYNTAX[ext]
     if ext == "" and any(r.startswith(p) for p in _SHELL_SHIM_PREFIXES):
@@ -271,16 +282,15 @@ def _comment_lines(text: str, syntax: dict) -> list[tuple[int, str]]:
             continue
         # 行末コメント (`code  # 説明`)。文字列中の `#`/`//` を拾う誤検知は、所見番号の形が
         # 文字列に現れないこと (URL・色コードは英字+数字の並びが違う) で実用上避けられる。
-        trailing_positions = [
-            p for p in (raw.find(f" {t2}") for t2 in syntax["line"]) if p >= 0
-        ]
-        if trailing_positions:
-            at = min(trailing_positions)
-            out.append((i + 1, raw[at:]))
-            continue
+        trailing = min(
+            (p for p in (raw.find(f" {t2}") for t2 in syntax["line"]) if p >= 0),
+            default=len(raw),
+        )
         for start, end in syntax["block"]:
             at = raw.find(start)
-            if at < 0:
+            # 行コメントの中の開始記号は数えない。逆に、ブロックの 1 行目に行コメントの記号が
+            # あっても、先に始まったブロックの方を採る
+            if at < 0 or at > trailing:
                 continue
             out.append((i + 1, raw))
             if (
@@ -288,6 +298,9 @@ def _comment_lines(text: str, syntax: dict) -> list[tuple[int, str]]:
             ):  # 同じ行で閉じていなければ開いたまま次行へ
                 open_end = end
             break
+        else:
+            if trailing < len(raw):
+                out.append((i + 1, raw[trailing:]))
     return out
 
 
@@ -318,22 +331,19 @@ def _check_finding_ids(
 def _check_finding_ids_all(errors: list[str], all_files: list[Path]) -> None:
     for f in all_files:
         r = _rel(f)
-        ext = f.suffix
+        ext = f.suffix.lower()
         key = _syntax_key_for(r, ext)
-        if key:
-            if r.endswith(".d.ts"):
-                continue
-            try:
-                text = f.read_text(encoding="utf-8")
-            except (UnicodeDecodeError, OSError):
-                continue
-            _check_finding_ids(errors, r, text, key, FINDING_ID_CODE)
+        is_docs = ext == ".md" and bool(_DOCS_SRC_RE.match(r))
+        if not (key or is_docs) or r.endswith(".d.ts"):
             continue
-        if ext == ".md" and _DOCS_SRC_RE.match(r):
-            try:
-                text = f.read_text(encoding="utf-8")
-            except (UnicodeDecodeError, OSError):
-                continue
+        try:
+            text = f.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError) as exc:
+            errors.append(f"{r}: UTF-8 で読めないので検査できない ({exc})")
+            continue
+        if key:
+            _check_finding_ids(errors, r, text, key, FINDING_ID_CODE)
+        if is_docs:
             for i, line in enumerate(_LINE_SPLIT_RE.split(text)):
                 hit = next((p for p in _FINDING_ID_DOCS if p.search(line)), None)
                 if hit:
@@ -355,7 +365,8 @@ def _force_utf8_streams() -> None:
 def _staged_files() -> frozenset[str]:
     """`git diff --cached` のステージ済みファイル一覧を `/` 区切り相対パスで返す。
 
-    削除 (`D`) はここでは対象外にする (ファイル実体が無く検査できないため)。
+    削除 (`D`) はここでは対象外にする (ファイル実体が無く検査できないため)。名前を変えたファイルは、
+    `--no-renames` で「追加」として数える。
 
     列挙は `-z` (NUL 区切り) 出力を使う。git は既定 (`core.quotepath=true`) では非 ASCII
     パスを `"docs/\350\250\255..."` のように引用符 + 8 進エスケープした文字列で返し、
@@ -366,7 +377,15 @@ def _staged_files() -> frozenset[str]:
     setup の requirements 列挙は git に依存しない形へ移した)、`-z` の規約もここで閉じている。
     """
     out = subprocess.run(
-        ["git", "diff", "--cached", "--name-only", "--diff-filter=ACM", "-z"],
+        [
+            "git",
+            "diff",
+            "--cached",
+            "--name-only",
+            "--no-renames",
+            "--diff-filter=ACM",
+            "-z",
+        ],
         cwd=ROOT,
         check=True,
         capture_output=True,

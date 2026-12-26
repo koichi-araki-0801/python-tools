@@ -100,21 +100,16 @@ def _skip_template(src: str, i: int) -> int:
 def _skip_braced_expr(src: str, i: int) -> int:
     """テンプレートの `${` の直後から、対応する `}` の次の位置を返す。"""
     depth = 1
+    prev: str | None = None
     while i < len(src):
-        c = src[i]
-        if c in "'\"":
-            i = _skip_string(src, i, c)
-            continue
-        if c == "`":
-            i = _skip_template(src, i)
-            continue
-        if c == "{":
+        text, i = _next_token(src, i, prev)
+        if text == "{":
             depth += 1
-        elif c == "}":
+        elif text == "}":
             depth -= 1
             if depth == 0:
-                return i + 1
-        i += 1
+                return i
+        prev = text or prev
     return i
 
 
@@ -142,63 +137,52 @@ def _skip_regex(src: str, i: int) -> int:
     return i
 
 
-def _regex_allowed(prev: _Token | None) -> bool:
-    if prev is None:
+def _regex_allowed(prev: str | None) -> bool:
+    """直前の字句が `prev` のとき、続く `/` は正規表現の始まりか (そうでなければ割り算)。"""
+    if prev is None or prev in _REGEX_AFTER_WORDS:
         return True
-    t = prev.text
-    if t in _REGEX_AFTER_WORDS:
-        return True
-    return not (t in (")", "]", "}") or t[0].isalnum() or t[0] in "_$")
+    return not (prev in (")", "]", "}") or prev[0].isalnum() or prev[0] in "_$")
+
+
+def _next_token(src: str, i: int, prev: str | None) -> tuple[str | None, int]:
+    """`i` から 1 つ読み、(字句, 次の位置) を返す。空白とコメントの字句は `None`。
+
+    文字列・テンプレート・正規表現は中身を捨て、`"str"` という 1 字句にする(式の値として並びに
+    残すため)。`prev` は直前の字句。
+    """
+    c = src[i]
+    if c.isspace():
+        return None, i + 1
+    if src.startswith("//", i):
+        end = src.find("\n", i)
+        return None, len(src) if end == -1 else end
+    if src.startswith("/*", i):
+        end = src.find("*/", i + 2)
+        return None, len(src) if end == -1 else end + 2
+    if c in "'\"":
+        return '"str"', _skip_string(src, i, c)
+    if c == "`":
+        return '"str"', _skip_template(src, i)
+    if c == "/" and _regex_allowed(prev):
+        return '"str"', _skip_regex(src, i)
+    end = i + 1
+    if c.isalnum() or c in "_$":
+        while end < len(src) and (src[end].isalnum() or src[end] in "_$"):
+            end += 1
+    return src[i:end], end
 
 
 def _tokenize(src: str) -> list[_Token]:
-    """コメント・文字列・テンプレート・正規表現を除いた字句の列を返す。
-
-    文字列などは中身を捨て、`"str"` という 1 字句に置き換える(式の値として並びに残すため)。
-    """
+    """コメントと空白を除いた字句の列を、行番号つきで返す。"""
     tokens: list[_Token] = []
-    i = 0
-    line = 1
-    n = len(src)
-    while i < n:
-        c = src[i]
-        if c == "\n":
-            line += 1
-            i += 1
-            continue
-        if c.isspace():
-            i += 1
-            continue
-
-        if src.startswith("//", i):
-            end = src.find("\n", i)
-            i = n if end == -1 else end
-            continue
-        if src.startswith("/*", i):
-            end = src.find("*/", i + 2)
-            end = n if end == -1 else end + 2
-            line += src.count("\n", i, end)
-            i = end
-            continue
-
-        start = i
-        if c in "'\"":
-            i = _skip_string(src, i, c)
-        elif c == "`":
-            i = _skip_template(src, i)
-        elif c == "/" and _regex_allowed(tokens[-1] if tokens else None):
-            i = _skip_regex(src, i)
-        else:
-            if c.isalnum() or c in "_$":
-                while i < n and (src[i].isalnum() or src[i] in "_$"):
-                    i += 1
-                tokens.append(_Token(src[start:i], line))
-            else:
-                tokens.append(_Token(c, line))
-                i += 1
-            continue
-        tokens.append(_Token('"str"', line))
-        line += src.count("\n", start, i)
+    i, line = 0, 1
+    while i < len(src):
+        prev = tokens[-1].text if tokens else None
+        text, end = _next_token(src, i, prev)
+        if text is not None:
+            tokens.append(_Token(text, line))
+        line += src.count("\n", i, end)
+        i = end
     return tokens
 
 
@@ -314,8 +298,12 @@ def main(argv: list[str] | None = None, *, root: Path = _ROOT) -> int:
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
 
+    files = _target_files(root)
+    if not files:
+        print(f"[check_blocks] 対象が 0 件です。場所を確かめてください: {_TARGET_DIRS}")
+        return 1
     total = 0
-    for path in _target_files(root):
+    for path in files:
         rel = path.relative_to(root).as_posix()
         for v in find_violations(path.read_text(encoding="utf-8-sig")):
             print(f"{rel}:{v.line}: `{v.keyword}` の本体を波括弧で囲んでいない")
@@ -325,7 +313,7 @@ def main(argv: list[str] | None = None, *, root: Path = _ROOT) -> int:
             f"[check_blocks] 違反 {total} 件。制御構文の本体は 1 行でも {{}} で囲んでください。"
         )
         return 1
-    print("[check_blocks] OK")
+    print(f"[check_blocks] OK ({len(files)} 件)")
     return 0
 
 

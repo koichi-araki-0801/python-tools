@@ -57,15 +57,18 @@ def is_offline_requirement_line(line: str) -> bool:
     return True
 
 
+def requirement_lines(text: str) -> list[tuple[int, str]]:
+    """pip が無視するもの (空行・コメント・前後の空白) を除いた (行番号, 行) の列。"""
+    lines = (re.sub(r"(^|\s+)#.*$", "", ln).strip() for ln in text.splitlines())
+    return [(n, t) for n, t in enumerate(lines, start=1) if t]
+
+
 def check_requirements_file(path: Path) -> list[str]:
     """`path` の全行を検査し、違反の説明文字列の一覧を返す (空なら合格)。"""
     violations: list[str] = []
     text = path.read_text(encoding="utf-8")
-    for lineno, line in enumerate(text.splitlines(), start=1):
-        t = line.strip()
-        if not t or t.startswith("#"):
-            continue
-        if not is_offline_requirement_line(line):
+    for lineno, t in requirement_lines(text):
+        if not is_offline_requirement_line(t):
             violations.append(
                 f"{path}:{lineno}: 名前とバージョン指定子だけを書けます: {t}"
             )
@@ -110,11 +113,7 @@ def assert_pin_file(path: Path) -> None:
     受け入れるのは「PyMuPDF を `==` で 1 つの版に固定した 1 行」だけにする。
     """
     assert_requirements_file(path)
-    lines = [
-        re.sub(r"\s+#.*$", "", line).strip()
-        for line in path.read_text(encoding="utf-8").splitlines()
-        if line.strip() and not line.strip().startswith("#")
-    ]
+    lines = [t for _n, t in requirement_lines(path.read_text(encoding="utf-8"))]
     if len(lines) != 1:
         raise RuntimeError(
             f"pin ファイルには 1 行だけを書けます ({len(lines)} 行): {path}"
@@ -150,7 +149,8 @@ _GUARD_SELF_EXCLUDE = frozenset(
     {"scripts/check_requirements.py", "scripts/test_python_tools_scripts.py"}
 )
 
-_PIP_SCAN_EXTENSIONS = (".py", ".yml", ".yaml", ".bat")
+_PIP_SCAN_EXTENSIONS = (".py", ".yml", ".yaml", ".bat", ".cmd", ".sh")
+_HOOKS_DIR = "scripts/hooks/"  # 拡張子の無いフックも見る
 
 # 走査から外すディレクトリ名。git の管理対象に頼らずファイルシステムを直接歩くため、
 # 生成物・依存物・手元だけの作業の置き場 (`local-only/`) は、ここで名前によって落とす。
@@ -195,8 +195,10 @@ def has_check_requirements_marker(text: str) -> bool:
 # シェル形式(`pip install ...`)の両方を捉える一方、`pip は requirements ...` のような
 # 日本語散文中の「pip」への言及(その後に install/download が来ない、または全角文字を挟む)は
 # 拾わない拒否リストの逆(許可する形だけを書く)にしてある。
+# pip と install の間のオプション (`pip --isolated install`) は 5 個まで許す。
 _PIP_CALL_RE = re.compile(
-    r"(?<![A-Za-z0-9_])pip3?[\s\"'`,\-]{0,20}(install|download)\b"
+    r"(?<![A-Za-z0-9_])pip3?(?:[\s\"'`,]{1,20}--?[A-Za-z][\w=./:-]*){0,5}"
+    r"[\s\"'`,\-]{0,20}(install|download|wheel)\b"
 )
 
 
@@ -233,10 +235,12 @@ def find_pip_call_files(repo_root: Path) -> set[str]:
                 if not foreign and not _is_scan_skip_dir(entry.name):
                     walk(directory / entry.name)
                 continue
-            if os.path.splitext(entry.name)[1] not in _PIP_SCAN_EXTENSIONS:
-                continue
             path = directory / entry.name
             rel = path.relative_to(repo_root).as_posix()
+            ext = os.path.splitext(entry.name)[1].lower()
+            is_hook = ext == "" and rel.startswith(_HOOKS_DIR)
+            if ext not in _PIP_SCAN_EXTENSIONS and not is_hook:
+                continue
             if rel in _GUARD_SELF_EXCLUDE:
                 continue
             try:

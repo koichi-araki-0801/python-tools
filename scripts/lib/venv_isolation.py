@@ -48,6 +48,8 @@ _BASELINE = frozenset({"pip", "setuptools"})
 
 # `pip check` が問題の無いときに出す行。
 _PIP_CHECK_OK = "No broken requirements found."
+# 依存が入っていないときの行の形。
+_NOT_INSTALLED_RE = re.compile(r" requires .+, which is not installed")
 
 
 def _normalize(name: str) -> str:
@@ -120,7 +122,8 @@ def extra_distributions(allowed: set[str], installed: set[str]) -> list[str]:
 
 
 def unexpected_pip_check_lines(output: str, pinned: set[str]) -> list[str]:
-    """`pip check` の出力から、空行・問題が無いときの行・pin で入れた配布物の行を除いた残り。
+    """`pip check` の出力から、空行・問題が無いときの行・pin で入れた配布物の「依存が入って
+    いない」行を除いた残り。
 
     問題の行の形 (「X requires Y, which is not installed.」「X has requirement Y, but you have Z.」
     「X is not supported on this platform」など) を列挙して拾うと、知らない形を見落とす。
@@ -131,10 +134,26 @@ def unexpected_pip_check_lines(output: str, pinned: set[str]) -> list[str]:
         if not line.strip() or line.strip() == _PIP_CHECK_OK:
             continue
         m = _NAME_RE.match(line)
-        if m and _normalize(m.group(1)) in pinned:
+        is_pinned = m is not None and _normalize(m.group(1)) in pinned
+        if is_pinned and _NOT_INSTALLED_RE.search(line):
             continue
         lines.append(line.strip())
     return lines
+
+
+def pip_check_problems(
+    check: subprocess.CompletedProcess, pinned: set[str]
+) -> list[str]:
+    """`pip check` の結果から問題を取り出す。
+
+    問題があると終了コードは 1 になる。それを説明する行が 1 つも無ければ `pip check` そのものが
+    落ちているので、標準エラーを問題として返す。
+    """
+    problems = unexpected_pip_check_lines(check.stdout, pinned)
+    if check.returncode == 0 or problems or check.stdout.strip():
+        return problems
+    reason = (check.stderr or "").strip()
+    return [reason or f"pip check が終了コード {check.returncode} で終わりました"]
 
 
 def _installed_names() -> set[str]:
@@ -166,7 +185,7 @@ def main(argv: list[str] | None = None) -> int:
         encoding="utf-8",
         errors="replace",
     )
-    missing = unexpected_pip_check_lines(check.stdout, pinned)
+    missing = pip_check_problems(check, pinned)
 
     for name in extras:
         print(

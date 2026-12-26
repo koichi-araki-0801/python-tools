@@ -28,7 +28,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import re
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -36,6 +35,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_venv  # noqa: E402
 import dev_projects  # noqa: E402
+from check_requirements import requirement_lines  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 STAMP_NAME = "python-tools-setup.json"
@@ -82,20 +82,6 @@ def _project_files(project: str) -> tuple[str, ...]:
     return p.requirements + p.pins
 
 
-def _normalized_lines(text: str) -> list[str]:
-    """pip が無視するもの (空行・コメント行・行内コメント・前後の空白) を除いた行の列。"""
-    lines: list[str] = []
-    for line in text.splitlines():
-        t = line.strip()
-        if not t or t.startswith("#"):
-            continue
-        # 行内コメントの規則は `check_requirements.is_offline_requirement_line` と同じ。
-        t = re.sub(r"\s+#.*$", "", t).strip()
-        if t:
-            lines.append(t)
-    return lines
-
-
 def _requirements_digest(
     root: Path, files: Sequence[str] | None = None
 ) -> dict[str, str]:
@@ -110,7 +96,8 @@ def _requirements_digest(
         if not path.is_file():
             digest[rel] = "missing"
             continue
-        body = "\n".join(sorted(_normalized_lines(path.read_text(encoding="utf-8"))))
+        lines = requirement_lines(path.read_text(encoding="utf-8"))
+        body = "\n".join(sorted(t for _n, t in lines))
         digest[rel] = hashlib.sha256(body.encode("utf-8")).hexdigest()
     return digest
 
