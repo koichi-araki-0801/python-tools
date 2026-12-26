@@ -340,6 +340,10 @@ class LineElement(Element):
     width: float = 1.0
     color: str = "#000000"
     dash: Optional[Dash] = None  # None = 実線
+    # この罫線を、表のセルの枠として一緒に持っていく文字の id。文字を動かしたときに、セルの分を
+    # 切り出して付いてきた片に付く (`model/cell_frame.py`)。次に同じ文字を動かすとき、近くに残る
+    # 元の表の線ではなく、この片を枠に採るための印で、書き出しは読まない。None = 印なし。
+    frame_for: Optional[int] = None
 
 
 @dataclass
@@ -354,6 +358,8 @@ class RectElement(Element):
     # 手動の上書き (`TextElement.manual_cover`) と同じ流儀。
     manual_border: bool = False
     dash: Optional[Dash] = None
+    # `LineElement.frame_for` と同じ
+    frame_for: Optional[int] = None
 
 
 @dataclass

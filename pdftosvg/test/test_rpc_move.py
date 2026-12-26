@@ -385,22 +385,72 @@ def test_move_twice_by_1pt(with_frame):
     assert _segs(pg) == sorted(_GRID + _center_frame(0.5, 2))
 
 
+# 表の描き方ごとの (動かす前の罫線, 真ん中のセルの枠の角の伸び)。線分の表の枠は線分の長さで止まる
+_KINDS = {"line": (_GRID, 0.5), "thin": (_GRID, 0.25), "segments": (_SEGMENTS, 0)}
+
+
 @pytest.mark.parametrize(
-    "dx,dy,with_frame",
-    [(5, 0, True), (0, 5, True), (5, 0, False)],
-    ids=["right-frame", "down-frame", "right-text-only"],
+    "rules,dx,dy,with_frame",
+    [
+        ("line", 5, 0, True),
+        ("line", 0, 5, True),
+        ("line", 5, 0, False),
+        ("segments", 5, 0, False),
+        ("segments", 0, 5, False),
+        ("thin", 5, 0, False),
+    ],
+    ids=[
+        "right-frame",
+        "down-frame",
+        "right-text-only",
+        "segments-right-text-only",
+        "segments-down-text-only",
+        "thin-right-text-only",
+    ],
 )
-def test_move_frame_twice_by_5pt(dx, dy, with_frame):
-    """5pt ずつ 2 回: 元の共有の辺が、動いた枠より文字に近くなっても、2 回目は動いた枠を採る
-    (元の場所の罫線は 1 回目の後と同じで、本数も増えない)。"""
-    s, cells = _table()
+def test_move_frame_twice_by_5pt(rules, dx, dy, with_frame):
+    """5pt ずつ 2 回: 元の表の線が、動いた枠より文字に近くなっても、2 回目は動いた枠を採る
+    (元の場所の罫線は 1 回目の後と同じで、本数も増えない)。文字だけを選び直しても同じ。"""
+    s, cells = _table(rules)
     pg = s.docs[0].pages[0]
+    base, half = _KINDS[rules]
     r1 = _move_els(s, cells[1, 1], dx, dy)
     count = len(pg.elements)
     ids = [cells[1, 1][0].id] + (r1["elIds"] if with_frame else [])
     call(s, "moveElements", elIds=ids, dx=dx, dy=dy)
     assert len(pg.elements) == count
-    assert _segs(pg) == sorted(_GRID + _center_frame(0.5, 2 * dx, 2 * dy))
+    assert _segs(pg) == sorted(base + _center_frame(half, 2 * dx, 2 * dy))
+
+
+@pytest.mark.parametrize("rules", ["line", "segments"])
+@pytest.mark.parametrize("first", [(60, 0), (0, 30)], ids=["two-columns", "one-row"])
+def test_move_text_only_after_moving_onto_grid(rules, first):
+    """ちょうどセルの境に重なる所へ動かした後でも、文字だけを選び直して動かすと、付いてきた枠を
+    そのまま持っていく (元の表の線と重なる写しを増やさない)。"""
+    s, cells = _table(rules, cells={(1, 2): [], (2, 1): []})
+    pg = s.docs[0].pages[0]
+    t = cells[1, 1][0]
+    _move_els(s, [t], *first)
+    count = len(pg.elements)
+    r = _move_els(s, [t], 5, 0)
+    assert len(pg.elements) == count and len(r["elIds"]) == 4
+    rest = _segs(pg)
+    for seg in _segs(pg, set(r["elIds"])):
+        rest.remove(seg)
+    assert rest == _KINDS[rules][0]
+
+
+def test_copied_frame_forgets_its_text():
+    """コピーして貼った罫線は、複製元の文字の枠の印 (`frame_for`) を持たない。"""
+    s, cells = _table()
+    pg = s.docs[0].pages[0]
+    t = cells[1, 1][0]
+    frame = _move_els(s, [t], 100, 0)["elIds"]
+    assert {by_id(s, i).frame_for for i in frame} == {t.id}
+    call(s, "copyElements", elIds=[t.id, *frame])
+    clones = [by_id(s, i) for i in call(s, "pasteElements")["elIds"]]
+    assert [c.frame_for for c in clones if isinstance(c, LineElement)] == [None] * 4
+    assert len(pg.elements) == 9 + 8 + 4 + 5
 
 
 def test_move_cell_of_segmented_table():

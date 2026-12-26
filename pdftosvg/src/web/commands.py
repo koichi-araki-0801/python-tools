@@ -212,11 +212,12 @@ class TrimRuleCommand(ChangeCommand):
     """罫線の長さを、`piece` (`model/cell_frame.py` の `split_rule` が返した同じ id の片) に縮める。
 
     表の文字を動かしたときに、セルの枠の分を罫線から抜くのに使う (`rpc_edit._detach_frames`)。
+    全長を枠として持っていくときは、`frame_for` (持っていく文字の id) だけを書き換える。
     """
 
     def __init__(self, page: Page, rule: Element, piece: Element):
         super().__init__(page)
-        for name in ("bbox", "x0", "y0", "x1", "y1", "rect", "dash"):
+        for name in ("bbox", "x0", "y0", "x1", "y1", "rect", "dash", "frame_for"):
             if hasattr(rule, name):
                 self._set(rule, **{name: getattr(piece, name)})
 
@@ -496,14 +497,18 @@ def clone_for_paste(
 ) -> List[Element]:
     """要素を複製して (dx, dy) 動かし、z を ``top_z + 1`` から元の順で振り直す。
 
-    写しは新しい id で作る (`fresh_copy`)。折返し置換の復元情報 (`dict_revert`) は複製元の後続行を指すので
-    持たせない。``snapshot`` は書き換えない。
+    写しは新しい id で作る (`fresh_copy`)。折返し置換の復元情報 (`dict_revert`) は複製元の
+    後続行を指すので持たせない。``snapshot`` は書き換えない。
     """
     clones: List[Element] = []
     for el in sorted(snapshot, key=lambda e: e.z):
         clone = fresh_copy(el)
         if isinstance(clone, TextElement):
             clone.dict_revert = None
+        if isinstance(clone, (LineElement, RectElement)):
+            clone.frame_for = (
+                None  # 指す文字は複製元のもの (写した文字は新しい id になる)
+            )
         clones.append(clone)
     _apply(_plan_map(clones, (), AxisMap(tx=dx, ty=dy)))
     for i, clone in enumerate(clones, start=1):

@@ -17,7 +17,6 @@
 from __future__ import annotations
 
 import dataclasses
-import itertools
 from dataclasses import dataclass
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
@@ -44,7 +43,9 @@ RULE_MIN_ASPECT = 4.0
 _DRAWN_RULE_MAX_PT = 3.0
 
 _COVER_SLACK_PT = 1.0  # 罫線が文字の幅 (高さ) を覆うとみなす、端の足りなさの許し
-_CORNER_PT = 0.5  # 線の端が、直交する線の太さの半分からこの長さまでにあれば、角で終わる
+_CORNER_PT = (
+    0.5  # 直交する線が、太さの半分にこの長さを足した所までに角を通れば、角に当たる
+)
 _REACH_PT = (
     0.5  # 直交する線が、辺の太さの半分の先へこの長さを超えて続けば、辺の外側へ伸びる
 )
@@ -55,8 +56,8 @@ _EPS = 1e-6
 _SIDES = ("top", "bottom", "left", "right")
 _OPPOSITE = {"top": "bottom", "bottom": "top", "left": "right", "right": "left"}
 
-# 切り出す区間: (長さの向きの始まり, 終わり, 元の場所に残すか)
-Cut = Tuple[float, float, bool]
+# 切り出す区間: (長さの向きの始まり, 終わり, 元の場所に残すか, 枠を持っていく文字の id)
+Cut = Tuple[float, float, bool, int]
 
 
 # ── 罫線の見分け方 ──
@@ -158,14 +159,20 @@ def _thickness(rule: Element) -> float:
 
 @dataclass(frozen=True)
 class Cell:
-    """文字を囲む 4 本の罫線と、罫線の中心で囲んだ箱。`shared` は、向こう側にも別のセルがある辺。"""
+    """文字を囲む 4 本の罫線と、罫線の中心で囲んだ箱。
+
+    `owner` は枠を持っていく文字の id (動かした片の `frame_for` に書く)。`shared` は向こう側にも
+    別のセルがある辺、`carried` は前の移動で付いてきた片 (`frame_for` が動かす文字) の辺。
+    """
 
     top: Element
     bottom: Element
     left: Element
     right: Element
     box: Rect
+    owner: int = 0
     shared: Tuple[str, ...] = ()
+    carried: Tuple[str, ...] = ()
 
 
 # ページの罫線の候補: (要素, 縦線か, 線の箱)
@@ -185,17 +192,24 @@ def _page_lines(page: Page) -> List[_Line]:
 
 def find_cell(page: Page, text: TextElement) -> Optional[Cell]:
     """`text` を上下左右から囲む、切り出せる 4 本の罫線。そろわなければ None。"""
-    return _cell_in(_page_lines(page), text.bbox, set())
+    return _cell_in(_page_lines(page), text, set(), {text.id})
 
 
-def _cell_in(lines: Sequence[_Line], box: Rect, moving_ids: Set[int]) -> Optional[Cell]:
-    """文字の箱 `box` を囲むセル。辺ごとの罫線の採り方は `_pick`。
+def _frame_for(el: Element) -> Optional[int]:
+    return getattr(el, "frame_for", None)
+
+
+def _cell_in(
+    lines: Sequence[_Line], text: TextElement, moving_ids: Set[int], text_ids: Set[int]
+) -> Optional[Cell]:
+    """文字 `text` を囲むセル。辺ごとの罫線の採り方は `_pick`。`text_ids` は一緒に動かす文字の id。
 
     採った 4 本がセルを閉じていなければ (下線だけ・縦線が途中で切れている) None。
     """
-    hits = {side: _hits(lines, box, side) for side in _SIDES}
-    frame = _tight_frame(hits)
-    picked = {side: _pick(hits[side], moving_ids, frame, side) for side in _SIDES}
+    picked = {}
+    for side in _SIDES:
+        hits = _hits(lines, text.bbox, side)
+        picked[side] = _pick(hits, moving_ids, text.id, text_ids)
     if any(el is None or not is_cuttable(el) for el in picked.values()):
         return None
     top, bottom, left, right = (picked[side] for side in _SIDES)
@@ -204,13 +218,13 @@ def _cell_in(lines: Sequence[_Line], box: Rect, moving_ids: Set[int]) -> Optiona
     )
     if not all(_closes(picked[side], cell_box) for side in _SIDES):
         return None
-    tight = frame is not None and all(picked[k] is frame[k] for k in _SIDES)
+    carried = tuple(k for k in _SIDES if _frame_for(picked[k]) in text_ids)
     shared = tuple(
         side
         for side in _SIDES
-        if _has_neighbor(lines, picked[side], side, cell_box, tight=tight)
+        if _has_neighbor(lines, picked[side], side, cell_box, carried=bool(carried))
     )
-    return Cell(top, bottom, left, right, cell_box, shared)
+    return Cell(top, bottom, left, right, cell_box, text.id, shared, carried)
 
 
 def _hits(lines: Sequence[_Line], box: Rect, side: str) -> List[_Hit]:
@@ -220,86 +234,30 @@ def _hits(lines: Sequence[_Line], box: Rect, side: str) -> List[_Hit]:
 
 
 def _pick(
-    hits: List[_Hit],
-    moving_ids: Set[int],
-    frame: Optional[Dict[str, Element]],
-    side: str,
+    hits: List[_Hit], moving_ids: Set[int], text_id: int, text_ids: Set[int]
 ) -> Optional[Element]:
-    """`side` の辺にする罫線。次の順に採る。
+    """辺にする罫線。次の順に採る (それぞれ、当たるものの中で一番近いもの)。
 
     1. 動かす対象に入っている罫線 (前の移動で付いてきて、選択に加わった枠)
-    2. 文字をぴったり囲む独立した 4 本 (`_tight_frame`) の 1 本
+    2. `frame_for` がこの文字の罫線、次に、一緒に動かすほかの文字の罫線 (前の移動で付いてきた枠)
     3. 一番近い罫線 (同じ距離なら短い方)
 
-    1 と 2 は、それより近くに元の共有の罫線があっても採る。動かした枠のすぐそばには元の表の線が
-    残っていて、近い方を採ると隣のセルまで切ってしまう。
+    1 と 2 は、それより近くに元の表の罫線があっても採る。動かした枠のそばには元の表の線が残って
+    いて、近い方を採ると隣のセルまで切ってしまう。
     """
     if not hits:
         return None
-    mine = [h for h in hits if h[3].id in moving_ids]
-    if mine:
-        return mine[0][3]
-    if frame is not None:
-        return frame[side]
+    for wanted in (
+        lambda el: el.id in moving_ids,
+        lambda el: _frame_for(el) == text_id,
+        lambda el: _frame_for(el) in text_ids,
+    ):
+        mine = [h for h in hits if wanted(h[3])]
+        if mine:
+            return mine[0][3]
     best = hits[0][0]
     ties = [h for h in hits if h[0] <= best + _TIE_PT]
     return min(ties, key=lambda h: h[2] - h[1])[3]
-
-
-def _tight_frame(hits: Dict[str, List[_Hit]]) -> Optional[Dict[str, Element]]:
-    """文字を囲む、端が互いの角で終わる切り出せる 4 本の組 (近い順に探して最初のもの)。
-
-    前の移動で切り出した枠と、1 セルずつの線分で描いた表のセルがこれに当たる。表をまたぐ線で
-    描いた表の外枠もこの形になるが、内側に仕切り (`_divided`) があるので採らない。
-    """
-    rules = {side: [h[3] for h in hits[side] if is_cuttable(h[3])] for side in _SIDES}
-    for top in rules["top"]:
-        lo, hi = _span(top)
-        lefts = [v for v in rules["left"] if _ends_at(lo, v)]
-        rights = [v for v in rules["right"] if _ends_at(hi, v)]
-        for left, right, bottom in itertools.product(lefts, rights, rules["bottom"]):
-            frame = {"top": top, "bottom": bottom, "left": left, "right": right}
-            if _is_tight(frame) and not _divided(frame, hits):
-                return frame
-    return None
-
-
-def _ends_at(coord: float, rule: Element) -> bool:
-    """長さの向きの端 `coord` が、直交する罫線 `rule` の太さの中 (と少しの余り) にあるか。"""
-    return abs(coord - _center(rule)) <= _thickness(rule) / 2 + _CORNER_PT
-
-
-def _is_tight(f: Dict[str, Element]) -> bool:
-    """4 本の端が、すべて互いの角で終わるか。"""
-    (t0, t1), (b0, b1) = _span(f["top"]), _span(f["bottom"])
-    (l0, l1), (r0, r1) = _span(f["left"]), _span(f["right"])
-    return all(
-        (
-            _ends_at(t0, f["left"]),
-            _ends_at(t1, f["right"]),
-            _ends_at(b0, f["left"]),
-            _ends_at(b1, f["right"]),
-            _ends_at(l0, f["top"]),
-            _ends_at(l1, f["bottom"]),
-            _ends_at(r0, f["top"]),
-            _ends_at(r1, f["bottom"]),
-        )
-    )
-
-
-def _divided(frame: Dict[str, Element], hits: Dict[str, List[_Hit]]) -> bool:
-    """枠の内側に、文字との間を仕切る罫線があるか (枠より文字に近く、長さが枠の辺に収まる線)。
-
-    枠を動かした直後に、枠の中を通る元の表の線は、枠の外まで伸びているので仕切りに数えない。
-    """
-    for side, rule in frame.items():
-        lo, hi = _span(rule)
-        gap = next(h[0] for h in hits[side] if h[3] is rule)
-        for d, a, b, el in hits[side]:
-            inside = a >= lo - _COVER_SLACK_PT and b <= hi + _COVER_SLACK_PT
-            if el is not rule and d < gap - _TIE_PT and inside:
-                return True
-    return False
 
 
 def _distance(line: _Line, box: Rect, side: str) -> Optional[_Hit]:
@@ -323,13 +281,13 @@ def _distance(line: _Line, box: Rect, side: str) -> Optional[_Hit]:
 
 
 def _has_neighbor(
-    lines: Sequence[_Line], rule: Element, side: str, box: Rect, *, tight: bool
+    lines: Sequence[_Line], rule: Element, side: str, box: Rect, *, carried: bool
 ) -> bool:
     """辺の向こうにも別のセルがあるか。辺の両端の角から、辺の外側へ伸びる直交の線があれば、ある。
 
     表をまたぐ線の表では、隣の線は角を通り抜ける。1 セルずつの線分の表では、隣のセルの線分が角で
-    始まる。ぴったり囲む枠 (`tight`) では、角で始まる線だけを数える: 少し動かした枠の角には元の表の
-    線が通り抜けていることがあるが、その向こうは元のセルで、この枠の隣ではない。
+    始まる。前の移動で付いてきた枠 (`carried`) では、角で始まる線だけを数える: 動かした枠の角には
+    元の表の線が通り抜けていることがあるが、その向こうは元のセルで、この枠の隣ではない。
     """
     edge = _center(rule)
     margin = _thickness(rule) / 2 + _REACH_PT
@@ -352,7 +310,7 @@ def _has_neighbor(
             continue
         starts_here = abs(inner - edge) <= margin
         passes = (inner > edge) if outward_neg else (inner < edge)
-        if starts_here or (passes and not tight):
+        if starts_here or (passes and not carried):
             return True
     return False
 
@@ -372,12 +330,13 @@ def cells_for(page: Page, moving: Sequence[Element]) -> List[Cell]:
     出てしまう。
     """
     moving_ids = {e.id for e in moving}
+    texts = [e for e in moving if isinstance(e, TextElement)]
+    text_ids = {e.id for e in texts}
     lines = _page_lines(page)
     cells: Dict[Tuple[int, ...], Cell] = {}
-    for el in moving:
-        if not isinstance(el, TextElement):
-            continue
-        cell = _cell_in(lines, el.bbox, moving_ids)
+    # 1 つのセルに文字が何個あっても、枠の持ち主 (`owner`) は z の一番小さい文字にする
+    for el in sorted(texts, key=lambda e: (e.z, e.id)):
+        cell = _cell_in(lines, el, moving_ids, text_ids)
         if cell is not None:
             key = tuple(getattr(cell, side).id for side in _SIDES)
             cells.setdefault(key, cell)
@@ -405,6 +364,7 @@ def plan_cuts(cells: List[Cell], moving_ids: Set[int]) -> Dict[int, List[Cut]]:
     区間はセルの角で、直交する罫線の太さの半分ずつ外へ広げる (広げないと角が欠ける)。
     並んだ 2 つのセルを一緒に動かすと、間の辺は 2 つのセルから 1 回ずつ挙がるので、1 回の
     切り出しにまとめ、元の場所には残さない。既に動かす対象に入っている罫線は切り出さない。
+    前の移動で付いてきた片の辺 (`carried`) は、切らずに全長を持っていく。
     """
     by_rule: Dict[int, List[Tuple[float, float, str, Cell]]] = {}
     for cell in cells:
@@ -419,6 +379,8 @@ def plan_cuts(cells: List[Cell], moving_ids: Set[int]) -> Dict[int, List[Cut]]:
 
 def _cut_span(cell: Cell, side: str) -> Tuple[float, float]:
     """`side` の辺の、長さの向きの区間 (角で直交する罫線の太さの半分ずつ広げる)。"""
+    if side in cell.carried:
+        return _span(getattr(cell, side))
     if side in ("top", "bottom"):
         a, b = cell.left, cell.right
     else:
@@ -436,9 +398,12 @@ def _rule_cuts(entries: List[Tuple[float, float, str, Cell]]) -> List[Cut]:
         j = _facing(entries, i)
         if j is not None:
             used.add(j)
-            cuts.append((min(lo, entries[j][0]), max(hi, entries[j][1]), False))
+            cuts.append(
+                (min(lo, entries[j][0]), max(hi, entries[j][1]), False, cell.owner)
+            )
             continue
-        cuts.append((lo, hi, side in cell.shared))
+        keep = side in cell.shared and side not in cell.carried
+        cuts.append((lo, hi, keep, cell.owner))
     return cuts
 
 
@@ -463,7 +428,7 @@ def split_rule(
 
     残す区間 (`keep`) は元の場所にも残し、残さない区間は元の線から抜く。元の要素の id を持つ片は
     1 つだけで、残る片があればその先頭、無ければ動かす片の先頭になる (呼び手がその要素を縮める)。
-    ほかは新しい id の写しで、z は元と同じ。
+    ほかは新しい id の写しで、z は元と同じ。動かす片の `frame_for` には、区間の文字の id を書く。
 
         元の線   |-----------------------------|
         cuts            [===keep===]  [==no==]
@@ -471,14 +436,16 @@ def split_rule(
         動かす片        [==========]  [======]          (新しい id)
     """
     start, end = _span(rule)
-    moves = [(max(lo, start), min(hi, end)) for lo, hi, _keep in cuts]
-    moves = [(a, b) for a, b in moves if b - a >= _MIN_PIECE_PT]
-    removed = [(max(lo, start), min(hi, end)) for lo, hi, keep in cuts if not keep]
+    moves = [(max(lo, start), min(hi, end), owner) for lo, hi, _keep, owner in cuts]
+    moves = [m for m in moves if m[1] - m[0] >= _MIN_PIECE_PT]
+    removed = [(max(lo, start), min(hi, end)) for lo, hi, keep, _o in cuts if not keep]
     stays = [
         (a, b) for a, b in _complement(start, end, removed) if b - a >= _MIN_PIECE_PT
     ]
     ids = [rule.id] + [new_id() for _ in range(len(stays) + len(moves) - 1)]
-    pieces = [_piece(rule, a, b, i) for (a, b), i in zip(stays + moves, ids)]
+    pieces = [_piece(rule, a, b, i) for (a, b, *_o), i in zip(stays + moves, ids)]
+    for piece, (_a, _b, owner) in zip(pieces[len(stays) :], moves):
+        piece.frame_for = owner
     return pieces[: len(stays)], pieces[len(stays) :]
 
 
