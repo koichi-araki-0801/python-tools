@@ -254,7 +254,7 @@ def test_parse_pages_finds_the_file_after_another_is_removed(empty):
 
 
 def test_page_parse_error_degrades_page_instead_of_blocking(empty, monkeypatch):
-    """1 ページの解析が例外を出しても、そのページを中身なしの劣化扱いにして先へ進む。
+    """1 ページの解析が例外を出しても、そのページを同じ大きさの白紙にして先へ進む。
 
     例外のまま返すと `parsePages` が毎回同じページで失敗し、後ろのページが解析されない。
     """
@@ -268,8 +268,12 @@ def test_page_parse_error_degrades_page_instead_of_blocking(empty, monkeypatch):
     monkeypatch.setattr(pdf_engine, "_extract_page", flaky)
     doc = _open(empty, 3)
     assert call(empty, "parsePages", fileId=doc.file_id)["parsed"] == 3
-    assert [pg.truncated for pg in doc.pages] == [False, True, False]
+    assert [pg.failed for pg in doc.pages] == [False, True, False]
     assert doc.pages[1].elements == [] and doc.pages[1].parsed
+    sizes = {(pg.width_pt, pg.height_pt) for pg in doc.pages}
+    assert len(sizes) == 1 and (0, 0) not in sizes
+    st = call(empty, "state")
+    assert (st["failedPages"], st["truncated"]) == (1, 0)
 
 
 # ---- 辞書の一致数の覚え置き ----

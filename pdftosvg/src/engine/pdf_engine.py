@@ -297,6 +297,14 @@ class _LazyPdf:
         """`index` 番目のページを解析する。全ページ一括 (`load_document`) と同じ結果を返す。"""
         return _extract_page(self._pdf[index], index, raster, elements)
 
+    def failed_page(self, index: int) -> Page:
+        """解析できなかったページの代わりにする、同じ大きさの白紙。大きさも取れなければ A4。"""
+        try:
+            rect = self._pdf[index].rect
+        except Exception:  # noqa: BLE001 - 壊れたページは開くだけでも例外が出うる
+            rect = pymupdf.paper_rect("a4")
+        return Page(index, rect.width, rect.height, failed=True)
+
     def close(self) -> None:
         if not self._pdf.is_closed:
             self._pdf.close()

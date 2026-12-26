@@ -66,6 +66,7 @@ import {
   // なったりするので、黙っておかない。件数が前に知らせたときから変わったものだけを出す。
   var NOTICES = {
     truncated: function (n) { return n + " ページが要素数の上限を超えたため、一部の要素を読み飛ばしました"; },
+    failedPages: function (n) { return n + " ページを解析できませんでした。白紙のまま書き出されます"; },
     noBackground: function (n) { return n + " ページは大きすぎて背景画像を生成できませんでした"; },
     ocrPages: function (n) { return "画像 + OCR 文字のページを " + n + " ページ検出しました。置換箇所は画像の上に四角と文字を重ねます"; },
     unreadableText: function (n) { return n + " ページに、文字を読み取れないフォントがあります（PDF に文字の対応表がありません）。元の PDF と見比べてください"; },

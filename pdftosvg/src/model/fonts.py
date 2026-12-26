@@ -256,6 +256,14 @@ _reg(["BIZUDMincho", "BIZ UDMincho", "BIZUDPMincho", "BIZ UDPMincho"], "Noto Ser
 _STYLE_TOKENS: List[Tuple[str, Optional[int], bool]] = [
     ("bolditalic", 700, True),
     ("boldoblique", 700, True),
+    # 下の bold / light より先に見る。後だと「extra」などが残り、書体の名前が表と合わなくなる。
+    # semilight は 350 だが、100 刻みでない太さを Office が読めないので 300 にする
+    ("extrabold", 800, False),
+    ("ultrabold", 800, False),
+    ("extralight", 200, False),
+    ("ultralight", 200, False),
+    ("semilight", 300, False),
+    ("demilight", 300, False),
     ("debold", 600, False),  # モリサワ DeBold ≒ DemiBold
     ("exbold", 800, False),
     ("demibold", 600, False),

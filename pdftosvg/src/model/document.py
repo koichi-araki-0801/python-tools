@@ -30,6 +30,9 @@ class Page:
     # `MAX_PAGE_ELEMENTS` / `_MAX_TOTAL_ELEMENTS`)。UI が「一部を読み飛ばした」と伝える
     # ための印で、無言で欠落させないために持つ。
     truncated: bool = False
+    # 解析で例外が出て、中身を取り出せなかったか。白紙のまま書き出すので、`truncated` と同じ
+    # 通知経路で伝える。
+    failed: bool = False
     # ToUnicode の無いフォントの文字を Unicode へ戻せなかったか (戻す元のフォントが見つからない・
     # 幅が合わない・GID が表に無い)。化けた文字が残っている印で、`web/rpc_methods.py` の
     # `_rpc_state` が `unreadableText` として数え `app.js` がトーストで伝える

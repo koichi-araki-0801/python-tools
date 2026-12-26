@@ -121,15 +121,15 @@ class WebSession:
         try:
             pg = doc.lazy.parse(page_in_file, self.raster_budget, self.element_budget)
         except Exception:  # noqa: BLE001
-            # 1 ページが解析できなくても、ファイル全体を止めない。中身なしの劣化ページ
-            # (`truncated`) に差し替えて先へ進む。例外のままにすると `parsePages` が毎回
+            # 1 ページが解析できなくても、ファイル全体を止めない。同じ大きさの白紙
+            # (`failed`) に差し替えて先へ進む。例外のままにすると `parsePages` が毎回
             # 同じページで失敗し、後ろのページがいつまでも解析されない。
             _log.exception(
                 "ページを解析できませんでした: %s p%d",
                 doc.source_path,
                 page_in_file + 1,
             )
-            pg = Page(index=page_in_file, width_pt=0.0, height_pt=0.0, truncated=True)
+            pg = doc.lazy.failed_page(page_in_file)
         taken = self._taken.setdefault(doc.file_id, [0, 0])
         taken[0] += before[0] - self.element_budget.remaining
         taken[1] += before[1] - self.raster_budget.remaining
