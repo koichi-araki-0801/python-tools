@@ -246,14 +246,16 @@ function extractPercentText(tspans, name, percentAttr) {
  *    他の手順ではキャンバスが見えないので、効いたかどうか分からないまま状態が動く。
  *  - 保存は保存画面 (手順 3) でも、開くはどの手順でも受理する。その手順の主目的そのもの。
  *
- *  @param {{tagName?: string, isContentEditable?: boolean}|null|undefined} active フォーカス要素
+ *  @param {{tagName?: string, type?: string, isContentEditable?: boolean}|null|undefined} active フォーカス要素
  *  @param {number} phase ウィザードの手順 (1=開く / 2=調整 / 3=保存)
  *  @param {"document"|"save"|"open"} scope ショートカットの適用範囲
  *  @returns {boolean} 受理してよいか
  */
 function acceptsShortcut(active, phase, scope) {
   const tag = active && active.tagName ? String(active.tagName).toUpperCase() : "";
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") { return false; }
+  // スライダは文字を打つ欄ではないので、触った直後でもショートカットを受け付ける
+  const typing = tag === "INPUT" && String(active.type).toLowerCase() !== "range";
+  if (typing || tag === "TEXTAREA" || tag === "SELECT") { return false; }
   if (active && active.isContentEditable) { return false; }
   if (scope === "open") { return true; }
   if (scope === "save") { return phase >= 2; }

@@ -144,6 +144,17 @@ def test_acceptsshortcut_no_scope_accepted_while_input_focused(utils):
     assert result == [False] * len(cases)
 
 
+def test_acceptsshortcut_slider_is_not_a_typing_field(utils):
+    """長体のスライダに触った直後も、保存・開く・取り消しが効く。"""
+    slider = {"tagName": "INPUT", "type": "range", "isContentEditable": False}
+    result = js(
+        utils,
+        "cases => cases.map(([el, phase, scope]) => window.__u.acceptsShortcut(el, phase, scope))",
+        [[slider, 2, scope] for scope in ("document", "save", "open")],
+    )
+    assert result == [True, True, True]
+
+
 def test_acceptsshortcut_document_scope_accepted_only_at_phase2(utils):
     body_el = {"tagName": "BODY", "isContentEditable": False}
     cases = [

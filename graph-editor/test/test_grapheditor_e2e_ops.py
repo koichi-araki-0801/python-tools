@@ -175,8 +175,8 @@ def _open_two(page):
         async (svg) => {
             const ed = window.__editor;
             ed.items = [
-                { name: "first.svg", id: 1, content: svg, edited: false },
-                { name: "second.svg", id: 2, content: svg, edited: false },
+                { name: "first.svg", id: 1, content: svg },
+                { name: "second.svg", id: 2, content: svg },
             ];
             ed._itemSeq = 2;
             await ed.load(ed.items[0]);
@@ -535,3 +535,99 @@ def test_leader_start_is_left_alone_when_names_do_not_match_up(e2e_page):
     page = e2e_page
     _load(page, _same_names(3))
     assert _starts(page) == [[405, 129], [165, 225], [10, 10]]
+
+
+# ── 長体のスライダ ──
+
+
+def _select_alpha(page):
+    page.locator('#labels g[data-name="Alpha"] .label-hit').click()
+    return page.locator("#scaleRange")
+
+
+def _scale(page):
+    return page.evaluate("() => window.__editor.labels[0].nameScaleX")
+
+
+@pytest.mark.parametrize("how", ["Control+z", "reset"])
+def test_slider_follows_undo_and_reset(e2e_page, how):
+    page = e2e_page
+    slider = _select_alpha(page)
+    slider.focus()
+    page.keyboard.press("Home")
+    assert _scale(page) == 0.7
+    if how == "reset":
+        page.click('button[data-act="resetOne"]')
+    else:
+        page.keyboard.press(how)
+    assert _scale(page) == 1
+    # 画面は次の描き直しで変わる
+    page.wait_for_function("() => document.querySelector('#scaleRange').value === '1'")
+    assert page.locator("#scaleVal").inner_text() == "100%"
+
+
+def test_holding_an_arrow_key_on_the_slider_is_one_step(e2e_page):
+    page = e2e_page
+    _select_alpha(page).focus()
+    before = page.evaluate("() => window.__editor.history.length")
+    page.keyboard.down("ArrowLeft")
+    for _ in range(4):
+        page.keyboard.down("ArrowLeft")  # 押しっぱなしの繰り返し
+    page.keyboard.up("ArrowLeft")
+    assert _scale(page) == pytest.approx(0.95)
+    assert page.evaluate("() => window.__editor.history.length") == before + 1
+    # スライダの矢印キーで、ラベルは動かない
+    assert _alpha(page)["x"] == 0
+
+
+# ── 描き直しの前の操作 ──
+
+
+def test_moving_then_selecting_another_label_keeps_the_move(e2e_page):
+    """描き直しを待つ間に別のラベルを選んでも、動かした分が保存に入る。"""
+    page = e2e_page
+    saved = page.evaluate("""() => {
+        const ed = window.__editor;
+        ed.selectLabel(ed.labels[0]);
+        ed.nudge(30, 20);
+        ed.selectLabel(ed.labels[1]);
+        return ed.bakeSvg();
+    }""")
+    assert 'x="559"' in saved
+
+
+def test_undo_is_ignored_while_dragging(e2e_page):
+    page = e2e_page
+    box = page.locator('#labels g[data-name="Alpha"] .label-hit').bounding_box()
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x - 20, y, steps=2)
+    page.keyboard.press("Control+z")
+    page.mouse.move(x - 40, y, steps=2)
+    page.mouse.up()
+    assert _alpha(page)["x"] != 0
+    page.keyboard.press("Control+z")
+    assert _alpha(page)["x"] == 0
+
+
+# ── Edge の動作を止めるキー ──
+
+
+@pytest.mark.parametrize("phase", [1, 2])
+@pytest.mark.parametrize("key", ["s", "o", "r"])
+def test_browser_dialogs_do_not_open(e2e_page, phase, key):
+    """Edge の保存とファイルを開く画面は、会社の環境で画面ごと落ちることがある。"""
+    page = e2e_page
+    prevented = page.evaluate(
+        """([phase, key]) => {
+            const ed = window.__editor;
+            ed.goPhase(phase);
+            ed.openFiles = ed.save = () => {};
+            const e = new KeyboardEvent("keydown", { key, ctrlKey: true, cancelable: true });
+            window.dispatchEvent(e);
+            return e.defaultPrevented;
+        }""",
+        [phase, key],
+    )
+    assert prevented

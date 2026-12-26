@@ -147,14 +147,28 @@ ${LEGEND_HTML}
  *  `style.backgroundColor` へ**プロパティ代入**する。`setAttribute("style", ...)` は
  *  不可 — markup 脱出は防げても `red;background-image:url(https://…)` で宣言を継ぎ足され
  *  外部フェッチが立つ (CSSOM のプロパティ代入なら不正値が黙って無視される)。 */
-function fillInspector(ed, box, s) {
-  const hasLeader = s.leaderPts.length >= 2;
-  const hasBend = s.leaderPts.length >= 3;
-
+/** パネルの値 (名前・色・長体) を入れる。作り直さないときも毎回呼ぶ (元に戻す・リセットの後に、
+ *  スライダと % が古いまま残らないように) */
+function fillValues(ed, box, s) {
   const sw = box.querySelector(".selname .sw");
   if (sw) { sw.style.backgroundColor = safeCssColor(ed.sliceColor(s.slice)) ?? "var(--sunk)"; }
   const nm = box.querySelector(".selname .nm");
   if (nm) { nm.textContent = s.percentText ? `${s.name} ${s.percentText}` : s.name; }
+
+  const range = box.querySelector("#scaleRange");
+  if (range) {
+    range.min = String(CONFIG.condenseMin);
+    range.step = String(CONFIG.condenseStep);
+    range.value = String(s.nameScaleX);
+  }
+  const valEl = box.querySelector("#scaleVal");
+  if (valEl) { valEl.textContent = `${Math.round(s.nameScaleX * 100)}%`; }
+}
+
+/** 作り直したパネルのボタンに、今の状態を映す。変わったら作り直すので、1 回だけ呼ぶ */
+function fillButtons(box, s) {
+  const hasLeader = s.leaderPts.length >= 2;
+  const hasBend = s.leaderPts.length >= 3;
 
   // 引出線の「表示」は leader が無ければ追加(`leaderAdd`)、有れば表示(`leaderOn`)。
   const pressed = {
@@ -176,22 +190,13 @@ function fillInspector(ed, box, s) {
 
   const dep = box.querySelector('.ctl[data-dep="leader"]');
   if (dep) { dep.classList.toggle("off", !hasLeader); }
-
-  const range = box.querySelector("#scaleRange");
-  if (range) {
-    range.min = String(CONFIG.condenseMin);
-    range.step = String(CONFIG.condenseStep);
-    range.value = String(s.nameScaleX);
-  }
-  const valEl = box.querySelector("#scaleVal");
-  if (valEl) { valEl.textContent = `${Math.round(s.nameScaleX * 100)}%`; }
 }
 
-/** インスペクタの構造を表すシグネチャ (座標 `dx`/`dy` は含めない = 構造再構築の対象外) */
+/** インスペクタの構造を表すシグネチャ。座標と長体の率は含めない (値だけを `fillValues` が入れ直す) */
 function inspectorSignature(ed) {
   const s = ed.selected;
   if (!s) { return "none"; }
-  return [ed.labels.indexOf(s), s.leaderPts.length, s.leaderVisible, s.fill === WHITE, s.lineCount, s.nameScaleX].join("|");
+  return [ed.labels.indexOf(s), s.leaderPts.length, s.leaderVisible, s.fill === WHITE, s.lineCount].join("|");
 }
 
 /** 構造シグネチャが変わった時だけパネルを作り直す */
@@ -200,6 +205,8 @@ function renderInspector(ed) {
   if (sig !== ed._inspSig) {
     ed._inspSig = sig;
     buildInspector(ed);
+  } else if (ed.selected) {
+    fillValues(ed, ed.dom.inspectorBody, ed.selected);
   }
   syncRail(ed);
 }
@@ -212,9 +219,10 @@ function buildInspector(ed) {
     return;
   }
   const box = document.createElement("div");
-  // 定数スケルトンなので `innerHTML` で良い。動的な値は `fillInspector` が DOM API で入れる。
+  // 定数スケルトンなので `innerHTML` で良い。動的な値は `fillValues` と `fillButtons` が DOM API で入れる。
   box.innerHTML = INSPECTOR_BODY_HTML;
-  fillInspector(ed, box, s);
+  fillValues(ed, box, s);
+  fillButtons(box, s);
   box.querySelectorAll("button[data-act]").forEach((btn) => {
     btn.addEventListener("click", () => ed.inspectorAction(btn.getAttribute("data-act")));
   });
@@ -226,7 +234,8 @@ function buildInspector(ed) {
     let pushed = false;
     const begin = () => { pushed = false; };
     range.addEventListener("pointerdown", begin);
-    range.addEventListener("keydown", begin);
+    // 押しっぱなしの繰り返しは、1 つの操作にまとめる
+    range.addEventListener("keydown", (e) => { if (!e.repeat) { begin(); } });
     range.addEventListener("input", () => {
       if (!ed.selected) { return; }
       if (!pushed) { ed.pushHistory(); pushed = true; }

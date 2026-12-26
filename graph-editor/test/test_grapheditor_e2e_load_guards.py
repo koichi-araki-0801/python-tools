@@ -169,8 +169,8 @@ def test_aborted_load_leaves_no_editing_mark_on_the_rail(e2e_page):
         async ({ ok, bad }) => {
             const ed = window.__editor;
             ed.items = [
-                { name: "first.svg", id: 1, content: ok, edited: false },
-                { name: "second.svg", id: 2, content: bad, edited: false },
+                { name: "first.svg", id: 1, content: ok },
+                { name: "second.svg", id: 2, content: bad },
             ];
             ed._itemSeq = 2;
             await ed.load(ed.items[0]);

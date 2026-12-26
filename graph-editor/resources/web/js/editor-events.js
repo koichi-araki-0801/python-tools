@@ -13,6 +13,7 @@ function bindEvents(ed) {
   wireOpen(ed);
   wireToolbar(ed);
   wireWizard(ed);
+  blockBrowserKeys();
   wireKeyboard(ed);
 }
 
@@ -71,12 +72,15 @@ function wireWizard(ed) {
 
 // ── 4. キーボード (ショートカット / 矢印ナッジ) ──
 
-function wireKeyboard(ed) {
-  // 再読み込みのキーは、どこにいても効かなくする。調整は画面の側にしか無いので、押し間違えると消える
+/** Edge の動作に使われて困るキーを、どこにいても止める。再読み込みは、画面の側にしか無い調整が
+ *  消える。保存とファイルを開く画面 (Ctrl+S・Ctrl+O) は、VDI で画面ごと落ちる。 */
+function blockBrowserKeys() {
   window.addEventListener("keydown", (e) => {
-    if (e.key === "F5" || (e.ctrlKey && e.key.toLowerCase() === "r")) { e.preventDefault(); }
+    if (e.key === "F5" || (e.ctrlKey && /^[rso]$/i.test(e.key))) { e.preventDefault(); }
   }, true);
+}
 
+function wireKeyboard(ed) {
   window.addEventListener("keydown", (e) => {
     // 受理条件は `utils.js` の `acceptsShortcut` に集約する。判定を各ショートカットの中へ
     // 散らすと、足すたびにガードを書き忘れる (現に矢印だけがフォーカスを見ていた)。
@@ -85,15 +89,11 @@ function wireKeyboard(ed) {
     const k = e.key.toLowerCase();
 
     if (ctrl && k === "o") {
-      if (!acceptsShortcut(active, ed.phase, "open")) { return; }
-      e.preventDefault();
-      ed.openFiles();
+      if (acceptsShortcut(active, ed.phase, "open")) { ed.openFiles(); }
       return;
     }
     if (ctrl && k === "s") {
-      if (!acceptsShortcut(active, ed.phase, "save")) { return; }
-      e.preventDefault();
-      ed.save();
+      if (acceptsShortcut(active, ed.phase, "save")) { ed.save(); }
       return;
     }
 
@@ -115,7 +115,7 @@ function wireKeyboard(ed) {
       ed.selectLabel(null);
       return;
     }
-    if (!ed.selected) { return; }
+    if (!ed.selected || (active && active.type === "range")) { return; } // スライダの矢印キーは値を動かす
     const step = e.shiftKey ? CONFIG.nudgeStepFast : CONFIG.nudgeStep;
     const map = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
     if (map[e.key]) {

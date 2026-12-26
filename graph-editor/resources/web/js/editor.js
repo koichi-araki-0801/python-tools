@@ -54,6 +54,7 @@ class Editor {
     // 描画スケジューラ (rAF + dirty フラグ)
     this._dirty = { dom: false, overlay: false, inspector: false };
     this._frame = 0;         // rAF ハンドル (0=未予約)
+    this._dragging = false;  // ドラッグの途中か (途中で元に戻すと、続きの移動が履歴に残らない)
     // インスペクタの構造再構築判定
     this._inspSig = null;
     // オーバーレイのハンドル要素キャッシュ + 構造再構築判定
@@ -275,14 +276,14 @@ class Editor {
   }
 
   undo() {
-    if (!this.history.length) { return; }
+    if (!this.history.length || this._dragging) { return; }
     // 復元前の現在状態を redo へ退避
     this.redoStack.push(this.labels.map((s) => s.snapshot()));
     this.restoreState(this.history.pop());
   }
 
   redo() {
-    if (!this.redoStack.length) { return; }
+    if (!this.redoStack.length || this._dragging) { return; }
     // 復元前の現在状態を undo へ積み戻す (undo と対称)
     this.recordState();
     this.restoreState(this.redoStack.pop());
@@ -314,6 +315,7 @@ class Editor {
     const inv = this.svg.getScreenCTM().inverse();
     const start = this.toSvgPoint(evt, inv);
     let pushed = false;
+    this._dragging = true;
     const move = (e) => {
       const p = this.toSvgPoint(e, inv);
       const dx = p.x - start.x;
@@ -322,6 +324,7 @@ class Editor {
       onMove(dx, dy);
     };
     const up = () => {
+      this._dragging = false;
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", up);
@@ -367,6 +370,7 @@ class Editor {
 
   selectLabel(s) {
     if (this.selected === s) { return; }
+    this.flushNow(); // 描き直しの対象は選択中のラベルなので、替える前に済ませる
     // 予約 `data-editor-sel`(class ではなく)を使う: `class` は出口 `sanitizeSvg` が
     // 値無検査で通す許可属性なので、素のクラス名だと列挙漏れが検知網の外へ出る。
     if (this.selected) { this.selected.g.removeAttribute("data-editor-sel"); }
