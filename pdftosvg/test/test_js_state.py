@@ -30,7 +30,7 @@ _RESET = """
   apply({});
   Object.assign(st.S, {
     phase: 2, page: 0, filterFor: { 2: "matched", 3: "all" }, collapsed: {},
-    expMode: "all", expFile: 0, expFormat: "svg", gray: false, figCand: {}, figSel: {},
+    expMode: "all", expFile: 0, expFormat: "svg", gray: false, grayOut: false, figCand: {}, figSel: {},
     tool: null, coverSel: null, borderSel: null, moveSel: null, dragMoved: false,
     dictCount: null,
   });
@@ -267,6 +267,23 @@ def test_zip_name(st, gray, files, name):
     st.evaluate("(gray) => { st.S.gray = gray; }", gray)
     items = [{"fileIndex": f, "pageInFile": 0} for f in files]
     assert st.evaluate("(items) => st.zipName(items)", items) == name
+
+
+def test_out_gray_names(st):
+    """「グレースケールで書き出す」は手順 4 だけで効き、名前に `_gray` を挟む。"""
+    items = [{"fileIndex": 0, "pageInFile": 0}] * 2
+    names = (
+        "() => [st.svgNameTail({fileIndex: 0, pageInFile: 0}), st.zipName(%s)]" % items
+    )
+    st.evaluate("st.S.grayOut = true; st.S.phase = 3")
+    assert st.evaluate("st.outGray()") is False
+    assert st.evaluate(names) == ["_p1", "a_svg.zip"]
+    st.evaluate("st.S.phase = 4")
+    assert st.evaluate("st.outGray()") is True
+    assert st.evaluate(names) == ["_p1_gray", "a_gray_svg.zip"]
+    st.evaluate("st.S.grayOut = false")
+    assert st.evaluate("st.outGray()") is False
+    assert st.evaluate(names) == ["_p1", "a_svg.zip"]
 
 
 def test_pdf_jobs_group_by_file_keeping_order(st):

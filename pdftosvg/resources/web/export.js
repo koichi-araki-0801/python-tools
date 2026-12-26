@@ -5,7 +5,7 @@
 import { esc, errText, toast, setHint, downloadBlob, b64ToBytes } from "./dom.js";
 import { parseSpec } from "./geometry.js";
 import {
-  S, pageArgs, allParsed, exportPageList, expCount, zipName, chunkBySize, pdfJobs, exportFormat, svgNameTail,
+  S, pageArgs, allParsed, exportPageList, expCount, zipName, chunkBySize, pdfJobs, exportFormat, svgNameTail, outGray,
   figSelOf, figCount, exportFigureList, matchTotals, editTotals,
 } from "./state.js";
 import { buildFigSelist } from "./figure.js";
@@ -24,6 +24,10 @@ function wireExportPane() {
     expName.edited = true;
     if (S.gray) { buildFigSelist("fig-selist"); }
   });
+  document.getElementById("exp-gray-check").addEventListener("change", function () {
+    S.grayOut = this.checked;
+    ui.render();
+  });
   ui.app.querySelectorAll("#exp-format [data-format]").forEach(function (b) {
     b.addEventListener("click", function () {
       if (S.expFormat === b.dataset.format) { return; }
@@ -40,9 +44,11 @@ function expSpecValue() { return document.getElementById("exp-spec").value; }
 // 「ファイル名：」の案内 (名前の入力欄を出さないとき)。形式とグレーモードで替わる
 function exportNameHint() {
   if (exportFormat() === "pdf") {
-    return "元ファイル名_抽出.pdf（元が複数なら pdf_export.zip にまとめます）";
+    return outGray() ? "元ファイル名_抽出_gray.pdf（元が複数なら pdf_export_gray.zip にまとめます）"
+      : "元ファイル名_抽出.pdf（元が複数なら pdf_export.zip にまとめます）";
   }
-  return S.gray ? "元ファイル名_p8_fig1_gray.svg …（svg_export_gray.zip にまとめます）"
+  if (S.gray) { return "元ファイル名_p8_fig1_gray.svg …（svg_export_gray.zip にまとめます）"; }
+  return outGray() ? "元ファイル名_p1_gray.svg, _p2_gray.svg …（svg_export_gray.zip にまとめます）"
     : "元ファイル名_p1.svg, _p2.svg …（svg_export.zip にまとめます）";
 }
 
@@ -75,13 +81,13 @@ function syncExportName(list, jobs) {
   if (!show) { if (jobs.length) { expName.key = null; } return; }
   var fi = jobs[0].fileIndex, pdf = exportFormat() === "pdf", single = list.length === 1;
   // 元ファイルを外すと後ろのファイルが同じ番号に来るので、名前も鍵に入れる
-  var kind = pdf ? "pdf" : (S.gray ? "gray" : "svg") + (single ? "-single" : "");
+  var kind = (pdf ? "pdf" : (S.gray ? "gray" : "svg") + (single ? "-single" : "")) + (outGray() ? "-g" : "");
   var key = [kind, fi, stemOf(fi)].join(":");
   if (key !== expName.key) { expName.key = key; expName.edited = false; }
-  expName.def = stemOf(fi) + (pdf ? "_抽出" : single ? svgNameTail(list[0]) : "");
+  expName.def = stemOf(fi) + (pdf ? "_抽出" + (outGray() ? "_gray" : "") : single ? svgNameTail(list[0]) : "");
   if (!expName.edited) { input.value = expName.def; }
   suffix.textContent = pdf ? ".pdf" : single ? ".svg"
-    : S.gray ? svgNameTail(list[0]) + ".svg …（ZIP は _gray_svg.zip）" : "_p1.svg, _p2.svg …（ZIP は _svg.zip）";
+    : outGray() ? svgNameTail(list[0]) + ".svg …（ZIP は _gray_svg.zip）" : "_p1.svg, _p2.svg …（ZIP は _svg.zip）";
 }
 
 // SVG の書き出しに使う、利用者が決めた名前。既定のままなら `null` (今までの名前の付け方に任せる)
@@ -184,7 +190,8 @@ async function doExport() {
 
 // `exportSvg` の引数に利用者の名前を足す。`single` ならその名前のまま、複数なら元ファイル名の代わり
 function withSvgName(args, name, single) {
-  return name === null ? args : Object.assign({ name: name, nameAs: single ? "file" : "prefix" }, args);
+  var withGray = Object.assign({ grayscale: outGray() }, args);
+  return name === null ? withGray : Object.assign({ name: name, nameAs: single ? "file" : "prefix" }, withGray);
 }
 
 // `exportSvg` をページ (または図) ごとに呼び、1 件なら直接ダウンロード、複数は ZIP へ集約する。
@@ -239,7 +246,7 @@ async function exportEntries(list, prog) {
   for (var c = 0; c < chunks.length; c++) {
     setHint(chunks.length === 1 ? "ZIP にまとめています…"
       : "ZIP にまとめています… " + (c + 1) + "/" + chunks.length);
-    var z = await rpc("zipEntries", Object.assign({ entries: chunks[c] }, typed === null ? {} : { name: typed, grayscale: S.gray }));
+    var z = await rpc("zipEntries", Object.assign({ entries: chunks[c] }, typed === null ? {} : { name: typed, grayscale: outGray() }));
     var zipFile = z.name || base;
     downloadBlob(chunks.length === 1 ? zipFile : zipPartName(zipFile, c + 1),
       b64ToBytes(z.zipBase64), "application/zip");
@@ -262,7 +269,7 @@ async function exportPdf(list, prog) {
   var jobs = pdfJobs(list);
   // 名前の入力欄は元が 1 本のときだけ出ている。サーバは元が 2 本以上なら名前を読まない
   var name = jobs.length === 1 ? document.getElementById("exp-name").value : null;
-  var jobId = (await rpc("exportPdfBegin", {})).jobId;
+  var jobId = (await rpc("exportPdfBegin", { grayscale: outGray() })).jobId;
   var done = 0;
   var coverFallbackTotal = 0;
   var end;

@@ -10,7 +10,7 @@ import {
 import { clientToPage, rectFromDrag, pageSizeOf } from "./geometry.js";
 import {
   S, pkey, pageArgs, allParsed,
-  applyState, applyParsed, syncParsed, parseProgress, resetPhaseUi, advancePhase, exportFormat,
+  applyState, applyParsed, syncParsed, parseProgress, resetPhaseUi, advancePhase, exportFormat, outGray,
   figKey, svgKey, svgKeys, figSelPeek, figCount, seedFigSel,
   phaseAfterLoad, phaseBeforeExport, phaseBeforeTrim, stepAllowed, skipsPhase2, firstEditablePage2, landOnPhase2,
   matchCount, dictIsBlank, nextMatched, scannedCountOf, scannedTotal, matchTotals,
@@ -319,7 +319,7 @@ import {
   async function ensureSvg(fi, pi) {
     var k = svgKey(fi, pi);
     if (!S.svgCache[k]) {
-      S.svgCache[k] = await rpc("pageSvg", { fileIndex: fi, pageInFile: pi, grayscale: S.gray });
+      S.svgCache[k] = await rpc("pageSvg", { fileIndex: fi, pageInFile: pi, grayscale: outGray() });
       if (S.svgCache[k].coverFallback) { toast("背景色を取得できなかった " + S.svgCache[k].coverFallback + " か所は、白い四角にしました"); }
     }
     return S.svgCache[k];
@@ -1006,8 +1006,9 @@ import {
     app.querySelector('[data-screen="4"]').classList.toggle("gray", S.gray);
     ["pagenav-4", "fig-editor", "exp-modes-gray", "fig-selist-box"].forEach(function (id) { setHidden(id, !S.gray); });
     // グレーモードに「ページを指定」は無く、形式は SVG だけ
-    ["exp-range-note", "exp-format-box"].forEach(function (id) { setHidden(id, S.gray); });
+    ["exp-range-note", "exp-format-box", "exp-gray"].forEach(function (id) { setHidden(id, S.gray); });
 
+    document.getElementById("exp-gray-check").checked = S.grayOut;
     var fmt = exportFormat() === "pdf" ? "PDF" : "SVG";
     setText("step4-label", S.gray ? "図をグレーで書き出す" : fmt + "に書き出す");
     setText("export-title", S.gray ? "図をグレーで書き出す" : fmt + " に書き出す");

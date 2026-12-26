@@ -49,6 +49,7 @@ var S = {
   lastChanges: [],       // 直近の `planPage` 結果 (`renderConfirm` と SVG 差替え後の再描画で共有)
   // ── グレーモード (図だけをグレースケールで書き出す) ──
   gray: false,          // 手順 1 のチェック。ON で手順 2・3 を飛ばし、手順 4 が図の選択画面になる
+  grayOut: false,       // 手順 4 のチェック「グレースケールで書き出す」。手順 4 のプレビューと書き出しだけに効く
   figCand: {},          // "fi:pi" -> [{x,y,w,h}] サーバが検出した候補 (取得済みページのみ)
   figSel: {},           // "fi:pi" -> [{x,y,w,h}] 採用した矩形 (検出結果はここへ複製され、以後は利用者のもの)
   figDrag: null,        // ハンドル伸縮・空白ドラッグ中の状態 (figure.js が使う)
@@ -70,7 +71,10 @@ function figKey(pg) { return pg.fileIndex + ":" + pg.pageInFile; }
  *  (キー生成の書式をここ 1 箇所にまとめ、2 箇所で手組みして食い違うのを防ぐ)。 */
 function svgKeys(fi, pi) { return [fi + ":" + pi, fi + ":" + pi + ":g"]; }
 /** ページ SVG キャッシュのキー。グレーは別の SVG なのでキーを分ける (モード切替で混ざらない) */
-function svgKey(fi, pi) { return svgKeys(fi, pi)[S.gray ? 1 : 0]; }
+function svgKey(fi, pi) { return svgKeys(fi, pi)[outGray() ? 1 : 0]; }
+/** 灰色で描く・書き出すか。図だけモード (`S.gray`) か、手順 4 のチェック (`S.grayOut`)。
+ *  手順 2・3 はチェックを入れたままでもカラーのまま */
+function outGray() { return S.gray || (S.grayOut && S.phase === 4); }
 /** 通しページ g の採用矩形配列 (無ければ作る)。呼ぶだけで `S.figSel` に空配列を作ってしまうため、
  *  「まだ候補を記録していない」を見分けたい側 (`seedFigSel`) からは使わない (`figSelPeek` を使う)。 */
 function figSelOf(g) {
@@ -388,17 +392,17 @@ function zipName(list) {
   var fis = {};
   list.forEach(function (it) { fis[it.fileIndex] = 1; });
   var keys = Object.keys(fis);
-  var suffix = S.gray ? "_gray_svg.zip" : "_svg.zip";
+  var suffix = outGray() ? "_gray_svg.zip" : "_svg.zip";
   if (keys.length === 1 && S.FILES[+keys[0]]) {
     return S.FILES[+keys[0]].name.replace(/\.pdf$/i, "") + suffix;
   }
-  return S.gray ? "svg_export_gray.zip" : "svg_export.zip";
+  return outGray() ? "svg_export_gray.zip" : "svg_export.zip";
 }
 
 /** 書き出す SVG 1 個の名前のうち、元ファイル名 (か利用者の名前) の後ろに付く部分。
  *  サーバの `exportSvg` の命名と同じ */
 function svgNameTail(it) {
-  return "_p" + (it.pageInFile + 1) + (it.figIndex ? "_fig" + it.figIndex : "") + (S.gray ? "_gray" : "");
+  return "_p" + (it.pageInFile + 1) + (it.figIndex ? "_fig" + it.figIndex : "") + (outGray() ? "_gray" : "");
 }
 
 /** 実際に書き出す形式 ("svg" | "pdf")。グレーモードは図ごとの SVG だけを書き出すので、
@@ -427,7 +431,7 @@ function pdfJobs(list) {
 }
 
 export {
-  S, pkey, pageArgs, allParsed,
+  S, pkey, pageArgs, allParsed, outGray,
   figKey, svgKey, svgKeys, figSelOf, figSelPeek, figCount, seedFigSel, exportFigureList, adoptedFigures,
   matchCount, dictIsBlank, editCount, railPages, nextMatched, scannedCountOf, scannedTotal, matchTotals, editTotals,
   phaseAfterLoad, phaseBeforeExport, phaseBeforeTrim, stepAllowed, skipsPhase2, firstEditablePage2, landOnPhase2,

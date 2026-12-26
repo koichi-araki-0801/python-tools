@@ -2545,6 +2545,54 @@ def test_gray_mode_hides_format_and_exports_svg(e2e_page, stewardship_pdf):
     expect(page.locator("#btn-export")).to_have_text("PDFに書き出す")
 
 
+def _has_saturated_color(svg):
+    """SVG の `#rrggbb` に、R・G・B が揃っていない色があるか。"""
+    return any(
+        not (c[0:2] == c[2:4] == c[4:6])
+        for c in re.findall(r"#([0-9a-fA-F]{6})\b", svg)
+    )
+
+
+def test_export_gray_checkbox(e2e_page, stewardship_pdf):
+    """手順 4 のチェックで SVG も PDF も `_gray` の名前になり、手順 3 へ戻るとカラーに戻る。"""
+    page = e2e_page
+    _goto_step4(page, stewardship_pdf)
+    box = page.locator("#exp-gray-check")
+    expect(box).to_be_visible()
+    page.click("#exp-spec-btn")
+    page.fill("#exp-spec", "2")
+    plain = _export(page)
+    assert plain.suggested_filename == "stewardship_sample_p2.svg"
+    assert _has_saturated_color(Path(plain.path()).read_text(encoding="utf-8"))
+
+    box.check()
+    expect(page.locator("#exp-name")).to_have_value("stewardship_sample_p2_gray")
+    gray = _export(page)
+    assert gray.suggested_filename == "stewardship_sample_p2_gray.svg"
+    assert not _has_saturated_color(Path(gray.path()).read_text(encoding="utf-8"))
+
+    page.click('#exp-format [data-format="pdf"]')
+    expect(page.locator("#exp-name")).to_have_value("stewardship_sample_抽出_gray")
+    name, _path = _download_pdf(page)
+    assert name == "stewardship_sample_抽出_gray.pdf"
+
+    back_step(page, 3)
+    page.click('#pagenav-3 .pg-row2[data-g="1"]')
+    expect(page.locator("#pgnav-3 .pj-num")).to_have_value("2")
+    svg = page.locator("#trim-stage svg").evaluate("el => el.outerHTML")
+    assert _has_saturated_color(svg)
+    next_step(page, 4)
+    expect(box).to_be_checked()
+
+
+def test_export_gray_checkbox_is_hidden_in_figure_mode(e2e_page, stewardship_pdf):
+    page = e2e_page
+    load(page, stewardship_pdf, gray=True)
+    page.click("#btn-next")
+    expect(page.locator("#exp-num")).to_have_text("1", timeout=15_000)
+    expect(page.locator("#exp-gray")).to_be_hidden()
+
+
 # ── 並んだ欄の枠の高さ ──
 
 
