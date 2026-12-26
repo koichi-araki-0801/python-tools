@@ -21,7 +21,7 @@ import logging
 import os
 import threading
 import time
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from engine.pdf_engine import PdfOpenError
 
@@ -234,8 +234,6 @@ class _Handler(origin_guard.GuardedHTTPRequestHandler):
         try:
             with self.server.lock:
                 data = rpc_methods.dispatch(self.server.session, method, args)
-        except KeyError:
-            self._send_json({"ok": False, "error": f"不明な操作です: {method}"})
         except ValueError as exc:
             self._send_json({"ok": False, "error": str(exc)})
         except Exception:  # noqa: BLE001
@@ -248,7 +246,7 @@ class _Handler(origin_guard.GuardedHTTPRequestHandler):
 
     def _handle_upload(self):
         qs = parse_qs(urlsplit(self.path).query)
-        name = unquote((qs.get("name") or ["document.pdf"])[0])
+        name = (qs.get("name") or ["document.pdf"])[0]
         data = self._read_body(MAX_UPLOAD_BYTES)
         if data is None:
             self._too_large(MAX_UPLOAD_BYTES, "ファイル")

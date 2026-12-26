@@ -152,6 +152,12 @@ def _make_found(
     return _Found(face, info.codes)
 
 
+def advance(face: FontFace, text: str) -> float:
+    """`text` の送り幅の合計 (1em あたり)。書体に無い字は `.notdef` の幅で数える。"""
+    weight = face.weight if face.variable else None
+    return sys_fonts.text_advance(face.path, face.index, weight, text)
+
+
 @lru_cache(maxsize=None)
 def font_bytes(face: FontFace) -> bytes:
     """`face` を PDF へ埋め込む単体の TTF のバイト列。

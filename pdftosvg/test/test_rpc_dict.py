@@ -72,6 +72,17 @@ def test_dictionary_goes_through_a_file():
     assert {e["source"] for e in res["entries"]} == {"Item No.", "Q'ty"}
 
 
+def test_disabled_word_comes_back_when_added_again():
+    page = Page(0, 200, 300, elements=[text("Total", 10, 200)])
+    s = open_session(page)
+    words = '[{"source": "Total", "target": "合計", "enabled": false}]'
+    call(s, "dictImportJson", json=words, mode="replace")
+    assert call(s, "reapplyDictPage")["count"] == 0
+    [entry] = call(s, "dictAdd", source="Total", target="合計")["entries"]
+    assert entry["enabled"] is True
+    assert call(s, "reapplyDictPage")["count"] == 1
+
+
 def test_import_needs_a_mode(s):
     with pytest.raises(ValueError, match="取り込み方"):
         call(s, "dictImportJson", json='[{"source": "A", "target": "B"}]')
@@ -89,6 +100,15 @@ def test_dict_suggest_joins_only_when_enabled(wrapped):
 
 
 # ---- 候補の一覧 ----
+
+
+def test_header_is_shown_before_applying():
+    """確認の一覧は適用する前に見るものなので、ヘッダかどうかもその時点で決める。"""
+    page = Page(0, 200, 300, elements=[text("Total", 10, 200, weight=700)])
+    s = open_session(page)
+    call(s, "dictAdd", source="Total", target="合計")
+    [row] = call(s, "planPage")["changes"]
+    assert (row["state"], row["loc"]) == ("pending", "ヘッダ")
 
 
 def test_plan_page(s):

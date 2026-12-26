@@ -18,7 +18,7 @@ from export import pdf_fonts
 from export.pdf_layout import page_to_pdf_spec
 from export.svg_exporter import ExportReport, page_to_svg
 
-from web.rpc_common import PdfJob, WebSession, int_arg, parse_clip
+from web.rpc_common import PdfJob, WebSession, int_arg, page_arg, parse_clip
 
 # ---- 書き出しファイル名 (利用者の名前を整えるのはサーバだけ。画面に同じ規則を持たない) ----
 _FILE_NAME_MAX = 116  # 利用者の名前の上限 (".pdf" を足して 120 文字)
@@ -63,10 +63,9 @@ def _rpc_exportSvg(s: WebSession, args: dict) -> dict:
     ``nameAs`` が ``"file"`` ならそのままファイル名に、``"prefix"`` (既定) なら元ファイル名の
     代わりに使う。整えて空になる名前は無いものとして扱う。
     """
-    fi = int_arg(args["fileIndex"])
-    pi = int_arg(args["pageInFile"])
-    d = s.doc(fi)
-    pg = s.page(fi, pi)
+    pg = page_arg(s, args)
+    d = s.doc(int(args["fileIndex"]))
+    pi = int(args["pageInFile"])
     grayscale = bool(args.get("grayscale"))
     clip = parse_clip(args, pg)
     name_as = args.get("nameAs", "prefix")
@@ -91,20 +90,21 @@ def _unique_entry_name(name: str, used: set[str]) -> str:
 
     推奨ファイル名は ``<元ファイル名>_pN.svg`` なので、**同名の PDF を複数選ぶと名前が
     丸ごと重なる**。``zipfile`` は同名エントリを警告だけで受け入れてしまい、展開時に
-    片方が失われるため、拡張子の手前へ ``_2`` から始まる連番を足して避ける。
+    片方が失われるため、拡張子の手前へ ``_2`` から始まる連番を足して避ける。Windows は大文字と
+    小文字を区別しないので、小文字にそろえて比べる。
     """
-    if name not in used:
-        used.add(name)
+    if name.lower() not in used:
+        used.add(name.lower())
         return name
     stem, dot, ext = name.rpartition(".")
     if not dot:  # 拡張子が無い名前は末尾へ足す
         stem, ext = name, ""
     suffix = "." + ext if dot else ""
     n = 2
-    while f"{stem}_{n}{suffix}" in used:
+    while f"{stem}_{n}{suffix}".lower() in used:
         n += 1
     unique = f"{stem}_{n}{suffix}"
-    used.add(unique)
+    used.add(unique.lower())
     return unique
 
 

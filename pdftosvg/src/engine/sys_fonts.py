@@ -44,7 +44,7 @@ _MAX_CMAP_SUBTABLES = (
 # 全副表で数える字数の合計の上限。Windows の和文・中文フォントは多くて 6 万字台 (2026-12-14 実測)。
 _MAX_CMAP_SCAN = 4 * _MAX_CMAP_ENTRIES
 _MAX_TABLE_CACHE = 64  # 埋め込みフォントの表のキャッシュ件数 (SHA-1 ごと)
-_MAX_NAME_LEN = 31  # 接頭辞込みで切られる PDF のフォント名の長さ
+MAX_NAME_LEN = 31  # 接頭辞込みで切られる PDF のフォント名の長さ
 _MAX_GLYPH_POINTS = 10_000  # 輪郭を比べる 1 字形の点数 (部品の数を含む) の上限
 _MAX_OUTLINE_POINTS = 200_000  # 1 回の比較で展開する点数の合計の上限
 _MAX_COMPONENT_DEPTH = 8  # 合成字形の部品を辿る深さの上限
@@ -101,14 +101,14 @@ class GlyphTable:
 
 
 # ── 名前の鍵 ──
-def _normalize(name: str) -> str:
+def normalize_name(name: str) -> str:
     return re.sub(r"[\s,_-]", "", (name or "").split("+", 1)[-1]).lower()
 
 
-def _font_keys(name: str) -> Set[str]:
+def font_keys(name: str) -> Set[str]:
     """名前を照合する鍵の集合。サブセット接頭辞・31 文字の切り詰め・末尾の `MT` 等を吸収する。"""
     keys: Set[str] = set()
-    for base in (_normalize(name), _normalize((name or "")[:_MAX_NAME_LEN])):
+    for base in (normalize_name(name), normalize_name((name or "")[:MAX_NAME_LEN])):
         if not base:
             continue
         keys.add(base)
@@ -346,7 +346,7 @@ def _scan_dir(directory: Path, index: Dict[str, Tuple[str, int]]) -> None:
             except Exception:  # noqa: BLE001 - 名前表を読めないフォントは飛ばす
                 continue
             for name in names:
-                for key in _font_keys(name):
+                for key in font_keys(name):
                     index.setdefault(key, (str(path), idx))
 
 
@@ -362,7 +362,7 @@ def _system_index() -> Dict[str, Tuple[str, int]]:
 
 def _exact_keys(name: str) -> List[str]:
     """完全一致で試す鍵。完全名の正規形を先にし、末尾を落とした形を後にする。"""
-    base = _normalize(name)
+    base = normalize_name(name)
     keys = [base] if base else []
     for suffix in _FONT_SUFFIXES:
         if base.endswith(suffix) and len(base) > len(suffix):
@@ -377,8 +377,8 @@ def _lookup(name: str) -> Optional[Tuple[str, int]]:
             return index[key]
     # PDF 側の名前は接頭辞込みで 31 文字に切られるので、切られた名前は前方一致で引く。
     # 指すフォントが 1 つに決まらなければ曖昧として引かない。
-    base = _normalize(name)
-    if len(name) < _MAX_NAME_LEN or not base:
+    base = normalize_name(name)
+    if len(name) < MAX_NAME_LEN or not base:
         return None
     hits = {value for key, value in index.items() if key.startswith(base)}
     return hits.pop() if len(hits) == 1 else None

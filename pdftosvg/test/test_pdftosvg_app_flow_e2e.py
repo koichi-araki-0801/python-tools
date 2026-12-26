@@ -1201,6 +1201,20 @@ def _import_dict(page, name, *sources):
     pick_files(page, _file(name, body, "application/json"), button="#btn-dict-import")
 
 
+def test_disabled_word_is_marked_until_added_again(e2e_page):
+    page = e2e_page
+    _goto_dict(page)
+    words = [{"source": "Revenue", "target": "売上", "enabled": False}]
+    body = json.dumps(words).encode()
+    pick_files(
+        page, _file("a.json", body, "application/json"), button="#btn-dict-import"
+    )
+    mark = page.locator("#dict-rows .join-badge", has_text="無効")
+    expect(mark).to_be_visible()
+    add_word(page, "Revenue", "売上")
+    expect(mark).to_have_count(0)
+
+
 @pytest.mark.parametrize(
     "mode,sources,name,unsaved",
     [

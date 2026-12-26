@@ -899,7 +899,7 @@ _REF = re.compile(r"(\d+)\s+\d+\s+R")
 _NAME_ESCAPE = re.compile(r"#([0-9A-Fa-f]{2})")
 # MuPDF のフォント名は接頭辞 `ABCDEF+` 込みで 31 文字に切られ、接頭辞を外して返る。
 # この長さ以上の名前は切られている可能性があるので、前方一致でも結び付ける。
-_TRUNCATED_LEN = sys_fonts._MAX_NAME_LEN - len("ABCDEF+")
+_TRUNCATED_LEN = sys_fonts.MAX_NAME_LEN - len("ABCDEF+")
 
 # 記号のフォントの文字を戻したときに描く書体。名前の照合 (`model/fonts.py`) では替えず、
 # 戻した文字にだけ使う (ToUnicode を持つ普通の PDF の出力は変えない)。
@@ -1026,13 +1026,13 @@ def _page_font_names(doc: "pymupdf.Document", page: "pymupdf.Page") -> Dict[int,
 
 def _bind_font(name: str, page_fonts: Dict[int, tuple]) -> List[int]:
     """texttrace のフォント名に当たる xref。完全な鍵で無ければ、切られた名前に限り前方一致で引く。"""
-    keys = sys_fonts._font_keys(name)
+    keys = sys_fonts.font_keys(name)
     if not keys:
         return []
     exact = [
         xref
         for xref, (_, names) in page_fonts.items()
-        if any(keys & sys_fonts._font_keys(n) for n in names)
+        if any(keys & sys_fonts.font_keys(n) for n in names)
     ]
     if exact or len(name) < _TRUNCATED_LEN:
         return exact
@@ -1040,7 +1040,7 @@ def _bind_font(name: str, page_fonts: Dict[int, tuple]) -> List[int]:
     return [
         xref
         for xref, (_, names) in page_fonts.items()
-        if any(k.startswith(head) for n in names for k in sys_fonts._font_keys(n))
+        if any(k.startswith(head) for n in names for k in sys_fonts.font_keys(n))
     ]
 
 
@@ -1107,7 +1107,7 @@ def _symbol_family(names: List[str], ps_name: str) -> Optional[str]:
     名前が CambriaMath のフォントは `_SYMBOL_FAMILY`、ほかは `None` (名前で選んだ書体のまま)。"""
     if ps_name in _SYMBOL_CHARTS:
         return _SYMBOL_FAMILY
-    if any(sys_fonts._normalize(n).startswith(_MATH_FONT_KEY) for n in names):
+    if any(sys_fonts.normalize_name(n).startswith(_MATH_FONT_KEY) for n in names):
         return _SYMBOL_FAMILY
     return None
 

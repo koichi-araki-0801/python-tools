@@ -212,7 +212,7 @@ def _vertical(rotation, s, **kw) -> TextElement:
 
 
 def _advance(op) -> float:
-    return sum(face.advance(t) for t, face in op.runs) * op.size
+    return sum(pdf_fonts.advance(face, t) for t, face in op.runs) * op.size
 
 
 _NUDGE = 2e-3  # SVG の数値は小数 3 桁に丸めて出る

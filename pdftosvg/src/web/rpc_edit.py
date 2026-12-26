@@ -53,6 +53,7 @@ from web.rpc_common import (
     id_set_arg,
     int_arg,
     is_move_blocked,
+    page_arg,
     parse_rect_arg,
     unfold_command,
 )
@@ -60,7 +61,7 @@ from web.rpc_common import (
 
 # ---- 編集 ----
 def _rpc_applyDelete(s: WebSession, args: dict) -> dict:
-    pg = s.page(args["fileIndex"], args["pageInFile"])
+    pg = page_arg(s, args)
     ids = id_set_arg(args)
     els = [e for e in pg.elements if e.id in ids and not e.deleted]
     if els:
@@ -90,7 +91,7 @@ def _rpc_restoreElements(s: WebSession, args: dict) -> dict:
     グローバルな ``undo`` は直近 1 件しか戻せず、複数回に分けて削除した後や別ページで
     削除した後に押すと無関係な操作を取り消す。要素 id で対象を固定する。
     """
-    pg = s.page(args["fileIndex"], args["pageInFile"])
+    pg = page_arg(s, args)
     ids = id_set_arg(args)
     els = [e for e in pg.elements if e.id in ids and e.deleted]
     if els:
@@ -111,7 +112,7 @@ def _rpc_deleteRegion(s: WebSession, args: dict) -> dict:
     ``textOnly`` (省略時 true) が true なら文字 (TextElement) だけを消し、罫線・図形・
     手動の枠線は残す。false なら範囲内の全要素を消す。
     """
-    pg = s.page(args["fileIndex"], args["pageInFile"])
+    pg = page_arg(s, args)
     rect = parse_rect_arg(args, "rect", pg, inside_page=False)
     if rect is None:
         raise ValueError("範囲を指定してください。")
@@ -130,7 +131,7 @@ def _rpc_deleteRegion(s: WebSession, args: dict) -> dict:
 
 
 def _movable_page(s: WebSession, args: dict) -> Page:
-    pg = s.page(int_arg(args["fileIndex"]), int_arg(args["pageInFile"]))
+    pg = page_arg(s, args)
     if is_move_blocked(pg):
         raise ValueError("スキャンした画像のページでは、文字や線を動かせません。")
     return pg
@@ -162,7 +163,7 @@ def _rpc_selectRegion(s: WebSession, args: dict) -> dict:
     ``rect`` で選べるのは直せる文字だけ (``drawnIds`` の元の文字は、消すために選べる)。``drawnIds`` があれば
     ``rect`` は省ける (クリックで選ぶときと、Undo の後に選択を作り直すとき)。
     """
-    pg = s.page(int_arg(args["fileIndex"]), int_arg(args["pageInFile"]))
+    pg = page_arg(s, args)
     rect = parse_rect_arg(args, "rect", pg, inside_page=False)
     drawn = id_set_arg(args, "drawnIds")
     if rect is None and not drawn:
@@ -395,10 +396,8 @@ def _paste_copy(s: WebSession, clip: Clipboard, dst: Page, file_id: int) -> dict
     dx, dy = fit_move(_union_bbox(clip.snapshot), dst, off, off)
     top_z = max((e.z for e in dst.elements), default=0)
     clones = clone_for_paste(clip.snapshot, dx, dy, top_z)
-    if not s.element_budget.take(n):
+    if not s.take_elements(file_id, n):  # Undo しても予算は戻さない
         raise ValueError("このページの要素数が上限を超えるため、貼り付けられません。")
-    # Undo しても予算は戻さない (ファイルを外すと戻る)。
-    s._taken.setdefault(file_id, [0, 0])[0] += n
     s.undo.push(AddElementsCommand(dst, clones))
     return {
         "elIds": [c.id for c in clones],
@@ -413,9 +412,8 @@ def _rpc_pasteElements(s: WebSession, args: dict) -> dict:
     clip = s.clipboard
     if clip is None:
         raise ValueError("貼り付けるものがありません。")
-    fi = int_arg(args["fileIndex"])
-    dst = s.page(fi, int_arg(args["pageInFile"]))
-    file_id = s.docs[fi].file_id
+    dst = page_arg(s, args)
+    file_id = s.docs[int(args["fileIndex"])].file_id
     if file_id != clip.file_id:
         raise ValueError("別の PDF へは貼り付けられません。")
     if is_move_blocked(dst):
@@ -447,7 +445,7 @@ def _border_width(args: dict) -> float:
 
 def _rpc_addBorder(s: WebSession, args: dict) -> dict:
     """ドラッグした矩形に塗りなしの枠線 (RectElement) を 1 つ追加する (Undo 可)。"""
-    pg = s.page(args["fileIndex"], args["pageInFile"])
+    pg = page_arg(s, args)
     rect = parse_rect_arg(args, "rect", pg)
     if rect is None:
         raise ValueError("範囲を指定してください。")
@@ -493,7 +491,7 @@ def _placed_element(pg: Page, el_id, is_kind: Callable[[Element], bool]) -> Elem
 def _rpc_borderList(s: WebSession, args: dict) -> dict:
     """ページ上の枠線 (未削除) を要素の並び順で返す。UI のオーバーレイの元データ
     (表示 SVG から座標を拾わず、モデルを正にする)。"""
-    pg = s.page(args["fileIndex"], args["pageInFile"])
+    pg = page_arg(s, args)
     borders = [
         {
             "elId": e.id,
@@ -513,7 +511,7 @@ def _rpc_updateBorder(s: WebSession, args: dict) -> dict:
     3 つとも省かれた呼び出しは拒否する。受け入れると変化の無い 1 段が Undo スタックへ積まれ、
     次の Ctrl+Z が「何も起きない」ように見える (`updateCover` と同じ方針)。
     """
-    pg = s.page(args["fileIndex"], args["pageInFile"])
+    pg = page_arg(s, args)
     el = _placed_element(pg, args.get("elId"), _is_manual_border)
     rect = parse_rect_arg(args, "rect", pg)
     color = sanitize_color(args["color"]) if "color" in args else None
@@ -609,7 +607,7 @@ def _rpc_addCover(s: WebSession, args: dict) -> dict:
     要素は「不可視かつ置換済み扱いの `TextElement`」で、描画は自動置換と同じ経路
     (`svg_exporter._cover_svg`) を通る。辞書置換ではないので `dict_revert` は持たない。
     """
-    pg = s.page(args["fileIndex"], args["pageInFile"])
+    pg = page_arg(s, args)
     rect = parse_rect_arg(args, "rect", pg)
     if rect is None:
         raise ValueError("範囲を指定してください。")
@@ -646,7 +644,7 @@ def _rpc_addCover(s: WebSession, args: dict) -> dict:
 def _rpc_coverList(s: WebSession, args: dict) -> dict:
     """ページ上の手動の上書き (未削除) を要素の並び順で返す。UI のオーバーレイの元データ
     (表示 SVG から座標を拾わず、モデルを正にする)。"""
-    pg = s.page(args["fileIndex"], args["pageInFile"])
+    pg = page_arg(s, args)
     covers = [
         {
             "elId": e.id,
@@ -662,7 +660,7 @@ def _rpc_coverList(s: WebSession, args: dict) -> dict:
 
 def _rpc_updateCover(s: WebSession, args: dict) -> dict:
     """手動の上書きの矩形 (`rect`) と置換語 (`text`) のどちらか以上を変える (Undo 可)。"""
-    pg = s.page(args["fileIndex"], args["pageInFile"])
+    pg = page_arg(s, args)
     el = _placed_element(pg, args.get("elId"), _is_manual_cover)
     rect = parse_rect_arg(args, "rect", pg)
     text = _cover_text(args) if "text" in args else None
@@ -722,7 +720,7 @@ def _rpc_textFontChoices(_s: WebSession, _args: dict) -> dict:
 def _rpc_editableText(s: WebSession, args: dict) -> dict:
     """編集欄に出す今の値。family / size / bold の None は「元のフォント」「自動」。
     origBoldAllowed = 元の書体で太字を選べるか (「元のフォント」の太字の可否)。"""
-    pg = s.page(int_arg(args["fileIndex"]), int_arg(args["pageInFile"]))
+    pg = page_arg(s, args)
     el = _edit_target(pg, args.get("elId"))
     ms = el.manual_style or ManualStyle()
     return {
@@ -833,7 +831,7 @@ def _rpc_revertText(s: WebSession, args: dict) -> dict:
 
     行をつないだ文字は、つなぐ前の行へ戻す。つなぐ前に手で直していた行も、全部元へ戻す。
     """
-    pg = s.page(int_arg(args["fileIndex"]), int_arg(args["pageInFile"]))
+    pg = page_arg(s, args)
     el = _edit_target(pg, args.get("elId"))
     if not text_style.is_raw_edited(el):
         raise ValueError(_NOT_REVERTABLE)
@@ -854,7 +852,7 @@ def _rpc_revertText(s: WebSession, args: dict) -> dict:
 def _rpc_editText(s: WebSession, args: dict) -> dict:
     """文字を手で直す (Undo 1 回で戻る)。``scope="page"`` は押した時点で
     選んだ要素と文言が同じ編集対象すべてへ、``changes`` にある項目だけを当てる。"""
-    pg = s.page(int_arg(args["fileIndex"]), int_arg(args["pageInFile"]))
+    pg = page_arg(s, args)
     el = _edit_target(pg, args.get("elId"))
     scope = args.get("scope")
     if scope not in _EDIT_SCOPES:

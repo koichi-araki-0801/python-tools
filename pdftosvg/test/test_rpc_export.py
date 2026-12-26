@@ -84,6 +84,7 @@ def test_export_svg_rejects_unknown_name_kind(one_page):
     "names,want",
     [
         (["a_p1.svg", "b_p1.svg"], ["a_p1.svg", "b_p1.svg"]),
+        (["Report_p1.svg", "report_p1.svg"], ["Report_p1.svg", "report_p1_2.svg"]),
         (["s_p1.svg"] * 3, ["s_p1.svg", "s_p1_2.svg", "s_p1_3.svg"]),
         # 連番を足した名前が、別のファイルの名前とも重ならない
         (

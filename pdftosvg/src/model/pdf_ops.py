@@ -1,15 +1,13 @@
 """PDF 書き出しの描画命令と、文字を描く書体 (`FontFace`) の型。
 
 `engine/pdf_engine.py` が `export/` を読まずに済むよう、書き出し側と PDF エンジンが共有する型は
-ここに置く。フォントファイルを読むのは `engine/sys_fonts.py` で、送り幅もそこへ委ねる。
+ここに置く。送り幅は `export/pdf_fonts.py` の `advance` が測る。
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import List, Optional, Tuple, Union
-
-from engine import sys_fonts
 
 from model.elements import Dash, Rect
 
@@ -34,11 +32,6 @@ class FontFace:
     variable: bool
     ascender: float
     descender: float
-
-    def advance(self, text: str) -> float:
-        """`text` の送り幅の合計 (1em あたり)。書体に無い字は `.notdef` の幅で数える。"""
-        weight = self.weight if self.variable else None
-        return sys_fonts.text_advance(self.path, self.index, weight, text)
 
 
 # 以下の命令の座標はすべてページ座標 (左上原点・y 下向き・単位 pt) で、SVG の座標と同じ値を持つ。

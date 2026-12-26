@@ -34,6 +34,7 @@ from web.rpc_common import (
     int_arg,
     is_move_blocked,
     live_texts,
+    page_arg,
     page_location,
     parse_clip,
     unfold_command,
@@ -188,7 +189,7 @@ def _rpc_figureCandidates(s: WebSession, args: dict) -> dict:
 
     検出の想定外例外はページ単位で握って候補なしにする (1 ページで全体を止めない)。
     """
-    pg = s.page(int_arg(args["fileIndex"]), int_arg(args["pageInFile"]))
+    pg = page_arg(s, args)
     try:
         r = detect_stewardship_figure(pg)
     except Exception:  # noqa: BLE001
@@ -198,7 +199,7 @@ def _rpc_figureCandidates(s: WebSession, args: dict) -> dict:
 
 
 def _rpc_pageSvg(s: WebSession, args: dict) -> dict:
-    pg = s.page(args["fileIndex"], args["pageInFile"])
+    pg = page_arg(s, args)
     report = ExportReport()
     svg = page_to_svg(
         pg,
@@ -232,7 +233,8 @@ def _rpc_planPage(s: WebSession, args: dict) -> dict:
     """確認一覧の行。置換済み (`applied`) と未適用の候補 (`pending` = 戻した箇所・まだ
     当てていない箇所) を要素の出現順に混ぜて返す。UI はこの順で通し番号を振り、ページ上の
     番号マーカーと対応させる。"""
-    pg = s.page(args["fileIndex"], args["pageInFile"])
+    pg = page_arg(s, args)
+    dict_apply.detect_headers(pg)
     pending = {rep.element.id: rep for rep in dict_apply.plan_replacements(pg, s.store)}
     changes = []
     for el in pg.elements:
@@ -279,7 +281,7 @@ _KIND_LABEL = {
 
 
 def _rpc_removedList(s: WebSession, args: dict) -> dict:
-    pg = s.page(args["fileIndex"], args["pageInFile"])
+    pg = page_arg(s, args)
     # 辞書の折返し畳み込みで隠した後続行は利用者が削除したものではない。ここで戻せると
     # 連結済みテキストの下に元の 2 行目が再表示され、箇所単位の戻し (dict_revert) と食い違う。
     folded = _folded_ids(pg)
@@ -298,7 +300,7 @@ def _rpc_removedList(s: WebSession, args: dict) -> dict:
 
 def _rpc_editedList(s: WebSession, args: dict) -> dict:
     """手で直した元の文字の一覧 (「このページの編集」の行)。"""
-    pg = s.page(int_arg(args["fileIndex"]), int_arg(args["pageInFile"]))
+    pg = page_arg(s, args)
     return {
         "edited": [
             {
@@ -360,7 +362,7 @@ def _rpc_dictSuggest(s: WebSession, args: dict) -> dict:
     OFF・単独行は当該行の文字列。
     対象が無ければ空文字 (クライアントはクリック行の textContent にフォールバック)。
     """
-    pg = s.page(int_arg(args["fileIndex"]), int_arg(args["pageInFile"]))
+    pg = page_arg(s, args)
     el = find_text_element(pg, int_arg(args["elId"]))
     if el is None:
         return {"source": "", "joined": False}
@@ -394,15 +396,13 @@ def _rpc_reapplyDict(s: WebSession, _args: dict) -> dict:
     """全ファイル・全ページに辞書を適用 (Undo 可・1 マクロ)。置換件数を返す。"""
     plans = []
     for _fi, _pi, pg in s.all_pages():
-        dict_apply.detect_headers(pg)  # 確認一覧の「ヘッダ/本文」表示 (loc) 用
         plans += [(pg, rep) for rep in dict_apply.plan_replacements(pg, s.store)]
     return _apply_plans(s, plans)
 
 
 def _rpc_reapplyDictPage(s: WebSession, args: dict) -> dict:
     """指定ページにのみ辞書を適用 (Undo 可・1 マクロ)。置換件数を返す。"""
-    pg = s.page(int_arg(args["fileIndex"]), int_arg(args["pageInFile"]))
-    dict_apply.detect_headers(pg)  # 確認一覧の「ヘッダ/本文」表示 (loc) 用
+    pg = page_arg(s, args)
     plans = [(pg, rep) for rep in dict_apply.plan_replacements(pg, s.store)]
     return _apply_plans(s, plans)
 
@@ -410,7 +410,7 @@ def _rpc_reapplyDictPage(s: WebSession, args: dict) -> dict:
 def _rpc_revertDictMatch(s: WebSession, args: dict) -> dict:
     """辞書置換を 1 箇所だけ置換前へ戻す (Undo 可)。復元情報が無ければ no-op。
     戻しはその場限りで、次に適用するとまた置換される (恒久除外のフラグは持たない)。"""
-    pg = s.page(int_arg(args["fileIndex"]), int_arg(args["pageInFile"]))
+    pg = page_arg(s, args)
     el = find_text_element(pg, int_arg(args["elId"]))
     if el is None or el.dict_revert is None:
         return {"reverted": False}
@@ -420,7 +420,7 @@ def _rpc_revertDictMatch(s: WebSession, args: dict) -> dict:
 
 def _rpc_applyDictMatch(s: WebSession, args: dict) -> dict:
     """指定要素 1 件だけ辞書を当てる (Undo 可・1 マクロ)。候補でなければ no-op。"""
-    pg = s.page(int_arg(args["fileIndex"]), int_arg(args["pageInFile"]))
+    pg = page_arg(s, args)
     el_id = int_arg(args["elId"])
     plans = [
         (pg, rep)
@@ -557,6 +557,8 @@ _HANDLERS: Dict[str, Callable[[WebSession, dict], dict]] = {
 
 
 def dispatch(session: WebSession, method: str, args: Optional[dict]) -> dict:
-    """純粋メソッドを実行して結果 dict を返す。未知メソッドは KeyError。"""
-    handler = _HANDLERS[method]
+    """`method` を実行して結果の dict を返す。知らない名前は ``ValueError``。"""
+    handler = _HANDLERS.get(method)
+    if handler is None:
+        raise ValueError(f"不明な操作です: {method}")
     return handler(session, args or {})

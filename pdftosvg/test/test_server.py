@@ -11,12 +11,14 @@ from __future__ import annotations
 
 import concurrent.futures
 import json
+import logging
 import socket
 import socketserver
 import threading
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import quote
 
 import config
 import pytest
@@ -125,6 +127,42 @@ def test_upload_does_not_auto_apply(server, vector_pdf):
 
     assert call(s, "reapplyDict")["count"] >= 1
     assert "見出し" in call(s, "exportSvg")["svg"]
+
+
+@pytest.mark.parametrize("name", ["report%20final.pdf", "a%2Fb.pdf", "月 報.pdf"])
+def test_uploaded_name_is_kept(server, vector_pdf, name):
+    """名前に % が入っていても、もう一度ほどかない (別の名前や、フォルダの区切りになる)。"""
+    assert _upload(server, vector_pdf.read_bytes(), quote(name, safe=""))["ok"] is True
+    assert _rpc(server, "state")["data"]["files"][0]["name"] == name
+
+
+@pytest.mark.parametrize(
+    "method, args, error",
+    [
+        ("noSuchMethod", {}, "不明な操作です: noSuchMethod"),
+        ("pageSvg", {}, "ページの指定が正しくありません。"),
+        (
+            "pageSvg",
+            {"fileIndex": 0, "pageInFile": 0},
+            "ページの指定が正しくありません。",
+        ),
+    ],
+    ids=["unknown", "no page", "no such page"],
+)
+def test_rpc_error_tells_the_reason(server, method, args, error):
+    assert _rpc(server, method, **args)["error"] == error
+
+
+def test_key_error_inside_a_method_is_logged(server, monkeypatch, caplog):
+    """処理の中の誤りを「不明な操作」にすると、原因がどこにも残らない。"""
+
+    def broken(_session, _args):
+        raise KeyError("x")
+
+    monkeypatch.setitem(rpc_methods._HANDLERS, "state", broken)
+    monkeypatch.setattr(logging.getLogger("pdftosvg"), "propagate", True)
+    assert "想定外のエラー" in _rpc(server, "state")["error"]
+    assert "KeyError" in caplog.text
 
 
 def test_upload_opens_pdf_under_session_lock(server, vector_pdf, monkeypatch):

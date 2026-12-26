@@ -30,7 +30,8 @@ function renderDict() {
   document.getElementById("dict-count").textContent = "（" + dictState.entries.length + " 件）";
   document.getElementById("dict-rows").innerHTML = dictState.entries.map(function (m) {
     var joinBadge = m.joined ? ' <span class="join-badge" title="折返し連結の取り込み由来。適用時に 2 行を連結して照合します">連結</span>' : "";
-    return '<div class="dict-row" data-id="' + m.id + '"><span class="src">' + esc(m.source) + joinBadge + '</span><span class="arr">' +
+    var offBadge = m.enabled ? "" : ' <span class="join-badge" title="辞書のファイルで無効になっている語です。置換しません。同じ語を足し直すと有効になります">無効</span>';
+    return '<div class="dict-row" data-id="' + m.id + '"><span class="src">' + esc(m.source) + joinBadge + offBadge + '</span><span class="arr">' +
       svg('<path d="M4 12h15"/><path d="m13 6 6 6-6 6"/>', 14) + '</span><span class="tgt">' + escMultiline(m.target) + "</span>" +
       '<button class="iconbtn" data-del="' + m.id + '" title="削除" style="width:26px;height:26px">' + svg(xIcon, 15) + "</button></div>";
   }).join("");

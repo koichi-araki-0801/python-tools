@@ -343,7 +343,7 @@ def _line_op(
     """
     text = _SVG_SPACES.sub(" ", sanitize_text(line.text)).strip(" ")
     runs = pdf_fonts.pick_runs(draw_family(el), draw_weight(el), el.italic, text)
-    width = sum(face.advance(t) for t, face in runs) * layout.size
+    width = sum(pdf_fonts.advance(face, t) for t, face in runs) * layout.size
     if width <= 0:
         return None
     scale = line.fit / width if line.fit is not None else 1.0

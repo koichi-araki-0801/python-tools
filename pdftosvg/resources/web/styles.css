@@ -276,7 +276,7 @@ textarea.multiline {
 .dict-row .src { color: var(--muted); }
 .dict-row .tgt { color: var(--ink); font-weight: 500; }
 .dict-row .arr { color: var(--faint); display: grid; place-items: center; }
-/* 折返し連結由来のエントリの印 (連結照合の対象になるエントリをユーザーが判別できるように) */
+/* 語に付ける印 (連結・無効) */
 .dict-row .join-badge { display: inline-block; white-space: nowrap; padding: 1px 5px; border-radius: 4px; background: var(--sunk); color: var(--muted); font-size: 10px; font-weight: 700; }
 .dict-row .on svg { width: 11px; height: 11px; }
 .dict-head { display: flex; align-items: center; padding: 8px 11px; background: var(--sunk); border-bottom: 1px solid var(--border); font-size: 11px; font-weight: 700; color: var(--muted); white-space: nowrap; }

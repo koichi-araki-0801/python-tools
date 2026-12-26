@@ -130,12 +130,13 @@ class DictionaryStore:
         return m.id
 
     def upsert(self, source_raw: str, target: str, joined: bool = False) -> int:
-        """同じ正規化キーがあれば target と joined を更新、無ければ追加。"""
+        """同じ正規化キーがあれば target と joined を更新、無ければ追加。無効だった語は有効にする。"""
         existing = self._norm_index.get(normalize(source_raw))
         if existing is not None:
             existing.target = target
             existing.source_raw = source_raw
             existing.joined = joined
+            existing.enabled = True
             self._rebuild_index()
             return existing.id
         return self.add(source_raw, target, joined=joined)

@@ -170,6 +170,13 @@ class WebSession:
         self._match_cache[id(page)] = (key[0], key[1], counts)
         return counts
 
+    def take_elements(self, file_id: int, count: int) -> bool:
+        """ファイルに足す要素の分だけ予算を使う。足りなければ何もせず偽。ファイルを外すと戻る。"""
+        if not self.element_budget.take(count):
+            return False
+        self._taken.setdefault(file_id, [0, 0])[0] += count
+        return True
+
     def doc(self, file_index: int) -> Document:
         return self.docs[file_index]
 
@@ -279,6 +286,17 @@ def int_arg(value) -> int:
         return int(value)
     except (TypeError, ValueError):
         raise ValueError(f"数値の指定が正しくありません: {value!r}") from None
+
+
+def page_arg(s: WebSession, args: dict) -> Page:
+    """``fileIndex`` と ``pageInFile`` の指すページ。足りない・範囲の外なら ``ValueError``。"""
+    try:
+        fi, pi = int(args["fileIndex"]), int(args["pageInFile"])
+        if not (0 <= fi < len(s.docs) and 0 <= pi < len(s.docs[fi].pages)):
+            raise ValueError
+    except (KeyError, TypeError, ValueError):
+        raise ValueError("ページの指定が正しくありません。") from None
+    return s.page(fi, pi)
 
 
 def id_set_arg(args: dict, key: str = "elIds") -> set:

@@ -160,7 +160,7 @@ def test_face_metrics(tmp_path):
     _save(_build_font("Foo", "Regular", _LATIN, advance=1000), tmp_path / "foo.ttf")
     face = pdf_fonts.pick_runs("Foo", 400, False, "a")[0][1]
     assert isinstance(face, FontFace)
-    assert face.advance("abc") == pytest.approx(1.5)
+    assert pdf_fonts.advance(face, "abc") == pytest.approx(1.5)
     assert face.ascender == pytest.approx(0.4)
     assert face.descender == pytest.approx(-0.1)
 
@@ -180,4 +180,4 @@ def test_variable_instance_weight(bold_serif):
     assert "fvar" not in font
     assert pdf_fonts.font_bytes(face) is data
     light = FontFace(face.path, face.index, 200, False, True, 0.0, 0.0)
-    assert face.advance("A") > light.advance("A")
+    assert pdf_fonts.advance(face, "A") > pdf_fonts.advance(light, "A")

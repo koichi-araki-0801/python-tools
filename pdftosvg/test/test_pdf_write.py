@@ -348,7 +348,7 @@ def test_mixed_scale_and_rotation_lines(tmp_path):
     pdf = _write(tmp_path, ops, size=(300.0, 300.0), origin=(10.0, 5.0))
     for op in ops:
         text = op.runs[0][0]
-        width = op.runs[0][1].advance(text) * op.size * op.scale_x
+        width = pdf_fonts.advance(op.runs[0][1], text) * op.size * op.scale_x
         dx, dy = _DIRS[op.rotation]
         px, py = op.pivot
         # 起点 (x, y) を支点の周りに回し、ページの原点を引いた位置から、向き (dx, dy) へ幅だけ伸びる。
@@ -502,7 +502,7 @@ def test_mono_flagged_font_keeps_advances(tmp_path):
     pdf.close()
     assert len(xs) == len(_MONO_TEXT)
     for ch, x0, x1 in zip(_MONO_TEXT, xs, xs[1:]):
-        assert x1 - x0 == pytest.approx(face.advance(ch) * size, abs=0.1)
+        assert x1 - x0 == pytest.approx(pdf_fonts.advance(face, ch) * size, abs=0.1)
 
 
 _SHARED_GLYPHS = "現金 -1,234"

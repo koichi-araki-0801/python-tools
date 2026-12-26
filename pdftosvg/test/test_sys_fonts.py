@@ -124,7 +124,7 @@ def test_symbol_codes_kept():
 def test_ps_name_and_keys():
     font = _build_font({0x41: "A"}, ps_name="TestFont-Regular")
     assert sys_fonts.table_from_bytes(_to_bytes(font)).ps_name == "TestFont-Regular"
-    keys = sys_fonts._font_keys("ABCDEF+TimesNewRomanPS-BoldItalicMT")
+    keys = sys_fonts.font_keys("ABCDEF+TimesNewRomanPS-BoldItalicMT")
     assert "timesnewromanps-bolditalicmt".replace("-", "") in keys
     assert "timesnewromanpsbolditalic" in keys  # 末尾 mt を落とした形
 
