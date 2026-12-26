@@ -429,7 +429,10 @@ async function sendEdit(method, args, failed) {
 }
 
 /** `moveElements` を送り、実際に動いた量だけ選択枠をずらして再描画する。
- *  動いたら true。失敗・量が 0 のときは false (呼び出し側がプレビューを戻す)。 */
+ *  動いたら true。失敗・量が 0 のときは false (呼び出し側がプレビューを戻す)。
+ *  表の中の文字なら、サーバがセルの枠も一緒に動かして `elIds` で返すので、選択へ加える
+ *  (加えないと、続けて削除や拡大縮小をしたときに枠が置き去りになる)。ドラッグ中のプレビューは
+ *  選んでいた要素だけで、枠は離したときに付いてくる。 */
 async function commitMove(dx, dy) {
   var sel = currentSel(); if (!sel) { return false; }
   var res = await sendEdit("moveElements", { elIds: sel.elIds, dx: dx, dy: dy }, "移動できませんでした");
@@ -437,7 +440,12 @@ async function commitMove(dx, dy) {
   if (!res.dx && !res.dy) { return false; }
   // 待つ間に選択が解かれていなければ、選択を保ったまま枠を動いた先へ
   if (S.moveSel === sel) {
-    sel.limit = { x: sel.limit.x + res.dx, y: sel.limit.y + res.dy, w: sel.limit.w, h: sel.limit.h };
+    var frames = res.elIds.filter(function (id) { return sel.elIds.indexOf(id) < 0; });
+    if (frames.length) {
+      sel.elIds = sel.elIds.concat(frames);
+      sel.reflow = false; // 罫線を含む選択は、行を分け直せない
+    }
+    sel.limit = res.bbox;
   }
   await ui.afterEdit();
   return true;

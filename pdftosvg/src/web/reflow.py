@@ -14,18 +14,10 @@ from __future__ import annotations
 from typing import List, Sequence, Tuple
 
 from dictionary.apply import is_wrap_follower, join_lines, wrap_fields
+from model.cell_frame import rule_lines
 from model.document import Page
-from model.elements import (
-    Element,
-    LineElement,
-    PathElement,
-    Rect,
-    RectElement,
-    TextElement,
-    revert_info_of,
-)
+from model.elements import Element, Rect, TextElement, revert_info_of
 from model.fonts import estimate_text_width
-from model.geometry_ops import Point, Step, path_outlines
 from model.text_style import draw_size, fixed_size, is_raw_text
 from model.text_wrap import element_layout, element_lines
 
@@ -39,7 +31,6 @@ _PICKED_GAP_RATIO = 2.0
 # 食い込んで引かれた罫線も拾う)。上の 2 つは、ベースラインからの距離 (字の大きさの倍数)。
 _UNDERLINE_RATIO = 0.2
 _RULE_BOTTOM_RATIO = 0.6
-_RULE_MAX_PT = 3.0  # 罫線の太さの上限
 _RULE_GAP_PT = (
     3.0  # この幅までの切れ目は、続いた線とみなす (点線や、列ごとに分かれた罫線)
 )
@@ -119,7 +110,7 @@ def _has_rule_between(page: Page, above: TextElement, below: TextElement) -> boo
         (max(text.x, line.x), min(text.x1, line.x1 + _RULE_GAP_PT))
         for el in page.live_elements()
         if el.bbox.touches(text)
-        for line in _horizontal_lines(el)
+        for line in rule_lines(el, vertical=False)
         if top < line.y + line.h / 2 < bottom
     )
     covered, end = 0.0, text.x
@@ -127,38 +118,6 @@ def _has_rule_between(page: Page, above: TextElement, below: TextElement) -> boo
         covered += max(0.0, x1 - max(x0, end))
         end = max(end, x1)
     return covered >= text.w * _RULE_COVER_RATIO
-
-
-def _horizontal_lines(el: Element) -> List[Rect]:
-    """要素が描く横線。斜めの線・縦線・枠の無い背景の塗りには無い。
-
-    表の罫線は、線・細く塗った四角・枠線・それらを 1 つにまとめたパスのどれでも描かれる。曲線は
-    制御点も含めた箱で見て、両端だけが同じ高さの弧を除く。
-    """
-    if isinstance(el, LineElement):
-        lines = [el.bbox]
-    elif isinstance(el, (RectElement, PathElement)):
-        is_path = isinstance(el, PathElement)
-        outlines = path_outlines(el.d) if is_path else [_corners(el)]
-        if el.stroke and el.stroke != "none":
-            sides = [[a[-1], *b] for line in outlines for a, b in zip(line, line[1:])]
-        else:  # 塗りだけなら、図形ごと細いものが罫線
-            sides = [[p for step in line for p in step] for line in outlines]
-        lines = [_box_of(points) for points in sides]
-    else:
-        return []
-    return [r for r in lines if r.h <= _RULE_MAX_PT and r.h <= r.w]
-
-
-def _box_of(points: Sequence[Point]) -> Rect:
-    xs, ys = [p[0] for p in points], [p[1] for p in points]
-    return Rect.from_xyxy(min(xs), min(ys), max(xs), max(ys))
-
-
-def _corners(el: RectElement) -> List[Step]:
-    r = el.rect
-    points = [(r.x, r.y), (r.x1, r.y), (r.x1, r.y1), (r.x, r.y1), (r.x, r.y)]
-    return [[p] for p in points]
 
 
 # ── 新しい幅 ──

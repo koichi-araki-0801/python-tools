@@ -6,6 +6,7 @@ PyMuPDF から抽出したものをそのまま保持し、SVG 書き出し時�
 
 from __future__ import annotations
 
+import copy
 import itertools
 import re
 from dataclasses import dataclass, field, fields
@@ -17,7 +18,8 @@ from .fonts import BOLD_MIN_WEIGHT
 _id_counter = itertools.count(1)
 
 
-def _new_id() -> int:
+def new_element_id() -> int:
+    """まだ使っていない要素の id。"""
     return next(_id_counter)
 
 
@@ -226,7 +228,7 @@ class Element:
     bbox: Rect = field(default_factory=lambda: Rect(0, 0, 0, 0))
     z: int = 0
     deleted: bool = False
-    id: int = field(default_factory=_new_id)
+    id: int = field(default_factory=new_element_id)
 
 
 @dataclass(frozen=True)
@@ -301,6 +303,16 @@ class TextElement(Element):
     def bold(self) -> bool:
         """太字相当か (`fonts.BOLD_MIN_WEIGHT` 以上)。weight を単一ソースとする (辞書ヘッダ判定・エディタ表示の互換用)。"""
         return self.weight >= BOLD_MIN_WEIGHT
+
+
+def fresh_copy(el: Element) -> Element:
+    """`el` の写しを、新しい id で作る。``dataclasses.replace`` は id を引き継ぐので使わない。
+    `el` は書き換えない。"""
+    src = copy.deepcopy(el)
+    values = {
+        f.name: getattr(src, f.name) for f in fields(src) if f.init and f.name != "id"
+    }
+    return type(src)(**values)
 
 
 def revert_info_of(el: TextElement, extras: Sequence[Element]) -> DictRevertInfo:

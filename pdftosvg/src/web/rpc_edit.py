@@ -11,7 +11,7 @@ import math
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 from engine import pdf_engine
-from model import fonts, text_style
+from model import cell_frame, fonts, text_style
 from model.document import Page
 from model.elements import (
     DictMatch,
@@ -22,6 +22,7 @@ from model.elements import (
     TextElement,
     cover_origin,
     local_box,
+    new_element_id,
     sanitize_color,
     sanitize_text,
 )
@@ -36,6 +37,7 @@ from web.commands import (
     RestoreCommand,
     ScaleCommand,
     TransferCommand,
+    TrimRuleCommand,
     UpdateBorderCommand,
     UpdateCoverCommand,
     clone_for_paste,
@@ -204,16 +206,82 @@ def _clamp_move(u: Rect, pg: Page, dx: float, dy: float) -> Tuple[float, float]:
 
 
 def _rpc_moveElements(s: WebSession, args: dict) -> dict:
-    """選んだ要素を平行移動する (Undo 可)。ページ外へ出る分は丸め、実際の量を返す。"""
+    """選んだ要素を平行移動する (Undo 可)。ページ外へ出る分は丸め、実際の量を返す。
+
+    表の中の文字なら、囲むセルの枠も切り出して一緒に動かす (`_detach_frames`)。`elIds` は一緒に
+    動いた枠の id (画面が選択へ加える)、`bbox` は動いた後の全体の箱。
+    """
     pg = _movable_page(s, args)
     dx = _num_arg(args.get("dx"))
     dy = _num_arg(args.get("dy"))
     els = _selected_elements(pg, args)
-    dx, dy = _clamp_move(_union_bbox(els), pg, dx, dy)
+    plan = _plan_frames(pg, els)
+    # 丸めは切り出す前に、切り出す予定の枠も含めて求める (0 になったら、枠も切らない)
+    dx, dy = _clamp_move(_union_bbox(els + _moving_pieces(plan)), pg, dx, dy)
     if dx == 0 and dy == 0:
         return {"dx": 0, "dy": 0}
-    s.undo.push(MoveCommand(pg, els, dx, dy))
-    return {"dx": dx, "dy": dy}
+    MoveCommand(pg, els, dx, dy)  # 動かせない要素なら、枠を切る前にここで ValueError
+    with s.undo.macro():
+        pieces = _detach_frames(s, pg, plan)
+        s.undo.push(MoveCommand(pg, els + pieces, dx, dy))
+    return {
+        "dx": dx,
+        "dy": dy,
+        "elIds": [e.id for e in pieces],
+        "bbox": _rect_payload(_union_bbox(els + pieces)),
+    }
+
+
+# ── セルの枠 ──
+
+# 枠を切り出す計画: (罫線, 元の場所に残る片, 動かす片)。片は `cell_frame.split_rule` が返したもの
+_FramePlan = List[Tuple[Element, List[Element], List[Element]]]
+
+
+def _plan_frames(pg: Page, els: List[Element]) -> _FramePlan:
+    """選んだ文字を囲むセルの枠を、罫線から切り出す計画。ページは書き換えない。
+
+    片を足すとページの要素数の上限 (`MAX_PAGE_ELEMENTS`) を超えるなら、枠は切らない (文字だけ動く)。
+    """
+    if not any(isinstance(e, TextElement) for e in els):
+        return []
+    cells = cell_frame.cells_for(pg, els)
+    cuts = cell_frame.plan_cuts(cells, {e.id for e in els})
+    rules = {e.id: e for e in pg.live_elements()}
+    plan = [
+        (rules[i], *cell_frame.split_rule(rules[i], c, new_element_id))
+        for i, c in cuts.items()
+    ]
+    added = sum(len(stays) + len(moves) - 1 for _r, stays, moves in plan)
+    if len(pg.elements) + added > pdf_engine.MAX_PAGE_ELEMENTS:
+        return []
+    return plan
+
+
+def _moving_pieces(plan: _FramePlan) -> List[Element]:
+    """計画のうち、動かす片 (位置を測るためのもの。元の id の片は、まだ元の要素とは別物)。"""
+    return [p for _rule, _stays, moves in plan for p in moves]
+
+
+def _detach_frames(s: WebSession, pg: Page, plan: _FramePlan) -> List[Element]:
+    """計画どおりに罫線を縮め (`TrimRuleCommand`)、新しい片を足し (`AddElementsCommand`)、
+    動かす片を返す。呼ぶのはマクロの中 (文字の移動と 1 回の Undo で戻るように)。
+
+    元の id の片は、元の要素そのものを縮めて使う。足した片は要素の予算 (`take_elements`) を
+    使わない (枠線の追加と同じ扱い)。
+    """
+    movers: List[Element] = []
+    added: List[Element] = []
+    for rule, stays, moves in plan:
+        for piece in stays + moves:
+            if piece.id == rule.id:
+                _push_if_changed(s, TrimRuleCommand(pg, rule, piece))
+            else:
+                added.append(piece)
+        movers += [rule if p.id == rule.id else p for p in moves]
+    if added:
+        s.undo.push(AddElementsCommand(pg, added))
+    return movers
 
 
 # 拡大縮小したあとの長い辺の下限 (pt)。画面の `geometry.js` の `MIN_SIZE_PT` と同じ値に保つ。
@@ -377,15 +445,22 @@ def _paste_cut(s: WebSession, clip: Clipboard, dst: Page) -> dict:
     if dst is clip.page:
         s.clipboard = None
         return {"elIds": [], "cleared": True}
-    _check_paste_room(dst, len(els))
-    dx, dy = fit_move(_union_bbox(els), dst, 0.0, 0.0)
-    s.undo.push(TransferCommand(clip.page, dst, els, dx, dy))
+    # 表の中の文字なら、セルの枠も切り出して持っていく (`_rpc_moveElements` と同じ)
+    plan = _plan_frames(clip.page, els)
+    _check_paste_room(dst, len(els) + len(_moving_pieces(plan)))
+    dx, dy = fit_move(_union_bbox(els + _moving_pieces(plan)), dst, 0.0, 0.0)
+    TransferCommand(
+        clip.page, dst, els, dx, dy
+    )  # 動かせない要素なら、枠を切る前に ValueError
+    with s.undo.macro():
+        moved = els + _detach_frames(s, clip.page, plan)
+        s.undo.push(TransferCommand(clip.page, dst, moved, dx, dy))
     s.clipboard = None
     return {
-        "elIds": [e.id for e in els],
+        "elIds": [e.id for e in moved],
         "cleared": True,
-        "bbox": _rect_payload(_union_bbox(els)),
-        "reflow": can_reflow(dst, els),
+        "bbox": _rect_payload(_union_bbox(moved)),
+        "reflow": can_reflow(dst, moved),
     }
 
 

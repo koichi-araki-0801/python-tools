@@ -194,7 +194,7 @@ def test_scale_rejects_a_ratio_that_is_not_positive(s, body, bad):
 
 def test_move_elements_clamps_to_page(s, body):
     r = call(s, "moveElements", elIds=[body.id], dx=10000, dy=0)
-    assert r == {"dx": 130, "dy": 0}
+    assert (r["dx"], r["dy"], r["elIds"]) == (130, 0, [])
     assert body.bbox.x + body.bbox.w == 200
     # 動かせる量が 0 なら何も積まない
     assert call(s, "moveElements", elIds=[body.id], dx=5, dy=0) == {"dx": 0, "dy": 0}
@@ -209,6 +209,236 @@ def test_undo_redo_always_return_pages(s, body):
     assert call(s, "redo") == none
     assert call(s, "undo") == first
     assert call(s, "redo") == first
+
+
+# ---- 文字と一緒に動くセルの枠 ----
+
+_XS = (50, 110, 170, 230)  # 3x3 の表の列の境
+_YS = (50, 80, 110, 140)  # 行の境
+# 動かす前の罫線 (向き, 中心, 始まり, 終わり)。"-" は横線、"|" は縦線
+_GRID = sorted([("-", y, 50, 230) for y in _YS] + [("|", x, 50, 140) for x in _XS])
+
+
+def _table(rules="line", cells=None):
+    """400x300 のページの 3x3 の表。罫線は線 (`line`) か細い塗り (`thin`) で、太さはどちらも
+    線 1pt・塗り 0.5pt。`cells` は {(行, 列): [要素]} で、省略したセルには文字を 1 つ置く。"""
+    if rules == "line":
+        hs = [
+            LineElement(bbox=Rect(50, y, 180, 0), x0=50, y0=y, x1=230, y1=y)
+            for y in _YS
+        ]
+        vs = [
+            LineElement(bbox=Rect(x, 50, 0, 90), x0=x, y0=50, x1=x, y1=140) for x in _XS
+        ]
+    else:
+        hs = [_rule(50, y - 0.25, 180, 0.5) for y in _YS]
+        vs = [_rule(x - 0.25, 50, 0.5, 90) for x in _XS]
+    content = {
+        (r, c): [text(f"{r}{c}", _XS[c] + 10, _YS[r] + 20)]
+        for r in range(3)
+        for c in range(3)
+    }
+    content.update(cells or {})
+    els = [*hs, *vs, *(e for v in content.values() for e in v)]
+    return open_session(Page(0, 400, 300, elements=els)), content
+
+
+def _segs(pg, ids=None):
+    """ページの罫線を (向き, 中心, 始まり, 終わり) の組で並べる。`ids` を渡せば、その要素だけ。"""
+    out = []
+    for e in pg.live_elements():
+        if ids is not None and e.id not in ids:
+            continue
+        if isinstance(e, LineElement):
+            v = e.x0 == e.x1
+            c = e.x0 if v else e.y0
+            a, b = sorted((e.y0, e.y1) if v else (e.x0, e.x1))
+        elif isinstance(e, RectElement):
+            r = e.rect
+            v = r.w < r.h
+            c = r.x + r.w / 2 if v else r.y + r.h / 2
+            a, b = (r.y, r.y1) if v else (r.x, r.x1)
+        else:
+            continue
+        out.append(("|" if v else "-", round(c, 2), round(a, 2), round(b, 2)))
+    return sorted(out)
+
+
+def _center_frame(half, dx):
+    """真ん中のセルの枠を横に dx 動かした 4 本。角は、直交する罫線の太さの半分 `half` だけ伸びる。"""
+    return [
+        ("-", 80, 110 - half + dx, 170 + half + dx),
+        ("-", 110, 110 - half + dx, 170 + half + dx),
+        ("|", 110 + dx, 80 - half, 110 + half),
+        ("|", 170 + dx, 80 - half, 110 + half),
+    ]
+
+
+def _move_els(s, els, dx, dy):
+    return call(s, "moveElements", elIds=[e.id for e in els], dx=dx, dy=dy)
+
+
+@pytest.mark.parametrize("rules,half", [("line", 0.5), ("thin", 0.25)])
+def test_move_center_cell_frame(rules, half):
+    """真ん中のセルの 4 辺は隣のセルと共有なので、元の場所に残し、写しが文字と一緒に動く。"""
+    s, cells = _table(rules)
+    pg = s.docs[0].pages[0]
+    r = _move_els(s, cells[1, 1], 100, 0)
+    moved = _center_frame(half, 100)
+    assert _segs(pg) == sorted(_GRID + moved)
+    assert _segs(pg, set(r["elIds"])) == sorted(moved)
+    lo, hi = 110 - half + 100, 170 + half + 100
+    assert r["bbox"] == {"x": lo, "y": 80 - half, "w": hi - lo, "h": 30 + 2 * half}
+
+
+def test_move_thin_rect_rules():
+    """細い塗りの罫線でも、セルの分だけ切り出す (外周の辺は元の場所から消える)。"""
+    s, cells = _table("thin")
+    pg = s.docs[0].pages[0]
+    _move_els(s, cells[0, 0], 100, 0)
+    assert ("-", 50, 110.25, 230) in _segs(pg)
+    assert ("|", 50, 80.25, 140) in _segs(pg)
+    assert ("-", 50, 150, 210.25) in _segs(pg)
+
+
+def test_move_corner_cell_frame():
+    """左上のセル: 外周の上辺・左辺は元の場所から消え、右辺・下辺は隣と共有なので残る。"""
+    s, cells = _table()
+    pg = s.docs[0].pages[0]
+    r = _move_els(s, cells[0, 0], 100, 0)
+    stay = [
+        ("-", 50, 110.5, 230),
+        ("-", 80, 50, 230),
+        ("-", 110, 50, 230),
+        ("-", 140, 50, 230),
+        ("|", 50, 80.5, 140),
+        ("|", 110, 50, 140),
+        ("|", 170, 50, 140),
+        ("|", 230, 50, 140),
+    ]
+    moved = [
+        ("-", 50, 150, 210.5),
+        ("-", 80, 150, 210.5),
+        ("|", 150, 50, 80.5),
+        ("|", 210, 50, 80.5),
+    ]
+    assert _segs(pg) == sorted(stay + moved)
+    assert _segs(pg, set(r["elIds"])) == moved
+
+
+def test_move_two_lines_one_cell():
+    """1 つのセルの 2 行を選んでも、切り出すのは 1 組だけ。"""
+    two = [text("上", 120, 92, size=8, w=30), text("下", 120, 104, size=8, w=30)]
+    s, _cells = _table(cells={(1, 1): two})
+    pg = s.docs[0].pages[0]
+    r = _move_els(s, two, 100, 0)
+    assert _segs(pg) == sorted(_GRID + _center_frame(0.5, 100))
+    assert len(r["elIds"]) == 4
+
+
+def test_move_two_adjacent_cells():
+    """横に並ぶ 2 セル: 間の辺は 1 本だけ動き、元の場所には残らない。"""
+    s, cells = _table()
+    pg = s.docs[0].pages[0]
+    _move_els(s, cells[1, 0] + cells[1, 1], 0, 100)
+    stay = [("-", y, 50, 230) for y in _YS] + [
+        ("|", 50, 50, 79.5),
+        ("|", 50, 110.5, 140),
+        ("|", 110, 50, 79.5),
+        ("|", 110, 110.5, 140),
+        ("|", 170, 50, 140),
+        ("|", 230, 50, 140),
+    ]
+    moved = [
+        ("-", 180, 50, 110.5),
+        ("-", 180, 109.5, 170.5),
+        ("-", 210, 50, 110.5),
+        ("-", 210, 109.5, 170.5),
+        ("|", 50, 179.5, 210.5),
+        ("|", 110, 179.5, 210.5),
+        ("|", 170, 179.5, 210.5),
+    ]
+    assert _segs(pg) == sorted(stay + moved)
+
+
+@pytest.mark.parametrize("with_frame", [True, False], ids=["frame", "text-only"])
+def test_move_twice_by_1pt(with_frame):
+    """1pt ずつ 2 回: 2 回目は、1 回目に切り出した枠をそのまま動かす (元の場所の罫線は変えない)。
+
+    画面は 1 回目の後に枠を選択へ足す (`frame`)。文字だけを選び直しても (`text-only`)、元の共有の辺
+    より、すぐそばの短い枠を採る。
+    """
+    s, cells = _table()
+    pg = s.docs[0].pages[0]
+    r1 = _move_els(s, cells[1, 1], 1, 0)
+    count = len(pg.elements)
+    ids = [cells[1, 1][0].id] + (r1["elIds"] if with_frame else [])
+    call(s, "moveElements", elIds=ids, dx=1, dy=0)
+    assert len(pg.elements) == count
+    assert _segs(pg) == sorted(_GRID + _center_frame(0.5, 2))
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        text("他", 140, 104, size=8, w=10),
+        ImageElement(bbox=Rect(150, 85, 10, 10), rect=Rect(150, 85, 10, 10)),
+    ],
+    ids=["text", "image"],
+)
+def test_move_skips_cell_with_other_element(extra):
+    """セルに選んでいない要素があれば、枠は動かさない (残した要素が枠の外に出てしまう)。"""
+    t = text("11", 120, 100)
+    s, _cells = _table(cells={(1, 1): [t, extra]})
+    pg = s.docs[0].pages[0]
+    r = _move_els(s, [t], 100, 0)
+    assert _segs(pg) == _GRID and r["elIds"] == []
+
+
+def test_move_no_frame_without_four_rules():
+    """下線だけの文字と、罫線を 1 つのパスで描いた表では、罫線を変えない。"""
+    under = text("下線", 20, 40)
+    line = LineElement(bbox=Rect(10, 42, 70, 0), x0=10, y0=42, x1=80, y1=42)
+    grid = "".join(f"M50 {y} L230 {y} " for y in _YS)
+    grid += "".join(f"M{x} 50 L{x} 140 " for x in _XS)
+    path = PathElement(bbox=Rect(50, 50, 180, 90), d=grid.strip())
+    cell = text("11", 120, 100)
+    s = open_session(Page(0, 400, 300, elements=[under, line, path, cell]))
+    pg = s.docs[0].pages[0]
+    for t in (under, cell):
+        assert _move_els(s, [t], 100, 0)["elIds"] == []
+    assert _segs(pg) == [("-", 42, 10, 80)]
+    assert path.d == grid.strip() and len(pg.elements) == 4
+
+
+def test_move_frame_one_undo():
+    """Undo 1 回で、罫線の長さ・本数と文字の位置が全部戻る。やり直しで、また動いた先へ。"""
+    s, cells = _table()
+    pg = s.docs[0].pages[0]
+    t = cells[0, 0][0]
+    count, xy = len(pg.elements), _xy(t)
+    _move_els(s, [t], 100, 0)
+    after = _segs(pg)
+    call(s, "undo")
+    assert (_segs(pg), len(pg.elements), _xy(t)) == (_GRID, count, xy)
+    call(s, "redo")
+    assert _segs(pg) == after
+
+
+def test_paste_cut_takes_frame():
+    """別のページへの切り取りと貼り付けでも、セルの枠を持っていく。Undo 1 回で元どおり。"""
+    s, cells = _table()
+    pg = s.docs[0].pages[0]
+    pg2 = _add_page(s)
+    t = cells[1, 1][0]
+    count = len(pg.elements)
+    call(s, "cutElements", elIds=[t.id])
+    r = call(s, "pasteElements", page=1)
+    assert _segs(pg) == _GRID
+    assert _segs(pg2) == sorted(_center_frame(0.5, 0))
+    assert t in pg2.elements and t.id in r["elIds"] and len(r["elIds"]) == 5
+    call(s, "undo")
+    assert _segs(pg) == _GRID and pg2.elements == [] and len(pg.elements) == count
 
 
 # ---- 拡大縮小 ----

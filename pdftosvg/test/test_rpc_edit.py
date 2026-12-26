@@ -14,6 +14,7 @@ from dictionary import apply as dict_apply
 from export import pdf_layout, svg_exporter
 from export.pdf_layout import page_to_pdf_spec
 from export.svg_exporter import page_to_svg
+from model import cell_frame
 from model.document import Document, Page
 from model.elements import DictMatch, ManualStyle, PathElement, Rect, RectElement
 from model.fonts import EDIT_FONTS
@@ -834,10 +835,16 @@ def test_zip_request_budget_matches_the_server():
 def test_rule_conditions_match_the_server():
     """拡大縮小で罫線とみなす条件。違うと、引いている間の見た目と離した後の結果が食い違う。"""
     source = _web("scale-preview.js")
-    names = ("MAX_THICKNESS", "MIN_ASPECT", "PACK_RANGE", "PACK_COUNT", "SCAN_MAX")
-    for name in names:
+    server_values = {
+        "MAX_THICKNESS": cell_frame.RULE_MAX_THICKNESS,
+        "MIN_ASPECT": cell_frame.RULE_MIN_ASPECT,
+        "PACK_RANGE": commands._RULE_PACK_RANGE,
+        "PACK_COUNT": commands._RULE_PACK_COUNT,
+        "SCAN_MAX": commands._RULE_SCAN_MAX,
+    }
+    for name, server_value in server_values.items():
         value = re.search(rf"\bRULE_{name} = ([\d.]+);", source)[1]
-        assert float(value) == getattr(commands, f"_RULE_{name}"), name
+        assert float(value) == server_value, name
 
 
 # ---- 全ページへの適用 ----

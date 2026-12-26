@@ -6,10 +6,10 @@
 
 from __future__ import annotations
 
-import copy
 import dataclasses
 from typing import Dict, List, Optional, Sequence, Tuple
 
+from model.cell_frame import RULE_MAX_THICKNESS, is_thin_fill
 from model.document import Page
 from model.elements import (
     DictMatch,
@@ -22,6 +22,7 @@ from model.elements import (
     RectElement,
     TextElement,
     cover_origin,
+    fresh_copy,
     revert_info_of,
 )
 from model.geometry_ops import AxisMap, map_path_d
@@ -207,6 +208,19 @@ class UpdateBorderCommand(ChangeCommand):
             self._set(el, stroke_width=width)
 
 
+class TrimRuleCommand(ChangeCommand):
+    """罫線の長さを、`piece` (`model/cell_frame.py` の `split_rule` が返した同じ id の片) に縮める。
+
+    表の文字を動かしたときに、セルの枠の分を罫線から抜くのに使う (`rpc_edit._detach_frames`)。
+    """
+
+    def __init__(self, page: Page, rule: Element, piece: Element):
+        super().__init__(page)
+        for name in ("bbox", "x0", "y0", "x1", "y1", "rect", "dash"):
+            if hasattr(rule, name):
+                self._set(rule, **{name: getattr(piece, name)})
+
+
 def with_followers(
     picked: Sequence[Element], page_elements: Sequence[Element]
 ) -> List[Element]:
@@ -320,31 +334,19 @@ def _plan_text(changes: List[_Change], el: TextElement, m: AxisMap) -> None:
             _add(changes, owner, "manual_style", new)
 
 
-# 罫線を細い塗り矩形で描く PDF がある。短辺がこの太さ (pt) 以下で、長辺が短辺のこの倍率以上の
-# 塗りだけの矩形は罫線とみなし、線と同じく拡大縮小で太さを変えない (QR のセルは正方形なので
-# 当たらない)。ただし同じ向きのものが狭い間隔で何本も並んでいれば、バーコードや帯を積んだ塗りの
-# 一部とみなして普通に伸ばす (太さだけ残すと、間隔との比が変わって形が崩れる)。
+# 細い塗りの罫線 (`model/cell_frame.py` の `is_thin_fill`) は、線と同じく拡大縮小で太さを変えない。
+# ただし同じ向きのものが狭い間隔で何本も並んでいれば、バーコードや帯を積んだ塗りの一部とみなして
+# 普通に伸ばす (太さだけ残すと、間隔との比が変わって形が崩れる)。
 # 画面のプレビュー (`scale-preview.js` の `findRules`) と同じ条件に保つ。
-_RULE_MAX_THICKNESS = 2.0
-_RULE_MIN_ASPECT = 4.0
 _RULE_PACK_RANGE = 10.0  # この距離 (pt) の中に
 _RULE_PACK_COUNT = 3  # ほかの細い矩形がこの本数以上あれば、並びの一部とみなす
 _RULE_SCAN_MAX = 200  # 1 本ごとに見る近所の上限 (矩形の多いページで固まらないように)
 
 
-def _is_thin_fill(el: Element) -> bool:
-    if not isinstance(el, RectElement) or el.stroke not in (None, "none"):
-        return False
-    if el.fill in (None, "none"):
-        return False
-    short, long = sorted((el.rect.w, el.rect.h))
-    return short <= _RULE_MAX_THICKNESS and long >= short * _RULE_MIN_ASPECT
-
-
 def _rule_ids(picked: Sequence[Element]) -> set:
     """`picked` のうち、罫線とみなす塗り矩形の id。"""
     ids: set = set()
-    thin = [e for e in picked if _is_thin_fill(e)]
+    thin = [e for e in picked if is_thin_fill(e)]
     for vertical in (False, True):
         # (短辺方向の中心, 長辺の始まり, 長辺の終わり, id)
         spans = sorted(
@@ -384,15 +386,15 @@ def pinned_axes(els: Sequence[Element], u: Rect) -> Tuple[bool, bool]:
     罫線は太さを変えずに中心だけを写すので、太さの向きへ伸ばすと位置だけがずれる。離れた罫線の
     組は間隔が伸びるので当てない。画面の `scale-preview.js` の `pinnedAxes` と同じ条件に保つ。
     """
-    if min(u.w, u.h) > _RULE_MAX_THICKNESS:
+    if min(u.w, u.h) > RULE_MAX_THICKNESS:
         return False, False
     rules = _rule_ids(els)
     if any(e.id not in rules for e in els):
         return False, False
     vertical = {e.rect.w < e.rect.h for e in els}
     return (
-        vertical == {True} and u.w <= _RULE_MAX_THICKNESS,
-        vertical == {False} and u.h <= _RULE_MAX_THICKNESS,
+        vertical == {True} and u.w <= RULE_MAX_THICKNESS,
+        vertical == {False} and u.h <= RULE_MAX_THICKNESS,
     )
 
 
@@ -494,19 +496,12 @@ def clone_for_paste(
 ) -> List[Element]:
     """要素を複製して (dx, dy) 動かし、z を ``top_z + 1`` から元の順で振り直す。
 
-    ``dataclasses.replace`` は id を引き継ぐので使わず、id を除いたフィールドで作り直して
-    新しい id を振る。折返し置換の復元情報 (`dict_revert`) は複製元の後続行を指すので
+    写しは新しい id で作る (`fresh_copy`)。折返し置換の復元情報 (`dict_revert`) は複製元の後続行を指すので
     持たせない。``snapshot`` は書き換えない。
     """
     clones: List[Element] = []
     for el in sorted(snapshot, key=lambda e: e.z):
-        src = copy.deepcopy(el)
-        fields = {
-            f.name: getattr(src, f.name)
-            for f in dataclasses.fields(src)
-            if f.init and f.name != "id"
-        }
-        clone = type(src)(**fields)
+        clone = fresh_copy(el)
         if isinstance(clone, TextElement):
             clone.dict_revert = None
         clones.append(clone)

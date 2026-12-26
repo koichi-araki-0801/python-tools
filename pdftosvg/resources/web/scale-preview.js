@@ -6,7 +6,8 @@
 // 罫線とみなす細い塗り矩形は太さを変えずに中心だけ動かす。パスは行列を掛け、線の太さが
 // 一緒に伸びないよう `non-scaling-stroke` にする。
 
-// 罫線とみなす塗り矩形の条件。サーバの `commands.py` の `_RULE_*` と同じ値 (違うとテストが落ちる)
+// 罫線とみなす塗り矩形の条件。サーバの `model/cell_frame.py` の `RULE_*` と `commands.py` の `_RULE_*` と
+// 同じ値 (違うとテストが落ちる)
 var RULE_MAX_THICKNESS = 2;
 var RULE_MIN_ASPECT = 4;
 var RULE_PACK_RANGE = 10;
@@ -40,7 +41,7 @@ function isPacked(spans, i) {
 }
 
 /** 控えたノードのうち罫線とみなすものに `rule` を付ける。バーコードや帯を積んだ塗りのように
- *  狭い間隔で並ぶものは除く (サーバの `_rule_ids` と同じ条件) */
+ *  狭い間隔で並ぶものは除く (サーバの `commands.py` の `_rule_ids` と同じ条件) */
 function findRules(nodes) {
   var thin = nodes.filter(function (n) { return isThinFill(n.el); });
   [false, true].forEach(function (vertical) {
