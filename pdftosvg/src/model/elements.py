@@ -10,7 +10,7 @@ import copy
 import itertools
 import re
 from dataclasses import dataclass, field, fields
-from typing import List, Optional, Sequence, Tuple
+from typing import FrozenSet, List, Optional, Sequence, Tuple
 
 from .fonts import BOLD_MIN_WEIGHT
 
@@ -340,10 +340,11 @@ class LineElement(Element):
     width: float = 1.0
     color: str = "#000000"
     dash: Optional[Dash] = None  # None = 実線
-    # この罫線を、表のセルの枠として一緒に持っていく文字の id。文字を動かしたときに、セルの分を
-    # 切り出して付いてきた片に付く (`model/cell_frame.py`)。次に同じ文字を動かすとき、近くに残る
-    # 元の表の線ではなく、この片を枠に採るための印で、書き出しは読まない。None = 印なし。
-    frame_for: Optional[int] = None
+    # この罫線を、表のセルの枠として一緒に持っていく文字の id の集まり。文字を動かしたときに、
+    # セルの分を切り出して付いてきた片に付く (`model/cell_frame.py`)。並んだ 2 セルの間の辺には
+    # 両方のセルの文字が入る。次にその文字を動かすとき、近くに残る元の表の線ではなく、この片を
+    # 枠に採るための印で、書き出しは読まない。None = 印なし。
+    frame_for: Optional[FrozenSet[int]] = None
 
 
 @dataclass
@@ -359,7 +360,7 @@ class RectElement(Element):
     manual_border: bool = False
     dash: Optional[Dash] = None
     # `LineElement.frame_for` と同じ
-    frame_for: Optional[int] = None
+    frame_for: Optional[FrozenSet[int]] = None
 
 
 @dataclass

@@ -18,7 +18,17 @@ from __future__ import annotations
 
 import dataclasses
 from dataclasses import dataclass
-from typing import Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import (
+    Callable,
+    Dict,
+    FrozenSet,
+    Iterable,
+    List,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+)
 
 from .document import Page
 from .elements import (
@@ -56,8 +66,8 @@ _EPS = 1e-6
 _SIDES = ("top", "bottom", "left", "right")
 _OPPOSITE = {"top": "bottom", "bottom": "top", "left": "right", "right": "left"}
 
-# 切り出す区間: (長さの向きの始まり, 終わり, 元の場所に残すか, 枠を持っていく文字の id)
-Cut = Tuple[float, float, bool, int]
+# 切り出す区間: (長さの向きの始まり, 終わり, 元の場所に残すか, 枠を持っていく文字の id の集まり)
+Cut = Tuple[float, float, bool, FrozenSet[int]]
 
 
 # ── 罫線の見分け方 ──
@@ -161,8 +171,9 @@ def _thickness(rule: Element) -> float:
 class Cell:
     """文字を囲む 4 本の罫線と、罫線の中心で囲んだ箱。
 
-    `owner` は枠を持っていく文字の id (動かした片の `frame_for` に書く)。`shared` は向こう側にも
-    別のセルがある辺、`carried` は前の移動で付いてきた片 (`frame_for` が動かす文字) の辺。
+    `owners` は枠を持っていく、このセルの文字の id (動かした片の `frame_for` に書く)。`shared` は
+    元の場所に残す辺 (向こう側にも別のセルがある)、`carried` は前の移動で付いてきた片 (`frame_for`
+    に動かす文字が入る) の辺。
     """
 
     top: Element
@@ -170,7 +181,7 @@ class Cell:
     left: Element
     right: Element
     box: Rect
-    owner: int = 0
+    owners: FrozenSet[int] = frozenset()
     shared: Tuple[str, ...] = ()
     carried: Tuple[str, ...] = ()
 
@@ -195,8 +206,8 @@ def find_cell(page: Page, text: TextElement) -> Optional[Cell]:
     return _cell_in(_page_lines(page), text, set(), {text.id})
 
 
-def _frame_for(el: Element) -> Optional[int]:
-    return getattr(el, "frame_for", None)
+def _frame_for(el: Element) -> FrozenSet[int]:
+    return getattr(el, "frame_for", None) or frozenset()
 
 
 def _cell_in(
@@ -218,13 +229,14 @@ def _cell_in(
     )
     if not all(_closes(picked[side], cell_box) for side in _SIDES):
         return None
-    carried = tuple(k for k in _SIDES if _frame_for(picked[k]) in text_ids)
+    carried = tuple(k for k in _SIDES if _frame_for(picked[k]) & text_ids)
     shared = tuple(
         side
         for side in _SIDES
         if _has_neighbor(lines, picked[side], side, cell_box, carried=bool(carried))
     )
-    return Cell(top, bottom, left, right, cell_box, text.id, shared, carried)
+    owners = frozenset({text.id})
+    return Cell(top, bottom, left, right, cell_box, owners, shared, carried)
 
 
 def _hits(lines: Sequence[_Line], box: Rect, side: str) -> List[_Hit]:
@@ -239,7 +251,8 @@ def _pick(
     """辺にする罫線。次の順に採る (それぞれ、当たるものの中で一番近いもの)。
 
     1. 動かす対象に入っている罫線 (前の移動で付いてきて、選択に加わった枠)
-    2. `frame_for` がこの文字の罫線、次に、一緒に動かすほかの文字の罫線 (前の移動で付いてきた枠)
+    2. `frame_for` にこの文字が入る罫線、次に、一緒に動かすほかの文字が入る罫線 (前の移動で
+       付いてきた枠)
     3. 一番近い罫線 (同じ距離なら短い方)
 
     1 と 2 は、それより近くに元の表の罫線があっても採る。動かした枠のそばには元の表の線が残って
@@ -249,8 +262,8 @@ def _pick(
         return None
     for wanted in (
         lambda el: el.id in moving_ids,
-        lambda el: _frame_for(el) == text_id,
-        lambda el: _frame_for(el) in text_ids,
+        lambda el: text_id in _frame_for(el),
+        lambda el: bool(_frame_for(el) & text_ids),
     ):
         mine = [h for h in hits if wanted(h[3])]
         if mine:
@@ -334,16 +347,57 @@ def cells_for(page: Page, moving: Sequence[Element]) -> List[Cell]:
     text_ids = {e.id for e in texts}
     lines = _page_lines(page)
     cells: Dict[Tuple[int, ...], Cell] = {}
-    # 1 つのセルに文字が何個あっても、枠の持ち主 (`owner`) は z の一番小さい文字にする
-    for el in sorted(texts, key=lambda e: (e.z, e.id)):
+    owners: Dict[Tuple[int, ...], Set[int]] = {}
+    for el in texts:
         cell = _cell_in(lines, el, moving_ids, text_ids)
         if cell is not None:
             key = tuple(getattr(cell, side).id for side in _SIDES)
             cells.setdefault(key, cell)
-    others = [
-        e for e in page.live_elements() if e.id not in moving_ids and not is_cuttable(e)
-    ]
-    return [c for c in cells.values() if not _holds_any(c.box, others)]
+            owners.setdefault(key, set()).add(el.id)
+    live = page.live_elements()
+    others = [e for e in live if e.id not in moving_ids and not is_cuttable(e)]
+    staying = [e for e in live if isinstance(e, TextElement) and e.id not in text_ids]
+    out = []
+    for key, cell in cells.items():
+        if _holds_any(cell.box, others):
+            continue
+        shared = _kept_sides(cell, staying)
+        out.append(
+            dataclasses.replace(cell, owners=frozenset(owners[key]), shared=shared)
+        )
+    return out
+
+
+def _kept_sides(cell: Cell, staying: Sequence[TextElement]) -> Tuple[str, ...]:
+    """元の場所に残す辺。ほかの辺は、向こう側にセルがあれば残す。
+
+    付いてきた片の辺 (`carried`) は、印に入っている文字のうち今回動かさないものが、まだその罫線の
+    横 (上下) にいれば残し (その文字の枠でもある)、いなければ全長を持っていく。消えた・別の
+    ページへ移った・罫線から離れた所へ動いた文字は数えない。
+    """
+    kept = []
+    for side in _SIDES:
+        rule = getattr(cell, side)
+        if side not in cell.carried:
+            if side in cell.shared:
+                kept.append(side)
+            continue
+        marks = _frame_for(rule)
+        if any(t.id in marks and _beside(rule, t, cell.box) for t in staying):
+            kept.append(side)
+    return tuple(kept)
+
+
+def _beside(rule: Element, text: TextElement, box: Rect) -> bool:
+    """文字の箱の中心が、罫線の長さの範囲にあり、罫線からセル `box` 1 つ分の幅 (高さ) の内に
+    あるか (罫線を辺とする、どちらかのセルの中にいる)。"""
+    cx, cy = text.bbox.x + text.bbox.w / 2, text.bbox.y + text.bbox.h / 2
+    lo, hi = _span(rule)
+    if _is_vertical(rule):
+        along, across, reach = cy, cx, box.w
+    else:
+        along, across, reach = cx, cy, box.h
+    return lo <= along <= hi and abs(across - _center(rule)) <= reach
 
 
 def _holds_any(box: Rect, els: Iterable[Element]) -> bool:
@@ -398,12 +452,10 @@ def _rule_cuts(entries: List[Tuple[float, float, str, Cell]]) -> List[Cut]:
         j = _facing(entries, i)
         if j is not None:
             used.add(j)
-            cuts.append(
-                (min(lo, entries[j][0]), max(hi, entries[j][1]), False, cell.owner)
-            )
+            lo, hi = min(lo, entries[j][0]), max(hi, entries[j][1])
+            cuts.append((lo, hi, False, cell.owners | entries[j][3].owners))
             continue
-        keep = side in cell.shared and side not in cell.carried
-        cuts.append((lo, hi, keep, cell.owner))
+        cuts.append((lo, hi, side in cell.shared, cell.owners))
     return cuts
 
 
@@ -428,7 +480,8 @@ def split_rule(
 
     残す区間 (`keep`) は元の場所にも残し、残さない区間は元の線から抜く。元の要素の id を持つ片は
     1 つだけで、残る片があればその先頭、無ければ動かす片の先頭になる (呼び手がその要素を縮める)。
-    ほかは新しい id の写しで、z は元と同じ。動かす片の `frame_for` には、区間の文字の id を書く。
+    ほかは新しい id の写しで、z は元と同じ。動かす片の `frame_for` には区間の文字の id を書き、
+    残る片の `frame_for` からは、動かす文字の id を抜く (残った文字だけの枠になる)。
 
         元の線   |-----------------------------|
         cuts            [===keep===]  [==no==]
@@ -444,8 +497,11 @@ def split_rule(
     ]
     ids = [rule.id] + [new_id() for _ in range(len(stays) + len(moves) - 1)]
     pieces = [_piece(rule, a, b, i) for (a, b, *_o), i in zip(stays + moves, ids)]
-    for piece, (_a, _b, owner) in zip(pieces[len(stays) :], moves):
-        piece.frame_for = owner
+    for piece, (_a, _b, owners) in zip(pieces[len(stays) :], moves):
+        piece.frame_for = owners
+    leaving = frozenset().union(*(owners for *_r, owners in cuts))
+    for piece in pieces[: len(stays)]:
+        piece.frame_for = (_frame_for(rule) - leaving) or None
     return pieces[: len(stays)], pieces[len(stays) :]
 
 

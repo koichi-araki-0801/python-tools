@@ -440,17 +440,73 @@ def test_move_text_only_after_moving_onto_grid(rules, first):
     assert rest == _KINDS[rules][0]
 
 
-def test_copied_frame_forgets_its_text():
-    """コピーして貼った罫線は、複製元の文字の枠の印 (`frame_for`) を持たない。"""
+def test_copied_frame_follows_copied_text():
+    """コピーして貼った罫線の枠の印 (`frame_for`) は、一緒に写した文字の新しい id を指す。
+    文字を写さずに罫線だけを写すと、印は無い。"""
     s, cells = _table()
     pg = s.docs[0].pages[0]
     t = cells[1, 1][0]
     frame = _move_els(s, [t], 100, 0)["elIds"]
-    assert {by_id(s, i).frame_for for i in frame} == {t.id}
+    assert {by_id(s, i).frame_for for i in frame} == {frozenset({t.id})}
     call(s, "copyElements", elIds=[t.id, *frame])
     clones = [by_id(s, i) for i in call(s, "pasteElements")["elIds"]]
-    assert [c.frame_for for c in clones if isinstance(c, LineElement)] == [None] * 4
-    assert len(pg.elements) == 9 + 8 + 4 + 5
+    [copied] = [c for c in clones if not isinstance(c, LineElement)]
+    marks = [c.frame_for for c in clones if isinstance(c, LineElement)]
+    assert marks == [frozenset({copied.id})] * 4
+    call(s, "copyElements", elIds=frame)
+    clones = [by_id(s, i) for i in call(s, "pasteElements")["elIds"]]
+    assert [c.frame_for for c in clones] == [None] * 4
+    assert len(pg.elements) == 9 + 8 + 4 + 5 + 4
+
+
+def _crossing(pg, y):
+    """高さ y を横切る縦線の x。"""
+    return sorted(
+        e.x0
+        for e in pg.live_elements()
+        if isinstance(e, LineElement)
+        and e.x0 == e.x1
+        and min(e.y0, e.y1) < y < max(e.y0, e.y1)
+    )
+
+
+@pytest.mark.parametrize("rules", ["line", "segments"])
+@pytest.mark.parametrize(
+    "alone,crossing",
+    [("A", [115, 170, 175, 230]), ("B", [55, 115, 170, 230])],
+    ids=["A", "B"],
+)
+def test_move_one_of_two_cells_moved_together(rules, alone, crossing):
+    """並んだ 2 セル A・B を一緒に動かした後、片方だけを動かすと、間の辺は残るセルの側にも残る。"""
+    s, cells = _table(rules)
+    pg = s.docs[0].pages[0]
+    a, b = cells[1, 0][0], cells[1, 1][0]
+    _move_els(s, [a, b], 5, 0)
+    _move_els(s, [a if alone == "A" else b], 0, 40)
+    assert _crossing(pg, 95) == crossing
+
+
+@pytest.mark.parametrize("rules", ["line", "segments"])
+@pytest.mark.parametrize("gone", ["first", "second"])
+@pytest.mark.parametrize("how", ["delete", "move-away"])
+def test_move_rest_of_two_lines_in_a_cell(rules, gone, how):
+    """1 つのセルの 2 行を動かした後、片方を消す・別の所へ動かしても、残った行だけを動かすと
+    前の枠がその行と一緒に動く (前の枠を置き去りにせず、写しも増やさない)。"""
+    two = [text("上", 120, 92, size=8, w=30), text("下", 120, 104, size=8, w=30)]
+    s, _cells = _table(rules, cells={(1, 1): two})
+    pg = s.docs[0].pages[0]
+    _move_els(s, two, 5, 0)
+    off, rest = two if gone == "first" else two[::-1]
+    if how == "delete":
+        call(s, "applyDelete", elIds=[off.id])
+    else:
+        _move_els(s, [off], 0, 100)
+    count = len(pg.elements)
+    _move_els(s, [rest], 5, 0)
+    assert len(pg.elements) == count
+    frame = _center_frame(_KINDS[rules][1], 10)
+    assert all(seg in _segs(pg) for seg in frame)
+    assert _crossing(pg, 95) == sorted({50, 110, 170, 230, 120, 180})
 
 
 def test_move_cell_of_segmented_table():
