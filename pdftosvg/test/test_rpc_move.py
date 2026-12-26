@@ -486,12 +486,26 @@ def test_move_one_of_two_cells_moved_together(rules, alone, crossing):
     assert _crossing(pg, 95) == crossing
 
 
+@pytest.mark.parametrize("alone,crossing", [("narrow", [95, 295]), ("wide", [55, 95])])
+def test_move_one_of_two_cells_of_unequal_width(alone, crossing):
+    """幅の違う 2 セル (50..90 と 90..290) を一緒に動かした後、片方だけを動かしても、間の辺は
+    残るセルの側に残る (広いセルの文字は、間の辺から狭いセルの幅より遠くにある)。"""
+    xs, ys = (50, 90, 290), (50, 80, 110)
+    rules = [_line("-", y, 50, 290) for y in ys] + [_line("|", x, 50, 110) for x in xs]
+    narrow = text("a", 55, 70, size=8, w=20)
+    wide = text("b", 200, 70, size=8, w=40)
+    s = open_session(Page(0, 400, 300, elements=[*rules, narrow, wide]))
+    _move_els(s, [narrow, wide], 5, 0)
+    _move_els(s, [narrow if alone == "narrow" else wide], 0, 100)
+    assert _crossing(s.docs[0].pages[0], 65) == crossing
+
+
 @pytest.mark.parametrize("rules", ["line", "segments"])
 @pytest.mark.parametrize("gone", ["first", "second"])
-@pytest.mark.parametrize("how", ["delete", "move-away"])
+@pytest.mark.parametrize("how", ["delete", "move-away", "move-beside"])
 def test_move_rest_of_two_lines_in_a_cell(rules, gone, how):
-    """1 つのセルの 2 行を動かした後、片方を消す・別の所へ動かしても、残った行だけを動かすと
-    前の枠がその行と一緒に動く (前の枠を置き去りにせず、写しも増やさない)。"""
+    """1 つのセルの 2 行を動かした後、片方を消す・別の所へ動かす・右隣のセルへ動かしても、残った
+    行だけを動かすと前の枠がその行と一緒に動く (前の枠を置き去りにせず、写しも増やさない)。"""
     two = [text("上", 120, 92, size=8, w=30), text("下", 120, 104, size=8, w=30)]
     s, _cells = _table(rules, cells={(1, 1): two})
     pg = s.docs[0].pages[0]
@@ -500,7 +514,7 @@ def test_move_rest_of_two_lines_in_a_cell(rules, gone, how):
     if how == "delete":
         call(s, "applyDelete", elIds=[off.id])
     else:
-        _move_els(s, [off], 0, 100)
+        _move_els(s, [off], *((0, 100) if how == "move-away" else (60, 0)))
     count = len(pg.elements)
     _move_els(s, [rest], 5, 0)
     assert len(pg.elements) == count

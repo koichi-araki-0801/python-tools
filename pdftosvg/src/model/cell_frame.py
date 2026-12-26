@@ -361,19 +361,21 @@ def cells_for(page: Page, moving: Sequence[Element]) -> List[Cell]:
     for key, cell in cells.items():
         if _holds_any(cell.box, others):
             continue
-        shared = _kept_sides(cell, staying)
+        shared = _kept_sides(cell, lines, staying)
         out.append(
             dataclasses.replace(cell, owners=frozenset(owners[key]), shared=shared)
         )
     return out
 
 
-def _kept_sides(cell: Cell, staying: Sequence[TextElement]) -> Tuple[str, ...]:
+def _kept_sides(
+    cell: Cell, lines: Sequence[_Line], staying: Sequence[TextElement]
+) -> Tuple[str, ...]:
     """元の場所に残す辺。ほかの辺は、向こう側にセルがあれば残す。
 
-    付いてきた片の辺 (`carried`) は、印に入っている文字のうち今回動かさないものが、まだその罫線の
-    横 (上下) にいれば残し (その文字の枠でもある)、いなければ全長を持っていく。消えた・別の
-    ページへ移った・罫線から離れた所へ動いた文字は数えない。
+    付いてきた片の辺 (`carried`) は、印に入っている文字のうち今回動かさないものが、まだ自分の枠の
+    中にいれば残し (その文字の枠でもある)、いなければ全長を持っていく。消えた・別のページへ
+    移った・枠の外 (隣のセルなど) へ動いた文字は数えない。
     """
     kept = []
     for side in _SIDES:
@@ -383,21 +385,15 @@ def _kept_sides(cell: Cell, staying: Sequence[TextElement]) -> Tuple[str, ...]:
                 kept.append(side)
             continue
         marks = _frame_for(rule)
-        if any(t.id in marks and _beside(rule, t, cell.box) for t in staying):
+        if any(t.id in marks and _in_own_frame(lines, t) for t in staying):
             kept.append(side)
     return tuple(kept)
 
 
-def _beside(rule: Element, text: TextElement, box: Rect) -> bool:
-    """文字の箱の中心が、罫線の長さの範囲にあり、罫線からセル `box` 1 つ分の幅 (高さ) の内に
-    あるか (罫線を辺とする、どちらかのセルの中にいる)。"""
-    cx, cy = text.bbox.x + text.bbox.w / 2, text.bbox.y + text.bbox.h / 2
-    lo, hi = _span(rule)
-    if _is_vertical(rule):
-        along, across, reach = cy, cx, box.w
-    else:
-        along, across, reach = cx, cy, box.h
-    return lo <= along <= hi and abs(across - _center(rule)) <= reach
+def _in_own_frame(lines: Sequence[_Line], text: TextElement) -> bool:
+    """文字の上下左右のどの側にも、印 (`frame_for`) にその文字が入る罫線があるか。"""
+    mine = [line for line in lines if text.id in _frame_for(line[0])]
+    return all(_hits(mine, text.bbox, side) for side in _SIDES)
 
 
 def _holds_any(box: Rect, els: Iterable[Element]) -> bool:
