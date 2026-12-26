@@ -51,7 +51,7 @@ from model.pdf_ops import (
     TextOp,
 )
 
-from engine import classify, symbol_maps, sys_fonts
+from engine import classify, image_bytes, symbol_maps, sys_fonts
 from engine.colors import int_to_hex, rgbf_to_hex
 
 _log = logging.getLogger("pdftosvg")
@@ -67,6 +67,8 @@ _SCAN_RENDER_SCALE = 2.0  # スキャンページのラスタ化倍率
 # 上限に当たったら**縮小 degrade** する (GUI 操作の途中で無言の 40 秒停止が最悪であり、
 # 可視な劣化のほうがまし)。縮小しても収まらないページは背景を諦めて None を返す。
 MAX_RASTER_PIXELS = 16_000_000  # 1 ページの出力ピクセル数 (A4 @2.0 = 2.2M px の約 7 倍)
+# 1 ページで変換する画像 (`image_bytes`) の画素数の合計
+_MAX_CONVERTED_PIXELS = 4 * MAX_RASTER_PIXELS
 _MIN_RENDER_SCALE = 0.25  # これ以下には縮めない (縮めても読めないため諦めへ倒す)
 # 開いている全 PDF の解析済みページの合計のラスタ予算 (ページ上限だけでは足りない)
 _MAX_TOTAL_RASTER_PIXELS = 128_000_000
@@ -444,6 +446,7 @@ def _extract_page(
     clip_index = _clip_index(drawings)
     sink = _PageElements(p, elements)
     texts = _TextReader(page, traces, rot, sink)
+    pictures = _ImageReader(p, clip_index, rot)
 
     # 文字ごとの位置が要るので rawdict で取る (`_span_text_box` が前後の空白を外す)。
     for block in page.get_text("rawdict").get("blocks", []):
@@ -454,7 +457,7 @@ def _extract_page(
             continue
         bbox = Rect.from_xyxy(*block["bbox"])
         z = sink.z(images.match(bbox, -1))  # 照合できない画像は、下敷きとみなす
-        img = _image_element(block, z, _clip_path_for(clip_index, bbox, rot), rot)
+        img = pictures.element(block, z)
         if img is not None:
             sink.add(img)
 
@@ -1156,27 +1159,49 @@ def _parse_w(text: str) -> Optional[Dict[int, float]]:
     return widths
 
 
-def _image_element(
-    block: dict, z: int, clip_d: str = "", rot: "pymupdf.Matrix | None" = None
-) -> Optional[ImageElement]:
-    """画像ブロックを ImageElement へ変換する。バイト列を持たないブロックは None。
+class _ImageReader:
+    """画像の塊を要素にする。表示できない画像があれば `Page.unshown_images` を立てる。"""
 
-    ``clip_d`` は PDF のクリップパス由来の切り抜き形状 (無いときは空文字列。表示上へ写し
-    済み)。``rot`` はページの回転行列。
-    """
-    data = block.get("image")
-    if not data:
-        return None
-    bbox = _map_xyxy(block["bbox"], rot)
-    return ImageElement(
-        bbox=Rect.from_xyxy(*bbox),
-        z=z,
-        rect=Rect.from_xyxy(*bbox),
-        img_bytes=data,
-        ext=block.get("ext", "png"),
-        clip_d=clip_d,
-        orient=_image_orient(block.get("transform"), rot),
-    )
+    def __init__(
+        self, page: Page, clips: dict, rot: "pymupdf.Matrix | None" = None
+    ) -> None:
+        self._page = page
+        self._clips = clips  # `_clip_index` の索引
+        self._rot = rot
+        self._pixels_left = _MAX_CONVERTED_PIXELS
+
+    def element(self, block: dict, z: int) -> Optional[ImageElement]:
+        """画像の塊 1 個の要素。バイト列を持たない塊は `None`。"""
+        if not block.get("image"):
+            return None
+        data, ext = self._shown(block)
+        box = Rect.from_xyxy(*block["bbox"])
+        rect = Rect.from_xyxy(*_map_xyxy(block["bbox"], self._rot))
+        return ImageElement(
+            bbox=rect,
+            z=z,
+            rect=rect,
+            img_bytes=data,
+            ext=ext,
+            clip_d=_clip_path_for(self._clips, box, self._rot),
+            orient=_image_orient(block.get("transform"), self._rot),
+        )
+
+    def _shown(self, block: dict) -> Tuple[bytes, str]:
+        """表示できる形にした画像。できなければ元のまま返す。"""
+        data, ext, mask = block["image"], block.get("ext", "png"), block.get("mask")
+        if not image_bytes.needs_conversion(ext, mask):
+            return data, ext
+        w, h = image_bytes.converted_size((block["width"], block["height"]), mask)
+        pixels = w * h
+        shown = None
+        if pixels <= min(self._pixels_left, MAX_RASTER_PIXELS):
+            self._pixels_left -= pixels
+            shown = image_bytes.displayable(data, ext, mask)
+        if shown is None:
+            self._page.unshown_images = True
+            return data, ext
+        return shown
 
 
 # `_image_orient` で成分を 0 と見なす相対の大きさ (軸の長さに対する比)。

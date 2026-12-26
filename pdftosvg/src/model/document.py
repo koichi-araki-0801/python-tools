@@ -35,6 +35,9 @@ class Page:
     # `_rpc_state` が `unreadableText` として数え `app.js` がトーストで伝える
     # (`truncated` と同じ通知経路。無言で化けさせない)。
     unreadable_text: bool = False
+    # 表示できる形にできなかった画像があるか (`engine/image_bytes.py`)。透明な部分が黒くなるか、
+    # 画像が出ないので、`truncated` と同じ通知経路で伝える。
+    unshown_images: bool = False
     # 解析済みか。大きな PDF は開くときに解析せず、未解析のページを index だけ持つ空の
     # `Page` として並べておき、使うときに解析した `Page` へ差し替える
     # (`web/rpc_common.WebSession.ensure_parsed`)。

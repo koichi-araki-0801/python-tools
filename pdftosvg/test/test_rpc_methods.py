@@ -45,11 +45,12 @@ def test_state_reports_the_kind_of_each_page(s):
         Page(2, 200, 300, is_scanned=True, background=background),
         Page(3, 200, 300, elements=[ocr]),
         Page(4, 200, 300, elements=[placed]),
-        Page(5, 200, 300, unreadable_text=True),
+        Page(5, 200, 300, unreadable_text=True, unshown_images=True),
     ]
     st = call(s, "state")
     assert (st["noBackground"], st["truncated"]) == (1, 0)
     assert (st["ocrPages"], st["unreadableText"]) == (1, 1)
+    assert st["unshownImages"] == 1
     # OCR の文字には辞書が当たりうるので、「置換対象外」(scanned) には入れない
     assert st["scanned"] == [False, True, True, False, False, False]
     assert st["moveBlocked"] == [False, True, True, True, False, False]

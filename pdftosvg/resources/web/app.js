@@ -69,6 +69,7 @@ import {
     noBackground: function (n) { return n + " ページは大きすぎて背景画像を生成できませんでした"; },
     ocrPages: function (n) { return "画像 + OCR 文字のページを " + n + " ページ検出しました。置換箇所は画像の上に四角と文字を重ねます"; },
     unreadableText: function (n) { return n + " ページに、文字を読み取れないフォントがあります（PDF に文字の対応表がありません）。元の PDF と見比べてください"; },
+    unshownImages: function (n) { return n + " ページに、変換できない画像があります。元の PDF と見比べてください"; },
   };
   var noticed = {}; // 前に知らせた件数
   async function reloadState() {

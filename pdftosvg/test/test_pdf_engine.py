@@ -479,3 +479,14 @@ def test_element_budget_covers_all_pages():
     assert [a.add(text("x", 0, 10)), b.add(text("y", 0, 10))] == [True, True]
     assert b.add(text("z", 0, 10)) is False
     assert (first.truncated, second.truncated) == (False, True)
+
+
+@pytest.mark.parametrize("limit", ["MAX_RASTER_PIXELS", "_MAX_CONVERTED_PIXELS"])
+def test_too_large_image_is_kept_and_reported(monkeypatch, limit):
+    """上限を超える画像は、変換せずに元のまま置いて知らせる。"""
+    monkeypatch.setattr(pdf_engine, limit, 99)
+    block = {"image": b"x", "ext": "jpx", "width": 10, "height": 10}
+    page = Page(0, 100, 100)
+    reader = pdf_engine._ImageReader(page, {})
+    img = reader.element({**block, "bbox": (0, 0, 10, 10)}, 0)
+    assert (img.img_bytes, img.ext, page.unshown_images) == (b"x", "jpx", True)

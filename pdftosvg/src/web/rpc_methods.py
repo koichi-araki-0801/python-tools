@@ -176,6 +176,8 @@ def _rpc_state(s: WebSession, _args: dict) -> dict:
         "unreadableText": sum(
             1 for d in s.docs for pg in d.pages if pg.unreadable_text
         ),
+        # 表示できる形にできなかった画像のあるページ数 (`Page.unshown_images`)。
+        "unshownImages": sum(1 for d in s.docs for pg in d.pages if pg.unshown_images),
     }
 
 
