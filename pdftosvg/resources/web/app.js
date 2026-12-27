@@ -425,6 +425,22 @@ import {
     var svgEl = host.querySelector("svg");
     if (svgEl) { scalePage(svgEl, data.width, data.height, editorEl); }
     if (onMounted) { onMounted(); }
+    replaceAfterFonts(host, token);
+  }
+
+  // 同梱書体は SVG の `@font-face` がサーバ (`/fonts/`) から読む。初めて使う書体は、差し込んだ直後は
+  // 代わりの書体で組まれ、読み終えると文字の幅が変わる。文字の位置から置いた印や枠がずれたまま
+  // 残らないよう、読み終えたら置き直す。置き直すのは文字の箱から測るもの (手順 2 の変更印と、手順 3 の
+  // 選択枠) だけ。上書き矩形・枠線・図の枠はモデルの座標から描くので、書体では動かない (操作の途中に
+  // 描き直してつかんでいる枠を消さないよう、触らない)。リスナーの配線 (`onMounted`) は呼び直さない
+  // (二重に付くため)。
+  function replaceAfterFonts(host, token) {
+    if (!document.fonts || document.fonts.status !== "loading") { return; }
+    document.fonts.ready.then(function () {
+      if (host.dataset.token !== token) { return; } // ページが変わった
+      if (S.phase === 2) { drawChangeMarkers(S.lastChanges || []); }
+      if (S.phase === 3) { drawMoveOverlay(); }
+    });
   }
 
   // ── 確認ペイン (手順2) ──

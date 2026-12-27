@@ -4,6 +4,7 @@
 本ハンドラは以下を担う:
 
 - `GET /` ほか: `resources/web/` の静的配信 (拡張子ホワイトリスト + パストラバーサル防止)
+- `GET /fonts/<名前>`: 同梱書体の配信 (画面の表示用。`model/fonts.py` の表と完全に一致する名前だけ)
 - `POST /rpc`: `{method, args}` を受け `rpc_methods.py` の `dispatch` へ流し `{ok, data}` を返す
 - `POST /upload?name=...`: PDF バイト列を受け `loader.py` の `open_document_bytes` で開く（ページの解析はしない）
 - `POST /quit` / `POST /ping`: ウィンドウ閉鎖ビーコン / 生存ハートビート (`app.py` のライフサイクル管理用)
@@ -23,7 +24,9 @@ import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 
+import config
 from engine.pdf_engine import PdfOpenError
+from model import fonts
 
 from web import loader, origin_guard, rpc_methods
 from web.rpc_common import WebSession
@@ -80,6 +83,9 @@ def _request_quit(server):
 _CLIENT_CLOSE_WAIT = 2.0
 
 # 静的配信を許す拡張子と MIME。
+# 同梱書体を返す GET の頭 (`_Handler._serve_font`)
+_FONTS_PREFIX = "/fonts/"
+
 _MIME = {
     ".html": "text/html; charset=utf-8",
     ".css": "text/css; charset=utf-8",
@@ -145,8 +151,29 @@ class _Handler(origin_guard.GuardedHTTPRequestHandler):
             self._serve_file("index.html")
         elif path == "/favicon.ico":
             self._send(204)
+        elif path.startswith(_FONTS_PREFIX):
+            self._serve_font(path[len(_FONTS_PREFIX) :])
         else:
             self._serve_file(path.lstrip("/"))
+
+    def _serve_font(self, name: str):
+        """同梱書体を返す (画面の表示で `pageSvg` の `@font-face` が読む)。
+
+        `resources/web` の配信とは分け、名前は `fonts.bundled_font_name` の表と完全に一致する
+        ものだけを通す (パスを組み立てないので、`..` などはそもそも表に当たらず 404)。書体は
+        秘密ではない。`Cache-Control: no-store` のままでも、同じ画面の中では Edge が読み込んだ
+        書体を使い回すので、ページを描き直すたびに読み直すことはない。
+        """
+        filename = fonts.bundled_font_name(name)
+        if filename is None:
+            self._send(404, b"not found")
+            return
+        try:
+            body = config.font_path(filename).read_bytes()
+        except OSError:
+            self._send(404, b"not found")
+            return
+        self._send(200, body, "font/ttf")
 
     def _serve_file(self, rel: str):
         """`resources/web` 配下のファイルを配信する。拡張子ホワイトリスト一致かつ

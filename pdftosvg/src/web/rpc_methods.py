@@ -210,6 +210,8 @@ def _rpc_pageSvg(s: WebSession, args: dict) -> dict:
         grayscale=bool(args.get("grayscale")),
         clip=parse_clip(args, pg),
         report=report,
+        # 画面の表示だけは書体を切り出さず、`GET /fonts/` から丸ごと読ませる
+        font_source="url",
     )
     return {
         "svg": svg,

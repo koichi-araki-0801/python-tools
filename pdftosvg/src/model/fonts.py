@@ -54,6 +54,20 @@ BUNDLED_VARIABLE: Dict[str, str] = {
     "Noto Serif JP": "NotoSerifJP-VF.ttf",
 }
 
+_BUNDLED_FILES = frozenset(BUNDLED_FONTS.values()) | frozenset(
+    BUNDLED_VARIABLE.values()
+)
+
+
+def bundled_font_name(name: str) -> Optional[str]:
+    """同梱書体のファイル名と完全に一致すれば `name`、それ以外は None。
+
+    画面へ書体を返す `GET /fonts/<名前>` が、同梱書体のほかのファイル (ライセンスの文書・
+    ほかのフォルダ) を返さないための表引き。大文字・小文字の違いも別の名前として扱う。
+    """
+    return name if name in _BUNDLED_FILES else None
+
+
 _STATIC_FAMILIES = {family for family, _w in BUNDLED_FONTS}
 _BUNDLED_FAMILIES = _STATIC_FAMILIES | set(BUNDLED_VARIABLE)
 

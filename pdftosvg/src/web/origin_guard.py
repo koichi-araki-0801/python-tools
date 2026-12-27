@@ -82,7 +82,8 @@ _TOKEN_QUERY = "token"
 # - `style-src 'unsafe-inline'`: `index.html` の inline `<style>` と多数の `style=` 属性、
 #   および描画する SVG が `<style>` で `@font-face` を持つため。
 # - `img-src`/`font-src` の `data:`: PDF 由来の画像とサブセットフォントを data URI で
-#   埋め込んだ SVG を表示するため。
+#   埋め込んだ SVG を表示するため。pdftosvg の画面の表示は、同梱書体を `font-src 'self'` の
+#   `GET /fonts/<名前>` から読む (`server.py` の `_serve_font`)。
 # - `nosniff` / `Cross-Origin-Resource-Policy: same-origin`: MIME 誤解釈と、他オリジンからの
 #   no-cors 読み出し (既知パスの 200/404 差によるポート探索オラクル) を断つ。
 _SECURITY_HEADERS = (

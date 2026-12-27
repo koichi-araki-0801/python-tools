@@ -408,6 +408,32 @@ def _get_root(sock, server, padding: int = 0) -> bytes:
     return head
 
 
+def _get_raw(server, path: str) -> tuple[int, bytes, bytes]:
+    """`path` を生のまま送る (`urllib` は `..` や `%2e` を書き換えうるので使わない)。"""
+    with _connect(server) as sock:
+        host = f"127.0.0.1:{server.server_address[1]}"
+        sock.sendall(f"GET {path} HTTP/1.0\r\nHost: {host}\r\n\r\n".encode())
+        data = b""
+        while chunk := sock.recv(65536):
+            data += chunk
+    head, _, body = data.partition(b"\r\n\r\n")
+    return int(head.split()[1]), head, body
+
+
+def test_fonts_route_serves_only_bundled(server):
+    status, head, body = _get_raw(server, "/fonts/BIZUDPGothic-Regular.ttf")
+    assert status == 200 and b"Content-Type: font/ttf" in head
+    assert body == config.font_path("BIZUDPGothic-Regular.ttf").read_bytes()
+    for path in (
+        "/fonts/../config.py",
+        "/fonts/%2e%2e%2fconfig.py",
+        "/fonts/bizudpgothic-regular.ttf",
+        "/fonts/OFL-BIZUDPGothic.txt",
+        "/fonts/nothing.ttf",
+    ):
+        assert _get_raw(server, path)[0] == 404, path
+
+
 def test_server_lets_the_client_close_first(server):
     """応答を送った後、サーバは自分から閉じずにクライアントが閉じるのを待つ。
 

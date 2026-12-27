@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from dictionary.store import DictionaryStore
 from engine.pdf_engine import load_document
+from export import font_embed
 from export.svg_exporter import _mime, page_to_svg
 from model.document import Page, RasterBackground
 from model.elements import (
@@ -125,6 +126,30 @@ def test_replaced_word_embeds_only_the_used_glyphs(vector_page):
     assert "data:font/woff2;base64," in svg
     assert len(svg) < 200_000  # 書体の全体は約 5MB
     assert page_to_svg(vector_page) == svg  # 書体を埋め込んでも同じ出力
+
+
+def _replaced(page):
+    store = DictionaryStore()
+    store.add("Header A", "見出し A")
+    assert apply_dict(page, store) == 1
+    return page
+
+
+def test_page_svg_url_fonts_skip_subset(vector_page, monkeypatch):
+    # 画面の表示は同梱書体を切り出さず、サーバの `/fonts/` から丸ごと読ませる (切り出しが遅いため)
+    def refuse(*_args):
+        raise AssertionError("画面の表示で書体を切り出した")
+
+    monkeypatch.setattr(font_embed, "_subset_woff2", refuse)
+    svg = page_to_svg(_replaced(vector_page), annotate=True, font_source="url")
+    assert 'font-family:"BIZ UDPGothic"' in svg
+    assert 'src:url(/fonts/BIZUDPGothic-Regular.ttf) format("truetype")' in svg
+    assert "data:font/woff2" not in svg
+
+
+def test_page_svg_default_still_embeds(vector_page):
+    svg = page_to_svg(_replaced(vector_page), annotate=True)
+    assert "data:font/woff2;base64," in svg and "/fonts/" not in svg
 
 
 def test_symbol_outside_the_bmp_is_exported():

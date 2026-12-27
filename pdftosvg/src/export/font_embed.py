@@ -16,7 +16,7 @@ from __future__ import annotations
 import base64
 from functools import lru_cache
 from io import BytesIO
-from typing import Dict, Iterable, Set, Tuple
+from typing import Dict, Iterable, Literal, Set, Tuple
 
 import config
 from fontTools import subset
@@ -25,35 +25,47 @@ from model import fonts
 from model.elements import TextElement
 from model.text_style import draw_family, draw_weight
 
+# 書体の渡し方。"embed" は使う文字だけを切り出して SVG に埋め込む (書き出すファイル)。"url" は
+# 切り出さずにサーバの `GET /fonts/<ファイル名>` から丸ごと読ませる (画面の表示だけ。切り出しは
+# 1 ページ 0.3〜0.8 秒かかり、文字を動かすたびに描き直す画面では待たせるため)。
+FontSource = Literal["embed", "url"]
 
-def font_face_css(elements: Iterable[TextElement]) -> str:
+
+def font_face_css(elements: Iterable[TextElement], source: FontSource = "embed") -> str:
     """テキスト要素群が必要とする @font-face CSS を生成する (不要なら空文字)。"""
     var_usage, static_usage = _collect_usage(elements)
-    rules = []
-
-    for family in sorted(var_usage):
-        data = _subset_woff2(fonts.BUNDLED_VARIABLE[family], var_usage[family])
-        if data is None:
-            continue
-        rules.append(_face(family, "100 900", data))
-
-    for family, bucket in sorted(static_usage):
-        data = _subset_woff2(
-            fonts.BUNDLED_FONTS[(family, bucket)], static_usage[(family, bucket)]
+    faces = [
+        (family, "100 900", fonts.BUNDLED_VARIABLE[family], var_usage[family])
+        for family in sorted(var_usage)
+    ] + [
+        (
+            family,
+            fonts.STATIC_WEIGHT_RANGE[bucket],
+            fonts.BUNDLED_FONTS[(family, bucket)],
+            static_usage[(family, bucket)],
         )
+        for family, bucket in sorted(static_usage)
+    ]
+    rules = []
+    for family, weight, filename, chars in faces:
+        if source == "url":
+            rules.append(_face(family, weight, f"url(/fonts/{filename})", "truetype"))
+            continue
+        data = _subset_woff2(filename, chars)
         if data is None:
             continue
-        rules.append(_face(family, fonts.STATIC_WEIGHT_RANGE[bucket], data))
-
+        b64 = base64.b64encode(data).decode("ascii")
+        rules.append(
+            _face(family, weight, f"url(data:font/woff2;base64,{b64})", "woff2")
+        )
     return "".join(rules)
 
 
-def _face(family: str, weight: str, data: bytes) -> str:
-    b64 = base64.b64encode(data).decode("ascii")
+def _face(family: str, weight: str, url: str, fmt: str) -> str:
     return (
         f'@font-face{{font-family:"{family}";font-weight:{weight};'
         f"font-style:normal;"
-        f'src:url(data:font/woff2;base64,{b64}) format("woff2");}}'
+        f'src:{url} format("{fmt}");}}'
     )
 
 

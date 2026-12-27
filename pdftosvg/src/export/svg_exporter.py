@@ -238,6 +238,7 @@ def page_to_svg(
     grayscale: bool = False,
     clip: Optional[Rect] = None,
     report: Optional[ExportReport] = None,
+    font_source: font_embed.FontSource = "embed",
 ) -> str:
     """Page を SVG 文字列へ。
 
@@ -257,6 +258,9 @@ def page_to_svg(
     clip は書き出し領域 (ページ座標の矩形)。None ならページ全体 (``export_rect``)。
 
     report を渡すと degrade 件数 (上書き矩形の採色失敗など) を書き込む。
+
+    font_source は同梱書体の渡し方 (``font_embed.FontSource``)。既定の "embed" は書き出し用で、
+    使う文字だけを切り出して埋め込む。"url" は画面の表示用で、サーバから丸ごと読ませる。
     """
     color_fn: _ColorFn = to_gray_color if grayscale else sanitize_color
     image_fn: _ImageFn = to_gray_image if grayscale else identity_image
@@ -293,8 +297,8 @@ def page_to_svg(
             if isinstance(el, TextElement):
                 text_els.append(el)
 
-    # 同梱フォント (BIZ UD) を使う場合のみサブセット WOFF2 を埋め込む
-    css = font_embed.font_face_css(text_els)
+    # 同梱フォント (BIZ UD) を使う場合のみ @font-face を置く (渡し方は `font_source`)
+    css = font_embed.font_face_css(text_els, font_source)
     if css:
         lines.insert(2, f"<style>{css}</style>")
 
