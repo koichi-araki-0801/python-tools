@@ -771,6 +771,49 @@ def test_paste_cut_takes_frame():
     assert _segs(pg) == _GRID and pg2.elements == [] and len(pg.elements) == count
 
 
+def _fill(x, y, w, h):
+    """セルの背景の塗り (枠線なし・細くない)。"""
+    r = Rect(x, y, w, h)
+    return RectElement(bbox=r, rect=r, stroke=None, fill="#dddddd")
+
+
+def test_move_carries_cell_fill():
+    """セルとほぼ同じ大きさの塗りは、枠と一緒に動き、元の場所には残らない。Undo 1 回で戻る。"""
+    fill, t = _fill(50.5, 50.5, 59, 29), text("塗", 60, 70)
+    s, _cells = _table(cells={(0, 0): [fill, t]})
+    pg = s.docs[0].pages[0]
+    before = _segs(pg)  # 塗りの矩形もここに入る
+    r = _move_els(s, [t], 0, 150)
+    assert fill.id in r["elIds"] and len(r["elIds"]) == 5
+    assert (fill.bbox.x, fill.bbox.y) == (50.5, 200.5)
+    assert [e for e in pg.live_elements() if e.id == fill.id] == [fill]
+    call(s, "undo")
+    assert (fill.bbox.x, fill.bbox.y) == (50.5, 50.5) and _segs(pg) == before
+
+
+def test_move_keeps_band_fill():
+    """1 行全体の帯の塗り (中心が真ん中のセルにある) は動かさず、枠の追従も止めない。"""
+    band, t = _fill(50, 50, 180, 30), text("帯", 120, 70)
+    s, _cells = _table(cells={(0, 1): [t]})
+    pg = s.docs[0].pages[0]
+    pg.elements.insert(0, band)
+    r = _move_els(s, [t], 0, 150)
+    assert band.id not in r["elIds"] and len(r["elIds"]) == 4
+    assert (band.bbox.x, band.bbox.y) == (50, 50)
+
+
+def test_cut_paste_carries_cell_fill():
+    """塗りのあるセルの文字を別のページへ切り取って貼ると、塗りも一緒に行く。"""
+    fill, t = _fill(110.5, 80.5, 59, 29), text("塗", 120, 100)
+    s, _cells = _table(cells={(1, 1): [fill, t]})
+    pg = s.docs[0].pages[0]
+    pg2 = _add_page(s)
+    call(s, "cutElements", elIds=[t.id])
+    r = call(s, "pasteElements", page=1)
+    assert fill in pg2.elements and fill.id in r["elIds"]
+    assert fill not in pg.live_elements()
+
+
 # ---- 拡大縮小 ----
 
 

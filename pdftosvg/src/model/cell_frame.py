@@ -220,6 +220,7 @@ def _thickness(rule: Element) -> float:
 class _Cell:
     """文字を囲む 4 本の罫線と、罫線の中心で囲んだ箱。
 
+    `fill` はセルとほぼ同じ大きさの背景の塗り (`_cell_fill`)。
     `owners` は枠を持っていく、このセルの文字の id (動かした片の `frame_for` に書く)。`shared` は
     元の場所に残す辺 (向こう側にも別のセルがある)、`carried` は前の移動で付いてきた片 (`frame_for`
     に動かす文字が入る) の辺。
@@ -233,6 +234,9 @@ class _Cell:
     owners: FrozenSet[int] = frozenset()
     shared: Tuple[str, ...] = ()
     carried: Tuple[str, ...] = ()
+    fill: Optional[Element] = (
+        None  # セル大の背景の塗り (枠と一緒に動かす。`_cell_fill`)
+    )
 
 
 # ページの罫線の候補: (要素, 縦線か, 線の箱)
@@ -480,7 +484,12 @@ def cells_for(page: Page, moving: Sequence[Element]) -> List[_Cell]:
     """動かす文字ごとのセル。同じ 4 本の組は 1 つにまとめる。
 
     セルの中に動かさない要素 (罫線を除く) があるセルは捨てる。枠だけ動かすと、残した要素が枠の外に
-    出てしまう。
+    出てしまう。ただし背景の塗りは、次の表のとおり扱う:
+
+    | 塗り (枠線の無い、細くない矩形)          | 扱い                                     |
+    |------------------------------------------|------------------------------------------|
+    | セルとほぼ同じ大きさ (`_cell_fill`)      | セルの塗りとして、枠と一緒に動かす       |
+    | セルを含む大きさ (行の帯・表全体の背景)  | 数えない (動かさず、枠の追従も止めない)  |
     """
     moving_ids = {e.id for e in moving}
     texts = [e for e in moving if isinstance(e, TextElement)]
@@ -499,13 +508,53 @@ def cells_for(page: Page, moving: Sequence[Element]) -> List[_Cell]:
     staying = [e for e in live if isinstance(e, TextElement) and e.id not in text_ids]
     out = []
     for key, cell in cells.items():
-        if _holds_any(cell.box, others):
+        fill = _cell_fill(cell.box, others)
+        inside = [e for e in others if e is not fill and not _covers(e, cell.box)]
+        if _holds_any(cell.box, inside):
             continue
         shared = _kept_sides(cell, rules.framed, staying)
         out.append(
-            dataclasses.replace(cell, owners=frozenset(owners[key]), shared=shared)
+            dataclasses.replace(
+                cell, owners=frozenset(owners[key]), shared=shared, fill=fill
+            )
         )
     return out
+
+
+def _is_backdrop(el: Element) -> bool:
+    """背景の塗りか (枠線の無い、細くない塗りの矩形。細いものは罫線)。"""
+    if not isinstance(el, RectElement) or el.stroke not in (None, "", "none"):
+        return False
+    return el.fill not in (None, "", "none") and not is_thin_fill(el)
+
+
+def _cell_fill(box: Rect, others: Sequence[Element]) -> Optional[Element]:
+    """セルの塗り: 4 辺がそれぞれセルの箱 (罫線の中心で囲んだ箱) から `_DRAWN_RULE_MAX_PT` 以内の
+    背景の塗り。いくつもあれば一番上 (`z` の大きい) の 1 つ。`others` は動かさない要素だけ。"""
+    near = _DRAWN_RULE_MAX_PT
+    found = [
+        e
+        for e in others
+        if _is_backdrop(e)
+        and abs(e.rect.x - box.x) <= near
+        and abs(e.rect.y - box.y) <= near
+        and abs(e.rect.x1 - box.x1) <= near
+        and abs(e.rect.y1 - box.y1) <= near
+    ]
+    return max(found, key=lambda e: e.z, default=None)
+
+
+def _covers(el: Element, box: Rect) -> bool:
+    """セルを含む背景の塗り (行の帯・表全体の背景) か。"""
+    if not _is_backdrop(el):
+        return False
+    r, slack = el.rect, _COVER_SLACK_PT
+    return (
+        r.x <= box.x + slack
+        and r.y <= box.y + slack
+        and r.x1 >= box.x1 - slack
+        and r.y1 >= box.y1 - slack
+    )
 
 
 def _kept_sides(

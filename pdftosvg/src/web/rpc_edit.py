@@ -268,12 +268,16 @@ def _plan_frames(pg: Page, els: List[Element]) -> _FramePlan:
         for i, marks in cell_frame.stale_marks(pg, els).items()
     }
     view = dataclasses.replace(pg, elements=[copies.get(e.id, e) for e in pg.elements])
-    cuts = cell_frame.plan_cuts(cell_frame.cells_for(view, els), ids)
+    cells = cell_frame.cells_for(view, els)
+    cuts = cell_frame.plan_cuts(cells, ids)
+    # セルの塗りは切らずに丸ごと動かす: 片 1 つ (元の要素そのもの) を動かす行として入れる
+    fills = {c.fill.id: live[c.fill.id] for c in cells if c.fill is not None}
     plan = _FramePlan(
         cuts=[
             (live[i], *cell_frame.split_rule(copies.get(i, live[i]), c, new_element_id))
             for i, c in cuts.items()
-        ],
+        ]
+        + [(f, [], [f]) for f in fills.values()],
         # 切る罫線の印は、外した後の印から作った片 (`split_rule`) が持つ
         marks=[(live[i], c) for i, c in copies.items() if i not in cuts],
     )
