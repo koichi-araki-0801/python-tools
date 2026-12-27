@@ -256,53 +256,54 @@ class _FramePlan:
 def _plan_frames(s: WebSession, pg: Page, els: List[Element]) -> _FramePlan:
     """選んだ文字を囲むセルの枠を、罫線から切り出す計画。ページは書き換えない。
 
-    次の 2 つで差し替えたページの見本 (`view`。要素の並びだけが違う) を作り、その上でセルを探して
-    切る。ページを書き換えるのは、移動が実際に起きるときだけ (`_detach_frames`)。
+    次の 2 つで差し替えたページの見本 (`view`。要素の並びだけが違う) の上でセルを探して切る。
+    ページを書き換えるのは、移動が実際に起きるときだけ (`_detach_frames`)。
 
-    1. パスや枠線付きの矩形を、線に分けた片 (`_split_candidates`)。分けるのは、その片が枠に使われた
-       ものだけ (`explode`)。
-    2. 古い枠の印を外した写し (`cell_frame.stale_marks`)。
+    1. 古い枠の印を外した写し (`cell_frame.stale_marks`)。
+    2. パスや枠線付きの矩形を、線に分けた片 (`_split_candidates`)。分けてみるのは、セルの辺に
+       なりうる要素だけ (ページの全部を毎回分けると遅い) で、その上でセルを探し、片が枠に使われた
+       ものだけを実際に分ける (`explode`)。
 
     片を足すとページの要素数の上限 (`MAX_PAGE_ELEMENTS`) を超えるなら、枠は切らない (文字だけ動く)。
     """
     if not any(isinstance(e, TextElement) for e in els):
         return _FramePlan()
     ids = {e.id for e in els}
-    parts_of, owners = _split_candidates(s, pg, ids)
-    base = pg
-    if parts_of:
-        swapped = [x for e in pg.elements for x in parts_of.get(e.id, (e, [e]))[1]]
-        base = dataclasses.replace(pg, elements=swapped)
-    # 切り出せる罫線が全部選択に入っていれば (Ctrl+A など)、切るものは無い。セルを探すと重い
-    if not any(
-        cell_frame.is_cuttable(e) and e.id not in ids for e in base.live_elements()
-    ):
+    # 罫線になりうる要素が全部選択に入っていれば (Ctrl+A など)、切るものは無い。セルを探すと重い
+    if not any(_draws_rules(e) and e.id not in ids for e in pg.live_elements()):
         return _FramePlan()
-    live = {e.id: e for e in base.live_elements()}
+    originals = {e.id: e for e in pg.live_elements()}
     copies = {
-        i: _with_marks(live[i], marks)
-        for i, marks in cell_frame.stale_marks(base, els).items()
+        i: _with_marks(originals[i], marks)
+        for i, marks in cell_frame.stale_marks(pg, els).items()
     }
-    view = dataclasses.replace(
-        base, elements=[copies.get(e.id, e) for e in base.elements]
-    )
+    view = dataclasses.replace(pg, elements=[copies.get(e.id, e) for e in pg.elements])
+    texts = [e for e in els if isinstance(e, TextElement)]
+    parts_of, owners = _split_candidates(view, ids | _cut_pending(s, pg), texts)
+    if parts_of:
+        swapped = [x for e in view.elements for x in parts_of.get(e.id, (e, [e]))[1]]
+        view = dataclasses.replace(view, elements=swapped)
     cells = cell_frame.cells_for(view, els)
+    # 見本の要素 (印を外した写し・分けた片) と、移動のときに書き換える本物の要素
+    shown = {e.id: e for e in view.live_elements()}
+    real = {**shown, **{i: originals[i] for i in copies}}
     cuts = cell_frame.plan_cuts(cells, ids)
-    # セルの塗りは切らずに丸ごと動かす: 片 1 つ (元の要素そのもの) を動かす行として入れる
-    fills = {c.fill.id: live[c.fill.id] for c in cells if c.fill is not None}
+    # セルの塗りは切らずに丸ごと動かす: 片 1 つ (元の要素そのもの) を動かす行として入れる。線より
+    # 先に動かして、移動後も線の下に置く (`MoveCommand` は z の順、同じ z なら並びの順に前面へ上げる)
+    fills = {c.fill.id: real[c.fill.id] for c in cells if c.fill is not None}
     used = {
         parent.id: parts_of[parent.id]
         for i in [*cuts, *fills]
         for parent in owners.get(i, [])
     }
     plan = _FramePlan(
-        cuts=[
-            (live[i], *cell_frame.split_rule(copies.get(i, live[i]), c, new_element_id))
+        cuts=[(f, [], [f]) for f in fills.values()]
+        + [
+            (real[i], *cell_frame.split_rule(shown[i], c, new_element_id))
             for i, c in cuts.items()
-        ]
-        + [(f, [], [f]) for f in fills.values()],
+        ],
         # 切る罫線の印は、外した後の印から作った片 (`split_rule`) が持つ
-        marks=[(live[i], c) for i, c in copies.items() if i not in cuts],
+        marks=[(originals[i], c) for i, c in copies.items() if i not in cuts],
         explode=list(used.values()),
     )
     added = sum(len(stays) + len(moves) - 1 for _r, stays, moves in plan.cuts)
@@ -312,30 +313,49 @@ def _plan_frames(s: WebSession, pg: Page, els: List[Element]) -> _FramePlan:
     return plan
 
 
+def _draws_rules(el: Element) -> bool:
+    """罫線を描く要素か (切り出せる線、または線に分けうるパスや矩形)。"""
+    return cell_frame.is_cuttable(el) or bool(
+        cell_frame.rule_lines(el, False) or cell_frame.rule_lines(el, True)
+    )
+
+
+def _cut_pending(s: WebSession, pg: Page) -> set:
+    """ページ `pg` の切り取り待ちの要素の id。表ごと動かす要素と同じく、線に分けない (分けると
+    貼り付けで見つからない)。コピーの置き場は写しを持つので、コピーした要素は分けてよい。"""
+    clip = s.clipboard
+    if clip and clip.kind == "cut" and clip.page is pg:
+        return set(clip.ids)
+    return set()
+
+
 # 線に分ける候補: パスや矩形の id -> (その要素, 片)、片の id -> その片を枠に使ったら分ける要素
 _Splits = Tuple[Dict[int, Tuple[Element, List[Element]]], Dict[int, List[Element]]]
 
 
-def _split_candidates(s: WebSession, pg: Page, ids: set) -> _Splits:
+def _split_candidates(pg: Page, kept: set, texts: List[TextElement]) -> _Splits:
     """線に分けて切れる、パスや枠線付きの矩形 (`cell_frame.split_drawn`) と、その片。
 
-    動かす対象に入っている要素 (表ごと動かす) と、このページの切り取り待ちの要素 (分けると貼り付けで
-    見つからない) は分けない。コピーの置き場は写しを持つので、分けてよい。隣り合う矩形のセルの
-    境目のように、同じ所に同じ線が 2 本できるときは 1 本にまとめる (2 本のまま切ると、片方が元の
-    場所に残る)。まとめた線を枠に使ったら、両方の元の要素を分ける。
+    分けてみるのは、動かす文字 (`texts`) のセルの辺になりうる要素 (`_crosses`) だけ。`kept` の
+    要素 (動かす対象と、切り取り待ちの要素。`_plan_frames`) は分けない。隣り合う矩形のセルの境目の
+    ように、同じ所に同じ線が 2 本できるときは 1 本にまとめる (2 本のまま切ると、片方が元の場所に
+    残る)。残すのは上に描かれる側の線で、下の側を残すと、上の側の塗りに半分隠れる。まとめた線を
+    枠に使ったら、両方の元の要素を分ける。
     """
-    clip = s.clipboard
-    pending = (
-        set(clip.ids) if clip and clip.kind == "cut" and clip.page is pg else set()
-    )
+    near = [
+        el
+        for el in pg.live_elements()
+        if el.id not in kept
+        and not cell_frame.is_cuttable(el)
+        and any(_crosses(el, t, pg) for t in texts)
+    ]
+    # 上に描かれる要素から見る (z の大きい順。同じ z なら並びの後ろが上)
+    near.reverse()
+    near.sort(key=lambda e: e.z, reverse=True)
     parts_of: Dict[int, Tuple[Element, List[Element]]] = {}
     owners: Dict[int, List[Element]] = {}
     seen: Dict[tuple, Element] = {}
-    for el in pg.live_elements():
-        if el.id in ids or el.id in pending or cell_frame.is_cuttable(el):
-            continue
-        if not (cell_frame.rule_lines(el, False) or cell_frame.rule_lines(el, True)):
-            continue
+    for el in near:
         parts = cell_frame.split_drawn(el)
         if not parts:
             continue
@@ -352,6 +372,39 @@ def _split_candidates(s: WebSession, pg: Page, ids: set) -> _Splits:
             owners[part.id] = [el]
         parts_of[el.id] = (el, kept)
     return parts_of, owners
+
+
+# 罫線が文字の幅 (縦線なら高さ) を覆うとみなす、端の足りなさの許し (pt)。`cell_frame` の
+# `_COVER_SLACK_PT` より広くとる (広い分は、分けてみて使わない候補が増えるだけ)
+_SPLIT_REACH_PT = 3.0
+# セルの幅・高さの上限 (ページに対する割合)。`cell_frame` の `_MAX_CELL_RATIO` と同じ
+_CELL_RATIO = 0.5
+
+
+def _crosses(el: Element, text: TextElement, pg: Page) -> bool:
+    """`el` が、文字 `text` のセルの辺になりうる罫線を描くか。
+
+    辺は、文字の幅を覆う横線か、高さを覆う縦線で (`cell_frame._pick`)、セルはページの半分より
+    小さいので、文字からその距離の内にある。隣のセルとの境目に同じ線を描く要素も、同じ帯に入る。
+    """
+    b, pad = text.bbox, _SPLIT_REACH_PT
+    cx, cy = b.x + b.w / 2, b.y + b.h / 2
+    reach_x, reach_y = pg.width_pt * _CELL_RATIO, pg.height_pt * _CELL_RATIO
+    for r in cell_frame.rule_lines(el, False):
+        if (
+            r.x <= b.x + pad
+            and r.x1 >= b.x1 - pad
+            and abs(r.y + r.h / 2 - cy) <= reach_y
+        ):
+            return True
+    for r in cell_frame.rule_lines(el, True):
+        if (
+            r.y <= b.y + pad
+            and r.y1 >= b.y1 - pad
+            and abs(r.x + r.w / 2 - cx) <= reach_x
+        ):
+            return True
+    return False
 
 
 def _line_key(el: Element) -> Optional[tuple]:

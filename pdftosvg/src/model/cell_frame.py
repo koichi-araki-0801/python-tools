@@ -107,7 +107,8 @@ def rule_lines(el: Element, vertical: bool) -> List[Rect]:
     elif isinstance(el, PathElement):
         lines = _path_lines(el)
     elif isinstance(el, RectElement):
-        lines = _thin_sides([_corners(el)], el.stroke not in (None, "", "none"))
+        r = el.rect
+        lines = _rect_lines(r.x, r.y, r.w, r.h, el.stroke not in (None, "", "none"))
     else:
         return []
     return [r for r in lines if _is_thin(r, vertical)]
@@ -163,10 +164,14 @@ def _box_of(points: Sequence[Point]) -> Rect:
     return Rect.from_xyxy(min(xs), min(ys), max(xs), max(ys))
 
 
-def _corners(el: RectElement) -> List[Step]:
-    r = el.rect
-    points = [(r.x, r.y), (r.x1, r.y), (r.x1, r.y1), (r.x, r.y1), (r.x, r.y)]
-    return [[p] for p in points]
+@functools.lru_cache(maxsize=_PATH_CACHE_SIZE)
+def _rect_lines(
+    x: float, y: float, w: float, h: float, stroked: bool
+) -> Tuple[Rect, ...]:
+    """矩形が描く罫線の候補。移動 1 回で同じ矩形を何度も見る (古い印・分ける候補・セル探し) ので、
+    位置をキーに覚える (`Rect` は書き換えられるので、キーにしない)。"""
+    points = [(x, y), (x + w, y), (x + w, y + h), (x, y + h), (x, y)]
+    return _thin_sides([[[p] for p in points]], stroked)
 
 
 def is_cuttable(el: Element) -> bool:

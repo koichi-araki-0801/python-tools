@@ -731,6 +731,58 @@ def test_move_two_rect_cells_leaves_no_line():
     assert [e for e in pg.live_elements() if e.bbox.y < 100] == []
 
 
+def _filled_rect_pair():
+    """塗りと枠線のある矩形のセル 2 つ (左 A・右 B。B が上に描かれる) と、それぞれの中の文字。"""
+    a = _rect_cell(50, 50, fill="#ffff00")
+    b = _rect_cell(110, 50, fill="#00ffff")
+    a.z, b.z = 1, 2
+    ta, tb = text("左", 60, 70), text("右", 120, 70)
+    ta.z = tb.z = 3
+    return open_session(Page(0, 400, 300, elements=[a, b, ta, tb])), ta
+
+
+def test_moved_cell_fill_stays_under_its_lines():
+    """塗りと枠線のある矩形のセルを動かしても、塗りは自分の枠線の下のまま (線を隠さない)。"""
+    s, ta = _filled_rect_pair()
+    pg = s.docs[0].pages[0]
+    r = _move_els(s, [ta], 0, 100)
+    moved = [e for e in pg.live_elements() if e.id in r["elIds"]]
+    fill = next(e for e in moved if isinstance(e, RectElement))
+    assert all(fill.z < e.z for e in moved if isinstance(e, LineElement))
+
+
+def test_shared_line_stays_over_upper_fill():
+    """隣り合う矩形の境目に残る線は、上に描かれる側の塗りに隠れない。"""
+    s, ta = _filled_rect_pair()
+    pg = s.docs[0].pages[0]
+    _move_els(s, [ta], 0, 100)
+    order = pg.live_elements()
+    border = [
+        e
+        for e in order
+        if isinstance(e, LineElement) and e.x0 == e.x1 == 110 and e.y0 < 100
+    ]
+    fill_b = next(e for e in order if getattr(e, "fill", None) == "#00ffff")
+    assert len(border) == 1 and border[0].z >= fill_b.z
+    assert order.index(border[0]) > order.index(fill_b)
+
+
+def test_far_drawn_rules_not_split(monkeypatch):
+    """セルから離れたパスや枠線の矩形は、線に分けることも試さない (移動のたびに全部を分けると遅い)。"""
+    far = [_rect_cell(10 + 70 * (i % 5), 200 + 35 * (i // 5)) for i in range(10)]
+    s, cells, _path = _path_table()
+    pg = s.docs[0].pages[0]
+    pg.elements.extend(far)
+    pg.height_pt = 600
+    tried = []
+    split = cell_frame.split_drawn
+    monkeypatch.setattr(
+        cell_frame, "split_drawn", lambda el: tried.append(el) or split(el)
+    )
+    assert len(_move_els(s, cells[1, 1], 100, 0)["elIds"]) == 4
+    assert not any(el in far for el in tried)
+
+
 def test_path_table_undo_restores_path():
     """Undo 1 回で、分けたパスが同じ要素 (同じ id・同じ `d`) に戻る。やり直しで、また分けて動く。"""
     s, cells, path = _path_table()
