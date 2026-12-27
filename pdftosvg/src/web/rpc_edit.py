@@ -314,7 +314,7 @@ def _plan_frames(s: WebSession, pg: Page, els: List[Element]) -> _FramePlan:
 
 
 def _draws_rules(el: Element) -> bool:
-    """罫線を描く要素か (切り出せる線も、線に分けうるパスや矩形も `rule_lines` を持つ)。"""
+    """罫線を描く要素か。セル探し (`cell_frame.cells_for`) と同じく `rule_lines` で見る。"""
     return bool(cell_frame.rule_lines(el, False) or cell_frame.rule_lines(el, True))
 
 

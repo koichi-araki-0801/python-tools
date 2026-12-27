@@ -216,7 +216,9 @@ def test_four_step_flow(e2e_page):
     # 置き換えた和文は同梱書体で組む。画面のページは書体を `/fonts/` から読む (CSP で止まると
     # 代わりの書体に落ちるだけで、ほかの確かめは通ってしまう)
     page.wait_for_function(
-        """() => [...document.fonts].some(f => f.status === "loaded")""", timeout=30_000
+        """() => document.fonts.status === "loaded"
+            && [...document.fonts].some(f => f.status === "loaded")""",
+        timeout=30_000,
     )
     assert page.evaluate(
         """() => [...document.fonts].every(f => f.status !== "error")"""

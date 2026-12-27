@@ -75,6 +75,7 @@ let wantedIds = null;
 let wantedKey = null; // `wantedIds` を選んだページのキー
 let selSeq = 0;    // 選択を引く RPC の通し番号 (古い応答を捨てる)
 let scaling = null; // つまみのドラッグ中の状態 { handle, off, nodes, box, svgEl, m, reflow }
+let settling = 0;   // 離した移動・拡大縮小のうち、確定の応答を待っている数 (`refitMoveOverlay`)
 // 矢印キーの移動を 1 本ずつ順に送るための待ち行列。押しっぱなしで RPC が重なると、前の移動の
 // 結果 (ずらした選択枠) を待たずに次を送り、選択枠と実際の位置が食い違う。
 let keyQueue = Promise.resolve();
@@ -182,14 +183,15 @@ function resetPercent() {
 
 function isMoveActive() { return S.phase === 3 && S.tool === "move"; }
 
-/** 「選んで編集」の間だけ、選択中の外接矩形に選択枠を重ねる。呼ぶたびに描き直す */
-// 書体を読み終えたときの置き直し (`app.js` の `replaceAfterFonts`)。ドラッグや拡大縮小の途中は、
-// つかんでいる枠を消さないよう置き直さない (離した後の描き直しで正しい位置に置かれる)
+// 書体を読み終えたときの置き直し (`app.js` の `replaceAfterFonts`)。ドラッグや拡大縮小の途中と、
+// 離してから確定の応答が届くまで (`settling`) は、つかんでいる枠やプレビューを消さないよう置き直さ
+// ない (確定の後の描き直しで正しい位置に置かれる)
 function refitMoveOverlay() {
-  if (drag || scaling) { return; }
+  if (drag || scaling || settling > 0) { return; }
   drawMoveOverlay();
 }
 
+/** 「選んで編集」の間だけ、選択中の外接矩形に選択枠を重ねる。呼ぶたびに描き直す */
 function drawMoveOverlay() {
   var host = ui.host;
   host.querySelectorAll(".move-box").forEach(function (b) { b.remove(); });
@@ -552,11 +554,16 @@ function installScaleDrag() {
     // 手ブレ程度の動きは移動と同じくクリック扱い (`JITTER_EPS_PT`)
     var still = !to || (Math.abs(to.w - sel.bbox.w) < JITTER_EPS_PT && Math.abs(to.h - sel.bbox.h) < JITTER_EPS_PT);
     var done = false;
-    if (!still && d.reflow) {
-      done = await commitReflow(to);
-    } else if (!still) {
-      var res = await commitScale(d.m);
-      done = !!res && (res.sx !== 1 || res.sy !== 1);
+    settling++;
+    try {
+      if (!still && d.reflow) {
+        done = await commitReflow(to);
+      } else if (!still) {
+        var res = await commitScale(d.m);
+        done = !!res && (res.sx !== 1 || res.sy !== 1);
+      }
+    } finally {
+      settling--;
     }
     if (!done) {
       endScalePreview(d);
@@ -623,7 +630,14 @@ function installMoveDrag() {
       if (id !== null && (additive || ids.length !== 1 || ids[0] !== id)) { pickElement(id, additive); }
       return;
     }
-    if (!(await commitMove(d.delta.dx, d.delta.dy, e.altKey))) {
+    var moved = false;
+    settling++;
+    try {
+      moved = await commitMove(d.delta.dx, d.delta.dy, e.altKey);
+    } finally {
+      settling--;
+    }
+    if (!moved) {
       resetPreview(d);
       drawMoveOverlay();
     }

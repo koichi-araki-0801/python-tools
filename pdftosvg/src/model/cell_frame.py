@@ -59,6 +59,9 @@ RULE_MIN_ASPECT = 4.0
 _DRAWN_RULE_MAX_PT = 3.0
 
 _COVER_SLACK_PT = 1.0  # 罫線が文字の幅 (高さ) を覆うとみなす、端の足りなさの許し
+# 線に分ける候補の絞り込み (`may_frame`) での、覆う判定の許し。`_COVER_SLACK_PT` より広くとる
+# (広い分は、分けてみて使わない候補が増えるだけで、狭いと付いてくるはずの枠を逃す)
+_MAY_FRAME_SLACK_PT = 3.0
 _CORNER_PT = (
     0.5  # 直交する線が、太さの半分にこの長さを足した所までに角を通れば、角に当たる
 )
@@ -343,10 +346,9 @@ def may_frame(el: Element, text: TextElement, page: Page) -> bool:
 
     辺は、文字の幅を覆う横線か、高さを覆う縦線で (`_pick`)、セルはページの半分 (`_MAX_CELL_RATIO`)
     より小さいので、文字からその距離の内にある。隣のセルとの境目に同じ線を描く要素も、同じ帯に入る。
-    覆う判定は `_COVER_SLACK_PT` より広く `_DRAWN_RULE_MAX_PT` まで許す (広い分は、呼び手が分けて
-    みて使わない候補が増えるだけ)。呼び手は、線に分ける候補を絞るのに使う。
+    覆う判定の許しは `_MAY_FRAME_SLACK_PT`。呼び手は、線に分ける候補を絞るのに使う。
     """
-    b, pad = text.bbox, _DRAWN_RULE_MAX_PT
+    b, pad = text.bbox, _MAY_FRAME_SLACK_PT
     cx, cy = b.x + b.w / 2, b.y + b.h / 2
     reach_x = page.width_pt * _MAX_CELL_RATIO
     reach_y = page.height_pt * _MAX_CELL_RATIO
