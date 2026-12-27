@@ -69,6 +69,9 @@ _MAX_CELL_RATIO = 0.5
 # 解析したパスの罫線を覚えておく数と、覚える `d` の長さの上限 (文字)。理由は `_path_lines`
 _PATH_CACHE_SIZE = 4096
 _PATH_CACHE_MAX_CHARS = 4000
+_MEMO_ATTR = (
+    "_rule_lines_memo"  # 長い `d` の解析結果を覚える、要素の属性 (`_path_lines`)
+)
 _TIE_PT = 0.01  # 距離の差がこれ以下なら同じ距離とみなす
 _MIN_PIECE_PT = 0.1  # これより短い片は作らない
 _EPS = 1e-6
@@ -102,7 +105,7 @@ def rule_lines(el: Element, vertical: bool) -> List[Rect]:
     if isinstance(el, LineElement):
         lines: Sequence[Rect] = [el.bbox]
     elif isinstance(el, PathElement):
-        lines = _path_lines(el.d, el.stroke not in (None, "", "none"))
+        lines = _path_lines(el)
     elif isinstance(el, RectElement):
         lines = _thin_sides([_corners(el)], el.stroke not in (None, "", "none"))
     else:
@@ -110,18 +113,29 @@ def rule_lines(el: Element, vertical: bool) -> List[Rect]:
     return [r for r in lines if _is_thin(r, vertical)]
 
 
-def _path_lines(d: str, stroked: bool) -> Tuple[Rect, ...]:
-    """パスの `d` が描く罫線の候補。解析した結果は覚えておく (`_remembered_lines`)。
+def _path_lines(el: PathElement) -> Tuple[Rect, ...]:
+    """パスが描く罫線の候補。解析した結果は覚えておく。
 
     移動のたびにページの全パスを解析し直すと、パスの多いページ (曲線 100 本のパス 1,000 個) で
-    文字 1 つを 10 回動かすのに約 7 秒かかった (今は 0.5 秒ほど)。数の上限 (`_PATH_CACHE_SIZE`)
-    は密なページのパスの数 (1〜2 千) より多くする。覚えた `d` は、要素が消えた後も追い出される
-    まで抱えるので、長い `d` (`_PATH_CACHE_MAX_CHARS` 超。地図の輪郭など、1 ページに少ない) は
-    覚えずに毎回解析し、抱える量を 4096 x 4000 文字までに抑える。
+    文字 1 つを 10 回動かすのに約 7 秒かかった (今は 0.5 秒ほど)。覚え方は `d` の長さで分ける:
+
+    - 短い `d`: `d` をキーに `_remembered_lines` (`lru_cache`) で覚える。同じ形のパス (表の罫線の
+      写しなど) で使い回せる。数の上限 (`_PATH_CACHE_SIZE`) は密なページのパスの数 (1〜2 千) より
+      多くし、抱える量を 4096 x `_PATH_CACHE_MAX_CHARS` 文字までに抑える。
+    - 長い `d` (地図の輪郭など): 要素そのものに覚える (`_MEMO_ATTR`)。`lru_cache` に入れると要素が
+      消えた後も長い `d` を抱え続けるが、要素に置けば要素と一緒に消える。`d` が変われば (動かした
+      など) 別の文字列になるので、覚えた `d` と同じ文字列のときだけ使う。dataclass の欄では
+      ないので、比較・写し (`fresh_copy`)・保存には出ない。
     """
-    if len(d) > _PATH_CACHE_MAX_CHARS:
-        return _thin_sides(path_outlines(d), stroked)
-    return _remembered_lines(d, stroked)
+    stroked = el.stroke not in (None, "", "none")
+    if len(el.d) <= _PATH_CACHE_MAX_CHARS:
+        return _remembered_lines(el.d, stroked)
+    memo = getattr(el, _MEMO_ATTR, None)
+    if memo is not None and memo[0] is el.d and memo[1] == stroked:
+        return memo[2]
+    lines = _thin_sides(path_outlines(el.d), stroked)
+    setattr(el, _MEMO_ATTR, (el.d, stroked, lines))
+    return lines
 
 
 @functools.lru_cache(maxsize=_PATH_CACHE_SIZE)

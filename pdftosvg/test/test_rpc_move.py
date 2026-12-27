@@ -703,6 +703,25 @@ def test_move_parses_each_path_once(monkeypatch):
     assert 100 <= len(parsed) <= 100 + len(_GRID)
 
 
+def test_long_path_parsed_once_per_element(monkeypatch):
+    """`d` の長いパス (地図の輪郭など。数を抑えるため `lru_cache` に入れない) も、要素ごとに覚えて、
+    文字を何度動かしても 1 本につき 1 回だけ解析する。"""
+    parsed = []
+    real = cell_frame.path_outlines
+    monkeypatch.setattr(
+        cell_frame, "path_outlines", lambda d: parsed.append(d) or real(d)
+    )
+    s, cells = _table()
+    pg = s.docs[0].pages[0]
+    steps = cell_frame._PATH_CACHE_MAX_CHARS // 20
+    longs = [_curvy_path(i, steps) for i in range(3)]
+    assert all(len(p.d) > cell_frame._PATH_CACHE_MAX_CHARS for p in longs)
+    pg.elements.extend(longs)
+    for _ in range(5):
+        _move_els(s, [cells[0, 0][0]], 1, 0)
+    assert len([d for d in parsed if len(d) > cell_frame._PATH_CACHE_MAX_CHARS]) == 3
+
+
 def test_move_frame_one_undo():
     """Undo 1 回で、罫線の長さ・本数と文字の位置が全部戻る。やり直しで、また動いた先へ。"""
     s, cells = _table()
