@@ -340,14 +340,20 @@ def load_document(path: str) -> Document:
     return doc
 
 
-def _scan_inputs(page: "pymupdf.Page") -> Tuple[int, float, float]:
+def _scan_inputs(
+    page: "pymupdf.Page", textpage: "pymupdf.TextPage"
+) -> Tuple[int, float, float]:
     """スキャン判定 (`classify.is_scanned`) へ渡す 文字数・ページ面積・画像面積 を取り出す。
 
     PyMuPDF に触れる部分をここへ寄せ、`classify` を純粋関数に保つ。画像面積は
     `pymupdf.Rect` の幅・高さから出す (逆向きの矩形の幅をどう扱うかを `Rect` に任せたまま
     変えないため。タプルから引き算で出すとそこが変わりうる)。
+
+    文字数は呼び手が rawdict にも使う `textpage` から数える (文字の読み取りを 1 ページで 1 回に
+    する)。画像は `get_image_info` のまま別に取る: rawdict のフラグはページの外を切るので、同じ
+    textpage から取ると、ページからはみ出す画像の面積が変わり、判定が変わりうる。
     """
-    text_chars = len(page.get_text("text").strip())
+    text_chars = len(page.get_text("text", textpage=textpage).strip())
     page_area = abs(page.rect.width * page.rect.height)
     image_area = 0.0
     for info in page.get_image_info():
@@ -426,7 +432,8 @@ def _extract_page(
     """1 ページを Page へ抽出する。スキャン判定ならラスタ背景のみ、ベクターなら
     テキスト/画像/描画を PDF の実ペイント順 (seqno) を復元した z 付きで積む。"""
     rect = page.rect  # 表示上 (回転後) の寸法
-    scanned = classify.is_scanned(*_scan_inputs(page))
+    textpage = page.get_textpage(flags=pymupdf.TEXTFLAGS_RAWDICT)
+    scanned = classify.is_scanned(*_scan_inputs(page, textpage))
     p = Page(
         index=index,
         width_pt=rect.width,
@@ -462,7 +469,7 @@ def _extract_page(
     pictures = _ImageReader(p, clip_index, rot)
 
     # 文字ごとの位置が要るので rawdict で取る (`_span_text_box` が前後の空白を外す)。
-    for block in page.get_text("rawdict").get("blocks", []):
+    for block in page.get_text("rawdict", textpage=textpage).get("blocks", []):
         if sink.full:
             break
         if block.get("type") != 1:

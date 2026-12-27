@@ -64,6 +64,24 @@ def test_open_lazy_parses_one_page_at_a_time(vector_two_page_pdf):
     lazy.close()  # 2 回閉じてもよい
 
 
+def test_extract_page_text_and_rawdict_share_textpage(monkeypatch, vector_two_page_pdf):
+    # 文字数 (スキャンの判定) と rawdict は同じ textpage から取る。残る 1 回は `get_image_info`
+    # の中のもの (画像の箱をページで切らないフラグで作るので、まとめない)。
+    made = []
+    original = pymupdf.Page.get_textpage
+
+    def counting(self, *args, **kwargs):
+        made.append(1)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(pymupdf.Page, "get_textpage", counting)
+    lazy = open_lazy(vector_two_page_pdf.read_bytes())
+    page = lazy.parse(0, RasterBudget(), ElementBudget())
+    lazy.close()
+    assert not page.is_scanned
+    assert len(made) == 2
+
+
 def test_too_many_pages_is_refused(monkeypatch, vector_two_page_pdf):
     assert pdf_engine.MAX_PAGES == 2_500  # 操作手順書に書いてある数
     monkeypatch.setattr(pdf_engine, "MAX_PAGES", 1)
