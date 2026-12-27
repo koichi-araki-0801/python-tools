@@ -82,6 +82,12 @@ class RestoreCommand(ChangeCommand):
             self._set(el, deleted=False)
 
 
+def _remove(elements: List[Element], items: Sequence[Element]) -> None:
+    """`items` の要素をページの並び `elements` から外す (要素そのもので見る。id は見ない)。"""
+    gone = {id(e) for e in items}
+    elements[:] = [e for e in elements if id(e) not in gone]
+
+
 class AddElementsCommand:
     """要素をページの末尾へ足す (枠線・文字の追加と、コピーの貼り付け)。取り消しで取り除く。
 
@@ -97,8 +103,7 @@ class AddElementsCommand:
         self._page.elements.extend(self._added)
 
     def undo(self) -> None:
-        gone = {id(e) for e in self._added}
-        self._page.elements[:] = [e for e in self._page.elements if id(e) not in gone]
+        _remove(self._page.elements, self._added)
 
 
 class ExplodeRuleCommand:
@@ -115,7 +120,6 @@ class ExplodeRuleCommand:
         self._page = page
         self._el = el
         self._parts = list(parts)
-
         self._at = 0
 
     def redo(self) -> None:
@@ -125,8 +129,7 @@ class ExplodeRuleCommand:
     def undo(self) -> None:
         # 取り消しは積んだ逆の順に走るので、ページの並びは置き換えた直後と同じ (`_at` が使える)。
         # 片は後の操作で縮められていても、その操作が先に取り消されて元に戻っている。
-        gone = {id(e) for e in self._parts}
-        self._page.elements[:] = [e for e in self._page.elements if id(e) not in gone]
+        _remove(self._page.elements, self._parts)
         self._page.elements.insert(self._at, self._el)
 
 
@@ -505,14 +508,12 @@ class TransferCommand(ChangeCommand):
             self._set(el, z=top + i)
 
     def redo(self) -> None:
-        gone = {id(e) for e in self._moved}
-        self._src.elements[:] = [e for e in self._src.elements if id(e) not in gone]
+        _remove(self._src.elements, self._moved)
         self._dst.elements.extend(self._moved)
         super().redo()
 
     def undo(self) -> None:
-        gone = {id(e) for e in self._moved}
-        self._dst.elements[:] = [e for e in self._dst.elements if id(e) not in gone]
+        _remove(self._dst.elements, self._moved)
         for i, e in self._src_index:  # 添字の昇順に挿すと元の位置へ戻る
             self._src.elements.insert(i, e)
         super().undo()
