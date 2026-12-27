@@ -389,7 +389,8 @@ class _Cell:
     `fill` はセルとほぼ同じ大きさの背景の塗り (`_cell_fill`)。
     `owners` は枠を持っていく、このセルの文字の id (動かした片の `frame_for` に書く)。`shared` は
     元の場所に残す辺 (向こう側にも別のセルがある)、`carried` は前の移動で付いてきた片 (`frame_for`
-    に動かす文字が入る) の辺。
+    に動かす文字が入る) の辺。4 辺の一部だけのこともある (左辺だけが、一緒に動かすほかの文字の
+    付いてきた片で、ほかは元の表の線、など)。
     """
 
     top: Element
@@ -522,7 +523,7 @@ def _cell_in(
     shared = tuple(
         side
         for side in _SIDES
-        if _has_neighbor(lines, picked[side], side, cell_box, carried=bool(carried))
+        if _has_neighbor(lines, picked[side], side, cell_box, carried=side in carried)
     )
     owners = frozenset({text.id})
     return _Cell(top, bottom, left, right, cell_box, owners, shared, carried)
@@ -602,8 +603,10 @@ def _has_neighbor(
     """辺の向こうにも別のセルがあるか。辺の両端の角から、辺の外側へ伸びる直交の線があれば、ある。
 
     表をまたぐ線の表では、隣の線は角を通り抜ける。1 セルずつの線分の表では、隣のセルの線分が角で
-    始まる。前の移動で付いてきた枠 (`carried`) では、角で始まる線だけを数える: 動かした枠の角には
-    元の表の線が通り抜けていることがあるが、その向こうは元のセルで、この枠の隣ではない。
+    始まる。`carried` は、この辺が前の移動で付いてきた片か。そうなら角で始まる線だけを数える:
+    動かした枠の角には元の表の線が通り抜けていることがあるが、その向こうは元のセルで、この枠の隣
+    ではない。辺ごとに決める: ほかの辺だけが付いてきた片のセルでも、元の表の線の辺は、角を通り
+    抜ける線で隣を数える (数えないと、隣と共有の元の横線を外周とみなして抜いてしまう)。
     """
     edge = _center(rule)
     margin = _thickness(rule) / 2 + _REACH_PT

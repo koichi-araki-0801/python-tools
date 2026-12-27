@@ -561,6 +561,30 @@ def test_move_rest_after_other_line_left_with_two_frames(rules):
     assert len(pg.live_elements()) == count
 
 
+@pytest.mark.parametrize("rules,count", [("line", 20), ("segments", 36), ("thin", 20)])
+def test_move_both_lines_after_one_left_beside(rules, count):
+    """1 セルの 2 行を一緒に動かし、上の行だけを右隣のセルへ動かしてから、2 行を一緒に動かす。
+    上の行のセルは、左辺だけが下の行の付いてきた枠の片で、上辺と下辺は元の表の線になる。元の表の
+    横線は、上の行の側でも隣のセルと共有の辺なので、欠けずに残る。Ctrl+Z 1 回で 3 回目の前に戻る。"""
+    top, low = text("上", 120, 92, size=8, w=30), text("下", 120, 104, size=8, w=30)
+    s, _cells = _table(rules, cells={(1, 1): [top, low], (2, 1): [], (1, 2): []})
+    pg = s.docs[0].pages[0]
+    _move_els(s, [top, low], 5, 0)
+    _move_els(s, [top], 60, 0)
+    before = _segs(pg)
+    assert len(pg.live_elements()) == count
+    moved = set(_move_els(s, [top, low], 0, 20)["elIds"])
+    for y in (80, 110):
+        row = [seg for seg in _segs(pg) if seg[0] == "-" and abs(seg[1] - y) < 0.01]
+        staying = [seg for seg in row if seg not in _segs(pg, moved)]
+        assert _gaps([(a, b) for _v, _c, a, b in staying], 50, 230) == [], y
+        assert [seg for seg in staying if seg[3] > 230.1] == [], y
+    assert len(moved) == 7
+    assert len(pg.live_elements()) == count + (2 if rules == "segments" else 4)
+    call(s, "undo")
+    assert _segs(pg) == before and len(pg.live_elements()) == count
+
+
 def test_move_cell_of_segmented_table():
     """1 セルずつの線分で描いた表でも、隣のセルと共有する辺は元の場所に残す。"""
     s, cells = _table("segments")
