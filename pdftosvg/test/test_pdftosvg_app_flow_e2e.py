@@ -213,6 +213,18 @@ def test_four_step_flow(e2e_page):
     page.click("#btn-reapply")
     expect(page.locator("#toast")).to_contain_text("適用しました（1 件置換）")
     expect(page.locator("#nav-hint")).to_contain_text("置換 1 か所")
+    # 置き換えた和文は同梱書体で組む。画面のページは書体を `/fonts/` から読む (CSP で止まると
+    # 代わりの書体に落ちるだけで、ほかの確かめは通ってしまう)
+    page.wait_for_function(
+        """() => [...document.fonts].some(f => f.status === "loaded")""", timeout=30_000
+    )
+    assert page.evaluate(
+        """() => [...document.fonts].every(f => f.status !== "error")"""
+    )
+    assert page.evaluate(
+        """() => performance.getEntriesByType("resource")
+            .some(e => e.name.includes("/fonts/") && e.responseStatus === 200)"""
+    )
     expect(page.locator("#doc-master")).to_contain_text("売上高", timeout=15_000)
 
     # 箇所単位: 一覧の「戻す」で 1 件だけ置換前へ → 行は未置換(置換ボタン)になる → 「置換」で再び当たる

@@ -28,10 +28,12 @@ from typing import (
     Iterable,
     Iterator,
     List,
+    Literal,
     Optional,
     Sequence,
     Set,
     Tuple,
+    Union,
 )
 
 from .document import Page
@@ -108,7 +110,7 @@ def rule_lines(el: Element, vertical: bool) -> List[Rect]:
         lines = _path_lines(el)
     elif isinstance(el, RectElement):
         r = el.rect
-        lines = _rect_lines(r.x, r.y, r.w, r.h, el.stroke not in (None, "", "none"))
+        lines = _rect_lines(r.x, r.y, r.w, r.h, _painted(el.stroke))
     else:
         return []
     return [r for r in lines if _is_thin(r, vertical)]
@@ -128,7 +130,7 @@ def _path_lines(el: PathElement) -> Tuple[Rect, ...]:
       など) 別の文字列になるので、覚えた `d` と同じ文字列のときだけ使う。dataclass の欄では
       ないので、比較・写し (`fresh_copy`)・保存には出ない。
     """
-    stroked = el.stroke not in (None, "", "none")
+    stroked = _painted(el.stroke)
     if len(el.d) <= _PATH_CACHE_MAX_CHARS:
         return _remembered_lines(el.d, stroked)
     memo = getattr(el, _MEMO_ATTR, None)
@@ -321,7 +323,9 @@ def _fill_rect(el: Element, r: Rect, fill: Optional[str]) -> RectElement:
     return RectElement(bbox=r, z=el.z, rect=r, stroke=None, fill=fill)
 
 
-def _line_part(el: Element, a: Point, b: Point, color: str, width: float):
+def _line_part(
+    el: Element, a: Point, b: Point, color: str, width: float
+) -> Union[LineElement, None, Literal[False]]:
     """a から b への縦か横の線。長さ 0 なら None、斜めなら False (呼び手は分けるのをやめる)。"""
     flat_x, flat_y = abs(a[0] - b[0]) < _EPS, abs(a[1] - b[1]) < _EPS
     if flat_x and flat_y:
@@ -332,6 +336,45 @@ def _line_part(el: Element, a: Point, b: Point, color: str, width: float):
     return LineElement(
         bbox=box, z=el.z, x0=a[0], y0=a[1], x1=b[0], y1=b[1], width=width, color=color
     )
+
+
+def may_frame(el: Element, text: TextElement, page: Page) -> bool:
+    """`el` が、文字 `text` のセルの辺になりうる罫線を描くか。
+
+    辺は、文字の幅を覆う横線か、高さを覆う縦線で (`_pick`)、セルはページの半分 (`_MAX_CELL_RATIO`)
+    より小さいので、文字からその距離の内にある。隣のセルとの境目に同じ線を描く要素も、同じ帯に入る。
+    覆う判定は `_COVER_SLACK_PT` より広く `_DRAWN_RULE_MAX_PT` まで許す (広い分は、呼び手が分けて
+    みて使わない候補が増えるだけ)。呼び手は、線に分ける候補を絞るのに使う。
+    """
+    b, pad = text.bbox, _DRAWN_RULE_MAX_PT
+    cx, cy = b.x + b.w / 2, b.y + b.h / 2
+    reach_x = page.width_pt * _MAX_CELL_RATIO
+    reach_y = page.height_pt * _MAX_CELL_RATIO
+    for r in rule_lines(el, False):
+        if (
+            r.x <= b.x + pad
+            and r.x1 >= b.x1 - pad
+            and abs(r.y + r.h / 2 - cy) <= reach_y
+        ):
+            return True
+    for r in rule_lines(el, True):
+        if (
+            r.y <= b.y + pad
+            and r.y1 >= b.y1 - pad
+            and abs(r.x + r.w / 2 - cx) <= reach_x
+        ):
+            return True
+    return False
+
+
+def line_key(el: Element) -> Optional[tuple]:
+    """同じ所の同じ線かを見分ける鍵 (線だけ。向き・位置・範囲・太さ・色)。線でなければ None。"""
+    if not isinstance(el, LineElement):
+        return None
+    ends = sorted(
+        [(round(el.x0, 3), round(el.y0, 3)), (round(el.x1, 3), round(el.y1, 3))]
+    )
+    return (*ends, el.width, el.color)
 
 
 # ── 文字を囲むセル ──
@@ -644,9 +687,9 @@ def cells_for(page: Page, moving: Sequence[Element]) -> List[_Cell]:
 
 def _is_backdrop(el: Element) -> bool:
     """背景の塗りか (枠線の無い、細くない塗りの矩形。細いものは罫線)。"""
-    if not isinstance(el, RectElement) or el.stroke not in (None, "", "none"):
+    if not isinstance(el, RectElement) or _painted(el.stroke):
         return False
-    return el.fill not in (None, "", "none") and not is_thin_fill(el)
+    return _painted(el.fill) and not is_thin_fill(el)
 
 
 def _cell_fill(box: Rect, others: Sequence[Element]) -> Optional[Element]:

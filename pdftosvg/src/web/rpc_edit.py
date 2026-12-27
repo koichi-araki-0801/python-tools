@@ -16,7 +16,6 @@ from model.document import Page
 from model.elements import (
     DictMatch,
     Element,
-    LineElement,
     ManualStyle,
     Rect,
     RectElement,
@@ -240,7 +239,8 @@ def _rpc_moveElements(s: WebSession, args: dict) -> dict:
 @dataclasses.dataclass
 class _FramePlan:
     """枠を切り出す計画。`cuts` は (罫線, 元の場所に残る片, 動かす片)。片は `cell_frame.split_rule` が
-    返したもの。`marks` は (罫線, 印 `frame_for` だけを替えた写し) で、古い枠の印を外す
+    返したもの。セルの塗りは切らずに丸ごと動かすので (塗り, [], [塗り]) の行で入れ、線より前に
+    置く (`_plan_frames`)。`marks` は (罫線, 印 `frame_for` だけを替えた写し) で、古い枠の印を外す
     (`cell_frame.stale_marks`)。`explode` は、切る前に線に分けるパスや矩形と、その片。"""
 
     cuts: List[Tuple[Element, List[Element], List[Element]]] = dataclasses.field(
@@ -314,10 +314,8 @@ def _plan_frames(s: WebSession, pg: Page, els: List[Element]) -> _FramePlan:
 
 
 def _draws_rules(el: Element) -> bool:
-    """罫線を描く要素か (切り出せる線、または線に分けうるパスや矩形)。"""
-    return cell_frame.is_cuttable(el) or bool(
-        cell_frame.rule_lines(el, False) or cell_frame.rule_lines(el, True)
-    )
+    """罫線を描く要素か (切り出せる線も、線に分けうるパスや矩形も `rule_lines` を持つ)。"""
+    return bool(cell_frame.rule_lines(el, False) or cell_frame.rule_lines(el, True))
 
 
 def _cut_pending(s: WebSession, pg: Page) -> set:
@@ -336,7 +334,7 @@ _Splits = Tuple[Dict[int, Tuple[Element, List[Element]]], Dict[int, List[Element
 def _split_candidates(pg: Page, kept: set, texts: List[TextElement]) -> _Splits:
     """線に分けて切れる、パスや枠線付きの矩形 (`cell_frame.split_drawn`) と、その片。
 
-    分けてみるのは、動かす文字 (`texts`) のセルの辺になりうる要素 (`_crosses`) だけ。`kept` の
+    分けてみるのは、動かす文字 (`texts`) のセルの辺になりうる要素 (`cell_frame.may_frame`) だけ。`kept` の
     要素 (動かす対象と、切り取り待ちの要素。`_plan_frames`) は分けない。隣り合う矩形のセルの境目の
     ように、同じ所に同じ線が 2 本できるときは 1 本にまとめる (2 本のまま切ると、片方が元の場所に
     残る)。残すのは上に描かれる側の線で、下の側を残すと、上の側の塗りに半分隠れる。まとめた線を
@@ -347,7 +345,7 @@ def _split_candidates(pg: Page, kept: set, texts: List[TextElement]) -> _Splits:
         for el in pg.live_elements()
         if el.id not in kept
         and not cell_frame.is_cuttable(el)
-        and any(_crosses(el, t, pg) for t in texts)
+        and any(cell_frame.may_frame(el, t, pg) for t in texts)
     ]
     # 上に描かれる要素から見る (z の大きい順。同じ z なら並びの後ろが上)
     near.reverse()
@@ -359,62 +357,19 @@ def _split_candidates(pg: Page, kept: set, texts: List[TextElement]) -> _Splits:
         parts = cell_frame.split_drawn(el)
         if not parts:
             continue
-        kept = []
+        pieces = []
         for part in parts:
-            key = _line_key(part)
+            key = cell_frame.line_key(part)
             twin = seen.get(key) if key else None
             if twin is not None:
                 owners[twin.id].append(el)
                 continue
             if key:
                 seen[key] = part
-            kept.append(part)
+            pieces.append(part)
             owners[part.id] = [el]
-        parts_of[el.id] = (el, kept)
+        parts_of[el.id] = (el, pieces)
     return parts_of, owners
-
-
-# 罫線が文字の幅 (縦線なら高さ) を覆うとみなす、端の足りなさの許し (pt)。`cell_frame` の
-# `_COVER_SLACK_PT` より広くとる (広い分は、分けてみて使わない候補が増えるだけ)
-_SPLIT_REACH_PT = 3.0
-# セルの幅・高さの上限 (ページに対する割合)。`cell_frame` の `_MAX_CELL_RATIO` と同じ
-_CELL_RATIO = 0.5
-
-
-def _crosses(el: Element, text: TextElement, pg: Page) -> bool:
-    """`el` が、文字 `text` のセルの辺になりうる罫線を描くか。
-
-    辺は、文字の幅を覆う横線か、高さを覆う縦線で (`cell_frame._pick`)、セルはページの半分より
-    小さいので、文字からその距離の内にある。隣のセルとの境目に同じ線を描く要素も、同じ帯に入る。
-    """
-    b, pad = text.bbox, _SPLIT_REACH_PT
-    cx, cy = b.x + b.w / 2, b.y + b.h / 2
-    reach_x, reach_y = pg.width_pt * _CELL_RATIO, pg.height_pt * _CELL_RATIO
-    for r in cell_frame.rule_lines(el, False):
-        if (
-            r.x <= b.x + pad
-            and r.x1 >= b.x1 - pad
-            and abs(r.y + r.h / 2 - cy) <= reach_y
-        ):
-            return True
-    for r in cell_frame.rule_lines(el, True):
-        if (
-            r.y <= b.y + pad
-            and r.y1 >= b.y1 - pad
-            and abs(r.x + r.w / 2 - cx) <= reach_x
-        ):
-            return True
-    return False
-
-
-def _line_key(el: Element) -> Optional[tuple]:
-    """同じ所の同じ線かを見分ける鍵 (線だけ。向き・位置・範囲・太さ・色)。"""
-    if not isinstance(el, LineElement):
-        return None
-    ends = sorted(
-        [(round(el.x0, 3), round(el.y0, 3)), (round(el.x1, 3), round(el.y1, 3))]
-    )
-    return (*ends, el.width, el.color)
 
 
 def _with_marks(rule: Element, marks: frozenset) -> Element:

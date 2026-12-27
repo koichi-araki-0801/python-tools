@@ -25,7 +25,7 @@ import {
 } from "./rect-overlay.js";
 import { initTextEdit, syncTextForm, hasPendingText } from "./text-edit.js";
 import {
-  initMove, drawMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, selectAll, clickSelect, reselect, reserve, selectionMark, selectedIds, textFormIds, refreshSel, pendingIds, turnSel,
+  initMove, drawMoveOverlay, refitMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, selectAll, clickSelect, reselect, reserve, selectionMark, selectedIds, textFormIds, refreshSel, pendingIds, turnSel,
   editableTextIds, isMoveActive, afterMoves, resetPercent, clearMoveSel, handleMoveKey,
   cutSel, copySel, pasteHere, dropClipboard, paintCutMarks, handleClipKey, syncClipButtons,
 } from "./move.js";
@@ -432,14 +432,15 @@ import {
   // 代わりの書体で組まれ、読み終えると文字の幅が変わる。文字の位置から置いた印や枠がずれたまま
   // 残らないよう、読み終えたら置き直す。置き直すのは文字の箱から測るもの (手順 2 の変更印と、手順 3 の
   // 選択枠) だけ。上書き矩形・枠線・図の枠はモデルの座標から描くので、書体では動かない (操作の途中に
-  // 描き直してつかんでいる枠を消さないよう、触らない)。リスナーの配線 (`onMounted`) は呼び直さない
+  // 描き直してつかんでいる枠を消さないよう、触らない)。選択枠もドラッグや拡大縮小の途中は置き直さない
+  // (`refitMoveOverlay`)。リスナーの配線 (`onMounted`) は呼び直さない
   // (二重に付くため)。
   function replaceAfterFonts(host, token) {
     if (!document.fonts || document.fonts.status !== "loading") { return; }
     document.fonts.ready.then(function () {
       if (host.dataset.token !== token) { return; } // ページが変わった
       if (S.phase === 2) { drawChangeMarkers(S.lastChanges || []); }
-      if (S.phase === 3) { drawMoveOverlay(); }
+      if (S.phase === 3) { refitMoveOverlay(); }
     });
   }
 

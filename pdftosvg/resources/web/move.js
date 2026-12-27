@@ -183,6 +183,13 @@ function resetPercent() {
 function isMoveActive() { return S.phase === 3 && S.tool === "move"; }
 
 /** 「選んで編集」の間だけ、選択中の外接矩形に選択枠を重ねる。呼ぶたびに描き直す */
+// 書体を読み終えたときの置き直し (`app.js` の `replaceAfterFonts`)。ドラッグや拡大縮小の途中は、
+// つかんでいる枠を消さないよう置き直さない (離した後の描き直しで正しい位置に置かれる)
+function refitMoveOverlay() {
+  if (drag || scaling) { return; }
+  drawMoveOverlay();
+}
+
 function drawMoveOverlay() {
   var host = ui.host;
   host.querySelectorAll(".move-box").forEach(function (b) { b.remove(); });
@@ -743,7 +750,7 @@ function handleMoveKey(e) {
 
 export {
   MOVE_STEP_PT, MOVE_STEP_SHIFT_PT, clampDelta, arrowDelta, straightDelta,
-  initMove, turnSel, drawMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, selectAll, clickSelect, reselect, reserve, selectionMark, selectedIds, textFormIds, refreshSel, pendingIds,
+  initMove, turnSel, drawMoveOverlay, refitMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, selectAll, clickSelect, reselect, reserve, selectionMark, selectedIds, textFormIds, refreshSel, pendingIds,
   editableTextIds, isMoveActive, afterMoves, resetPercent, clearMoveSel, handleMoveKey,
   cutSel, copySel, pasteHere, dropClipboard, paintCutMarks, handleClipKey, syncClipButtons,
 };
