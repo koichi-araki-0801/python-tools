@@ -258,10 +258,9 @@ def test_scanned_page_is_refused():
 
 
 def test_image_and_orient_turn_together():
+    # 切り抜かれて見える箱 (bbox) は、置いた箱 (rect) より小さいことがある
     img = ImageElement(
-        bbox=Rect(
-            20, 25, 20, 20
-        ),  # 切り抜かれて見える箱は、置いた箱より小さいことがある
+        bbox=Rect(20, 25, 20, 20),
         rect=Rect(10, 20, 40, 30),
         orient=(-1, 0, 0, 1),
         clip_d="M10,20 H50 V50 Z",

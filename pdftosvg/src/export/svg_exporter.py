@@ -399,6 +399,12 @@ def cover_box(el: TextElement) -> Rect:
     return box
 
 
+def _overlap(a: Rect, b: Rect) -> Rect:
+    """2 つの箱の重なり。重ならなければ幅か高さが 0 の箱。"""
+    x0, y0 = max(a.x, b.x), max(a.y, b.y)
+    return Rect(x0, y0, max(0.0, min(a.x1, b.x1) - x0), max(0.0, min(a.y1, b.y1) - y0))
+
+
 def cover_sampler(
     live: List[Element],
     image_fn: _ImageFn,
@@ -436,12 +442,13 @@ def cover_sampler(
                 if img.z < el.z and _fill_covers(img, cx, cy):
                     return cover.on_fill(color_fn(img.fill))
                 continue
-            # 見える箱 (`bbox`) で選び、画素は置いた箱 (`rect`) で引く。切り抜かれて
-            # 見えない所の画素を、文字の背景の色に使わない
+            # 見える箱 (`bbox`) で選び、文字の箱も見える箱で切ってから、置いた箱 (`rect`)
+            # の画素を採る。切り抜かれて見えない所の画素を、文字の色に使わない
             b = img.bbox
             if b.x <= cx <= b.x1 and b.y <= cy <= b.y1:
                 decoded_img = image_for(img.id, img.img_bytes, img.ext)
-                return cover.sample_colors(decoded_img, img.rect, el.bbox, img.orient)
+                seen = _overlap(el.bbox, b)
+                return cover.sample_colors(decoded_img, img.rect, seen, img.orient)
         bg = background
         if bg is not None:
             # ラスタ背景は要素ではないので負のキーを使う (要素 id は `model/elements.py` の

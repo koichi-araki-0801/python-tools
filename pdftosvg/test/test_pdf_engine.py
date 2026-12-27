@@ -515,7 +515,7 @@ _CLIPPED = "M20,140H60V180H20Z"
         "empty clip",
     ],
 )
-def test_clipped_image_keeps_its_size(tmp_path, content, boxes):
+def test_image_box_and_clip(tmp_path, content, boxes):
     """画像を置いた箱 (`rect`) と見える箱 (`bbox`) と切り抜き (`clip_d`)。"""
     path = tmp_path / "image.pdf"
     with _raw(_ON_GREEN + content, _RED_PICTURE) as doc:
@@ -532,8 +532,11 @@ def test_clipped_image_on_turned_page(tmp_path, rotation):
         doc[0].set_rotation(rotation)
         doc.save(str(path))
     (image,) = _of(_extract(path), ImageElement)
-    box = image.bbox
-    assert (image.rect.w, image.rect.h) == pytest.approx((100, 100))
+    box, placed = image.bbox, image.rect
+    assert (placed.w, placed.h) == pytest.approx((100, 100))
+    # 置いた箱も回して写す (写し忘れると、見える箱を囲まない)
+    assert placed.x <= box.x and placed.y <= box.y
+    assert box.x1 <= placed.x1 and box.y1 <= placed.y1
     assert (box.w, box.h) == pytest.approx((40, 40))
     assert image.clip_d == pdf_engine._rect_d(box.x, box.y, box.x1, box.y1)
 

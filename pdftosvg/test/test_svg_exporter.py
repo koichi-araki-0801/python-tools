@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from dictionary.store import DictionaryStore
 from engine.pdf_engine import load_document
-from export import font_embed
+from export import cover, font_embed, svg_exporter
 from export.svg_exporter import _mime, page_to_svg
 from model.document import Page, RasterBackground
 from model.elements import (
@@ -475,3 +475,24 @@ def test_qr_cells_pdf_exports_as_one_path(qr_cells_pdf):
     assert "<rect" not in svg
     (d,) = re.findall(r'<path d="([^"]+)"', svg)
     assert d.count("M") == 25
+
+
+def test_text_color_is_taken_only_from_the_visible_image():
+    """切り抜かれた画像の上の文字は、見える所 (`bbox`) の画素だけから色を採る。
+
+    画像の右半分 (赤) は切り抜かれて見えないので、端をまたぐ文字の色に使わない。
+    """
+    picture = Image.new("RGB", (20, 20), (255, 255, 255))
+    picture.paste((255, 0, 0), (10, 0, 20, 20))
+    image = ImageElement(
+        z=1,
+        bbox=Rect(0, 0, 10, 20),
+        rect=Rect(0, 0, 20, 20),
+        img_bytes=png(picture),
+        clip_d="M0,0H10V20H0Z",
+    )
+    word = text("word", 2, 8, size=4, w=10, z=2)
+    sampler = svg_exporter.cover_sampler([image, word], lambda d, e: (d, e), None)
+    decoded = cover.decode_image(image.img_bytes)
+    visible = cover.sample_colors(decoded, image.rect, Rect(2, 4, 8, 4))
+    assert sampler(word) == visible
