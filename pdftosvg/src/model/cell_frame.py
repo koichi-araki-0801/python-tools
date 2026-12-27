@@ -531,6 +531,34 @@ def _kept_sides(
     return tuple(kept)
 
 
+def stale_marks(page: Page, moving: Sequence[Element]) -> Dict[int, FrozenSet[int]]:
+    """枠を探す前に外す、古い枠の印。罫線の id -> 外した後の `frame_for` (空なら空の集合)。
+
+    動かす文字の印 (`frame_for`) が付いていても、その文字を今囲む自分の枠 (`_own_frame`) の 4 本に
+    入らない罫線は、前の移動で残った古い枠である。印を残したまま枠を探すと、`_pick` が古い枠の辺を
+    今の枠の辺と混ぜて採り、元の表の線を欠けさせる (2 行のセルの片方を隣のセルへ動かし、もう一度
+    動かしたとき)。動かす対象に入っている罫線は、文字と一緒に動くので外さない。
+    """
+    moving_ids = {e.id for e in moving}
+    marked = [
+        e for e in page.live_elements() if _frame_for(e) and e.id not in moving_ids
+    ]
+    if not marked:
+        return {}
+    framed = _PageRules.of(page, moving_ids).framed
+    stale: Dict[int, Set[int]] = {}
+    for text in (e for e in moving if isinstance(e, TextElement)):
+        mine = [e for e in marked if text.id in _frame_for(e)]
+        if not mine:
+            continue
+        own = _own_frame(framed, text)  # 文字ごとに 1 回だけ求める (重いため)
+        for e in mine:
+            if e.id not in own:
+                stale.setdefault(e.id, set()).add(text.id)
+    by_id = {e.id: e for e in marked}
+    return {i: _frame_for(by_id[i]) - frozenset(ids) for i, ids in stale.items()}
+
+
 def _own_frame(framed: _Lines, text: TextElement) -> Set[int]:
     """文字を囲む自分の枠の id: 上下左右それぞれで一番近い、印 (`frame_for`) にその文字が入る
     罫線。どれかの側に無ければ (枠の外にいる) 空。"""

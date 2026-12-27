@@ -215,7 +215,7 @@ def _rpc_moveElements(s: WebSession, args: dict) -> dict:
     dy = _num_arg(args.get("dy"))
     els = _selected_elements(pg, args)
     no_frames = _bool_arg(args, "noFrames", default=False)
-    plan = [] if no_frames else _plan_frames(pg, els)
+    plan = _FramePlan() if no_frames else _plan_frames(pg, els)
     # 丸めは切り出す前に、切り出す予定の枠も含めて求める (0 になったら、枠も切らない)
     dx, dy = _clamp_move(_union_bbox(els + _moving_pieces(plan)), pg, dx, dy)
     if dx == 0 and dy == 0:
@@ -234,57 +234,85 @@ def _rpc_moveElements(s: WebSession, args: dict) -> dict:
 
 # ── セルの枠 ──
 
-# 枠を切り出す計画: (罫線, 元の場所に残る片, 動かす片)。片は `cell_frame.split_rule` が返したもの
-_FramePlan = List[Tuple[Element, List[Element], List[Element]]]
+
+@dataclasses.dataclass
+class _FramePlan:
+    """枠を切り出す計画。`cuts` は (罫線, 元の場所に残る片, 動かす片)。片は `cell_frame.split_rule` が
+    返したもの。`marks` は (罫線, 印 `frame_for` だけを替えた写し) で、古い枠の印を外す
+    (`cell_frame.stale_marks`)。"""
+
+    cuts: List[Tuple[Element, List[Element], List[Element]]] = dataclasses.field(
+        default_factory=list
+    )
+    marks: List[Tuple[Element, Element]] = dataclasses.field(default_factory=list)
 
 
 def _plan_frames(pg: Page, els: List[Element]) -> _FramePlan:
     """選んだ文字を囲むセルの枠を、罫線から切り出す計画。ページは書き換えない。
 
+    枠を探す前に、古い枠の印を外した写しで差し替えたページの見本 (`view`。要素の並びだけが違う) を
+    作り、その上でセルを探して切る。印を外すのは移動が実際に起きるときだけ (`_detach_frames`)。
     片を足すとページの要素数の上限 (`MAX_PAGE_ELEMENTS`) を超えるなら、枠は切らない (文字だけ動く)。
     """
     if not any(isinstance(e, TextElement) for e in els):
-        return []
+        return _FramePlan()
     ids = {e.id for e in els}
     # 切り出せる罫線が全部選択に入っていれば (Ctrl+A など)、切るものは無い。セルを探すと重い
     if not any(
         cell_frame.is_cuttable(e) and e.id not in ids for e in pg.live_elements()
     ):
-        return []
-    cells = cell_frame.cells_for(pg, els)
-    cuts = cell_frame.plan_cuts(cells, ids)
-    rules = {e.id: e for e in pg.live_elements()}
-    plan = [
-        (rules[i], *cell_frame.split_rule(rules[i], c, new_element_id))
-        for i, c in cuts.items()
-    ]
-    added = sum(len(stays) + len(moves) - 1 for _r, stays, moves in plan)
+        return _FramePlan()
+    live = {e.id: e for e in pg.live_elements()}
+    copies = {
+        i: _with_marks(live[i], marks)
+        for i, marks in cell_frame.stale_marks(pg, els).items()
+    }
+    view = dataclasses.replace(pg, elements=[copies.get(e.id, e) for e in pg.elements])
+    cuts = cell_frame.plan_cuts(cell_frame.cells_for(view, els), ids)
+    plan = _FramePlan(
+        cuts=[
+            (live[i], *cell_frame.split_rule(copies.get(i, live[i]), c, new_element_id))
+            for i, c in cuts.items()
+        ],
+        # 切る罫線の印は、外した後の印から作った片 (`split_rule`) が持つ
+        marks=[(live[i], c) for i, c in copies.items() if i not in cuts],
+    )
+    added = sum(len(stays) + len(moves) - 1 for _r, stays, moves in plan.cuts)
     if len(pg.elements) + added > pdf_engine.MAX_PAGE_ELEMENTS:
-        return []
+        return _FramePlan()
     return plan
+
+
+def _with_marks(rule: Element, marks: frozenset) -> Element:
+    """印 (`frame_for`) だけを `marks` に替えた写し (同じ id)。"""
+    out = copy.copy(rule)
+    out.frame_for = marks or None
+    return out
 
 
 def _moving_pieces(plan: _FramePlan) -> List[Element]:
     """計画のうち、動かす片 (位置を測るためのもの。元の id の片は、まだ元の要素とは別物)。"""
-    return [p for _rule, _stays, moves in plan for p in moves]
+    return [p for _rule, _stays, moves in plan.cuts for p in moves]
 
 
 def _detach_frames(s: WebSession, pg: Page, plan: _FramePlan) -> List[Element]:
-    """計画どおりに罫線を縮め (`TrimRuleCommand`)、新しい片を足し (`AddElementsCommand`)、
-    動かす片を返す。呼ぶのはマクロの中 (文字の移動と 1 回の Undo で戻るように)。
+    """計画どおりに罫線を縮め (`TrimRuleCommand`)、新しい片を足し (`AddElementsCommand`)、古い枠の
+    印を外し、動かす片を返す。呼ぶのはマクロの中 (文字の移動と 1 回の Undo で戻るように)。
 
     元の id の片は、元の要素そのものを縮めて使う。足した片は要素の予算 (`take_elements`) を
     使わない (枠線の追加と同じ扱い)。
     """
     movers: List[Element] = []
     added: List[Element] = []
-    for rule, stays, moves in plan:
+    for rule, stays, moves in plan.cuts:
         for piece in stays + moves:
             if piece.id == rule.id:
                 _push_if_changed(s, TrimRuleCommand(pg, rule, piece))
             else:
                 added.append(piece)
         movers += [rule if p.id == rule.id else p for p in moves]
+    for rule, marked in plan.marks:
+        _push_if_changed(s, TrimRuleCommand(pg, rule, marked))
     if added:
         s.undo.push(AddElementsCommand(pg, added))
     return movers

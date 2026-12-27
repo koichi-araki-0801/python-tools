@@ -525,17 +525,36 @@ def test_move_rest_of_two_lines_in_a_cell(rules, gone, how):
     assert _crossing(pg, 95) == sorted({50, 110, 170, 230, 120, 180})
 
 
-@pytest.mark.parametrize("rules", ["line", "segments"])
+def _gaps(spans, lo, hi):
+    """区間の集まりが lo〜hi を覆わない所 (0.1pt を超える隙間) を返す。"""
+    gaps, reach = [], lo
+    for a, b in sorted(spans):
+        if a > reach + 0.1:
+            gaps.append((reach, a))
+        reach = max(reach, b)
+    if reach < hi - 0.1:
+        gaps.append((reach, hi))
+    return gaps
+
+
+@pytest.mark.parametrize("rules", ["line", "segments", "thin"])
 def test_move_rest_after_other_line_left_with_two_frames(rules):
     """1 セルの 2 行を一緒に動かし、片方だけを右隣のセルへ、さらにもう 1 回動かす (その行は印の
-    付いた枠を 2 組持つ)。そのあと残った行を遠くへ動かすと、前の枠を全部持っていき、元の場所に
-    辺を残さない (要素が増えない)。"""
+    付いた枠を 2 組持つ)。3 回目の移動で元の表の横線は欠けず、はみ出さない (前の移動で付いてきた
+    枠の古い印を、枠を探す前に外す)。そのあと残った行を遠くへ動かすと、前の枠を全部持っていき、
+    元の場所に辺を残さない (要素が増えない)。"""
     top, low = text("上", 120, 92, size=8, w=30), text("下", 120, 104, size=8, w=30)
     s, _cells = _table(rules, cells={(1, 1): [top, low], (2, 1): [], (1, 2): []})
     pg = s.docs[0].pages[0]
     _move_els(s, [top, low], 5, 0)
     _move_els(s, [top], 60, 0)
-    _move_els(s, [top], 3, 0)
+    moved = set(_move_els(s, [top], 3, 0)["elIds"])
+    for y in (80, 110):
+        row = [seg for seg in _segs(pg) if seg[0] == "-" and abs(seg[1] - y) < 0.01]
+        assert _gaps([(a, b) for _v, _c, a, b in row], 50, 230) == [], y
+        # 動いた枠の片は 233 まで伸びてよい。元の場所に残る片だけが、表の右端 (230) を越えない
+        staying = [seg for seg in row if seg not in _segs(pg, moved)]
+        assert [seg for seg in staying if seg[3] > 230.1] == [], y
     count = len(pg.live_elements())
     assert len(_move_els(s, [low], 0, 150)["elIds"]) == 4
     assert len(pg.live_elements()) == count
