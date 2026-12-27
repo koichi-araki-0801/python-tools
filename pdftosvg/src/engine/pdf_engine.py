@@ -1425,14 +1425,24 @@ class _ImageReader:
         """画像の塊 1 個の要素。バイト列を持たない塊は `None`。`paint` はマスクを塗る色。"""
         if not block.get("image"):
             return None
+        # rawdict の bbox は、画像を置いた箱を紙と切り抜きで切った残り (見える所)。
+        # 紙の外や空の切り抜きの中の画像は、幅か高さが 0 以下になる。描画順と
+        # マスクの色の対応は呼び手で済んでいるので、ここで飛ばしてもずれない。
+        x0, y0, x1, y1 = block["bbox"]
+        if x1 <= x0 or y1 <= y0:
+            return None
         data, ext = self._shown(block, paint)
         box = Rect.from_xyxy(*block["bbox"])
         clip_d, clip_even_odd = _clip_path_for(self._clips, box, self._rot)
-        rect = Rect.from_xyxy(*_map_xyxy(block["bbox"], self._rot))
+        placed = _placed_box(block)
+        shown = _map_xyxy(block["bbox"], self._rot)
+        if not clip_d and placed != tuple(block["bbox"]):
+            # 画像は元の大きさで置き、見える所の矩形で切る (見える所へ押し縮めない)
+            clip_d = _rect_d(*shown)
         return ImageElement(
-            bbox=rect,
+            bbox=Rect.from_xyxy(*shown),
             z=z,
-            rect=rect,
+            rect=Rect.from_xyxy(*_map_xyxy(placed, self._rot)),
             img_bytes=data,
             ext=ext,
             clip_d=clip_d,
@@ -1477,6 +1487,21 @@ def _orient_axis(x: float, y: float) -> Optional[Tuple[int, int]]:
     if (sx == 0) == (sy == 0):
         return None
     return sx, sy
+
+
+def _placed_box(block: dict) -> tuple:
+    """画像を置いた箱 (回転前の空間)。`transform` で単位正方形を写した 4 隅を囲む箱。
+
+    PyMuPDF に計算させる (MuPDF は 32 ビットの小数で計算するので、Python で書くと下位の桁が
+    変わり、切り抜かれていない画像でも見える箱と一致しなくなる)。`transform` が無いか退化して
+    いれば、見える箱を返す。
+    """
+    transform = block.get("transform")
+    if transform:
+        placed = pymupdf.Rect(0, 0, 1, 1) * pymupdf.Matrix(transform)
+        if not placed.is_empty:
+            return tuple(placed)
+    return tuple(block["bbox"])
 
 
 def _image_orient(
@@ -1604,6 +1629,11 @@ def _times(own: Optional[float], opacity: float) -> float:
     return (1.0 if own is None else own) * opacity
 
 
+def _rect_d(x0: float, y0: float, x1: float, y1: float) -> str:
+    """軸に揃った矩形の SVG path `d` (左上から右回りに閉じる)。"""
+    return f"M{fmt_num(x0)},{fmt_num(y0)}H{fmt_num(x1)}V{fmt_num(y1)}H{fmt_num(x0)}Z"
+
+
 def _items_to_path_d(
     items: list, close: bool, rot: "pymupdf.Matrix | None" = None
 ) -> str:
@@ -1637,10 +1667,7 @@ def _items_to_path_d(
             parts.append(f"C{_pt(c1)} {_pt(c2)} {_pt(end)}")
             last = p1
         elif op == "re":
-            x0, y0, x1, y1 = _rect_item(it[1], rot)
-            parts.append(
-                f"M{fmt_num(x0)},{fmt_num(y0)}H{fmt_num(x1)}V{fmt_num(y1)}H{fmt_num(x0)}Z"
-            )
+            parts.append(_rect_d(*_rect_item(it[1], rot)))
             last = None
         elif op == "qu":
             ul, ur, ll, lr = _quad_item(it[1], rot)
@@ -1661,9 +1688,9 @@ def _clip_index(drawings: list) -> dict:
     (画像数 × clip 数) を避ける — どちらの件数も PDF 作成者が決めるため、総当たりは
     O(n^2) が素通りする (`_SeqnoIndex` と同じ理由)。
 
-    items が矩形 1 個だけの clip は索引へ入れない。画像 bbox と同一の矩形で切り抜きの
-    効果が無く (ページ全体の既定クリップがこの形)、拾うと無意味な `<clipPath>` が
-    画像の数だけ増えるだけだからである。items が空の clip も同じ理由で入れない
+    items が矩形 1 個だけの clip は索引へ入れない。ページ全体の既定クリップがこの形で、
+    拾うと無意味な `<clipPath>` が画像の数だけ増えるからである。矩形で切り抜いた画像は、
+    `_ImageReader.element` が見える箱の矩形で切る。items が空の clip も同じ理由で入れない
     (切り抜く形が無いので索引に載せる意味が無い)。
     """
     index: dict = {}
@@ -1700,6 +1727,10 @@ def _clip_path_for(
     下位候補があってもクリップが落ちる。落ちた結果は不透明な矩形が下の図形を覆い隠す
     状態で、この機能が直したバグ (螺旋切り抜きの消失) の無言の再発になる。どの候補も
     使えなければクリップ無しで貼る。
+
+    形が画像の見える箱 (``bbox``) からはみ出す候補も飛ばす。外の切り抜きが小さい矩形で、
+    内の切り抜きが大きい形の入れ子では、両方の scissor が同じ (交わり) になり、内の形だけで
+    切ると見えないはずの所まで描いてしまう。
     """
     key = (round(bbox.x, 1), round(bbox.y, 1), round(bbox.x1, 1), round(bbox.y1, 1))
     cands = index.get(key)
@@ -1707,12 +1738,38 @@ def _clip_path_for(
         return "", False
     for cand in sorted(cands, key=lambda c: c.get("level") or 0, reverse=True):
         items = cand.get("items") or []
-        if len(items) > MAX_CLIP_ITEMS:
+        if len(items) > MAX_CLIP_ITEMS or not _within(items, bbox):
             continue
         d = _items_to_path_d(items, True, rot)
         if d:
             return d, bool(cand.get("even_odd"))
     return "", False
+
+
+# 切り抜きの形が、画像の見える箱からはみ出してよい幅 (pt)。索引の丸め (小数第 1 位) と同じ。
+_CLIP_SLACK = 0.1
+
+
+def _within(items: list, bbox: Rect) -> bool:
+    """`get_cdrawings` の items の点が、すべて ``bbox`` の中 (`_CLIP_SLACK` まで) にあるか。
+
+    曲線は制御点で見る (曲線そのものより外に出うるので、はみ出すと見る側に倒れる)。
+    """
+    for it in items:
+        if it[0] == "re":
+            x0, y0, x1, y1 = it[1]
+            points = ((x0, y0), (x1, y1))
+        elif it[0] == "qu":
+            points = it[1]
+        else:
+            points = it[1:]
+        for x, y in points:
+            if not (
+                bbox.x - _CLIP_SLACK <= x <= bbox.x1 + _CLIP_SLACK
+                and bbox.y - _CLIP_SLACK <= y <= bbox.y1 + _CLIP_SLACK
+            ):
+                return False
+    return True
 
 
 # --- 描画命令 (`model.pdf_ops`) から PDF を書く ---------------------------------------------

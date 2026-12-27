@@ -259,12 +259,14 @@ def test_scanned_page_is_refused():
 
 def test_image_and_orient_turn_together():
     img = ImageElement(
-        bbox=Rect(10, 20, 40, 30),
+        bbox=Rect(
+            20, 25, 20, 20
+        ),  # 切り抜かれて見える箱は、置いた箱より小さいことがある
         rect=Rect(10, 20, 40, 30),
         orient=(-1, 0, 0, 1),
         clip_d="M10,20 H50 V50 Z",
     )
     s, _page = _open(img)
     call(s, "rotatePage", turn=90)
-    assert img.rect == Rect(250, 10, 30, 40)
+    assert (img.rect, img.bbox) == (Rect(250, 10, 30, 40), Rect(255, 20, 20, 20))
     assert (img.orient, img.clip_d) == ((0, -1, -1, 0), "M280,10 V50 H250 Z")

@@ -38,7 +38,7 @@ from PIL import Image
 
 from .builders import png, text
 from .pdfs import FILL_RECT, LINE_FROM, LINE_TO, PAGE_H, build_rotated_pdf
-from .test_look import _painted_mask
+from .test_look import _IMAGE, _MASK, _MASK_RIGHT, _ON_GREEN, _painted_mask, _raw
 
 
 def _extract(path) -> Page:
@@ -464,6 +464,92 @@ def test_which_clip_is_used(clips, start):
         pdf_engine._clip_index(drawings), Rect(0, 0, 10, 10)
     )
     assert d.startswith(start) and bool(d) == bool(start)
+
+
+# 1 画素の赤い画像を、紙 (200pt 四方) の上の 100pt 四方に置く。表示上 (y 下向き) で
+# x 0〜100・y 100〜200 の箱になる。
+_RED_PICTURE = (_IMAGE % (1, 1, 8, "/ColorSpace/DeviceRGB"), b"\xff\x00\x00")
+_AT_CORNER = b" q 100 0 0 100 0 0 cm /Im0 Do Q"
+_TURNED = (
+    b" q 0 100 -100 0 100 0 cm /Im0 Do Q"  # 画像そのものを 90 度回して同じ箱に置く
+)
+_CLIP_20_140 = b"q 20 20 40 40 re W n"  # 表示上で x 20〜60・y 140〜180 だけを見せる
+_CORNER_BOX = Rect(0, 100, 100, 100)
+_CLIPPED = "M20,140H60V180H20Z"
+
+
+@pytest.mark.parametrize(
+    "content, boxes",
+    [
+        (_AT_CORNER, [(_CORNER_BOX, _CORNER_BOX, "")]),
+        # 切り抜いた画像は元の大きさで置き、見える所で切る (押し縮めない)
+        (
+            _CLIP_20_140 + _AT_CORNER + b" Q",
+            [(_CORNER_BOX, Rect(20, 140, 40, 40), _CLIPPED)],
+        ),
+        (
+            _CLIP_20_140 + _TURNED + b" Q",
+            [(_CORNER_BOX, Rect(20, 140, 40, 40), _CLIPPED)],
+        ),
+        # 一部が紙の外の画像も同じ
+        (
+            b" q 100 0 0 100 150 50 cm /Im0 Do Q",
+            [(Rect(150, 50, 100, 100), Rect(150, 50, 50, 100), "M150,50H200V150H150Z")],
+        ),
+        # 外が小さい矩形・内が大きい三角の入れ子は、三角でなく見える箱で切る
+        (
+            _CLIP_20_140 + b" 0 0 m 200 0 l 100 200 l h W n" + _AT_CORNER + b" Q",
+            [(_CORNER_BOX, Rect(20, 140, 40, 40), _CLIPPED)],
+        ),
+        # 見えない画像 (紙の外、空の切り抜きの中) は要素にしない
+        (b" q 50 0 0 50 300 300 cm /Im0 Do Q", []),
+        (b"q 0 0 0 0 re W n" + _AT_CORNER + b" Q", []),
+    ],
+    ids=[
+        "whole",
+        "rect clip",
+        "turned image",
+        "off the edge",
+        "nested",
+        "off page",
+        "empty clip",
+    ],
+)
+def test_clipped_image_keeps_its_size(tmp_path, content, boxes):
+    """画像を置いた箱 (`rect`) と見える箱 (`bbox`) と切り抜き (`clip_d`)。"""
+    path = tmp_path / "image.pdf"
+    with _raw(_ON_GREEN + content, _RED_PICTURE) as doc:
+        doc.save(str(path))
+    images = _of(_extract(path), ImageElement)
+    assert [(e.rect, e.bbox, e.clip_d) for e in images] == boxes
+
+
+@pytest.mark.parametrize("rotation", [90, 180, 270])
+def test_clipped_image_on_turned_page(tmp_path, rotation):
+    """回したページでも、置いた箱は元の大きさで、切り抜きは見える箱の矩形になる。"""
+    path = tmp_path / "image.pdf"
+    with _raw(_ON_GREEN + _CLIP_20_140 + _AT_CORNER + b" Q", _RED_PICTURE) as doc:
+        doc[0].set_rotation(rotation)
+        doc.save(str(path))
+    (image,) = _of(_extract(path), ImageElement)
+    box = image.bbox
+    assert (image.rect.w, image.rect.h) == pytest.approx((100, 100))
+    assert (box.w, box.h) == pytest.approx((40, 40))
+    assert image.clip_d == pdf_engine._rect_d(box.x, box.y, box.x1, box.y1)
+
+
+def test_hidden_mask_does_not_shift_colors(tmp_path):
+    """見える・見えない・見えるの順のマスクで、見える 2 つに 1 番目と 3 番目の色が付く。"""
+    at = b" q 40 0 0 40 %d 20 cm /Im0 Do Q"
+    content = b"1 0 0 rg" + at % 20 + b" 0 1 0 rg" + at % 300 + b" 0 0 1 rg" + at % 120
+    path = tmp_path / "masks.pdf"
+    with _raw(content, (_MASK % "", _MASK_RIGHT)) as doc:
+        doc.save(str(path))
+    colors = []
+    for image in sorted(_of(_extract(path), ImageElement), key=lambda e: e.rect.x):
+        with Image.open(io.BytesIO(image.img_bytes)) as im:
+            colors.append(im.convert("RGBA").getpixel((7, 0)))
+    assert colors == [(255, 0, 0, 255), (0, 0, 255, 255)]
 
 
 # ---- 描画順の照合 ----

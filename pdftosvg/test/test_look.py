@@ -115,6 +115,14 @@ def _two_masks_one_box() -> pymupdf.Document:
     return _raw(content, (_MASK % "", _MASK_RIGHT), (_MASK % "", b"\x0f" * 8))
 
 
+def _clipped_picture() -> pymupdf.Document:
+    """左半分が赤・右半分が青の画像を、緑の地の上に置き、矩形で一部だけを切り抜いた PDF。"""
+    # 2 画素だとブラウザが 100pt へ伸ばすときに色を混ぜるので、20 画素にする
+    image = _IMAGE % (20, 1, 8, "/ColorSpace/DeviceRGB")
+    clip = b"q 20 20 40 40 re W n q 100 0 0 100 0 0 cm /Im0 Do Q Q"
+    return _raw(_ON_GREEN + clip, (image, bytes(_RED) * 10 + bytes(_BLUE) * 10))
+
+
 def _holed_picture() -> pymupdf.Document:
     """偶奇規則で切り抜いて、真ん中に穴を開けた画像。"""
     image = _IMAGE % (1, 1, 8, "/ColorSpace/DeviceRGB")
@@ -182,6 +190,8 @@ LOOKS = [
         ((75, 100), (125, 100)),
     ),
     _Look("two masks in one box", _two_masks_one_box, ((75, 100), (125, 100))),
+    # 左が赤・右が青の画像を矩形で切り抜く。押し縮めると (45, 160) が青になる
+    _Look("clipped picture", _clipped_picture, ((45, 160), (55, 160), (70, 160))),
     _Look(
         "jpeg 2000",
         lambda: _picture(_encoded(Image.new("RGB", (100, 100), _GREEN), "JPEG2000")),

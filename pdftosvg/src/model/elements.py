@@ -378,6 +378,8 @@ class PathElement(Element):
 @dataclass
 class ImageElement(Element):
     kind: str = "image"
+    # 画像を置いた箱。切り抜かれた画像では、見える所の箱 (`bbox`) より大きく、見える所の外は
+    # `clip_d` で切る (見える所へ画像を押し縮めない)。
     rect: Rect = field(default_factory=lambda: Rect(0, 0, 0, 0))
     # raw 画像バイト列を base64 で SVG に埋め込む。ext は "png"/"jpeg" 等。
     img_bytes: bytes = b""

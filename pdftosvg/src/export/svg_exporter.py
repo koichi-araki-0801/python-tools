@@ -436,10 +436,12 @@ def cover_sampler(
                 if img.z < el.z and _fill_covers(img, cx, cy):
                     return cover.on_fill(color_fn(img.fill))
                 continue
-            r = img.rect
-            if r.x <= cx <= r.x1 and r.y <= cy <= r.y1:
+            # 見える箱 (`bbox`) で選び、画素は置いた箱 (`rect`) で引く。切り抜かれて
+            # 見えない所の画素を、文字の背景の色に使わない
+            b = img.bbox
+            if b.x <= cx <= b.x1 and b.y <= cy <= b.y1:
                 decoded_img = image_for(img.id, img.img_bytes, img.ext)
-                return cover.sample_colors(decoded_img, r, el.bbox, img.orient)
+                return cover.sample_colors(decoded_img, img.rect, el.bbox, img.orient)
         bg = background
         if bg is not None:
             # ラスタ背景は要素ではないので負のキーを使う (要素 id は `model/elements.py` の
