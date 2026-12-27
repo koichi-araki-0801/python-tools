@@ -3,7 +3,7 @@
 import io
 
 import pytest
-from engine.image_bytes import displayable
+from engine.image_bytes import displayable, painted_mask
 from PIL import Image
 
 from .builders import png
@@ -67,3 +67,20 @@ def test_larger_size_is_kept(side):
 )
 def test_unreadable_image_is_reported(data, ext, mask):
     assert displayable(data, ext, mask) is None
+
+
+@pytest.mark.parametrize(
+    "paint, painted, blank",
+    [
+        ((255, 0, 0, 255), (255, 0, 0, 255), (255, 0, 0, 0)),
+        # 塗りの不透明度は、塗る所の透過にも掛ける
+        ((255, 0, 0, 128), (255, 0, 0, 128), (255, 0, 0, 0)),
+    ],
+    ids=["opaque", "half"],
+)
+def test_mask_is_painted_where_white(paint, painted, blank):
+    """マスクは白い所 (PyMuPDF が返す「塗る所」) だけを塗り、ほかは透明にする。"""
+    mask = Image.new("L", (2, 1), 0)
+    mask.putpixel((1, 0), 255)
+    with Image.open(io.BytesIO(painted_mask(png(mask), paint))) as im:
+        assert [im.getpixel((x, 0)) for x in (1, 0)] == [painted, blank]

@@ -318,7 +318,9 @@ class _LazyPdf:
 
     def __init__(self, pdf: "pymupdf.Document") -> None:
         self._pdf = pdf
-        self._parsed = 0  # キャッシュを空けるまでの数
+        self._parsed = (
+            0  # これまでに解析したページの数 (キャッシュを空ける区切りに使う)
+        )
 
     @property
     def page_count(self) -> int:
@@ -1316,7 +1318,6 @@ _IMAGE_LOG_KINDS = ("fill-image", "fill-shade")
 _MASK_LOG_KIND = "fill-imgmask"
 # マスクの色が分からないときの色。PDF の塗りの色の既定値 (黒・不透明)。
 _MASK_DEFAULT_PAINT = (0, 0, 0, 255)
-_FULL = 255
 
 
 def _is_stencil(block: dict) -> bool:
@@ -1386,7 +1387,7 @@ class _MaskColors(pymupdf.mupdf.FzDevice2):
             rgb = pymupdf.mupdf.ll_fz_convert_color(
                 colorspace, color, _RGB.m_internal, None, _COLOR_PARAMS.internal()
             )[:3]
-            self.paints.append(tuple(round(_FULL * v) for v in (*rgb, alpha)))
+            self.paints.append(tuple(round(_BYTE_MAX * v) for v in (*rgb, alpha)))
         except Exception:  # noqa: BLE001 - 色が読めなくても、マスクは既定の黒で描く
             self.paints.append(None)
 
