@@ -170,7 +170,28 @@ def _map_xyxy(box, rot: "pymupdf.Matrix | None") -> tuple:
 
 
 def _pt(p) -> str:
-    return f"{fmt_num(p.x)},{fmt_num(p.y)}"
+    return f"{fmt_num(p[0])},{fmt_num(p[1])}"
+
+
+def _xy(p: Tuple[float, float], rot: "pymupdf.Matrix | None") -> Tuple[float, float]:
+    """`get_cdrawings` の点 `(x, y)` を表示上へ写す。
+
+    写す計算は PyMuPDF に任せる (MuPDF は 32 ビットの小数で計算するので、同じ式を Python で書くと
+    下位の桁が変わり、書き出しの数字が変わりうる)。回転の無いページはそのまま返す。
+    """
+    return p if rot is None else tuple(pymupdf.Point(p) * rot)
+
+
+def _rect_item(r: Tuple[float, float, float, float], rot) -> Tuple[float, ...]:
+    """`get_cdrawings` の矩形 (項目 `re`) を、向きをそろえて表示上へ写す。`get_cdrawings` は
+    PDF に書かれた向きのまま返す (幅や高さが負の矩形がある)。"""
+    x0, y0, x1, y1 = r
+    return _map_xyxy((min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)), rot)
+
+
+def _quad_item(q, rot) -> Tuple[Tuple[float, float], ...]:
+    """`get_cdrawings` の四辺形 (項目 `qu`) の 4 隅 (左上, 右上, 左下, 右下) を表示上へ写す。"""
+    return q if rot is None else tuple(tuple(p) for p in pymupdf.Quad(q) * rot)
 
 
 class RasterBudget:
@@ -281,6 +302,11 @@ def _check_openable(pdf: "pymupdf.Document") -> None:
         )
 
 
+# MuPDF のキャッシュを空ける間隔 (ページ数) と、空ける割合 (100 = 全部)。
+_STORE_SHRINK_PAGES = 50
+_EMPTY_STORE_PERCENT = 100
+
+
 class _LazyPdf:
     """開いたままの PDF。ページは `parse` で 1 ページずつ解析する。
 
@@ -292,13 +318,22 @@ class _LazyPdf:
 
     def __init__(self, pdf: "pymupdf.Document") -> None:
         self._pdf = pdf
+        self._parsed = 0  # キャッシュを空けるまでの数
 
     @property
     def page_count(self) -> int:
         return self._pdf.page_count
 
     def parse(self, index: int, raster: RasterBudget, elements: ElementBudget) -> Page:
-        """`index` 番目のページを解析する。全ページ一括 (`load_document`) と同じ結果を返す。"""
+        """`index` 番目のページを解析する。全ページ一括 (`load_document`) と同じ結果を返す。
+
+        MuPDF は読んだページのフォントや画像をキャッシュに溜め続け、大きな PDF では 1 プロセスで
+        数百 MB になる (空きメモリの少ない端末では、解析がほぼ倍遅くなる)。`_STORE_SHRINK_PAGES`
+        ページごとに空ける。空けた直後の 1 ページだけ、読み直しの分だけ遅くなる。
+        """
+        self._parsed += 1
+        if self._parsed % _STORE_SHRINK_PAGES == 0:
+            pymupdf.TOOLS.store_shrink(_EMPTY_STORE_PERCENT)
         return _extract_page(self._pdf[index], index, raster, elements)
 
     def failed_page(self, index: int) -> Page:
@@ -352,10 +387,13 @@ def _scan_inputs(
     文字数は呼び手が rawdict にも使う `textpage` から数える (文字の読み取りを 1 ページで 1 回に
     する)。画像は `get_image_info` のまま別に取る: rawdict のフラグはページの外を切るので、同じ
     textpage から取ると、ページからはみ出す画像の面積が変わり、判定が変わりうる。
+    `get_image_info` は描画命令を読み直すので、判定に面積が要るページでだけ呼ぶ (要らなければ 0)。
     """
     text_chars = len(page.get_text("text", textpage=textpage).strip())
     page_area = abs(page.rect.width * page.rect.height)
     image_area = 0.0
+    if not classify.needs_image_area(text_chars):
+        return text_chars, page_area, image_area
     for info in page.get_image_info():
         bbox = info.get("bbox")
         if bbox:
@@ -451,33 +489,37 @@ def _extract_page(
     # 重なり順は、PDF が実際に描いた順 (seqno) から決める。get_text は読み順、get_drawings はパス順で
     # 返すので、そのまま積むと「塗りが先・白い文字が後」が逆転し、文字が四角に隠れる。
     traces = page.get_texttrace()
-    images = _SeqnoIndex(
-        [
-            (i, Rect.from_xyxy(*r))
-            for i, (kind, r) in enumerate(page.get_bboxlog())
-            if kind in ("fill-image", "fill-shade")
-        ]
-    )
+    # 文字ごとの位置が要るので rawdict で取る (`_span_text_box` が前後の空白を外す)。
+    blocks = page.get_text("rawdict", textpage=textpage).get("blocks", [])
+    # 描いた順番 (`get_bboxlog`) は描画命令を読み直すので、画像の塊があるページでだけ取る
+    images = None
     # 文字・描画・画像・クリップは `/Rotate` を掛ける前の座標で返る。要素へ入れる座標だけを表示上へ
     # 写し、seqno とクリップの照合は回転前の箱どうしで行う。
     rot = page.rotation_matrix if page.rotation else None
     # 描画は 2 回取ると走査が二重になるので、クリップも返る `extended=True` で 1 回だけ取る。
-    drawings = page.get_drawings(extended=True)
+    # `get_drawings` は結果を PyMuPDF の Point などへ包み直すだけで、その分が重いので、包む前の
+    # `get_cdrawings` を読む (点はタプル、矩形は向きをそろえる前の 4 つ組で返る)。
+    drawings = page.get_cdrawings(extended=True)
     clip_index = _clip_index(drawings)
     sink = _PageElements(p, elements)
     texts = _TextReader(page, traces, rot, sink)
     pictures = _ImageReader(p, clip_index, rot)
 
-    # 文字ごとの位置が要るので rawdict で取る (`_span_text_box` が前後の空白を外す)。
-    for block in page.get_text("rawdict", textpage=textpage).get("blocks", []):
+    for block in blocks:
         if sink.full:
             break
         if block.get("type") != 1:
             texts.add_block(block)
             continue
+        if images is None:
+            images = _ImageOrder(page, sum(1 for b in blocks if _is_stencil(b)))
         bbox = Rect.from_xyxy(*block["bbox"])
-        z = sink.z(images.match(bbox, -1))  # 照合できない画像は、下敷きとみなす
-        img = pictures.element(block, z)
+        paint = None
+        if _is_stencil(block):
+            seqno, paint = images.mask(bbox)
+        else:
+            seqno = images.image(bbox)
+        img = pictures.element(block, sink.z(seqno), paint)
         if img is not None:
             sink.add(img)
 
@@ -497,7 +539,7 @@ def _extract_page(
 
 
 class _Shape(NamedTuple):
-    """`get_drawings` の図形 1 つと、それを囲むまとまり (group) から決まる描き方。"""
+    """`get_cdrawings` の図形 1 つと、それを囲むまとまり (group) から決まる描き方。"""
 
     drawing: dict
     opacity: float
@@ -1269,6 +1311,102 @@ def _parse_w(text: str) -> Optional[Dict[int, float]]:
     return widths
 
 
+# 描いた順番を取る `get_bboxlog` の種類。マスク (`/ImageMask`) は別の種類で返る。
+_IMAGE_LOG_KINDS = ("fill-image", "fill-shade")
+_MASK_LOG_KIND = "fill-imgmask"
+# マスクの色が分からないときの色。PDF の塗りの色の既定値 (黒・不透明)。
+_MASK_DEFAULT_PAINT = (0, 0, 0, 255)
+_FULL = 255
+
+
+def _is_stencil(block: dict) -> bool:
+    """rawdict の塊が、1 ビットのマスク (`/ImageMask`) の画像か。マスクは色空間を持たない
+    (`colorspace` が 0)。1 ビットの白黒の画像は色空間 1 (DeviceGray) なので当たらない。"""
+    return (
+        block.get("type") == 1
+        and block.get("colorspace") == 0
+        and block.get("bpc") == 1
+    )
+
+
+class _ImageOrder:
+    """画像の塊の描いた順番 (seqno) と、マスクを塗る色。
+
+    普通の画像は `get_bboxlog` の画像の位置と重なりの割合で結ぶ。マスクは同じ場所に色違いで重なる
+    ことがあり、重なりの割合では区別できない (どちらも 1 枚目に結ばれる)。そこで rawdict のマスク
+    の塊・`get_bboxlog` のマスク・`_MaskColors` の色の 3 つの数がそろうページでは、k 番目どうしを
+    結ぶ (どれも描いた順に並ぶ)。そろわないページは重なりの割合で結び、色は既定の黒にする。
+    """
+
+    def __init__(self, page: "pymupdf.Page", stencils: int) -> None:
+        log = [
+            (i, kind, Rect.from_xyxy(*r))
+            for i, (kind, r) in enumerate(page.get_bboxlog())
+        ]
+        self._images = _SeqnoIndex([(i, r) for i, k, r in log if k in _IMAGE_LOG_KINDS])
+        masks = [(i, r) for i, k, r in log if k == _MASK_LOG_KIND]
+        self._masks = _SeqnoIndex(masks)
+        self._mask_seqnos = [i for i, _r in masks]
+        self._paints = _mask_colors(page) if stencils else []
+        self._in_order = stencils == len(masks) == len(self._paints)
+        self._next_mask = 0
+
+    def image(self, bbox: Rect) -> int:
+        return self._images.match(bbox, -1)  # 照合できない画像は、下敷きとみなす
+
+    def mask(self, bbox: Rect) -> Tuple[int, Tuple[int, int, int, int]]:
+        """次のマスクの塊の (seqno, 塗る色 RGBA)。塊は rawdict の順に 1 回ずつ呼ぶ。"""
+        k = self._next_mask
+        self._next_mask += 1
+        if not self._in_order:
+            return self._masks.match(bbox, -1), _MASK_DEFAULT_PAINT
+        return self._mask_seqnos[k], self._paints[k] or _MASK_DEFAULT_PAINT
+
+
+_RGB = pymupdf.mupdf.FzColorspace(pymupdf.mupdf.FzColorspace.Fixed_RGB)
+_COLOR_PARAMS = pymupdf.mupdf.FzColorParams()
+
+
+class _MaskColors(pymupdf.mupdf.FzDevice2):
+    """マスクの画像を塗る色を、描いた順に集める MuPDF の device。
+
+    塗りの色は描画命令の流れ (グラフィックス状態の入れ子・Form XObject・色空間) で決まり、PyMuPDF の
+    どの取り出しにも載らない。MuPDF にページを描かせ、マスクを塗る命令だけを受け取る (ほかの命令は
+    何もしない既定のまま)。色は RGBA (0〜255) にする。読めなかった色は `None` にして数をそろえる。
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.use_virtual_fill_image_mask()
+        self.paints: List[Optional[Tuple[int, int, int, int]]] = []
+
+    def fill_image_mask(self, _ctx, _image, _ctm, colorspace, color, alpha, _params):
+        # ここで例外を出すと MuPDF の描画ごと止まるので、自分で受け止める
+        try:
+            rgb = pymupdf.mupdf.ll_fz_convert_color(
+                colorspace, color, _RGB.m_internal, None, _COLOR_PARAMS.internal()
+            )[:3]
+            self.paints.append(tuple(round(_FULL * v) for v in (*rgb, alpha)))
+        except Exception:  # noqa: BLE001 - 色が読めなくても、マスクは既定の黒で描く
+            self.paints.append(None)
+
+
+def _mask_colors(page: "pymupdf.Page") -> List[Optional[Tuple[int, int, int, int]]]:
+    """ページのマスクを塗る色を、描いた順に返す。描けなければ空 (呼び手は既定の黒にする)。"""
+    device = _MaskColors()
+    try:
+        pymupdf.mupdf.fz_run_page(
+            page.this, device, pymupdf.mupdf.FzMatrix(), pymupdf.mupdf.FzCookie()
+        )
+        pymupdf.mupdf.fz_close_device(device)
+    except Exception:  # noqa: BLE001 - 色が取れなくてもページは出す
+        _log.warning(
+            "ページ %d: マスクの色を読めなかった", page.number + 1, exc_info=True
+        )
+        return []
+    return device.paints
+
+
 class _ImageReader:
     """画像の塊を要素にする。表示できない画像があれば `Page.unshown_images` を立てる。"""
 
@@ -1280,11 +1418,13 @@ class _ImageReader:
         self._rot = rot
         self._pixels_left = _MAX_CONVERTED_PIXELS
 
-    def element(self, block: dict, z: int) -> Optional[ImageElement]:
-        """画像の塊 1 個の要素。バイト列を持たない塊は `None`。"""
+    def element(
+        self, block: dict, z: int, paint: Optional[Tuple[int, int, int, int]] = None
+    ) -> Optional[ImageElement]:
+        """画像の塊 1 個の要素。バイト列を持たない塊は `None`。`paint` はマスクを塗る色。"""
         if not block.get("image"):
             return None
-        data, ext = self._shown(block)
+        data, ext = self._shown(block, paint)
         box = Rect.from_xyxy(*block["bbox"])
         clip_d, clip_even_odd = _clip_path_for(self._clips, box, self._rot)
         rect = Rect.from_xyxy(*_map_xyxy(block["bbox"], self._rot))
@@ -1299,17 +1439,23 @@ class _ImageReader:
             orient=_image_orient(block.get("transform"), self._rot),
         )
 
-    def _shown(self, block: dict) -> Tuple[bytes, str]:
+    def _shown(
+        self, block: dict, paint: Optional[Tuple[int, int, int, int]]
+    ) -> Tuple[bytes, str]:
         """表示できる形にした画像。できなければ元のまま返す。"""
         data, ext, mask = block["image"], block.get("ext", "png"), block.get("mask")
-        if not image_bytes.needs_conversion(ext, mask):
+        if paint is None and not image_bytes.needs_conversion(ext, mask):
             return data, ext
         w, h = image_bytes.converted_size((block["width"], block["height"]), mask)
         pixels = w * h
         shown = None
         if pixels <= min(self._pixels_left, MAX_RASTER_PIXELS):
             self._pixels_left -= pixels
-            shown = image_bytes.displayable(data, ext, mask)
+            if paint is None:
+                shown = image_bytes.displayable(data, ext, mask)
+            else:
+                png = image_bytes.painted_mask(data, paint)
+                shown = None if png is None else (png, "png")
         if shown is None:
             self._page.unshown_images = True
             return data, ext
@@ -1385,7 +1531,7 @@ def _drawing_elements(
     rot: "pymupdf.Matrix | None" = None,
     opacity: float = 1.0,
 ) -> List[Element]:
-    """get_drawings() の 1 描画を要素へ変換する。単一の線/矩形は編集しやすい
+    """get_cdrawings() の 1 描画を要素へ変換する。単一の線/矩形は編集しやすい
     専用要素 (Line/Rect) に、それ以外は path d 文字列の PathElement に落とす。
     ``rot`` はページの回転行列で、座標はすべて表示上へ写す。``opacity`` は図形自身の不透明度に
     掛ける値 (`_Shape`)。"""
@@ -1398,11 +1544,10 @@ def _drawing_elements(
     width = float(drawing.get("width", 1.0) or 1.0)
     items = drawing.get("items", [])
     rect_b = drawing.get("rect")
-    if rect_b:
-        rect_b = _to_display(rect_b, rot)
+    # 全部 0 の箱は「箱が無い」とみなし、写さない (写すと回転で平行移動した箱になる)
     bbox = (
-        Rect.from_xyxy(rect_b.x0, rect_b.y0, rect_b.x1, rect_b.y1)
-        if rect_b
+        Rect.from_xyxy(*_map_xyxy(rect_b, rot))
+        if rect_b and any(rect_b)
         else Rect(0, 0, 0, 0)
     )
 
@@ -1410,27 +1555,26 @@ def _drawing_elements(
     if len(items) == 1:
         it = items[0]
         if it[0] == "l":
-            p0, p1 = _to_display(it[1], rot), _to_display(it[2], rot)
+            p0, p1 = _xy(it[1], rot), _xy(it[2], rot)
             return [
                 LineElement(
                     bbox=bbox,
                     z=z,
-                    x0=p0.x,
-                    y0=p0.y,
-                    x1=p1.x,
-                    y1=p1.y,
+                    x0=p0[0],
+                    y0=p0[1],
+                    x1=p1[0],
+                    y1=p1[1],
                     width=width,
                     color=stroke or "#000000",
                     dash=dash,
                 )
             ]
         if it[0] == "re":
-            r = _to_display(it[1], rot)
             return [
                 RectElement(
                     bbox=bbox,
                     z=z,
-                    rect=Rect.from_xyxy(r.x0, r.y0, r.x1, r.y1),
+                    rect=Rect.from_xyxy(*_rect_item(it[1], rot)),
                     stroke=stroke,
                     fill=fill,
                     stroke_width=width,
@@ -1473,33 +1617,33 @@ def _items_to_path_d(
 
     def moveto(p):
         nonlocal last
-        parts.append(f"M{_pt(_to_display(p, rot))}")
+        parts.append(f"M{_pt(_xy(p, rot))}")
         last = p
 
     for it in items:
         op = it[0]
         if op == "l":
             p0, p1 = it[1], it[2]
-            if last is None or (last.x, last.y) != (p0.x, p0.y):
+            if last is None or last != p0:
                 moveto(p0)
-            parts.append(f"L{_pt(_to_display(p1, rot))}")
+            parts.append(f"L{_pt(_xy(p1, rot))}")
             last = p1
         elif op == "c":
             p0, c1, c2, p1 = it[1], it[2], it[3], it[4]
-            if last is None or (last.x, last.y) != (p0.x, p0.y):
+            if last is None or last != p0:
                 moveto(p0)
-            c1, c2, end = (_to_display(p, rot) for p in (c1, c2, p1))
+            c1, c2, end = (_xy(p, rot) for p in (c1, c2, p1))
             parts.append(f"C{_pt(c1)} {_pt(c2)} {_pt(end)}")
             last = p1
         elif op == "re":
-            r = _to_display(it[1], rot)
+            x0, y0, x1, y1 = _rect_item(it[1], rot)
             parts.append(
-                f"M{fmt_num(r.x0)},{fmt_num(r.y0)}H{fmt_num(r.x1)}V{fmt_num(r.y1)}H{fmt_num(r.x0)}Z"
+                f"M{fmt_num(x0)},{fmt_num(y0)}H{fmt_num(x1)}V{fmt_num(y1)}H{fmt_num(x0)}Z"
             )
             last = None
         elif op == "qu":
-            q = _to_display(it[1], rot)
-            parts.append(f"M{_pt(q.ul)}L{_pt(q.ur)}L{_pt(q.lr)}L{_pt(q.ll)}Z")
+            ul, ur, ll, lr = _quad_item(it[1], rot)
+            parts.append(f"M{_pt(ul)}L{_pt(ur)}L{_pt(lr)}L{_pt(ll)}Z")
             last = None
 
     d = " ".join(parts)
@@ -1509,7 +1653,7 @@ def _items_to_path_d(
 
 
 def _clip_index(drawings: list) -> dict:
-    """`get_drawings(extended=True)` の `type="clip"` を scissor 矩形で索引する。
+    """`get_cdrawings(extended=True)` の `type="clip"` を scissor 矩形で索引する。
 
     画像ブロック (`get_text("dict")`) はクリップ形状を持たないので、bbox が一致する
     clip を引き当てて紐づける。キーは座標を小数第 1 位で丸めた 4 つ組で、線形走査
@@ -1533,12 +1677,7 @@ def _clip_index(drawings: list) -> dict:
         scissor = drw.get("scissor")
         if scissor is None:
             continue
-        key = (
-            round(scissor.x0, 1),
-            round(scissor.y0, 1),
-            round(scissor.x1, 1),
-            round(scissor.y1, 1),
-        )
+        key = tuple(round(v, 1) for v in scissor)
         index.setdefault(key, []).append(drw)
     return index
 

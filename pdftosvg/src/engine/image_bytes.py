@@ -69,6 +69,28 @@ def displayable(
         return None
 
 
+@functools.lru_cache(maxsize=4)  # `displayable` と同じ理由
+def painted_mask(data: bytes, rgba: Tuple[int, int, int, int]) -> Optional[bytes]:
+    """1 ビットのマスク (`/ImageMask`) の画像を、塗る所だけ `rgba` の色にした PNG にする。
+
+    マスクは色を持たず、描くときの塗りの色で塗る。PyMuPDF は塗る所を白 (255)、塗らない所を黒で
+    返す (`Decode` は反映済み) ので、明るさをそのまま不透明度にする。読めなければ `None`。
+    """
+    try:
+        with Image.open(io.BytesIO(data)) as im:
+            alpha = im.convert("L")
+        if rgba[3] < 255:
+            alpha = alpha.point(lambda v: v * rgba[3] // 255)
+        painted = Image.new("RGB", alpha.size, rgba[:3])
+        painted.putalpha(alpha)
+        out = io.BytesIO()
+        painted.save(out, format="PNG")
+        return out.getvalue()
+    except Exception:  # noqa: BLE001 - 壊れた画像 1 枚でページ全体を止めない
+        _log.warning("マスクの画像を変換できませんでした", exc_info=True)
+        return None
+
+
 def _alpha(mask: Optional[bytes]) -> Optional[Image.Image]:
     """マスクを 8 ビットの透過情報 (255 = 不透明) にする。全面が不透明なら `None`。"""
     if mask is None:

@@ -6,7 +6,8 @@ SVG 用の "#rrggbb" 文字列に統一し、半透明なら末尾に不透明�
 
 from __future__ import annotations
 
-from typing import Optional, Sequence
+import functools
+from typing import Optional, Sequence, Tuple
 
 
 def int_to_hex(c: int) -> str:
@@ -21,7 +22,13 @@ def rgbf_to_hex(t: Optional[Sequence[float]]) -> Optional[str]:
     """0..1 の float タプル `t` を `"#rrggbb"` へ変換する (drawings 色用。None は None)。"""
     if t is None:
         return None
-    vals = [max(0, min(255, round(x * 255))) for x in t[:3]]
+    return _rgbf_hex(tuple(t[:3]))
+
+
+# 図形の数だけ呼ばれるが、1 冊で使う色は数十種類なので覚えておく (大きな PDF で 1 冊に約 9 万回)
+@functools.lru_cache(maxsize=256)
+def _rgbf_hex(rgb: Tuple[float, ...]) -> str:
+    vals = [max(0, min(255, round(x * 255))) for x in rgb]
     return "#{:02x}{:02x}{:02x}".format(*vals)
 
 

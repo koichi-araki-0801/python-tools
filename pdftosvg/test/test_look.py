@@ -94,6 +94,27 @@ def _stencil_masked() -> pymupdf.Document:
     return _raw(_DRAW % 1, (mask, b"\xf0" * 8), (image, bytes(_RED)))
 
 
+_MASK = _IMAGE % (8, 8, 1, "/ImageMask true%s")
+_MASK_RIGHT = b"\xf0" * 8  # 右半分が 0 (`Decode [0 1]` なら塗る所)
+_ON_GREEN = b"0 1 0 rg 0 0 200 200 re f "
+_MASK_AT = b" q 100 0 0 100 50 50 cm /Im%d Do Q"
+
+
+def _painted_mask(decode: str) -> pymupdf.Document:
+    """緑の地の上に、赤で塗る 1 ビットのマスク (`/ImageMask`) を描いた PDF。"""
+    return _raw(_ON_GREEN + b"1 0 0 rg" + _MASK_AT % 0, (_MASK % decode, _MASK_RIGHT))
+
+
+def _two_masks_one_box() -> pymupdf.Document:
+    """同じ場所に、右を赤で塗るマスクと、左を青で塗るマスクを重ねた PDF。
+
+    2 枚の面積の和が紙の半分に届くとスキャンとみなされるので、少し小さく置く。
+    """
+    at = b" q 80 0 0 80 60 60 cm /Im%d Do Q"
+    content = _ON_GREEN + b"1 0 0 rg" + at % 0 + b" 0 0 1 rg" + at % 1
+    return _raw(content, (_MASK % "", _MASK_RIGHT), (_MASK % "", b"\x0f" * 8))
+
+
 def _holed_picture() -> pymupdf.Document:
     """偶奇規則で切り抜いて、真ん中に穴を開けた画像。"""
     image = _IMAGE % (1, 1, 8, "/ColorSpace/DeviceRGB")
@@ -153,6 +174,14 @@ LOOKS = [
         _CORNER_AND_CENTER,
     ),
     _Look("one bit mask", _stencil_masked, ((75, 100), (125, 100))),
+    # 1 ビットのマスクは、そのときの塗りの色で塗る。前に描いた地の上に出る
+    _Look("painted mask", lambda: _painted_mask(""), ((75, 100), (125, 100))),
+    _Look(
+        "painted mask with decode",
+        lambda: _painted_mask("/Decode[1 0]"),
+        ((75, 100), (125, 100)),
+    ),
+    _Look("two masks in one box", _two_masks_one_box, ((75, 100), (125, 100))),
     _Look(
         "jpeg 2000",
         lambda: _picture(_encoded(Image.new("RGB", (100, 100), _GREEN), "JPEG2000")),

@@ -366,7 +366,7 @@ class RectElement(Element):
 @dataclass
 class PathElement(Element):
     kind: str = "path"
-    # SVG path の "d" 文字列。get_drawings の各 item を変換して格納。
+    # SVG path の "d" 文字列。get_cdrawings の各 item を変換して格納。
     d: str = ""
     stroke: Optional[str] = "#000000"
     fill: Optional[str] = None

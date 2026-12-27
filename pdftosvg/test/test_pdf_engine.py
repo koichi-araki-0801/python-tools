@@ -3,6 +3,7 @@
 上限のテストは、かかった時間ではなく、上限で必ず止まることを見る (時間は端末で変わるため)。
 """
 
+import io
 import re
 import time
 
@@ -33,9 +34,11 @@ from model.elements import (
     TextElement,
     local_box,
 )
+from PIL import Image
 
-from .builders import text
+from .builders import png, text
 from .pdfs import FILL_RECT, LINE_FROM, LINE_TO, PAGE_H, build_rotated_pdf
+from .test_look import _painted_mask
 
 
 def _extract(path) -> Page:
@@ -64,22 +67,71 @@ def test_open_lazy_parses_one_page_at_a_time(vector_two_page_pdf):
     lazy.close()  # 2 回閉じてもよい
 
 
-def test_extract_page_text_and_rawdict_share_textpage(monkeypatch, vector_two_page_pdf):
-    # 文字数 (スキャンの判定) と rawdict は同じ textpage から取る。残る 1 回は `get_image_info`
-    # の中のもの (画像の箱をページで切らないフラグで作るので、まとめない)。
-    made = []
-    original = pymupdf.Page.get_textpage
+def _page_bytes(words: str, image: bool) -> bytes:
+    """文字 `words` と、ページの 1 割ほどの画像 (`image`) を置いた 1 ページの PDF。"""
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=200, height=200)
+        if words:
+            page.insert_text((20, 30), words)
+        if image:
+            page.insert_image((20, 50, 80, 110), stream=png(Image.new("RGB", (4, 4))))
+        return doc.tobytes()
 
-    def counting(self, *args, **kwargs):
-        made.append(1)
-        return original(self, *args, **kwargs)
 
-    monkeypatch.setattr(pymupdf.Page, "get_textpage", counting)
-    lazy = open_lazy(vector_two_page_pdf.read_bytes())
+_READS = (
+    "get_textpage",
+    "get_bboxlog",
+    "get_image_info",
+    "get_drawings",
+    "get_cdrawings",
+)
+
+
+@pytest.mark.parametrize(
+    "words, image, counts",
+    [
+        # 文字数 (スキャンの判定) と rawdict は同じ textpage から取る。図形は、PyMuPDF の Point などに
+        # 包み直す `get_drawings` (重い) でなく、包む前の `get_cdrawings` で取る
+        ("Header and value", False, (1, 0, 0, 0, 1)),
+        # 描いた順番 (`get_bboxlog`) は、画像の塊のあるページでだけ取る
+        ("Header and value", True, (1, 1, 0, 0, 1)),
+        # 画像の面積 (`get_image_info`) は、文字が少なくスキャンかもしれないページでだけ取る。
+        # `get_image_info` は中で textpage を作る (画像の箱をページで切らないフラグなので、まとめない)
+        ("Header", True, (2, 1, 1, 0, 1)),
+    ],
+)
+def test_page_reads_only_what_it_needs(monkeypatch, words, image, counts):
+    """MuPDF の取り出しは、どれも描画命令をはじめから読み直すので、要るページでだけ呼ぶ。"""
+    made = dict.fromkeys(_READS, 0)
+    for name in _READS:
+        original = getattr(pymupdf.Page, name)
+
+        def counting(self, *args, _name=name, _original=original, **kwargs):
+            made[_name] += 1
+            return _original(self, *args, **kwargs)
+
+        monkeypatch.setattr(pymupdf.Page, name, counting)
+    lazy = open_lazy(_page_bytes(words, image))
     page = lazy.parse(0, RasterBudget(), ElementBudget())
     lazy.close()
     assert not page.is_scanned
-    assert len(made) == 2
+    assert tuple(made[name] for name in _READS) == counts
+
+
+def test_lazy_parse_empties_mupdf_cache_every_50_pages(monkeypatch):
+    """MuPDF は読んだページのフォントや画像をキャッシュに溜め続ける (大きな PDF で数百 MB)。
+    解析しながら、50 ページごとに空ける。数えるのは開いた PDF ごと。"""
+    calls = []
+    monkeypatch.setattr(pymupdf.TOOLS, "store_shrink", calls.append)
+    with pymupdf.open() as doc:
+        for _ in range(120):
+            doc.new_page()
+        data = doc.tobytes()
+    lazy = open_lazy(data)
+    for i in range(lazy.page_count):
+        lazy.parse(i, RasterBudget(), ElementBudget())
+    lazy.close()
+    assert calls == [100, 100]
 
 
 def test_too_many_pages_is_refused(monkeypatch, vector_two_page_pdf):
@@ -150,6 +202,8 @@ def test_scanned_page_has_a_background(scanned_pdf):
 )
 def test_is_scanned(chars, page_area, image_area, expected):
     assert classify.is_scanned(chars, page_area, image_area) is expected
+    # 画像の面積は、文字が 10 字に届かないときだけ判定に使う
+    assert classify.needs_image_area(chars) is (chars < 10)
 
 
 def test_paint_order(banner_pdf):
@@ -370,11 +424,12 @@ def test_image_clip_is_extracted(clipped_image_pdf, scanned_pdf):
     assert all(img.clip_d == "" for img in _of(_extract(scanned_pdf), ImageElement))
 
 
-_CLIP_BOX = pymupdf.Rect(0, 0, 10, 10)
+# `get_cdrawings` と同じ形 (点はタプル、矩形は 4 つ組)
+_CLIP_BOX = (0.0, 0.0, 10.0, 10.0)
 
 
 def _lines(*points) -> list:
-    pts = [pymupdf.Point(*p) for p in points]
+    pts = [tuple(float(v) for v in p) for p in points]
     return [("l", a, b) for a, b in zip(pts, pts[1:])]
 
 
@@ -393,6 +448,11 @@ _TOO_MANY = _lines((0, 0), (0, 0)) * (pdf_engine.MAX_CLIP_ITEMS + 1)
         # 画像と同じ矩形だけの形はページ全体に付くので、拾わない
         ([(1, [("re", _CLIP_BOX)])], ""),
         ([(1, [])], ""),
+        # 逆向きに書かれた矩形も、向きをそろえて書く
+        (
+            [(1, [("re", (10.0, 10.0, 0.0, 0.0), 1), ("re", (1.0, 1.0, 2.0, 2.0), 1)])],
+            "M0,0H10",
+        ),
     ],
 )
 def test_which_clip_is_used(clips, start):
@@ -463,6 +523,36 @@ def test_seqno_index_gives_up_on_too_many_candidates(monkeypatch):
     many = _SeqnoIndex([(i, Rect(0, i * 20.0, 10, 10)) for i in range(11)])
     assert many.degraded and many.bands == {}
     assert many.match(Rect(0, 0, 10, 10), 3) == 3
+
+
+def _fail(*_args):
+    raise RuntimeError("色を読めない")
+
+
+@pytest.mark.parametrize(
+    "break_colors",
+    [
+        # 色を受け取る途中で失敗した (MuPDF の描画ごと止まる)
+        lambda mp: mp.setattr(pdf_engine._MaskColors, "fill_image_mask", _fail),
+        # 色の数が、マスクの数と合わない
+        lambda mp: mp.setattr(pdf_engine, "_mask_colors", lambda _page: []),
+    ],
+    ids=["device fails", "counts differ"],
+)
+def test_mask_without_color_is_black_on_top(monkeypatch, tmp_path, break_colors):
+    """マスクの色が取れなくても、ページは出し、マスクは既定の黒で地の上に描く。"""
+    break_colors(monkeypatch)
+    path = tmp_path / "mask.pdf"
+    with _painted_mask("") as doc:
+        doc.save(str(path))
+    page = _extract(path)
+    (image,) = _of(page, ImageElement)
+    (ground,) = _of(page, RectElement)
+    assert image.z > ground.z
+    with Image.open(io.BytesIO(image.img_bytes)) as im:
+        rgba = im.convert("RGBA")
+        assert rgba.getpixel((7, 0)) == (0, 0, 0, 255)  # 右半分が塗る所
+        assert rgba.getpixel((0, 0))[3] == 0
 
 
 # ---- 画素数と要素数の上限 ----
