@@ -101,6 +101,35 @@ class AddElementsCommand:
         self._page.elements[:] = [e for e in self._page.elements if id(e) not in gone]
 
 
+class ExplodeRuleCommand:
+    """パスや枠線付きの矩形 `el` を、ページの並びの同じ位置で片 `parts` に置き換える
+    (`model/cell_frame.py` の `split_drawn`)。取り消しで `el` (同じ id) に戻す。
+
+    1 つのマクロに何本も積むので、置き換える位置は作るときの番号でなく、実行するときに要素そのもの
+    で探す (前に積んだ置き換えで番号がずれるため)。`parts` は空でもよい (片が全部、隣の要素の片と
+    同じ線だったとき)。
+    """
+
+    def __init__(self, page: Page, el: Element, parts: Sequence[Element]):
+        self.pages = (page,)
+        self._page = page
+        self._el = el
+        self._parts = list(parts)
+
+        self._at = 0
+
+    def redo(self) -> None:
+        self._at = next(k for k, e in enumerate(self._page.elements) if e is self._el)
+        self._page.elements[self._at : self._at + 1] = self._parts
+
+    def undo(self) -> None:
+        # 取り消しは積んだ逆の順に走るので、ページの並びは置き換えた直後と同じ (`_at` が使える)。
+        # 片は後の操作で縮められていても、その操作が先に取り消されて元に戻っている。
+        gone = {id(e) for e in self._parts}
+        self._page.elements[:] = [e for e in self._page.elements if id(e) not in gone]
+        self._page.elements.insert(self._at, self._el)
+
+
 class ReplaceTextCommand(ChangeCommand):
     """辞書の語に置き換える。
 

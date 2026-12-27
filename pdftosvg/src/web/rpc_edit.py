@@ -16,6 +16,7 @@ from model.document import Page
 from model.elements import (
     DictMatch,
     Element,
+    LineElement,
     ManualStyle,
     Rect,
     RectElement,
@@ -33,6 +34,7 @@ from web.commands import (
     ChangeCommand,
     DeleteCommand,
     EditTextCommand,
+    ExplodeRuleCommand,
     MoveCommand,
     RestoreCommand,
     ScaleCommand,
@@ -215,7 +217,7 @@ def _rpc_moveElements(s: WebSession, args: dict) -> dict:
     dy = _num_arg(args.get("dy"))
     els = _selected_elements(pg, args)
     no_frames = _bool_arg(args, "noFrames", default=False)
-    plan = _FramePlan() if no_frames else _plan_frames(pg, els)
+    plan = _FramePlan() if no_frames else _plan_frames(s, pg, els)
     # 丸めは切り出す前に、切り出す予定の枠も含めて求める (0 になったら、枠も切らない)
     dx, dy = _clamp_move(_union_bbox(els + _moving_pieces(plan)), pg, dx, dy)
     if dx == 0 and dy == 0:
@@ -239,39 +241,60 @@ def _rpc_moveElements(s: WebSession, args: dict) -> dict:
 class _FramePlan:
     """枠を切り出す計画。`cuts` は (罫線, 元の場所に残る片, 動かす片)。片は `cell_frame.split_rule` が
     返したもの。`marks` は (罫線, 印 `frame_for` だけを替えた写し) で、古い枠の印を外す
-    (`cell_frame.stale_marks`)。"""
+    (`cell_frame.stale_marks`)。`explode` は、切る前に線に分けるパスや矩形と、その片。"""
 
     cuts: List[Tuple[Element, List[Element], List[Element]]] = dataclasses.field(
         default_factory=list
     )
     marks: List[Tuple[Element, Element]] = dataclasses.field(default_factory=list)
+    # (パスや枠線付きの矩形, 片)。切る前に線に分ける (`cell_frame.split_drawn`)
+    explode: List[Tuple[Element, List[Element]]] = dataclasses.field(
+        default_factory=list
+    )
 
 
-def _plan_frames(pg: Page, els: List[Element]) -> _FramePlan:
+def _plan_frames(s: WebSession, pg: Page, els: List[Element]) -> _FramePlan:
     """選んだ文字を囲むセルの枠を、罫線から切り出す計画。ページは書き換えない。
 
-    枠を探す前に、古い枠の印を外した写しで差し替えたページの見本 (`view`。要素の並びだけが違う) を
-    作り、その上でセルを探して切る。印を外すのは移動が実際に起きるときだけ (`_detach_frames`)。
+    次の 2 つで差し替えたページの見本 (`view`。要素の並びだけが違う) を作り、その上でセルを探して
+    切る。ページを書き換えるのは、移動が実際に起きるときだけ (`_detach_frames`)。
+
+    1. パスや枠線付きの矩形を、線に分けた片 (`_split_candidates`)。分けるのは、その片が枠に使われた
+       ものだけ (`explode`)。
+    2. 古い枠の印を外した写し (`cell_frame.stale_marks`)。
+
     片を足すとページの要素数の上限 (`MAX_PAGE_ELEMENTS`) を超えるなら、枠は切らない (文字だけ動く)。
     """
     if not any(isinstance(e, TextElement) for e in els):
         return _FramePlan()
     ids = {e.id for e in els}
+    parts_of, owners = _split_candidates(s, pg, ids)
+    base = pg
+    if parts_of:
+        swapped = [x for e in pg.elements for x in parts_of.get(e.id, (e, [e]))[1]]
+        base = dataclasses.replace(pg, elements=swapped)
     # 切り出せる罫線が全部選択に入っていれば (Ctrl+A など)、切るものは無い。セルを探すと重い
     if not any(
-        cell_frame.is_cuttable(e) and e.id not in ids for e in pg.live_elements()
+        cell_frame.is_cuttable(e) and e.id not in ids for e in base.live_elements()
     ):
         return _FramePlan()
-    live = {e.id: e for e in pg.live_elements()}
+    live = {e.id: e for e in base.live_elements()}
     copies = {
         i: _with_marks(live[i], marks)
-        for i, marks in cell_frame.stale_marks(pg, els).items()
+        for i, marks in cell_frame.stale_marks(base, els).items()
     }
-    view = dataclasses.replace(pg, elements=[copies.get(e.id, e) for e in pg.elements])
+    view = dataclasses.replace(
+        base, elements=[copies.get(e.id, e) for e in base.elements]
+    )
     cells = cell_frame.cells_for(view, els)
     cuts = cell_frame.plan_cuts(cells, ids)
     # セルの塗りは切らずに丸ごと動かす: 片 1 つ (元の要素そのもの) を動かす行として入れる
     fills = {c.fill.id: live[c.fill.id] for c in cells if c.fill is not None}
+    used = {
+        parent.id: parts_of[parent.id]
+        for i in [*cuts, *fills]
+        for parent in owners.get(i, [])
+    }
     plan = _FramePlan(
         cuts=[
             (live[i], *cell_frame.split_rule(copies.get(i, live[i]), c, new_element_id))
@@ -280,11 +303,65 @@ def _plan_frames(pg: Page, els: List[Element]) -> _FramePlan:
         + [(f, [], [f]) for f in fills.values()],
         # 切る罫線の印は、外した後の印から作った片 (`split_rule`) が持つ
         marks=[(live[i], c) for i, c in copies.items() if i not in cuts],
+        explode=list(used.values()),
     )
     added = sum(len(stays) + len(moves) - 1 for _r, stays, moves in plan.cuts)
+    added += sum(len(parts) - 1 for _el, parts in plan.explode)
     if len(pg.elements) + added > pdf_engine.MAX_PAGE_ELEMENTS:
         return _FramePlan()
     return plan
+
+
+# 線に分ける候補: パスや矩形の id -> (その要素, 片)、片の id -> その片を枠に使ったら分ける要素
+_Splits = Tuple[Dict[int, Tuple[Element, List[Element]]], Dict[int, List[Element]]]
+
+
+def _split_candidates(s: WebSession, pg: Page, ids: set) -> _Splits:
+    """線に分けて切れる、パスや枠線付きの矩形 (`cell_frame.split_drawn`) と、その片。
+
+    動かす対象に入っている要素 (表ごと動かす) と、このページの切り取り待ちの要素 (分けると貼り付けで
+    見つからない) は分けない。コピーの置き場は写しを持つので、分けてよい。隣り合う矩形のセルの
+    境目のように、同じ所に同じ線が 2 本できるときは 1 本にまとめる (2 本のまま切ると、片方が元の
+    場所に残る)。まとめた線を枠に使ったら、両方の元の要素を分ける。
+    """
+    clip = s.clipboard
+    pending = (
+        set(clip.ids) if clip and clip.kind == "cut" and clip.page is pg else set()
+    )
+    parts_of: Dict[int, Tuple[Element, List[Element]]] = {}
+    owners: Dict[int, List[Element]] = {}
+    seen: Dict[tuple, Element] = {}
+    for el in pg.live_elements():
+        if el.id in ids or el.id in pending or cell_frame.is_cuttable(el):
+            continue
+        if not (cell_frame.rule_lines(el, False) or cell_frame.rule_lines(el, True)):
+            continue
+        parts = cell_frame.split_drawn(el)
+        if not parts:
+            continue
+        kept = []
+        for part in parts:
+            key = _line_key(part)
+            twin = seen.get(key) if key else None
+            if twin is not None:
+                owners[twin.id].append(el)
+                continue
+            if key:
+                seen[key] = part
+            kept.append(part)
+            owners[part.id] = [el]
+        parts_of[el.id] = (el, kept)
+    return parts_of, owners
+
+
+def _line_key(el: Element) -> Optional[tuple]:
+    """同じ所の同じ線かを見分ける鍵 (線だけ。向き・位置・範囲・太さ・色)。"""
+    if not isinstance(el, LineElement):
+        return None
+    ends = sorted(
+        [(round(el.x0, 3), round(el.y0, 3)), (round(el.x1, 3), round(el.y1, 3))]
+    )
+    return (*ends, el.width, el.color)
 
 
 def _with_marks(rule: Element, marks: frozenset) -> Element:
@@ -306,6 +383,8 @@ def _detach_frames(s: WebSession, pg: Page, plan: _FramePlan) -> List[Element]:
     元の id の片は、元の要素そのものを縮めて使う。足した片は要素の予算 (`take_elements`) を
     使わない (枠線の追加と同じ扱い)。
     """
+    for el, parts in plan.explode:
+        s.undo.push(ExplodeRuleCommand(pg, el, parts))
     movers: List[Element] = []
     added: List[Element] = []
     for rule, stays, moves in plan.cuts:
@@ -484,7 +563,7 @@ def _paste_cut(s: WebSession, clip: Clipboard, dst: Page) -> dict:
         s.clipboard = None
         return {"elIds": [], "cleared": True}
     # 表の中の文字なら、セルの枠も切り出して持っていく (`_rpc_moveElements` と同じ)
-    plan = _plan_frames(clip.page, els)
+    plan = _plan_frames(s, clip.page, els)
     _check_paste_room(dst, len(els) + len(_moving_pieces(plan)))
     dx, dy = fit_move(_union_bbox(els + _moving_pieces(plan)), dst, 0.0, 0.0)
     TransferCommand(

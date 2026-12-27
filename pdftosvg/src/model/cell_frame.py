@@ -213,6 +213,122 @@ def _thickness(rule: Element) -> float:
     return min(rule.rect.w, rule.rect.h)
 
 
+# ── パスや枠線の矩形を、線に分ける ──
+
+
+def split_drawn(el: Element) -> Optional[List[Element]]:
+    """パスや枠線付きの矩形を、直線の辺 1 本ずつの要素に分ける。分けないなら None。
+
+    パスや矩形で描いた表の罫線は、1 つの要素が何本もの辺を描くので、そのままでは切り出せない
+    (`is_cuttable`)。文字を動かして枠を切るときだけ、呼び手がこの片で差し替えてから切る。上の行から
+    順に当てる:
+
+    | 要素                                                  | 扱い                                   |
+    |-------------------------------------------------------|----------------------------------------|
+    | `d` に曲線 (`C`) があるパス (解析しない)              | 分けない                               |
+    | 手で置いた枠線 (`manual_border`)・破線・`even_odd`    | 分けない                               |
+    | 枠線付きの矩形                                        | 4 辺の線。塗りもあれば塗りの矩形を下に |
+    | 枠線のあるパスで、全部の区間が縦か横                  | 区間ごとの線。塗りは下の行と同じ扱い   |
+    | 塗りだけのパスで、輪郭が全部重ならない縦横の矩形      | 輪郭ごとの塗りの矩形                   |
+    | それ以外 (斜めの区間・重なる塗り・知らない命令など)   | 分けない                               |
+
+    塗りの矩形のうち細いものは罫線 (`is_thin_fill`)、セル大のものはセルの塗り (`_cell_fill`) になる。
+    片は元と同じ `z` を持つ新しい id の要素で、線に線端の形の欄は無いので、太い枠では角に小さな欠けが
+    出ることがある。
+    """
+    if isinstance(el, RectElement):
+        return _split_rect(el)
+    if not isinstance(el, PathElement):
+        return None
+    if "C" in el.d or el.dash is not None or el.even_odd:
+        return None
+    outlines = path_outlines(el.d)
+    if not outlines:
+        return None
+    fills = _fill_parts(el, outlines) if _painted(el.fill) else []
+    if fills is None:
+        return None
+    if not _painted(el.stroke):
+        return fills or None
+    lines = []
+    for line in outlines:
+        for a, b in zip(line, line[1:]):
+            part = _line_part(el, a[-1], b[-1], el.stroke, el.stroke_width)
+            if part is False:
+                return None
+            if part is not None:
+                lines.append(part)
+    return fills + lines
+
+
+def _painted(color: Optional[str]) -> bool:
+    return color not in (None, "", "none")
+
+
+def _split_rect(el: RectElement) -> Optional[List[Element]]:
+    if el.manual_border or el.dash is not None or not _painted(el.stroke):
+        return None
+    r = el.rect
+    fills = [_fill_rect(el, r, el.fill)] if _painted(el.fill) else []
+    if r.w < _EPS or r.h < _EPS:  # 潰れた矩形は 1 本の線
+        lines = [_line_part(el, (r.x, r.y), (r.x1, r.y1), el.stroke, el.stroke_width)]
+        return fills + [ln for ln in lines if ln]
+    corners = [(r.x, r.y), (r.x1, r.y), (r.x1, r.y1), (r.x, r.y1), (r.x, r.y)]
+    return fills + [
+        _line_part(el, a, b, el.stroke, el.stroke_width)
+        for a, b in zip(corners, corners[1:])
+    ]
+
+
+def _fill_parts(el: PathElement, outlines: List[List[Step]]) -> Optional[List[Element]]:
+    """塗りの輪郭ごとの矩形。どれかが縦横の矩形でない、または 2 つが重なるなら None。"""
+    rects = [_outline_rect(line) for line in outlines]
+    if any(r is None for r in rects):
+        return None
+    for i, a in enumerate(rects):
+        for b in rects[i + 1 :]:
+            if (
+                min(a.x1, b.x1) - max(a.x, b.x) > _EPS
+                and min(a.y1, b.y1) - max(a.y, b.y) > _EPS
+            ):
+                return None
+    return [_fill_rect(el, r, el.fill) for r in rects]
+
+
+def _outline_rect(line: List[Step]) -> Optional[Rect]:
+    """輪郭が縦横の辺 4 本の矩形ならその箱 (閉じていない 4 点の輪郭も矩形とみなす)。"""
+    points = [step[-1] for step in line]
+    if _apart(points[0], points[-1]):
+        points.append(points[0])
+    if len(points) != 5:
+        return None
+    for a, b in zip(points, points[1:]):
+        if (abs(a[0] - b[0]) < _EPS) == (abs(a[1] - b[1]) < _EPS):
+            return None  # 斜めか、長さ 0
+    return _box_of(points)
+
+
+def _apart(a: Point, b: Point) -> bool:
+    return abs(a[0] - b[0]) >= _EPS or abs(a[1] - b[1]) >= _EPS
+
+
+def _fill_rect(el: Element, r: Rect, fill: Optional[str]) -> RectElement:
+    return RectElement(bbox=r, z=el.z, rect=r, stroke=None, fill=fill)
+
+
+def _line_part(el: Element, a: Point, b: Point, color: str, width: float):
+    """a から b への縦か横の線。長さ 0 なら None、斜めなら False (呼び手は分けるのをやめる)。"""
+    flat_x, flat_y = abs(a[0] - b[0]) < _EPS, abs(a[1] - b[1]) < _EPS
+    if flat_x and flat_y:
+        return None
+    if not (flat_x or flat_y):
+        return False
+    box = _box_of([a, b])
+    return LineElement(
+        bbox=box, z=el.z, x0=a[0], y0=a[1], x1=b[0], y1=b[1], width=width, color=color
+    )
+
+
 # ── 文字を囲むセル ──
 
 

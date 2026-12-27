@@ -13,6 +13,7 @@ from engine import pdf_engine
 from model import cell_frame
 from model.document import Document, Page
 from model.elements import (
+    Dash,
     DictMatch,
     ImageElement,
     LineElement,
@@ -650,19 +651,206 @@ def test_move_keeps_a_frame_larger_than_half_the_page(box, framed):
 
 
 def test_move_no_frame_without_four_rules():
-    """下線だけの文字と、罫線を 1 つのパスで描いた表では、罫線を変えない。"""
+    """下線だけの文字では、罫線を変えない。"""
     under = text("下線", 20, 40)
     line = LineElement(bbox=Rect(10, 42, 70, 0), x0=10, y0=42, x1=80, y1=42)
+    s = open_session(Page(0, 400, 300, elements=[under, line]))
+    pg = s.docs[0].pages[0]
+    assert _move_els(s, [under], 100, 0)["elIds"] == []
+    assert _segs(pg) == [("-", 42, 10, 80)]
+
+
+def _grid_d(extra=""):
+    """3x3 の表の罫線を 1 本のパスで描く `d`。"""
     grid = "".join(f"M50 {y} L230 {y} " for y in _YS)
     grid += "".join(f"M{x} 50 L{x} 140 " for x in _XS)
-    path = PathElement(bbox=Rect(50, 50, 180, 90), d=grid.strip())
-    cell = text("11", 120, 100)
-    s = open_session(Page(0, 400, 300, elements=[under, line, path, cell]))
+    return (grid + extra).strip()
+
+
+def _path_table(path=None, cells=None):
+    """`_table` と同じ 3x3 の表を、罫線のパス 1 本 (`path`) で描いたページ。"""
+    path = path or PathElement(bbox=Rect(50, 50, 180, 90), d=_grid_d())
+    content = {
+        (r, c): [text(f"{r}{c}", _XS[c] + 10, _YS[r] + 20)]
+        for r in range(3)
+        for c in range(3)
+    }
+    content.update(cells or {})
+    els = [path, *(e for v in content.values() for e in v)]
+    return open_session(Page(0, 400, 300, elements=els)), content, path
+
+
+def _rect_cell(x, y, fill=None):
+    r = Rect(x, y, 60, 30)
+    return RectElement(bbox=r, rect=r, stroke="#000000", fill=fill)
+
+
+def _marked(pg, el_id):
+    return [
+        e for e in pg.live_elements() if el_id in (getattr(e, "frame_for", None) or ())
+    ]
+
+
+def test_move_carries_frame_of_path_table():
+    """罫線を 1 本のパスで描いた表でも、線に分けてから切り、セルの 4 辺が付いてくる。元の表の線は
+    欠けない。"""
+    s, cells, path = _path_table()
     pg = s.docs[0].pages[0]
-    for t in (under, cell):
-        assert _move_els(s, [t], 100, 0)["elIds"] == []
-    assert _segs(pg) == [("-", 42, 10, 80)]
-    assert path.d == grid.strip() and len(pg.elements) == 4
+    t = cells[1, 1][0]
+    r = _move_els(s, [t], 100, 0)
+    assert len(r["elIds"]) == 4 and len(_marked(pg, t.id)) == 4
+    assert path not in pg.elements
+    staying = [seg for seg in _segs(pg) if seg not in _segs(pg, set(r["elIds"]))]
+    for y in _YS:
+        row = [(a, b) for v, c, a, b in staying if v == "-" and c == y]
+        assert _gaps(row, 50, 230) == [], y
+
+
+def test_move_carries_frame_of_stroked_rects():
+    """セルごとに枠線付きの矩形で描いた表でも、セルの 4 辺が付いてくる。塗りもある矩形なら、塗りも
+    一緒に動く。"""
+    rects = {(r, c): _rect_cell(_XS[c], _YS[r]) for r in range(3) for c in range(3)}
+    rects[1, 1] = _rect_cell(110, 80, fill="#eeeeee")
+    t = text("11", 120, 100)
+    s = open_session(Page(0, 400, 300, elements=[*rects.values(), t]))
+    pg = s.docs[0].pages[0]
+    r = _move_els(s, [t], 0, 150)
+    moved = [e for e in pg.live_elements() if e.id in r["elIds"]]
+    assert len([e for e in moved if isinstance(e, LineElement)]) == 4
+    assert [e.fill for e in moved if isinstance(e, RectElement)] == ["#eeeeee"]
+
+
+def test_move_two_rect_cells_leaves_no_line():
+    """並んだ 2 つの矩形のセルを一緒に動かすと、境目の線も元の場所に残らない (分けると境目に同じ線が
+    2 本できるので、1 本にまとめてから切る)。"""
+    a, b = _rect_cell(50, 50), _rect_cell(110, 50)
+    ta, tb = text("左", 60, 70), text("右", 120, 70)
+    s = open_session(Page(0, 400, 300, elements=[a, b, ta, tb]))
+    pg = s.docs[0].pages[0]
+    _move_els(s, [ta, tb], 0, 100)
+    assert [e for e in pg.live_elements() if e.bbox.y < 100] == []
+
+
+def test_path_table_undo_restores_path():
+    """Undo 1 回で、分けたパスが同じ要素 (同じ id・同じ `d`) に戻る。やり直しで、また分けて動く。"""
+    s, cells, path = _path_table()
+    pg = s.docs[0].pages[0]
+    before = list(pg.elements)
+    _move_els(s, cells[1, 1], 100, 0)
+    after = _segs(pg)
+    call(s, "undo")
+    assert pg.elements == before and pg.elements[0] is path and path.d == _grid_d()
+    call(s, "redo")
+    assert _segs(pg) == after
+
+
+def test_path_table_noop_move_keeps_path():
+    """動かない移動では、パスを分けず、Undo の履歴も増やさない。"""
+    s, cells, path = _path_table()
+    pg = s.docs[0].pages[0]
+    assert _move_els(s, cells[1, 1], 0, 0) == {"dx": 0, "dy": 0}
+    assert pg.elements[0] is path and not s.undo.canUndo()
+
+
+def test_path_table_select_all_keeps_path():
+    """パスの表を文字と一緒に選んで動かすと、パスは分けずにそのまま動く。"""
+    s, cells, path = _path_table()
+    pg = s.docs[0].pages[0]
+    r = _move_els(s, [path, *(e for v in cells.values() for e in v)], 10, 0)
+    assert r["elIds"] == [] and path in pg.live_elements()
+
+
+@pytest.mark.parametrize("kind,split", [("cut", False), ("copy", True)])
+def test_cut_pending_path_not_split(kind, split):
+    """切り取り待ちのパスは分けない (貼り付けで見つからなくなるため)。コピーしただけなら分ける。"""
+    s, cells, path = _path_table()
+    pg = s.docs[0].pages[0]
+    call(s, f"{kind}Elements", elIds=[path.id])
+    r = _move_els(s, cells[1, 1], 100, 0)
+    assert (len(r["elIds"]) == 4) == split and (path in pg.elements) != split
+
+
+def test_manual_border_not_split():
+    """手順 3 の「枠線」で置いた枠線は、中の文字を動かしても分けない。"""
+    box = Rect(50, 50, 60, 30)
+    border = RectElement(bbox=box, rect=box, manual_border=True)
+    t = text("枠", 60, 70)
+    s = open_session(Page(0, 400, 300, elements=[border, t]))
+    pg = s.docs[0].pages[0]
+    assert _move_els(s, [t], 0, 100)["elIds"] == [] and pg.elements[0] is border
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        PathElement(
+            bbox=Rect(50, 50, 180, 90), d=_grid_d("M300 10 C310 10 320 20 330 20")
+        ),
+        PathElement(bbox=Rect(50, 50, 180, 90), d=_grid_d(), dash=Dash((3.0, 2.0))),
+    ],
+    ids=["curve", "dash"],
+)
+def test_curved_or_dashed_path_not_split(path):
+    """曲線を含むパスと破線のパスは分けず、文字だけが動く。"""
+    s, cells, _path = _path_table(path)
+    pg = s.docs[0].pages[0]
+    assert _move_els(s, cells[1, 1], 100, 0)["elIds"] == []
+    assert pg.elements[0] is path
+
+
+@pytest.mark.parametrize(
+    "el",
+    [
+        # 外の矩形と内の矩形が重なる塗り (額縁)。分けると穴が埋まる
+        PathElement(
+            bbox=Rect(10, 10, 80, 61),
+            d="M10 10 H90 V60 H10 Z M20 20 V50 H80 V20 Z M10 70 H90 V71 H10 Z",
+            stroke=None,
+            fill="#000000",
+        ),
+        PathElement(bbox=Rect(10, 10, 80, 50), d="M10 10 H90 L60 60 Z"),  # 斜めの辺
+        PathElement(bbox=Rect(10, 10, 80, 50), d="M10 10 H90 V60 H10 Z", even_odd=True),
+    ],
+    ids=["frame", "slant", "even-odd"],
+)
+def test_split_drawn_refuses(el):
+    assert cell_frame.split_drawn(el) is None
+
+
+def test_split_drawn_rect_keeps_fill_below_lines():
+    """塗りのある枠線の矩形は、塗りだけの矩形を線の前 (下) に置いて 4 本の線に分ける。"""
+    r = Rect(10, 20, 60, 30)
+    parts = cell_frame.split_drawn(
+        RectElement(bbox=r, rect=r, stroke="#ff0000", fill="#eeeeee", stroke_width=2)
+    )
+    assert isinstance(parts[0], RectElement) and parts[0].stroke is None
+    assert parts[0].rect == r and parts[0].fill == "#eeeeee"
+    lines = parts[1:]
+    assert len(lines) == 4 and {(e.color, e.width) for e in lines} == {("#ff0000", 2)}
+
+
+def test_path_table_without_frame_when_page_full(monkeypatch):
+    """パスを分けた分も含めて要素数の上限を超えるなら、パスは分けずに文字だけを動かす。"""
+    s, cells, path = _path_table()
+    pg = s.docs[0].pages[0]
+    monkeypatch.setattr(pdf_engine, "MAX_PAGE_ELEMENTS", len(pg.elements) + 6)
+    assert _move_els(s, cells[1, 1], 100, 0)["elIds"] == []
+    assert pg.elements[0] is path
+
+
+def test_path_table_cut_paste_to_other_page():
+    """パスの表の文字を別のページへ切り取って貼ると、セルの枠も持っていく。Undo とやり直しも通る。"""
+    s, cells, path = _path_table()
+    pg = s.docs[0].pages[0]
+    pg2 = _add_page(s)
+    before = list(pg.elements)
+    call(s, "cutElements", elIds=[cells[1, 1][0].id])
+    call(s, "pasteElements", page=1)
+    assert len([e for e in pg2.elements if isinstance(e, LineElement)]) == 4
+    call(s, "undo")
+    assert pg.elements == before and pg2.elements == []
+    call(s, "redo")
+    assert len([e for e in pg2.elements if isinstance(e, LineElement)]) == 4
 
 
 def _curvy_path(i, steps):

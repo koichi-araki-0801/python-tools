@@ -101,6 +101,13 @@ def _deleted(s):
     call(s, "applyDelete", elIds=_ids(s, 2, 3))
 
 
+def _boxed(s):
+    """1 行の語 (2) を、枠線付きの矩形 1 つのセルで囲む (動かすと線に分けて枠を切る)。"""
+    b = s.docs[0].pages[0].elements[2].bbox
+    r = Rect(b.x - 5, b.y - 5, b.w + 10, b.h + 10)
+    s.docs[0].pages[0].elements.append(RectElement(bbox=r, rect=r, stroke="#000000"))
+
+
 def _copied(s):
     call(s, "copyElements", elIds=_ids(s, 0, 3))
 
@@ -138,6 +145,11 @@ _OPERATIONS = {
         _replaced,
         "moveElements",
         lambda s: {"elIds": _ids(s, 0), "dx": 5, "dy": 9},
+    ),
+    "move in drawn cell": (
+        _boxed,
+        "moveElements",
+        lambda s: {"elIds": _ids(s, 2), "dx": 5, "dy": 9},
     ),
     "scale": (
         _edited_and_replaced,
