@@ -32,7 +32,7 @@ from model.elements import (
     sanitize_color,
     sanitize_text,
 )
-from model.geometry_ops import fmt_num, path_contains
+from model.geometry_ops import fmt_num, path_contains, rect_d
 from model.text_style import (
     draw_family,
     draw_pitch,
@@ -520,12 +520,8 @@ def _mergeable_fill(el) -> Optional[str]:
 
 def _merged_rects_svg(run: List[RectElement], color_fn: _ColorFn) -> str:
     """同じ塗りの矩形の並びを 1 本の ``<path>`` にする。矩形 1 個 = サブパス 1 個で、形は
-    ``pdf_engine._items_to_path_d`` の ``re`` と同じ ``M x0,y0 H x1 V y1 H x0 Z`` を、同じく
-    空白で区切って並べる。"""
-    d = " ".join(
-        f"M{fmt_num(r.rect.x)},{fmt_num(r.rect.y)}H{fmt_num(r.rect.x1)}V{fmt_num(r.rect.y1)}H{fmt_num(r.rect.x)}Z"
-        for r in run
-    )
+    抽出の ``re`` と同じ ``rect_d`` を、同じく空白で区切って並べる。"""
+    d = " ".join(rect_d(r.rect.x, r.rect.y, r.rect.x1, r.rect.y1) for r in run)
     paint = _paint("fill", run[0].fill, color_fn) + _paint("stroke", None, color_fn)
     return f"<path {_attrs(('d', d), *paint)}/>"
 

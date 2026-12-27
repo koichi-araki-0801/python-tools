@@ -22,6 +22,12 @@ def fmt_num(v: float) -> str:
     return f"{v:.3f}".rstrip("0").rstrip(".")
 
 
+def rect_d(x0: float, y0: float, x1: float, y1: float) -> str:
+    """軸に揃った矩形の SVG path `d` (左上から右回りに閉じる)。抽出 (`pdf_engine.py`) と
+    書き出し (`svg_exporter.py`) が同じ形で書くために、ここに 1 つだけ置く。"""
+    return f"M{fmt_num(x0)},{fmt_num(y0)}H{fmt_num(x1)}V{fmt_num(y1)}H{fmt_num(x0)}Z"
+
+
 @dataclass(frozen=True)
 class AxisMap:
     """軸ごとの拡大縮小と平行移動 (x -> x * sx + tx, y -> y * sy + ty)。回転と反転は扱わない。"""

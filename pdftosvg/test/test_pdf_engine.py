@@ -34,6 +34,7 @@ from model.elements import (
     TextElement,
     local_box,
 )
+from model.geometry_ops import rect_d
 from PIL import Image
 
 from .builders import png, text
@@ -538,7 +539,7 @@ def test_clipped_image_on_turned_page(tmp_path, rotation):
     assert placed.x <= box.x and placed.y <= box.y
     assert box.x1 <= placed.x1 and box.y1 <= placed.y1
     assert (box.w, box.h) == pytest.approx((40, 40))
-    assert image.clip_d == pdf_engine._rect_d(box.x, box.y, box.x1, box.y1)
+    assert image.clip_d == rect_d(box.x, box.y, box.x1, box.y1)
 
 
 def test_hidden_mask_does_not_shift_colors(tmp_path):

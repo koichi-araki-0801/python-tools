@@ -40,7 +40,7 @@ from model.elements import (
     TextElement,
     sanitize_text,
 )
-from model.geometry_ops import fmt_num
+from model.geometry_ops import fmt_num, rect_d
 from model.pdf_ops import (
     FontFace,
     ImageOp,
@@ -1438,7 +1438,7 @@ class _ImageReader:
         shown = _map_xyxy(block["bbox"], self._rot)
         if not clip_d and placed != tuple(block["bbox"]):
             # 画像は元の大きさで置き、見える所の矩形で切る (見える所へ押し縮めない)
-            clip_d = _rect_d(*shown)
+            clip_d = rect_d(*shown)
         return ImageElement(
             bbox=Rect.from_xyxy(*shown),
             z=z,
@@ -1629,11 +1629,6 @@ def _times(own: Optional[float], opacity: float) -> float:
     return (1.0 if own is None else own) * opacity
 
 
-def _rect_d(x0: float, y0: float, x1: float, y1: float) -> str:
-    """軸に揃った矩形の SVG path `d` (左上から右回りに閉じる)。"""
-    return f"M{fmt_num(x0)},{fmt_num(y0)}H{fmt_num(x1)}V{fmt_num(y1)}H{fmt_num(x0)}Z"
-
-
 def _items_to_path_d(
     items: list, close: bool, rot: "pymupdf.Matrix | None" = None
 ) -> str:
@@ -1667,7 +1662,7 @@ def _items_to_path_d(
             parts.append(f"C{_pt(c1)} {_pt(c2)} {_pt(end)}")
             last = p1
         elif op == "re":
-            parts.append(_rect_d(*_rect_item(it[1], rot)))
+            parts.append(rect_d(*_rect_item(it[1], rot)))
             last = None
         elif op == "qu":
             ul, ur, ll, lr = _quad_item(it[1], rot)
