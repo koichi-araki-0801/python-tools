@@ -106,6 +106,7 @@ title: PdfToSvg 仕様一覧（画面項目 / 入出力 / RPC・HTTP）
 | パス | 動き |
 |---|---|
 | `GET /` ほか | `resources/web` の中のファイルを返す（決めた拡張子だけ）。トークンは要らない |
+| `GET /fonts/<名前>` | 同梱書体（`BIZUDPGothic-Regular.ttf`・`BIZUDPGothic-Bold.ttf`・`NotoSerifJP-VF.ttf`）を `font/ttf` で返す。画面のページの `@font-face` が読む。ほかの名前は 404。トークンは要らない |
 | `POST /rpc` | `{method, args}` を受け取り、下の RPC を呼ぶ。本文は 8 MB まで |
 | `POST /upload?name=<ファイル名>` | 本文の PDF（64 MB まで・2,500 ページまで）を開いて一覧に足し、`{total}`（開いている PDF の数）を返す。Undo の履歴は消える。ページの解析も辞書の適用もしない |
 | `POST /quit` | 終了の合図（窓を閉じたとき） |
