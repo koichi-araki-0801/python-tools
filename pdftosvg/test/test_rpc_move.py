@@ -1363,6 +1363,215 @@ def test_cut_paste_carries_cell_fill():
     assert fill not in pg.live_elements()
 
 
+# ---- 囲んで動かしたとき、囲んだ範囲の線も一緒に動かす ----
+
+_OPEN_YS = (50, 64, 78, 92)  # 縦線の無い表の横線。2 行目は空の行
+
+
+def _open_table(rules="line"):
+    """縦線の無い、2 列の表 (横線は x 40..240)。列ごとの文字と一緒に返す。"""
+    if rules == "path":
+        d = " ".join(f"M 40 {y} L 240 {y}" for y in _OPEN_YS)
+        box = Rect(40, 50, 200, 42)
+        lines = [PathElement(bbox=box, d=d, stroke="#000000", stroke_width=1)]
+    elif rules == "thin":
+        lines = [_rule(40, y - 0.25, 200, 0.5) for y in _OPEN_YS]
+    else:
+        spans = [(40, 240)] if rules == "line" else [(40, 140), (140, 240)]
+        lines = [_line("-", y, a, b) for y in _OPEN_YS for a, b in spans]
+    columns = [[text("1", x, y, size=8, w=30) for y in (47, 61, 89)] for x in (90, 180)]
+    s = open_session(Page(0, 400, 300, elements=[*lines, *columns[0], *columns[1]]))
+    return s, columns
+
+
+def _drawn_rules(els):
+    """横線を (y, 左端, 右端) で並べる。パスは描く線ごとに数え、続いている線は 1 本につなぐ。"""
+    rows = sorted(
+        (round(r.y + r.h / 2, 2), round(r.x, 2), round(r.x1, 2))
+        for e in els
+        for r in cell_frame.rule_lines(e, False)
+    )
+    out = []
+    for y, a, b in rows:
+        if out and out[-1][0] == y and out[-1][2] == a:
+            out[-1] = (y, out[-1][1], b)
+        else:
+            out.append((y, a, b))
+    return out
+
+
+_COLUMN_2 = {"x": 170, "y": 30, "w": 50, "h": 70}  # 2 列目の囲み
+
+
+def _move_enclosed(s, els, dx, dy=0, areas=(_COLUMN_2,), **kw):
+    return call(
+        s,
+        "moveElements",
+        elIds=[e.id for e in els],
+        dx=dx,
+        dy=dy,
+        areas=list(areas),
+        **kw,
+    )
+
+
+@pytest.mark.parametrize("rules", ["line", "thin", "segments", "path"])
+def test_enclosed_rules_move_with_a_column(rules):
+    """囲みの中を通る横線は、空の行の分も、囲みの端で切って動く。囲みの外の線は変わらない。"""
+    s, columns = _open_table(rules)
+    pg = s.docs[0].pages[0]
+    before = list(pg.elements)
+    r = _move_enclosed(s, columns[1], 100)
+    moved = [e for e in pg.live_elements() if e.id in r["elIds"]]
+    assert _drawn_rules(moved) == [(y, 270, 320) for y in _OPEN_YS]
+    stay = [e for e in pg.live_elements() if e.id not in r["elIds"]]
+    assert _drawn_rules(stay) == [
+        (y, a, b) for y in _OPEN_YS for a, b in ((40, 170), (220, 240))
+    ]
+    assert [e.bbox.x for e in columns[1]] == [280] * 3
+    call(s, "undo")
+    assert all(a is b for a, b in zip(pg.elements, before, strict=True))
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [
+        {"noFrames": True},  # Alt を押しながらの移動
+        {"areas": []},  # クリックで選んだ
+        {"areas": [{"x": 175, "y": 53, "w": 45, "h": 9}]},  # 線に触れない囲み
+        {"areas": [{"x": 45, "y": 30, "w": 30, "h": 70}]},  # 選んだ文字が無い囲み
+    ],
+)
+def test_rules_stay_when_not_enclosed(kw):
+    s, columns = _open_table()
+    pg = s.docs[0].pages[0]
+    r = _move_enclosed(s, columns[1], 100, **kw)
+    assert r["elIds"] == []
+    assert _drawn_rules(pg.live_elements()) == [(y, 40, 240) for y in _OPEN_YS]
+
+
+def test_enclosed_fill_and_manual_border_stay():
+    s, columns = _open_table()
+    band = _fill(160, 40, 80, 60)  # 行の帯など、囲みからはみ出す塗り
+    others = [band, _box(200, 30, 260, 60, manual_border=True)]
+    s.docs[0].pages[0].elements += others
+    r = _move_enclosed(s, columns[1], 100)
+    assert len(r["elIds"]) == len(_OPEN_YS)
+    assert [e.bbox.x for e in others] == [160, 200]
+
+
+def test_unselected_rule_inside_the_area_stays():
+    """囲みに丸ごと入る線は、選択に入っていれば動く。Ctrl+クリックで外した線は動かさない。"""
+    s, columns = _open_table()
+    pg = s.docs[0].pages[0]
+    short = _line("-", 90, 180, 210)
+    pg.elements.append(short)
+    r = _move_enclosed(s, columns[1], 100)
+    assert short.id not in r["elIds"] and short.x0 == 180
+
+
+def test_two_overlapping_areas_cut_once():
+    """囲み足した範囲が重なっていても、線は重ならずに 1 回だけ切れる。"""
+    s, columns = _open_table()
+    pg = s.docs[0].pages[0]
+    areas = [{"x": 80, "y": 30, "w": 100, "h": 70}, _COLUMN_2]
+    r = _move_enclosed(s, columns[0] + columns[1], 0, 100, areas=areas)
+    moved = [e for e in pg.live_elements() if e.id in r["elIds"]]
+    assert _drawn_rules(moved) == [(y + 100, 80, 220) for y in _OPEN_YS]
+
+
+def test_cell_frame_wins_over_the_area():
+    """四辺のあるセルでは、囲みが罫線にかかっても、今までどおりセルの枠を付ける。"""
+    s, cells = _table()
+    pg = s.docs[0].pages[0]
+    area = {"x": 112, "y": 82, "w": 70, "h": 20}
+    _move_enclosed(s, cells[1, 1], 100, areas=[area])
+    assert _segs(pg) == sorted(_GRID + _center_frame(0.5, 100))
+
+
+@pytest.mark.parametrize("rules", ["segments", "boxes"])
+def test_enclosed_cell_leaves_its_neighbors(rules):
+    """枠ごと囲んだセルを動かしても、囲みに少しかかった隣のセルの線は切らない。"""
+    if rules == "segments":
+        s, cells = _table("segments")
+        t = cells[1, 1][0]
+    else:
+        t = text("a", 120, 100)
+        boxes = [_box(x, y, x + 60, y + 30) for y in _YS[:3] for x in _XS[:3]]
+        s = open_session(Page(0, 400, 300, elements=[*boxes, t]))
+    pg = s.docs[0].pages[0]
+    area = {"x": 107, "y": 77, "w": 66, "h": 36}
+    ids = call(s, "selectRegion", rect=area)["elIds"]
+    others = [e for e in pg.elements if e.id not in ids]
+    r = call(s, "moveElements", elIds=ids, dx=200, dy=100, areas=[area])
+    assert len(ids) > 1 and r["elIds"] == []
+    assert [e for e in pg.live_elements() if e.id not in ids] == others
+
+
+def test_enclosed_rule_at_the_page_edge_does_not_stop_the_move():
+    """紙の端まで届く線は、囲んだ文字と一緒に紙の外へ出てもよい (文字は止まらない)。"""
+    s, columns = _open_table()
+    s.docs[0].pages[0].elements.append(_line("-", 40, 0, 400))
+    area = {"x": 170, "y": 30, "w": 230, "h": 70}
+    assert _move_enclosed(s, columns[1], 50, areas=[area])["dx"] == 50
+
+
+def test_rule_waiting_to_be_pasted_is_not_cut():
+    s, columns = _open_table()
+    rule = s.docs[0].pages[0].elements[0]
+    call(s, "cutElements", elIds=[rule.id])
+    _move_enclosed(s, columns[1], 100)
+    assert (rule.x0, rule.x1) == (40, 240)
+    assert rule in s.docs[0].pages[0].elements
+
+
+def test_enclosed_rules_stay_when_page_is_full(monkeypatch):
+    s, columns = _open_table()
+    pg = s.docs[0].pages[0]
+    monkeypatch.setattr(pdf_engine, "MAX_PAGE_ELEMENTS", len(pg.elements) + 3)
+    assert _move_enclosed(s, columns[1], 100)["elIds"] == []
+    assert columns[1][0].bbox.x == 280
+
+
+@pytest.mark.parametrize("areas", ["x", [1], [{"x": 1}], [{**_COLUMN_2, "w": 0}]])
+def test_move_rejects_bad_areas(areas):
+    s, columns = _open_table()
+    with pytest.raises(ValueError, match="範囲の指定が正しくありません"):
+        call(s, "moveElements", elIds=[columns[1][0].id], dx=1, dy=1, areas=areas)
+
+
+def test_paste_cut_takes_enclosed_rules():
+    s, columns = _open_table()
+    pg = s.docs[0].pages[0]
+    pg2 = _add_page(s, w=400)
+    call(s, "cutElements", elIds=[e.id for e in columns[1]], areas=[_COLUMN_2])
+    call(s, "pasteElements", page=1)
+    assert _drawn_rules(pg2.elements) == [(y, 170, 220) for y in _OPEN_YS]
+    assert (50, 40, 170) in _drawn_rules(pg.live_elements())
+
+
+def test_paste_to_a_narrow_page_ignores_enclosed_rules():
+    """紙より長い線を持っていっても、文字は元の位置のまま貼る。"""
+    s, columns = _open_table()
+    s.docs[0].pages[0].elements.append(_line("-", 40, 0, 400))
+    _add_page(s, w=300)
+    area = {"x": 170, "y": 30, "w": 230, "h": 70}
+    call(s, "cutElements", elIds=[e.id for e in columns[1]], areas=[area])
+    call(s, "pasteElements", page=1)
+    assert columns[1][0].bbox.x == 180
+
+
+def test_paste_forgets_the_area_after_the_cut_text_moved():
+    """切り取った後に元のページで動かしたら、囲んだ範囲はもう文字の所に無いので、線は切らない。"""
+    s, columns = _open_table()
+    pg2 = _add_page(s, w=400)
+    ids = [e.id for e in columns[1]]
+    call(s, "cutElements", elIds=ids, areas=[_COLUMN_2])
+    call(s, "moveElements", elIds=ids, dx=10, dy=0)
+    call(s, "pasteElements", page=1)
+    assert _drawn_rules(pg2.elements) == []
+
+
 # ---- 拡大縮小 ----
 
 

@@ -24,13 +24,17 @@ _log = logging.getLogger("pdftosvg")
 @dataclasses.dataclass
 class Clipboard:
     """切り取り・コピーの置き場 (1 件)。ページの位置ではなく ``file_id`` と ``Page`` で持つ
-    (ファイルを外すと並びの番号がずれるため)。``snapshot`` は copy のときだけ持つ。"""
+    (ファイルを外すと並びの番号がずれるため)。``snapshot`` は copy のときだけ持つ。``areas`` は
+    cut の要素を囲んで選んだ範囲 (貼るときに、範囲の中の線も切り出す)、``box`` はそのときの要素
+    全体の箱 (貼るまでに動いていたら、``areas`` は使わない)。"""
 
     kind: str
     file_id: int
     page: Page
     ids: List[int]
     snapshot: List[Element]
+    areas: List[Rect]
+    box: Rect
 
 
 @dataclasses.dataclass
@@ -350,6 +354,16 @@ def parse_rect_arg(
                 f"範囲の指定が正しくありません（{key}）。ページの内側で指定してください。"
             )
     return Rect(x, y, w, h)
+
+
+def parse_areas(args: dict, pg: Page) -> List[Rect]:
+    """``areas`` 引数 (「選んで編集」で囲んだ範囲の並び) を矩形にする。無ければ空。"""
+    raw = args.get("areas") or []
+    if not isinstance(raw, list) or None in raw:
+        raise ValueError(
+            "範囲の指定が正しくありません（areas は配列で指定してください）。"
+        )
+    return [parse_rect_arg({"areas": r}, "areas", pg, inside_page=False) for r in raw]
 
 
 def parse_clip(args: dict, pg: Page) -> Optional[Rect]:

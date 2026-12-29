@@ -1,11 +1,11 @@
-"""範囲削除で、囲んだ範囲の中の線だけを切り取る。
+"""囲んだ範囲の中の線だけを切り取る (手順 3 の範囲削除と、囲んで選んだものの移動)。
 
 表の罫線は、左端から右端まで 1 本の線や、全部の罫線をまとめた 1 つのパスで描かれていることが多い。
 範囲にかかった要素を丸ごと消すと、残したい列の罫線まで消えるので、範囲の境目で切る。
 
         area         +=======+
         el      -----+-------+-----        残す線: 左右の 2 本
-                     |       |             消す線: 真ん中
+                     |       |             切り取る線: 真ん中 (消すか、動かす)
                      +=======+
 
 ここは幾何だけを受け持ち、ページを書き換えない (差し替えは `web/rpc_edit.py`)。
@@ -40,11 +40,11 @@ _SAME_PT = 1e-6  # 2 点がこれより近ければ同じ点とみなす
 _Chain = List[Step]
 # 切った線の 1 本: (範囲の中か, 元の線の始点からの長さ, 線)
 _Run = Tuple[bool, float, _Chain]
-# 切り取りの結果: (元の要素と差し替える片の並び, そのうち消す片)
+# 切り取りの結果: (元の要素と差し替える片の並び, そのうち範囲の中の片)
 _Cut = Tuple[List[Element], List[Element]]
 
 
-def cut_out(el: Element, area: Rect, new_id: Callable[[], int]) -> Optional[_Cut]:
+def _cut_one(el: Element, area: Rect, new_id: Callable[[], int]) -> Optional[_Cut]:
     """範囲 `area` に入る線を切り取る。`el` は書き換えない。
 
     線が範囲に入らなければ、片はどちらも空。手で置いた枠線は、後から太さを変えられるように
@@ -69,6 +69,27 @@ def cut_out(el: Element, area: Rect, new_id: Callable[[], int]) -> Optional[_Cut
     for piece in pieces[1:]:
         piece.id = new_id()
     return pieces, gone
+
+
+def cut_out(
+    el: Element, areas: Iterable[Rect], new_id: Callable[[], int]
+) -> Optional[_Cut]:
+    """いくつかの範囲 `areas` のどれかに入る線を切り取る。範囲が重なっていても、線は 1 回だけ切る。
+
+    1 つ目の範囲で切り、残った片を次の範囲で切っていく。切る決まりと戻り値は `_cut_one` と同じ。
+    """
+    kept, taken = [el], []
+    for area in areas:
+        rest: List[Element] = []
+        for piece in kept:
+            cut = _cut_one(piece, area, new_id)
+            if cut is None:
+                return None
+            pieces, inside = cut
+            taken += inside
+            rest += [p for p in pieces if p not in inside] if inside else [piece]
+        kept = rest
+    return (kept + taken, taken) if taken else ([], [])
 
 
 def _cut_line(el: LineElement, area: Rect) -> _Cut:

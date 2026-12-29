@@ -8,7 +8,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 import math
-from typing import Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from engine import pdf_engine
 from model import cell_frame, fonts, region_cut, text_style
@@ -57,6 +57,7 @@ from web.rpc_common import (
     int_arg,
     is_move_blocked,
     page_arg,
+    parse_areas,
     parse_rect_arg,
     unfold_command,
 )
@@ -108,39 +109,46 @@ _TOO_MANY_RULES = (
 )
 
 
-# 囲んだ分を切り取る線: (元の要素, 差し替える片の並び)
-_RegionCut = Tuple[Element, List[Element]]
+# 囲んだ分を切り取る線: (元の要素, 差し替える片の並び, そのうち範囲の中の片)
+_RegionCut = Tuple[Element, List[Element], List[Element]]
 
 
-def _shapes_in_region(
-    s: WebSession, pg: Page, rect: Rect
-) -> Tuple[List[Element], List[_RegionCut], int]:
-    """範囲削除で消す文字以外の要素 (切り取る片を含む) と、切り取る線と、切らずに残す枠の数。
+def _cut_through(
+    s: WebSession, pg: Page, areas: List[Rect], skip: Set[int]
+) -> Tuple[List[_RegionCut], int]:
+    """囲んだ範囲 `areas` からはみ出す線を範囲の境目で切る計画と、切らずに残す「枠線」の枠の数。
 
-    ページは書き換えない。切り取り待ちの線は分けない (分けると貼り付けで見つからない)。
+    範囲削除と、囲んで選んだものの移動で使う。ページは書き換えない。範囲に丸ごと入るもの・`skip` の
+    要素・切り取り待ちの線は切らない (切り取り待ちを切ると、貼り付けで見つからない)。
     """
-    gone: List[Element] = []
     cuts: List[_RegionCut] = []
     kept = 0
-    pending = _cut_pending(s, pg)
+    skip = skip | _cut_pending(s, pg)
     for el in pg.live_elements():
-        if isinstance(el, TextElement) or not rect.picks(el.bbox):
+        if isinstance(el, TextElement) or el.id in skip:
             continue
-        if rect.contains(el.bbox):
-            gone.append(el)
+        over = [a for a in areas if a.picks(el.bbox)]
+        if not over or any(a.contains(el.bbox) for a in over):
             continue
-        if el.id in pending:
-            continue
-        cut = region_cut.cut_out(el, rect, new_element_id)
+        cut = region_cut.cut_out(el, over, new_element_id)
         if cut is None:
             kept += 1
         elif cut[1]:
-            cuts.append((el, cut[0]))
-            gone += cut[1]
-    added = sum(len(pieces) - 1 for _el, pieces in cuts)
-    if cuts and len(pg.elements) + added > pdf_engine.MAX_PAGE_ELEMENTS:
-        raise ValueError(_TOO_MANY_RULES)
-    return gone, cuts, kept
+            cuts.append((el, *cut))
+    return cuts, kept
+
+
+def _cuts_fit(pg: Page, cuts: List[_RegionCut]) -> bool:
+    """切った片を足しても、ページの要素数の上限に収まるか。"""
+    added = sum(len(pieces) - 1 for _el, pieces, _inside in cuts)
+    return len(pg.elements) + added <= pdf_engine.MAX_PAGE_ELEMENTS
+
+
+def _is_swept(el: Element, rect: Rect, text_only: bool) -> bool:
+    """範囲削除で丸ごと消す要素か。文字は少しでもかかれば、ほかは範囲に丸ごと入れば消す。"""
+    if isinstance(el, TextElement):
+        return rect.picks(el.bbox)
+    return not text_only and rect.contains(el.bbox)
 
 
 def _rpc_deleteRegion(s: WebSession, args: dict) -> dict:
@@ -156,19 +164,14 @@ def _rpc_deleteRegion(s: WebSession, args: dict) -> dict:
     if rect is None:
         raise ValueError("範囲を指定してください。")
     text_only = _bool_arg(args, "textOnly", default=True)
-    gone = [
-        e
-        for e in pg.live_elements()
-        if isinstance(e, TextElement) and rect.picks(e.bbox)
-    ]
-    cuts: List[_RegionCut] = []
-    kept = 0
-    if not text_only:
-        shapes, cuts, kept = _shapes_in_region(s, pg, rect)
-        gone += shapes
+    cuts, kept = ([], 0) if text_only else _cut_through(s, pg, [rect], set())
+    if cuts and not _cuts_fit(pg, cuts):
+        raise ValueError(_TOO_MANY_RULES)
+    gone = [e for e in pg.live_elements() if _is_swept(e, rect, text_only)]
+    gone += [piece for _el, _pieces, inside in cuts for piece in inside]
     if gone:
         with s.undo.macro():
-            for el, pieces in cuts:
+            for el, pieces, _inside in cuts:
                 s.undo.push(ExplodeRuleCommand(pg, el, pieces))
             s.undo.push(DeleteCommand(pg, gone))
         _drop_cut(s, pg)
@@ -255,18 +258,20 @@ def _clamp_move(u: Rect, pg: Page, dx: float, dy: float) -> Tuple[float, float]:
 def _rpc_moveElements(s: WebSession, args: dict) -> dict:
     """選んだ要素を平行移動する (Undo 可)。ページ外へ出る分は丸め、実際の量を返す。
 
-    表の中の文字なら、囲むセルの枠も切り出して一緒に動かす (`_detach_frames`)。`noFrames: true`
-    (Alt を押しながらの移動) なら枠は付けない。`elIds` は一緒に動いた枠の id (画面が選択へ
-    加える)、`bbox` は動いた後の全体の箱。
+    表の中の文字なら、囲むセルの枠も切り出して一緒に動かす (`_detach_frames`)。枠が無ければ、
+    `areas` (囲んで選んだ範囲) の中の線を切り出して一緒に動かす。`noFrames: true` (Alt を押し
+    ながらの移動) なら、どちらも付けない。`elIds` は一緒に動いた枠や線の id (画面が選択へ加える)、
+    `bbox` は動いた後の全体の箱。
     """
     pg = _movable_page(s, args)
     dx = _num_arg(args.get("dx"))
     dy = _num_arg(args.get("dy"))
     els = _selected_elements(pg, args)
     no_frames = _bool_arg(args, "noFrames", default=False)
-    plan = _FramePlan() if no_frames else _plan_frames(s, pg, els)
+    areas = parse_areas(args, pg)
+    plan = _FramePlan() if no_frames else _plan_lines(s, pg, els, areas)
     # 丸めは切り出す前に、切り出す予定の枠も含めて求める (0 になったら、枠も切らない)
-    dx, dy = _clamp_move(_union_bbox(els + _moving_pieces(plan)), pg, dx, dy)
+    dx, dy = _clamp_move(_extent(els, plan), pg, dx, dy)
     if dx == 0 and dy == 0:
         return {"dx": 0, "dy": 0}
     MoveCommand(pg, els, dx, dy)  # 動かせない要素なら、枠を切る前にここで ValueError
@@ -288,7 +293,8 @@ def _rpc_moveElements(s: WebSession, args: dict) -> dict:
 class _FramePlan:
     """枠を切り出す計画。`cuts` は (罫線, 元の場所に残る片, 動かす片)。片は `cell_frame.split_rule` が
     返したもの。セルの塗りは切らずに丸ごと動かすので (塗り, [], [塗り]) の行で入れ、線より前に
-    置く (`_plan_frames`)。`marks` は (罫線, 印 `frame_for` だけを替えた写し) で、古い枠の印を外す
+    置く (`_plan_frames`)。囲んだ範囲の線 (`_plan_enclosed`) も、`explode` で分けた片を同じ形の行で
+    入れる。`marks` は (罫線, 印 `frame_for` だけを替えた写し) で、古い枠の印を外す
     (`cell_frame.stale_marks`)。`explode` は、切る前に線に分けるパスや矩形と、その片。"""
 
     cuts: List[Tuple[Element, List[Element], List[Element]]] = dataclasses.field(
@@ -298,6 +304,43 @@ class _FramePlan:
     # (パスや枠線付きの矩形, 片)。切る前に線に分ける (`cell_frame.split_drawn`)
     explode: List[Tuple[Element, List[Element]]] = dataclasses.field(
         default_factory=list
+    )
+    enclosed: bool = False  # 動かす片が、枠でなく囲んだ範囲の線か (`_plan_enclosed`)
+
+
+def _plan_lines(
+    s: WebSession, pg: Page, els: List[Element], areas: List[Rect]
+) -> _FramePlan:
+    """選んだ文字と一緒に動かす線の計画。セルの枠を先に探し、無ければ囲んだ範囲の線を切り出す。
+
+    枠がもう選択に入っているとき (セルや箱を枠ごと囲んだ) も、囲んだ範囲では切らない。囲みに少し
+    かかった隣のセルの線まで切ってしまうため。
+    """
+    plan = _plan_frames(s, pg, els)
+    if plan.cuts or not areas or cell_frame.has_framed_text(els):
+        return plan
+    return _plan_enclosed(s, pg, els, areas) or plan
+
+
+def _plan_enclosed(
+    s: WebSession, pg: Page, els: List[Element], areas: List[Rect]
+) -> Optional[_FramePlan]:
+    """囲んだ範囲 `areas` を通る線を、範囲の境目で切り出す計画 (縦線の無い表の列を動かすときなど)。
+
+    切り方は範囲削除と同じ (`_cut_through`)。範囲に丸ごと入る線は、選択に入っているので切らない
+    (入っていなければ、利用者が Ctrl+クリックで外したもの)。文字を選んでいない、選んだ文字が
+    範囲に無い (先に別の所へ動かした)、切る線が無い、片を足すとページの要素数の上限を超える、の
+    どれかなら None (文字だけ動く)。
+    """
+    texts = [e for e in els if isinstance(e, TextElement)]
+    areas = [a for a in areas if any(a.picks(t.bbox) for t in texts)]
+    cuts, _kept = _cut_through(s, pg, areas, {e.id for e in els})
+    if not cuts or not _cuts_fit(pg, cuts):
+        return None
+    return _FramePlan(
+        cuts=[(piece, [], [piece]) for *_, inside in cuts for piece in inside],
+        explode=[(el, pieces) for el, pieces, _inside in cuts],
+        enclosed=True,
     )
 
 
@@ -430,6 +473,12 @@ def _with_marks(rule: Element, marks: frozenset) -> Element:
 def _moving_pieces(plan: _FramePlan) -> List[Element]:
     """計画のうち、動かす片 (位置を測るためのもの。元の id の片は、まだ元の要素とは別物)。"""
     return [p for _rule, _stays, moves in plan.cuts for p in moves]
+
+
+def _extent(els: List[Element], plan: _FramePlan) -> Rect:
+    """ページに収める箱。選んだ要素と、付いてくる枠を囲む。囲んだ範囲の線は数えない (紙の端まで届く
+    線があると、文字まで動かなくなる)。"""
+    return _union_bbox(els + ([] if plan.enclosed else _moving_pieces(plan)))
 
 
 def _detach_frames(s: WebSession, pg: Page, plan: _FramePlan) -> List[Element]:
@@ -587,7 +636,9 @@ def _set_clipboard(s: WebSession, kind: str, args: dict) -> dict:
     # copy はこの時点の写しを持つ (あとで元を編集しても貼る中身は変わらない)。
     snapshot = [copy.deepcopy(e) for e in els] if kind == "copy" else []
     file_id = s.docs[int_arg(args["fileIndex"])].file_id
-    s.clipboard = Clipboard(kind, file_id, pg, [e.id for e in els], snapshot)
+    ids, box = [e.id for e in els], _union_bbox(els)
+    areas = parse_areas(args, pg)
+    s.clipboard = Clipboard(kind, file_id, pg, ids, snapshot, areas, box)
     return {}
 
 
@@ -618,10 +669,11 @@ def _paste_cut(s: WebSession, clip: Clipboard, dst: Page) -> dict:
     if dst is clip.page:
         s.clipboard = None
         return {"elIds": [], "cleared": True}
-    # 表の中の文字なら、セルの枠も切り出して持っていく (`_rpc_moveElements` と同じ)
-    plan = _plan_frames(s, clip.page, els)
+    # セルの枠か、囲んだ範囲の線も切り出して持っていく (`_rpc_moveElements` と同じ)
+    areas = clip.areas if _union_bbox(els) == clip.box else []
+    plan = _plan_lines(s, clip.page, els, areas)
     _check_paste_room(dst, len(els) + len(_moving_pieces(plan)))
-    dx, dy = fit_move(_union_bbox(els + _moving_pieces(plan)), dst, 0.0, 0.0)
+    dx, dy = fit_move(_extent(els, plan), dst, 0.0, 0.0)
     TransferCommand(
         clip.page, dst, els, dx, dy
     )  # 動かせない要素なら、枠を切る前に ValueError

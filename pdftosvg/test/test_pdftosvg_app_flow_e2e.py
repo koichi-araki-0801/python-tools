@@ -1763,6 +1763,100 @@ def test_delete_key_yields_to_a_drag_and_to_text_fields(e2e_page, vector_pdf):
     expect(drawn).to_have_count(total)
 
 
+@pytest.fixture(scope="module")
+def open_table_pdf(tmp_path_factory):
+    """縦線の無い表 (横線 3 本は x 40..260) に、数字の列が 2 つあるページと、線の無いページの PDF。"""
+    path = tmp_path_factory.mktemp("open-table") / "open_table.pdf"
+    doc = pymupdf.open()
+    pg = doc.new_page(width=400, height=200)
+    for y in (60, 80, 100):
+        pg.draw_line((40, y), (260, y), color=(0, 0, 0), width=0.5)
+    for x, y in ((120, 74), (120, 94), (210, 74), (210, 94)):
+        pg.insert_text((x, y), f"{x}{y}", fontsize=10)
+    # `_goto_page_in_step3` が待つ文字
+    doc.new_page(width=400, height=200).insert_text((40, 40), "Value 123", fontsize=10)
+    doc.save(str(path))
+    doc.close()
+    return path
+
+
+def _h_lines(page):
+    """ページの横線の [左端, 右端] を、左からの順で。"""
+    return page.locator("#trim-stage svg line[data-el]").evaluate_all(
+        """els => els.map(e => [e.x1.baseVal.value, e.x2.baseVal.value].map(Math.round))
+              .sort((a, b) => a[0] - b[0])"""
+    )
+
+
+def test_enclosed_rules_follow_the_column(e2e_page, open_table_pdf):
+    """囲んで動かすと、囲んだ範囲の横線も動く。取り消してから動かし直しても、囲み足しても付いてくる。"""
+    page = e2e_page
+    goto_step3(page, open_table_pdf)
+    lines = page.locator("#trim-stage svg line[data-el]")
+    page.click('[data-tool="move"]')
+    drag_region(page, 200, 50, 250, 110)
+    _wait_sel(page, 2)
+    page.keyboard.press("Shift+ArrowRight")
+    expect(lines).to_have_count(9)
+    page.keyboard.press("Shift+ArrowRight")  # 付いてきた線は選択に入っている
+    page.wait_for_function(
+        """() => [...document.querySelectorAll('#trim-stage svg line[data-el]')]
+                 .filter(e => Math.abs(e.x1.baseVal.value - 220) < 1.5).length === 3"""
+    )
+    want = [[40, 200]] * 3 + [[220, 270]] * 3 + [[250, 260]] * 3
+    for got, ends in zip(_h_lines(page), want, strict=True):
+        assert got == pytest.approx(ends, abs=1.5)
+
+    page.keyboard.press("Control+z")
+    page.keyboard.press("Control+z")
+    expect(lines).to_have_count(3)
+    _wait_sel(page, 2)
+    page.keyboard.press("Shift+ArrowRight")
+    expect(lines).to_have_count(9)
+    page.keyboard.press("Control+z")
+    expect(lines).to_have_count(3)
+    page.keyboard.press("Escape")
+    drag_region(page, 110, 50, 160, 110)
+    _wait_sel(page, 2)
+    page.keyboard.down("Control")
+    drag_region(page, 200, 50, 250, 110)
+    page.keyboard.up("Control")
+    _wait_sel(page, 4)
+    page.keyboard.press("Shift+ArrowDown")
+    expect(lines).to_have_count(3 * 5)
+
+
+def test_enclosed_rules_go_with_cut_and_paste(e2e_page, open_table_pdf):
+    page = e2e_page
+    goto_step3(page, open_table_pdf)
+    page.click('[data-tool="move"]')
+    drag_region(page, 200, 50, 250, 110)
+    _wait_sel(page, 2)
+    page.keyboard.press("Control+x")
+    expect(page.locator("#btn-paste")).to_be_enabled()
+    _goto_page_in_step3(page, 1)
+    page.keyboard.press("Control+v")
+    expect(page.locator("#trim-stage svg line[data-el]")).to_have_count(3)
+
+
+@pytest.mark.parametrize("how", ["alt", "click"])
+def test_enclosed_area_is_dropped(e2e_page, open_table_pdf, how):
+    """Alt で文字だけを動かした後と、囲んだ文字をクリックで選び直した後は、線を切らない。"""
+    page = e2e_page
+    goto_step3(page, open_table_pdf)
+    page.click('[data-tool="move"]')
+    drag_region(page, 200, 50, 250, 82)
+    _wait_sel(page, 1)
+    if how == "alt":
+        page.keyboard.press("Alt+ArrowRight")
+    else:
+        page.mouse.click(*_center(page.locator("#trim-stage .move-box")))
+    x = page.evaluate("() => window.__state.moveSel.limit.x")
+    page.keyboard.press("Shift+ArrowRight")
+    page.wait_for_function("(x) => window.__state.moveSel.limit.x > x + 9", arg=x)
+    assert len(_sel_ids(page)) == 1  # 線を切っていれば、選択に加わっている
+
+
 def test_shift_drag_moves_straight(e2e_page, vector_pdf):
     page = e2e_page
     goto_step3(page, vector_pdf)

@@ -25,7 +25,7 @@ import {
 } from "./rect-overlay.js";
 import { initTextEdit, syncTextForm, hasPendingText } from "./text-edit.js";
 import {
-  initMove, drawMoveOverlay, refitMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, selectAll, clickSelect, reselect, reserve, selectionMark, selectedIds, textFormIds, refreshSel, pendingIds, turnSel,
+  initMove, drawMoveOverlay, refitMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, selectAll, clickSelect, reselect, reserve, selectionMark, selectedIds, textFormIds, refreshSel, pendingIds, undoneAreas, turnSel,
   editableTextIds, isMoveActive, afterMoves, resetPercent, clearMoveSel, handleMoveKey,
   cutSel, copySel, pasteHere, dropClipboard, paintCutMarks, handleClipKey, syncClipButtons,
 } from "./move.js";
@@ -633,7 +633,7 @@ import {
       "「枠線」「文字追加」はドラッグした範囲に追加します。",
       "辺のつまみは縦か横だけ、四隅のつまみは縦横を一緒に伸ばせます。",
       "2 行以上の文字は、左右の辺で行を分け直せます。",
-      "表の中の文字を動かすと、マスの罫線と背景の色も一緒に動きます。Alt を押しながら動かすと、文字だけが動きます。",
+      "表の中の文字を動かすと、マスの罫線と背景の色も一緒に動きます。縦線の無い表は、列を囲んで動かすと、囲んだ範囲の線も一緒に動きます。Alt を押しながら動かすと、文字だけが動きます。",
       "辞書で置き換えた文字は「すべてのページの同じ文字に適用」で、全ページの同じ文字をまとめて直せます。",
       "Delete で削除できます。「選んで編集」では、Ctrl+A で全部選択、Shift を押しながら引くとまっすぐ動かせます。",
     ],
@@ -1282,12 +1282,13 @@ import {
     if (!S.TOTAL) { return; }
     await afterMoves(function () {}); // ためた矢印キーの移動は、選択を解く前に済ませる
     var cur = S.PAGES[S.page], key = pkey(), ids = pendingIds();
+    var areas = kind === "undo" ? undoneAreas() : []; // やり直すと、文字は囲んだ範囲から離れる
     clearMoveSel();
-    if (ids.length) { reserve(ids); } // 描き直しを待つ間の Esc・Delete・続けての Ctrl+Z にも、同じ選択を使う
+    if (ids.length) { reserve(ids, areas); } // 描き直しを待つ間の Esc・Delete・続けての Ctrl+Z にも、同じ選択を使う
     var mark = selectionMark();
     var res = await rpc(kind);
     await afterEdit();
-    if (key === pkey()) { reselect(ids, mark); }
+    if (key === pkey()) { reselect(ids, mark, { areas: areas }); }
     var others = (res.pages || []).filter(function (p) {
       return !cur || p.fileIndex !== cur.fileIndex || p.pageInFile !== cur.pageInFile;
     });

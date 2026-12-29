@@ -420,10 +420,10 @@ _Row = Tuple[float, int, _Line]
 _CORNER_REACH_PT = _DRAWN_RULE_MAX_PT / 2 + _CORNER_PT + _EPS
 
 
-def _page_lines(page: Page) -> List[_Line]:
+def _lines_of(els: Iterable[Element]) -> List[_Line]:
     return [
         (el, vertical, r)
-        for el in page.live_elements()
+        for el in els
         for vertical in (False, True)
         for r in rule_lines(el, vertical)
     ]
@@ -492,7 +492,7 @@ class _PageRules:
 
     @classmethod
     def of(cls, page: Page, moving_ids: Set[int]) -> "_PageRules":
-        lines = _Lines(enumerate(_page_lines(page)))
+        lines = _Lines(enumerate(_lines_of(page.live_elements())))
         moving = lines.only(lambda el: el.id in moving_ids)
         framed = lines.only(lambda el: bool(_frame_for(el)))
         return cls(lines, moving, framed, (page.width_pt, page.height_pt))
@@ -738,6 +738,16 @@ def cells_for(page: Page, moving: Sequence[Element]) -> List[_Cell]:
             )
         )
     return out
+
+
+def has_framed_text(els: Sequence[Element]) -> bool:
+    """`els` の中に、`els` の罫線で四辺を囲まれた文字があるか (セルや箱を、枠ごと選んだとき)。"""
+    lines = _Lines(enumerate(_lines_of(els)))
+    return any(
+        all(next(_hits(lines, e.bbox, side), None) for side in _SIDES)
+        for e in els
+        if isinstance(e, TextElement)
+    )
 
 
 def _is_backdrop(el: Element) -> bool:
