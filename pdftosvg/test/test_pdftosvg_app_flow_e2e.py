@@ -2813,7 +2813,11 @@ def test_join_badge_stays_on_one_line(e2e_page):
     page.click("#dict-add")
     badges = page.locator("#dict-rows .join-badge")
     expect(badges).to_have_count(len(words))
-    lines = badges.evaluate_all("(bs) => bs.map((b) => b.getClientRects().length)")
+    # 追加の後に一覧がもう一度描き直されるので、要素を取るのと測るのを 1 回で済ませる
+    lines = page.evaluate(
+        """() => Array.from(document.querySelectorAll('#dict-rows .join-badge'))
+            .map((b) => b.getClientRects().length)"""
+    )
     assert lines == [1] * len(words)
     # 次の行へ送られた印は、語の左端に揃う
     off = page.evaluate(
