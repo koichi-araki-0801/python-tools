@@ -629,7 +629,7 @@ import {
     normal: [
       "文字や線をクリックすると、文字の修正・移動・拡大縮小・回転・削除ができます。",
       "「選んで編集」では、ドラッグで囲んだものをまとめて選べます。大きな枠や画像も、囲んで選びます。",
-      "「範囲削除」はドラッグした範囲の文字を削除します。",
+      "「範囲削除」はドラッグした範囲の文字と線を削除します。",
       "「枠線」「文字追加」はドラッグした範囲に追加します。",
       "辺のつまみは縦か横だけ、四隅のつまみは縦横を一緒に伸ばせます。",
       "2 行以上の文字は、左右の辺で行を分け直せます。",
@@ -849,22 +849,30 @@ import {
 
   /** 囲んだ範囲 `rect` に、枠線・文字を置く (`mode` は "border" | "cover")。ほかのツールは範囲の中を消す */
   async function applyRegion(mode, rect) {
-    var pg = S.PAGES[S.page], noText = false;
+    var pg = S.PAGES[S.page], all = S.cropAll, notice = "";
     try {
       if (mode === "border") {
         await rpc("addBorder", pageArgs(pg, { rect: rect, color: S.borderColor, width: S.borderWidth }));
       } else if (mode === "cover") {
         await rpc("addCover", pageArgs(pg, { rect: rect, text: S.coverText, coverBox: S.coverBox || !S.coverText }));
       } else {
-        var del = await rpc("deleteRegion", pageArgs(pg, { rect: rect, textOnly: !S.cropAll }));
-        noText = !S.cropAll && del && del.deleted === 0;
+        var del = await rpc("deleteRegion", pageArgs(pg, { rect: rect, textOnly: !all }));
+        notice = deleteNotice(del, all);
       }
     } catch (err) {
       toast(errText(err, "操作に失敗しました"), "error");
       return;
     }
     await afterEdit();
-    if (noText) { toast("文字がありません（線や図形も消すときはチェックを入れてください）"); }
+    if (notice) { toast(notice); }
+  }
+
+  /** 範囲削除の結果 `del` を伝える文。消えたことが画面で分かるときは空。`all` は線や図形も消すか */
+  function deleteNotice(del, all) {
+    if (del.kept) { return "範囲からはみ出す図形のうち、切れないものは残しました"; }
+    if (del.deleted) { return ""; }
+    return all ? "範囲の中に、消せるものがありません"
+      : "文字がありません（線や図形も消すときはチェックを入れてください）";
   }
 
   /** 手順 3 の編集・Undo・Redo のあとの後始末。編集が成立しうる経路 (ツールのドラッグ・

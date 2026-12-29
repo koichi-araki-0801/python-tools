@@ -102,33 +102,77 @@ def _rpc_restoreElements(s: WebSession, args: dict) -> dict:
     return {}
 
 
-def _bbox_hits(bbox: Rect, rect: Rect) -> bool:
-    """要素の箱が矩形 `rect` に重なるか。点 (大きさ 0) は、中に入っていれば拾う。"""
-    if bbox.w == 0 and bbox.h == 0:
-        return rect.touches(bbox)
-    return bbox.intersects(rect)
+_TOO_MANY_RULES = (
+    "線が多すぎて、囲んだ分だけを切れません。"
+    "「線や図形も消す」のチェックを外すと、文字だけを消せます。"
+)
+
+
+# 囲んだ分を切り取る罫線: (元の要素, 差し替える片の並び)
+_RegionCut = Tuple[Element, List[Element]]
+
+
+def _shapes_in_region(
+    s: WebSession, pg: Page, rect: Rect
+) -> Tuple[List[Element], List[_RegionCut], int]:
+    """範囲削除で消す文字以外の要素 (切り取る片を含む) と、切り取る罫線と、切れずに残す線の数。
+
+    ページは書き換えない。切り取り待ちの線は分けない (分けると貼り付けで見つからない)。
+    """
+    gone: List[Element] = []
+    cuts: List[_RegionCut] = []
+    kept = 0
+    pending = _cut_pending(s, pg)
+    for el in pg.live_elements():
+        if isinstance(el, TextElement) or not rect.picks(el.bbox):
+            continue
+        if rect.contains(el.bbox):
+            gone.append(el)
+            continue
+        if el.id in pending:
+            continue
+        cut = cell_frame.cut_out(el, rect, new_element_id)
+        if cut is None:
+            kept += 1
+        elif cut[1]:
+            cuts.append((el, cut[0]))
+            gone += cut[1]
+    added = sum(len(pieces) - 1 for _el, pieces in cuts)
+    if cuts and len(pg.elements) + added > pdf_engine.MAX_PAGE_ELEMENTS:
+        raise ValueError(_TOO_MANY_RULES)
+    return gone, cuts, kept
 
 
 def _rpc_deleteRegion(s: WebSession, args: dict) -> dict:
-    """ドラッグした矩形に重なる live 要素をまとめて削除する (範囲削除)。
+    """ドラッグした矩形の中を消す (範囲削除)。文字は、少しでもかかれば消す。
 
-    ``textOnly`` (省略時 true) が true なら文字 (TextElement) だけを消し、罫線・図形・
-    手動の枠線は残す。false なら範囲内の全要素を消す。
+    ``textOnly`` (省略時 true) が true なら、文字 (TextElement) だけを消す。false なら、線・図形・画像も
+    消すが、範囲の外は変えない。矩形に丸ごと入るものは消し、はみ出す罫線は囲んだ分だけを切り取り
+    (`cell_frame.cut_out`)、はみ出す塗りと画像は残す (ページの背景やスキャン画像を失わないため)。
+    はみ出していて切れない線も残し、その数を ``kept`` で返す。
     """
     pg = page_arg(s, args)
     rect = parse_rect_arg(args, "rect", pg, inside_page=False)
     if rect is None:
         raise ValueError("範囲を指定してください。")
     text_only = _bool_arg(args, "textOnly", default=True)
-    els = [
+    gone = [
         e
         for e in pg.live_elements()
-        if _bbox_hits(e.bbox, rect) and (not text_only or isinstance(e, TextElement))
+        if isinstance(e, TextElement) and rect.picks(e.bbox)
     ]
-    if els:
-        s.undo.push(DeleteCommand(pg, els))
+    cuts: List[_RegionCut] = []
+    kept = 0
+    if not text_only:
+        shapes, cuts, kept = _shapes_in_region(s, pg, rect)
+        gone += shapes
+    if gone:
+        with s.undo.macro():
+            for el, pieces in cuts:
+                s.undo.push(ExplodeRuleCommand(pg, el, pieces))
+            s.undo.push(DeleteCommand(pg, gone))
         _drop_cut(s, pg)
-    return {"deleted": len(els)}
+    return {"deleted": len(gone), "kept": kept}
 
 
 def _movable_page(s: WebSession, args: dict) -> Page:

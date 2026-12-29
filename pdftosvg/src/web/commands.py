@@ -107,8 +107,8 @@ class AddElementsCommand:
 
 
 class ExplodeRuleCommand:
-    """パスや枠線付きの矩形 `el` を、ページの並びの同じ位置で片 `parts` に置き換える
-    (`model/cell_frame.py` の `split_drawn`)。取り消しで `el` (同じ id) に戻す。
+    """パスや枠線付きの矩形・罫線 `el` を、ページの並びの同じ位置で片 `parts` に置き換える
+    (`model/cell_frame.py` の `split_drawn`・`cut_out`)。取り消しで `el` (同じ id) に戻す。
 
     1 つのマクロに何本も積むので、置き換える位置は作るときの番号でなく、実行するときに要素そのもの
     で探す (前に積んだ置き換えで番号がずれるため)。`parts` は空でもよい (片が全部、隣の要素の片と

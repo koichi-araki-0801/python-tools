@@ -122,6 +122,11 @@ _TEXT_CHANGES = {"text": "直した", "family": "Meiryo", "size": 14, "bold": Tr
 _OPERATIONS = {
     "delete": (None, "applyDelete", lambda s: {"elIds": _ids(s, 0, 3)}),
     "delete region": (None, "deleteRegion", lambda s: {"rect": _BOX}),
+    "cut region": (
+        _boxed,
+        "deleteRegion",
+        lambda s: {"rect": {"x": 60, "y": 130, "w": 20, "h": 60}, "textOnly": False},
+    ),
     "restore": (_deleted, "restoreElements", lambda s: {"elIds": _ids(s, 2)}),
     "replace": (None, "reapplyDictPage", lambda s: {}),
     "revert replace": (_replaced, "revertDictMatch", lambda s: {"elId": _ids(s, 0)[0]}),

@@ -2350,11 +2350,12 @@ def _wait_page_remounted(page):
 
 
 def test_delete_region(e2e_page, vector_pdf):
-    """範囲削除は文字だけを消し、「線や図形も消す」にチェックを入れると線や図形も消す。"""
+    """「線や図形も消す」のチェックを外すと文字だけを、入れると線や図形も消す。"""
     page = e2e_page
     goto_step3(page, vector_pdf)
     page.click('[data-tool="crop"]')
     expect(page.locator("#crop-opts")).to_be_visible()
+    page.uncheck("#crop-all")
     before = _page_element_tags(page)
     rules = [t for t in before if t != "text"]
     assert rules and len(rules) < len(before)
@@ -2374,6 +2375,31 @@ def test_delete_region(e2e_page, vector_pdf):
     expect(page.locator("#trim-stage svg [data-el]")).to_have_count(0)
     _wait_page_remounted(page)
     assert _page_element_tags(page) == []
+
+    drag_region(page, 30, 30, 280, 175)
+    expect(page.locator("#toast")).to_contain_text("消せるものがありません")
+
+
+def test_delete_region_leaves_rules_outside(e2e_page, vector_pdf):
+    """最初から線も消す。範囲からはみ出す線は囲んだ分だけ消え、切れない枠線は残して知らせる。"""
+    page = e2e_page
+    goto_step3(page, vector_pdf)
+    page.click('[data-tool="crop"]')
+    expect(page.locator("#crop-all")).to_be_checked()
+    drag_region(page, 100, 90, 200, 110)  # 横線 (x 40..260) の真ん中
+    expect(page.locator("#trim-stage svg line[data-el]")).to_have_count(2)
+    ends = page.locator("#trim-stage svg line[data-el]").evaluate_all(
+        "els => els.map(e => [e.x1.baseVal.value, e.x2.baseVal.value])"
+    )
+    for got, want in zip(sorted(ends), [[40, 100], [200, 260]]):
+        assert got == pytest.approx(want, abs=1.5)
+
+    page.click('[data-tool="border"]')
+    drag_region(page, 150, 20, 250, 60)
+    expect(page.locator("#trim-stage .border-box")).to_have_count(1)
+    page.click('[data-tool="crop"]')
+    drag_region(page, 200, 10, 280, 40)
+    expect(page.locator("#toast")).to_contain_text("切れないものは残しました")
 
 
 # ── 書き出しの形式 (SVG / PDF) ──

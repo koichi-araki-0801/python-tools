@@ -76,7 +76,11 @@ _CELL = {"x": 5, "y": 98, "w": 80, "h": 20}
     "args,deleted",
     [
         ({"rect": _CELL}, ["cell"]),  # 表の罫線は残す
-        ({"rect": _CELL, "textOnly": False}, ["cell", "line", "bar", "path"]),
+        # 丸ごと入るものは、種類を問わず消す
+        (
+            {"rect": {"x": 0, "y": 0, "w": 200, "h": 300}, "textOnly": False},
+            ["cell", "line", "bar", "path", "image", "cover", "border"],
+        ),
         # 手で置いた文字は消し、手で置いた枠線は残す
         ({"rect": {"x": 0, "y": 140, "w": 100, "h": 40}}, ["cover"]),
         ({"rect": {"x": 28, "y": 120, "w": 20, "h": 4}}, []),  # 罫線しか無い
@@ -94,13 +98,143 @@ def test_delete_region(args, deleted):
         "line": LineElement(bbox=Rect(0, 105, 100, 0), x0=0, y0=105, x1=100, y1=105),
         "bar": RectElement(bbox=bar, rect=bar, fill="#000"),
         "path": PathElement(bbox=Rect(40, 95, 0, 30), d="M40 95 L40 125"),
+        "image": ImageElement(bbox=Rect(150, 200, 20, 20), rect=Rect(150, 200, 20, 20)),
         "cover": cover,
         "border": RectElement(bbox=border, rect=border, manual_border=True),
     }
     s = open_session(Page(0, 200, 300, elements=list(els.values())))
-    assert call(s, "deleteRegion", **args) == {"deleted": len(deleted)}
+    assert call(s, "deleteRegion", **args) == {"deleted": len(deleted), "kept": 0}
     assert [name for name, el in els.items() if el.deleted] == deleted
     assert s.undo.canUndo() == bool(deleted)
+
+
+_AREA = {"x": 80, "y": 90, "w": 40, "h": 40}  # x 80..120、y 90..130
+
+
+def _segment(x0, y0, x1, y1, **kw):
+    box = Rect.from_xyxy(min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
+    return LineElement(bbox=box, x0=x0, y0=y0, x1=x1, y1=y1, **kw)
+
+
+def _box(x0, y0, x1, y1, **kw):
+    box = Rect.from_xyxy(x0, y0, x1, y1)
+    return RectElement(bbox=box, rect=box, **kw)
+
+
+def _drawn(d, x0, y0, x1, y1, **kw):
+    return PathElement(bbox=Rect.from_xyxy(x0, y0, x1, y1), d=d, **kw)
+
+
+def _corners(els):
+    return sorted(
+        tuple(round(v, 2) for v in (b.x, b.y, b.x1, b.y1))
+        for b in (e.bbox for e in els)
+    )
+
+
+_TWO_RULES = "M20 100 L180 100 M20 120 L180 120"
+_CURVED = "M20 100 L170 100 C180 100 180 110 180 120"
+_ROUNDED = "M40 20 L160 20 C180 20 180 40 180 40 L180 200 L20 200 L20 20 Z"
+_MERGED = "M70 100 L90 100 L90 101 L70 101 Z M150 100 L154 100 L154 104 L150 104 Z"
+_SQUARES = "M90 100 L94 100 L94 104 L90 104 Z M150 100 L154 100 L154 104 L150 104 Z"
+_FILL = {"stroke": None, "fill": "#ccc"}
+
+
+@pytest.mark.parametrize(
+    "el,left,kept",
+    [
+        # 範囲からはみ出す罫線は、囲んだ分だけ消える
+        (_segment(20, 100, 180, 100), [(20, 100, 80, 100), (120, 100, 180, 100)], 0),
+        (_segment(100, 180, 100, 20), [(100, 20, 100, 90), (100, 130, 100, 180)], 0),
+        (_segment(20, 100, 100, 100, dash=Dash((2, 2))), [(20, 100, 80, 100)], 0),
+        (
+            _box(20, 100, 180, 100.5, **_FILL),
+            [(20, 100, 80, 100.5), (120, 100, 180, 100.5)],
+            0,
+        ),
+        (
+            _drawn(_TWO_RULES, 20, 100, 180, 120),
+            [
+                (20, 100, 80, 100),
+                (20, 120, 80, 120),
+                (120, 100, 180, 100),
+                (120, 120, 180, 120),
+            ],
+            0,
+        ),
+        (
+            _box(100, 60, 180, 110),  # 左の辺と下の辺が範囲にかかる枠
+            [
+                (100, 60, 100, 90),
+                (100, 60, 180, 60),
+                (120, 110, 180, 110),
+                (180, 60, 180, 110),
+            ],
+            0,
+        ),
+        (_segment(90, 100, 110, 100), [], 0),  # 丸ごと入る
+        # 範囲に線が入らなければ、元の要素のまま (分けない)
+        (_box(20, 20, 180, 180), [(20, 20, 180, 180)], 0),
+        (_box(20, 20, 180, 180, manual_border=True), [(20, 20, 180, 180)], 0),
+        (_segment(20, 100, 80.05, 100), [(20, 100, 80.05, 100)], 0),
+        # 塗りと画像は残す (背景やスキャン画像を失わない)
+        (_box(20, 95, 180, 125, **_FILL), [(20, 95, 180, 125)], 0),
+        (_drawn(_SQUARES, 90, 100, 154, 104, **_FILL), [(90, 100, 154, 104)], 0),
+        (
+            ImageElement(bbox=Rect(0, 0, 200, 300), rect=Rect(0, 0, 200, 300)),
+            [(0, 0, 200, 300)],
+            0,
+        ),
+        (_box(20, 100, 180, 102.5, **_FILL), [(20, 100, 180, 102.5)], 0),
+        (_drawn(_ROUNDED, 20, 20, 180, 200), [(20, 20, 180, 200)], 0),
+        # 切れない線は残して、数を返す
+        (_drawn(_MERGED, 70, 100, 154, 104, **_FILL), [(70, 100, 154, 104)], 1),
+        (_segment(20, 95, 180, 125), [(20, 95, 180, 125)], 1),
+        (_drawn(_CURVED, 20, 100, 180, 120), [(20, 100, 180, 120)], 1),
+        (_box(100, 60, 180, 110, manual_border=True), [(100, 60, 180, 110)], 1),
+    ],
+    ids="rule vertical dashed thin-fill path frame inside around around-manual graze"
+    " band squares image thick-fill around-rounded merged-squares slanted curved manual".split(),
+)
+def test_delete_region_cuts_rules(el, left, kept):
+    """「線や図形も消す」では囲んだ中だけが消え、外は変わらない。取り消しで元の要素に戻る。"""
+    s = open_session(Page(0, 200, 300, elements=[el]))
+    pg = s.docs[0].pages[0]
+    before = _corners([el])
+    out = call(s, "deleteRegion", rect=_AREA, textOnly=False)
+    assert _corners(pg.live_elements()) == left
+    assert out["kept"] == kept
+    assert s.undo.canUndo() == (left != before) == bool(out["deleted"])
+    s.undo.undo()
+    assert pg.elements == [el] and not el.deleted and _corners([el]) == before
+
+
+def test_delete_region_restores_a_cut_piece_from_the_list():
+    s = open_session(Page(0, 200, 300, elements=[_segment(20, 100, 180, 100)]))
+    call(s, "deleteRegion", rect=_AREA, textOnly=False)
+    (row,) = call(s, "removedList")["removed"]
+    assert row["label"] == "罫線"
+    call(s, "restoreElements", elIds=[row["elId"]])
+    assert (80, 100, 120, 100) in _corners(s.docs[0].pages[0].live_elements())
+
+
+def test_delete_region_keeps_a_rule_waiting_to_be_pasted():
+    """切り取り待ちの線は切らない (分けると id が変わり、貼り付けで見つからない)。"""
+    el = _segment(20, 100, 180, 100)
+    s = open_session(Page(0, 200, 300, elements=[el]))
+    call(s, "cutElements", elIds=[el.id])
+    out = call(s, "deleteRegion", rect=_AREA, textOnly=False)
+    assert out == {"deleted": 0, "kept": 0}
+    assert s.docs[0].pages[0].elements == [el]
+
+
+def test_delete_region_refuses_to_pass_the_element_limit(monkeypatch):
+    els = [text("セル", 90, 112), _segment(20, 100, 180, 100)]
+    s = open_session(Page(0, 200, 300, elements=els))
+    monkeypatch.setattr(pdf_engine, "MAX_PAGE_ELEMENTS", 3)
+    with pytest.raises(ValueError, match="線が多すぎて"):
+        call(s, "deleteRegion", rect=_AREA, textOnly=False)
+    assert not els[0].deleted and not s.undo.canUndo()
 
 
 def test_delete_region_rejects_non_bool_text_only(s):

@@ -1,5 +1,7 @@
 """表の罫線の見分け方と、文字を囲むセルの枠の切り出し。
 
+範囲削除で、囲んだ分だけを罫線から切り取るとき (`cut_out`) にも、同じ切り方を使う。
+
 手順 3 で表の中の文字を動かすと、そのセルの四辺を罫線から切り出して文字と一緒に動かす
 (`web/rpc_edit.py` の `_detach_frames`)。ここは幾何だけを受け持ち、ページを書き換えない。
 
@@ -95,7 +97,11 @@ def is_thin_fill(el: Element) -> bool:
     """塗りだけの細い矩形 (罫線とみなす) か。"""
     if not isinstance(el, RectElement) or _painted(el.stroke) or not _painted(el.fill):
         return False
-    short, long = sorted((el.rect.w, el.rect.h))
+    return _is_rule_shape(el.rect)
+
+
+def _is_rule_shape(r: Rect) -> bool:
+    short, long = sorted((r.w, r.h))
     return short <= RULE_MAX_THICKNESS and long >= short * RULE_MIN_ASPECT
 
 
@@ -149,12 +155,17 @@ def _remembered_lines(d: str, stroked: bool) -> Tuple[Rect, ...]:
 
 def _thin_sides(outlines: List[List[Step]], stroked: bool) -> Tuple[Rect, ...]:
     """図形の辺 (塗りだけなら図形ごと) の箱のうち、横か縦の線になる細いもの。"""
+    boxes = _side_boxes(outlines, stroked)
+    return tuple(r for r in boxes if _is_thin(r, False) or _is_thin(r, True))
+
+
+def _side_boxes(outlines: List[List[Step]], stroked: bool) -> List[Rect]:
+    """図形の辺ごとの箱。塗りだけなら図形ごとの箱。"""
     if stroked:
         sides = [[a[-1], *b] for line in outlines for a, b in zip(line, line[1:])]
     else:  # 塗りだけなら、図形ごと細いものが罫線
         sides = [[p for step in line for p in step] for line in outlines]
-    boxes = (_box_of(points) for points in sides)
-    return tuple(r for r in boxes if _is_thin(r, False) or _is_thin(r, True))
+    return [_box_of(points) for points in sides]
 
 
 def _is_thin(r: Rect, vertical: bool) -> bool:
@@ -228,8 +239,8 @@ def split_drawn(el: Element) -> Optional[List[Element]]:
     """パスや枠線付きの矩形を、直線の辺 1 本ずつの要素に分ける。分けないなら None。
 
     パスや矩形で描いた表の罫線は、1 つの要素が何本もの辺を描くので、そのままでは切り出せない
-    (`is_cuttable`)。文字を動かして枠を切るときだけ、呼び手がこの片で差し替えてから切る。上の行から
-    順に当てる:
+    (`is_cuttable`)。文字を動かして枠を切るときと、範囲削除で囲んだ分を切るときだけ、この片で
+    差し替えてから切る。上の行から順に当てる:
 
     | 要素                                                  | 扱い                                   |
     |-------------------------------------------------------|----------------------------------------|
@@ -931,3 +942,65 @@ def _along(r: Rect, vertical: bool, d_lo: float, d_hi: float) -> Rect:
     if vertical:
         return Rect(r.x, r.y + d_lo, r.w, r.h - d_lo + d_hi)
     return Rect(r.x + d_lo, r.y, r.w - d_lo + d_hi, r.h)
+
+
+# ── 囲んだ範囲の分だけを、罫線から切り取る ──
+
+
+def cut_out(
+    el: Element, area: Rect, new_id: Callable[[], int]
+) -> Optional[Tuple[List[Element], List[Element]]]:
+    """範囲 `area` に入る分を罫線から切り取る。`el` は書き換えない。
+
+    戻り値は (`el` と差し替える片の並び, そのうち消す片)。範囲に罫線が入らなければ、どちらも空。
+    切れない線 (曲線・斜め・破線の矩形・手で置いた枠線など) なら None。塗りと画像は罫線ではないので、
+    範囲に入っていても空を返す。塗りだけのパスで罫線とほかの図形が混ざるものは、分けずに None を返す
+    (QR や網点は何千もの四角を 1 つのパスで描くので、分けると遅く、一部だけが欠ける)。
+
+        area           [======]
+        el      |-----------------|
+        片      |------|======|---|    (消す片は真ん中)
+    """
+    if not _may_cut(el, area):
+        return [], []
+    if isinstance(el, PathElement) and not _painted(el.stroke):
+        if not all(map(_is_rule_shape, _side_boxes(path_outlines(el.d), False))):
+            return None
+    parts = [el] if is_cuttable(el) else split_drawn(el)
+    if parts is None:
+        return None
+    pieces: List[Element] = []
+    gone: List[Element] = []
+    for part in parts:
+        moves: List[Element] = []
+        if is_cuttable(part) and area.picks(part.bbox):
+            lo, hi = (area.y, area.y1) if _is_vertical(part) else (area.x, area.x1)
+            stays, moves = split_rule(part, [(lo, hi, False, frozenset())], new_id)
+        if not moves:
+            pieces.append(part)
+            continue
+        for piece in moves:
+            piece.frame_for = None
+        pieces += stays + moves
+        gone += moves
+    return (pieces, gone) if gone else ([], [])
+
+
+def _may_cut(el: Element, area: Rect) -> bool:
+    """`el` の線が範囲 `area` に入るか。入らない要素を、線に分けたり「切れない」と数えたりしない。
+
+    曲線と斜めの線は箱で見るので、線のそばを囲んだだけでも真になることがある。塗りだけのパスでは、
+    罫線の形の図形だけを見る。
+    """
+    if is_cuttable(el) or isinstance(el, LineElement):
+        return True
+    stroked = _painted(getattr(el, "stroke", None))
+    if isinstance(el, RectElement):
+        sides = [*rule_lines(el, False), *rule_lines(el, True)] if stroked else []
+    elif isinstance(el, PathElement):
+        sides = _side_boxes(path_outlines(el.d), stroked)
+        if not stroked:
+            sides = [r for r in sides if _is_rule_shape(r)]
+    else:
+        return False
+    return any(area.picks(r) for r in sides)

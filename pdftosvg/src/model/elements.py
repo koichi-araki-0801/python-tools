@@ -111,6 +111,12 @@ class Rect:
         across = self.x <= other.x1 and other.x <= self.x1
         return across and self.y <= other.y1 and other.y <= self.y1
 
+    def picks(self, other: "Rect") -> bool:
+        """囲んだ範囲 (この矩形) に `other` がかかるか。点 (大きさ 0) は、中に入っていれば拾う。"""
+        if other.w == 0 and other.h == 0:
+            return self.touches(other)
+        return self.intersects(other)
+
     def contains(self, other: "Rect") -> bool:
         """`other` を丸ごと含むか (辺が重なっていてもよい)。"""
         across = self.x <= other.x and other.x1 <= self.x1
