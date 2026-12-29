@@ -93,9 +93,7 @@ _Cut = Tuple[float, float, bool, FrozenSet[int]]
 
 def is_thin_fill(el: Element) -> bool:
     """塗りだけの細い矩形 (罫線とみなす) か。"""
-    if not isinstance(el, RectElement) or el.stroke not in (None, "none"):
-        return False
-    if el.fill in (None, "none"):
+    if not isinstance(el, RectElement) or _painted(el.stroke) or not _painted(el.fill):
         return False
     short, long = sorted((el.rect.w, el.rect.h))
     return short <= RULE_MAX_THICKNESS and long >= short * RULE_MIN_ASPECT

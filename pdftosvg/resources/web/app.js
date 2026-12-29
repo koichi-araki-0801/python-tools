@@ -20,7 +20,7 @@ import { initDict, activateTab, pickDict, wireConfirmPick, escMultiline } from "
 import { initExport, refreshExport, exportSummaryRows, exportNameHint, figName } from "./export.js";
 import { initFigure, buildFigRail, drawFigOverlay, installFigDrag } from "./figure.js";
 import {
-  initOverlays, drawCoverOverlay, installCoverDrag, commitCoverText, commitCoverBox, syncCoverBox, clearCoverSel,
+  initOverlays, commitSettled, drawCoverOverlay, installCoverDrag, commitCoverText, commitCoverBox, syncCoverBox, clearCoverSel,
   drawBorderOverlay, installBorderDrag, commitBorderStyle, shownBorderWidth, clearBorderSel,
 } from "./rect-overlay.js";
 import { initTextEdit, syncTextForm, hasPendingText } from "./text-edit.js";
@@ -710,6 +710,7 @@ import {
     el.querySelectorAll("[data-del]").forEach(function (b) {
       b.addEventListener("click", async function () {
         clearAllSel(); // 選択中の要素を消すことがある
+        await commitSettled();
         await rpc("applyDelete", pageArgs(pg, { elIds: [+b.dataset.del] }));
         await afterEdit();
       });
@@ -1276,6 +1277,7 @@ import {
     clearMoveSel();
     if (ids.length) { reserve(ids); } // 描き直しを待つ間の Esc・Delete・続けての Ctrl+Z にも、同じ選択を使う
     var mark = selectionMark();
+    await commitSettled();
     var res = await rpc(kind);
     await afterEdit();
     if (key === pkey()) { reselect(ids, mark); }
@@ -1377,6 +1379,7 @@ import {
     var ids = idsToDelete();
     if (!ids.length) { return; }
     clearAllSel(); // 消した要素が選択に残らないよう、応答を待たずに解く
+    await commitSettled();
     await rpc("applyDelete", pageArgs(pg, { elIds: ids }));
     await afterEdit();
   }

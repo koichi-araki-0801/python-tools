@@ -3028,8 +3028,24 @@ def test_blank_press_confirms_what_was_typed(e2e_page, vector_pdf, kind, then):
     assert [i[key] for i in items(page)] == want
 
 
+def _delay_send(page, method):
+    """`method` の送信を遅らせる。後から送った RPC が先にサーバへ届く、遅い PC の順を作る。"""
+    page.evaluate(
+        """(method) => {
+            const real = window.fetch;
+            window.fetch = async (url, opts) => {
+                const body = String(opts && opts.body);
+                if (body.includes(`"${method}"`)) { await new Promise((r) => setTimeout(r, 300)); }
+                return real(url, opts);
+            };
+        }""",
+        method,
+    )
+
+
+@pytest.mark.parametrize("button", ["#btn-deletesel", "#trim-dyn [data-del]"])
 @pytest.mark.parametrize("kind", ["cover", "border"])
-def test_delete_right_after_typing_does_not_fail(e2e_page, vector_pdf, kind):
+def test_delete_right_after_typing_does_not_fail(e2e_page, vector_pdf, kind, button):
     """欄を書き換えてすぐ「削除」を押しても、消したものへの更新が後から飛んで失敗を出さない。"""
     page = e2e_page
     goto_step3(page, vector_pdf)
@@ -3038,10 +3054,31 @@ def test_delete_right_after_typing_does_not_fail(e2e_page, vector_pdf, kind):
     else:
         _place_border(page)
     page.locator(f"#trim-stage .{kind}-box").click()
+    _delay_send(page, "updateCover" if kind == "cover" else "updateBorder")
     page.fill("#cover-text" if kind == "cover" else "#border-width", "7")
-    page.click("#btn-deletesel")
+    page.click(button)
     expect(page.locator(f"#trim-stage .{kind}-box")).to_have_count(0)
     page.wait_for_timeout(500)
+    expect(page.locator("#toast.on")).to_have_count(0)
+
+
+@pytest.mark.parametrize("kind", ["cover", "border"])
+def test_undo_right_after_typing_takes_back_the_typing(e2e_page, vector_pdf, kind):
+    """欄を書き換えてすぐ「元に戻す」を押すと、置いた操作でなく、書き換えが戻る。"""
+    page = e2e_page
+    goto_step3(page, vector_pdf)
+    if kind == "cover":
+        _place_cover(page, "one")
+        field, items, key, before = "#cover-text", _covers, "text", "one"
+    else:
+        _place_border(page)
+        field, items, key, before = "#border-width", _borders, "width", 2
+    page.locator(f"#trim-stage .{kind}-box").click()
+    _delay_send(page, "updateCover" if kind == "cover" else "updateBorder")
+    page.fill(field, "7")
+    page.click("#btn-undo")
+    page.wait_for_timeout(1000)
+    assert [i[key] for i in items(page)] == [before]
     expect(page.locator("#toast.on")).to_have_count(0)
 
 

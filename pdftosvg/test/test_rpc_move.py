@@ -301,6 +301,19 @@ def test_move_center_cell_frame(rules, half):
     assert r["bbox"] == {"x": lo, "y": 80 - half, "w": hi - lo, "h": 30 + 2 * half}
 
 
+def test_empty_color_is_no_paint_for_thin_rules():
+    """色が空文字の細い四角も、色なし (`None`・"none") と同じに見分ける。"""
+    rule = _rule(50, 50, 100, 0.5)
+    for stroke, fill, want in [
+        ("", rule.fill, True),
+        ("none", rule.fill, True),
+        ("#000000", rule.fill, False),
+        (None, "", False),
+    ]:
+        rule.stroke, rule.fill = stroke, fill
+        assert cell_frame.is_thin_fill(rule) is want, (stroke, fill)
+
+
 def test_move_thin_rect_rules():
     """細い塗りの罫線でも、セルの分だけ切り出す (外周の辺は元の場所から消える)。"""
     s, cells = _table("thin")
