@@ -19,7 +19,7 @@ from typing import List, Optional, Tuple
 from model.elements import UPRIGHT_ORIENT, Rect, local_box
 from PIL import Image, ImageChops, ImageColor, ImageStat
 
-from export.grayscale import MAX_GRAY_IMAGE_PIXELS, has_alpha_channel, luma
+from export.grayscale import has_alpha_channel, luma
 
 # 量子化の右シフト量。4 = 各チャンネル 16 階調 (JPEG ノイズで最頻色が割れるのを防ぐ)。
 _QUANT_SHIFT = 4
@@ -45,16 +45,21 @@ PAPER = CoverColors(_FALLBACK_BACKGROUND, _FALLBACK_FOREGROUND, False)
 _FALLBACK = CoverColors(_FALLBACK_BACKGROUND, _FALLBACK_FOREGROUND, True)
 
 
+# 色を採る画像の画素数の上限。グレー化の上限より小さいのは、ページの画像を何枚も展開したまま
+# 持つため (`svg_exporter.py`)
+_MAX_PICK_PIXELS = 16_000_000
+
+
 def decode_image(img_bytes: bytes) -> Optional[Image.Image]:
     """画像バイト列を RGB の Pillow 画像へ。上限超過・壊れたバイト列は ``None``。
 
     画像は PDF 由来 = 攻撃者が用意できる入力なので、デコードの前に画素数を
-    ``MAX_GRAY_IMAGE_PIXELS`` で切る (``Image.open`` はヘッダしか読まない)。例外は外へ出さない
+    ``_MAX_PICK_PIXELS`` で切る (``Image.open`` はヘッダしか読まない)。例外は外へ出さない
     (1 枚の画像で書き出し全体を止めない)。
     """
     try:
         with Image.open(io.BytesIO(img_bytes)) as im:
-            if im.width * im.height > MAX_GRAY_IMAGE_PIXELS:
+            if im.width * im.height > _MAX_PICK_PIXELS:
                 return None
             if has_alpha_channel(im):
                 # alpha は捨てずに白へ合成する。`convert("RGB")` は合成せず捨てるので、完全に

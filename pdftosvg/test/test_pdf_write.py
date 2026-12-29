@@ -570,7 +570,9 @@ def _only_image(pdf):
     return xref
 
 
-def test_k_ink_image_k_only(tmp_path):
+@pytest.mark.parametrize("plain_pixels", [16_000_000, 0], ids=["plain", "compressed"])
+def test_k_ink_image_k_only(tmp_path, monkeypatch, plain_pixels):
+    monkeypatch.setattr(pdf_engine, "_K_PLAIN_PIXELS", plain_pixels)
     image = Image.new("L", (2, 2), _GRAY_LEVEL)
     image.putpixel((1, 1), 0)
     op = ImageOp(Rect(20, 20, 40, 40), png(image), 0, None)

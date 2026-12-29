@@ -268,7 +268,7 @@ def test_clip_page_uses_clip_size(s):
 
 
 def test_cover_fallback_count(s, monkeypatch):
-    monkeypatch.setattr(cover_colors, "MAX_GRAY_IMAGE_PIXELS", 0)  # 色を採らせない
+    monkeypatch.setattr(cover_colors, "_MAX_PICK_PIXELS", 0)  # 色を採らせない
     cover = text("", 10, 22, w=30, original_text="zz", invisible=True)
     cover.dict_match = DictMatch("zz", "")
     area = Rect(0, 0, 60, 40)

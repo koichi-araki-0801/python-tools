@@ -99,7 +99,7 @@ def test_decode_image_rejects_broken_and_oversized(monkeypatch):
     im = cover.decode_image(png(_image(4, 4, (1, 2, 3))))
     assert (im.mode, im.size) == ("RGB", (4, 4))
     assert cover.decode_image(b"\x89PNG broken") is None
-    monkeypatch.setattr(cover, "MAX_GRAY_IMAGE_PIXELS", 8)
+    monkeypatch.setattr(cover, "_MAX_PICK_PIXELS", 8)
     assert cover.decode_image(png(_image(4, 4, (0, 0, 0)))) is None
 
 

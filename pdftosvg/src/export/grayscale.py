@@ -23,9 +23,10 @@ from PIL import Image, ImageChops, ImageColor
 
 _HEX = re.compile(r"^#([0-9a-fA-F]{3,8})$")
 
-# 画像 1 枚あたりの変換上限画素数。`engine/pdf_engine.py` の `MAX_RASTER_PIXELS` と同値だが、
-# あちらは PyMuPDF を import するモジュールなので値を複製する (片方を変えたら両方)。
-MAX_GRAY_IMAGE_PIXELS = 16_000_000
+# 画像 1 枚あたりの変換上限画素数。A4 を 600dpi でスキャンした画像 (4,961 x 7,016) が入る。
+# `engine/pdf_engine.py` の `_MAX_K_IMAGE_PIXELS` と同値だが、あちらは PyMuPDF を import する
+# モジュールなので値を複製する (片方を変えたら両方)。
+MAX_GRAY_IMAGE_PIXELS = 35_000_000
 
 # 三井住友トラスト・アセットマネジメントの運用報告書は、同じ「当社のスチュワードシップ活動」の
 # 図をカラー版とモノクロ版の 2 通りで配布している。モノクロ版はデザイナによる階調の再割当で、
@@ -66,7 +67,8 @@ def _is_chromatic(im: "Image.Image") -> bool:
     """画像が色を持つか (グレースケールモード、および全画素が灰色の RGB は False)。"""
     if im.mode in ("L", "LA", "1", "I", "F", "I;16"):
         return False
-    r, g, b = im.convert("RGB").split()
+    # `convert` は同じモードでも画素を丸ごと写すので、大きい画像のメモリが倍になる
+    r, g, b = (im if im.mode == "RGB" else im.convert("RGB")).split()
     return (
         ImageChops.difference(r, g).getextrema()[1] > _CHROMA_TOLERANCE
         or ImageChops.difference(g, b).getextrema()[1] > _CHROMA_TOLERANCE

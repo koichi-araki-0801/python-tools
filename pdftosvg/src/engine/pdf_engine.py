@@ -1778,7 +1778,10 @@ _K_STEPS = 100
 _BYTE_MAX = 255
 # 墨の画像を作る画素数の上限。`export/grayscale.MAX_GRAY_IMAGE_PIXELS` と同じ値
 # (このモジュールは `export/` を読まないので複製する)。
-_MAX_K_IMAGE_PIXELS = 16_000_000
+_MAX_K_IMAGE_PIXELS = 35_000_000
+# これより大きい墨の画像は、途中の TIFF を圧縮する。時間は倍になるが、A4 の 600dpi で
+# メモリの増え方が約 540MB から 350MB に減る。
+_K_PLAIN_PIXELS = 16_000_000
 
 
 class PdfWriter:
@@ -2134,10 +2137,14 @@ def _k_image_streams(data: bytes) -> Optional[_KImage]:
                 src = im.convert("RGBA")
                 mask = _png(src.getchannel("A"))
             k = src.convert("L").point(_k_lut())
-            zero = Image.new("L", im.size, 0)
-            buf = io.BytesIO()
-            Image.merge("CMYK", (zero, zero, zero, k)).save(buf, format="TIFF")
-            return buf.getvalue(), mask
+        del src, im  # 元の画素を持ったまま CMYK を作らない
+        zero = Image.new("L", k.size, 0)
+        packing = "tiff_lzw" if k.width * k.height > _K_PLAIN_PIXELS else None
+        buf = io.BytesIO()
+        Image.merge("CMYK", (zero, zero, zero, k)).save(
+            buf, format="TIFF", compression=packing
+        )
+        return buf.getvalue(), mask
     except Exception:  # noqa: BLE001 - 作れない画像は元の画像のまま貼る (上記 docstring)
         return None
 

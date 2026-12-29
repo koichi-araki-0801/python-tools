@@ -434,7 +434,7 @@ def test_grayscale_cover_matches_the_grayscaled_image(ocr_page):
 
 def test_unreadable_image_is_covered_in_white_and_counted(ocr_page, monkeypatch):
     _replace(ocr_page, header="見出し")
-    monkeypatch.setattr(cover, "MAX_GRAY_IMAGE_PIXELS", 10)
+    monkeypatch.setattr(cover, "_MAX_PICK_PIXELS", 10)
     report = ExportReport()
     svg = page_to_svg(ocr_page, report=report)
     assert 'fill="#ffffff"' in _line_with(svg, "見出し").split("<text")[0]
