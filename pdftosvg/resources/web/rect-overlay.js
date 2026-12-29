@@ -139,7 +139,7 @@ function createRectOverlay(opts) {
       if (r.w < MIN_SIZE_PT || r.h < MIN_SIZE_PT || rectsNearlyEqual(r, d.orig)) { await draw(host); return; }
       var pg = ui.pageOf();
       try {
-        await ui.rpc(opts.updateRpc, pageArgs(pg, { elId: d.elId, rect: r }));
+        await sendUpdate(opts.updateRpc, pageArgs(pg, { elId: d.elId, rect: r }));
       } catch (e) {
         await draw(host); // 動かした箱を元の位置へ戻してから、失敗を知らせる
         throw e;
@@ -197,18 +197,18 @@ function drawBorderOverlay(host) { return border.draw(host); }
 function installBorderDrag(host) { return border.installDrag(host); }
 function clearBorderSel() { border.clearSel(); }
 
-// 欄の確定で最後に送った更新の応答 (失敗しても済んだものとする)
-let commitSent = Promise.resolve();
+// 枠線・追加した文字の更新は、前の応答を待って 1 つずつ送る。欄を書き換えてすぐ別の操作をすると更新が
+// 続けて出るが、別々の接続なので、待たずに送ると、遅い PC ではサーバに届く順が入れ替わる。
+let updates = Promise.resolve();
 
-function sendCommit(method, args) {
-  var sent = ui.rpc(method, args);
-  commitSent = sent.catch(function () {});
+function sendUpdate(method, args) {
+  var sent = updates.then(function () { return ui.rpc(method, args); });
+  updates = sent.catch(function () {});
   return sent;
 }
 
-/** 欄の確定の応答を待つ。欄を書き換えてすぐ「削除」や「元に戻す」を押すと、確定とその操作が続けて
- *  送られる。別々の接続なので、待たずに送ると、遅い PC ではサーバに届く順が入れ替わる。 */
-function commitSettled() { return commitSent; }
+/** 送った更新の応答を待つ (失敗したものも済んだとみなす) */
+function updatesSettled() { return updates; }
 
 /** 色・太さの確定。枠線を選んでいれば選択中の枠線だけを変え、「次に置く枠線」の値
  *  (`S.borderColor` / `S.borderWidth`) には触れない。未選択なら次に置く値を確定する。
@@ -223,7 +223,7 @@ async function commitBorderStyle(patch) {
   var same = Object.keys(patch).every(function (k) { return pickedBorder[k] === patch[k]; });
   if (same) { return; }
   Object.assign(pickedBorder, patch);
-  await sendCommit("updateBorder", pageArgs(ui.pageOf(), Object.assign({ elId: pickedBorder.elId }, patch)));
+  await sendUpdate("updateBorder", pageArgs(ui.pageOf(), Object.assign({ elId: pickedBorder.elId }, patch)));
   await ui.afterEdit();
 }
 
@@ -279,7 +279,7 @@ async function commitCoverText(text) {
   if (pickedCover.text === text) { return; }
   pickedCover.text = text;
   try {
-    await sendCommit("updateCover", pageArgs(ui.pageOf(), { elId: pickedCover.elId, text: text }));
+    await sendUpdate("updateCover", pageArgs(ui.pageOf(), { elId: pickedCover.elId, text: text }));
   } catch (e) {
     toast(errText(e), "error"); // 四角の無い文字は空欄にできない。欄は描き直しで戻る
   }
@@ -292,7 +292,7 @@ async function commitCoverBox(on) {
   if (!pickedCover) { S.coverBox = on; return; }
   var pg = ui.pageOf();
   try {
-    await sendCommit("editText", {
+    await sendUpdate("editText", {
       fileIndex: pg.fileIndex, pageInFile: pg.pageInFile, elId: pickedCover.elId, scope: "one", changes: { coverBox: on },
     });
   } catch (e) {
@@ -302,7 +302,7 @@ async function commitCoverBox(on) {
 }
 
 export {
-  createRectOverlay, initOverlays, commitSettled,
+  createRectOverlay, initOverlays, updatesSettled,
   drawBorderOverlay, installBorderDrag, commitBorderStyle, shownBorderWidth, clearBorderSel,
   drawCoverOverlay, installCoverDrag, commitCoverText, commitCoverBox, syncCoverBox, clearCoverSel,
 };

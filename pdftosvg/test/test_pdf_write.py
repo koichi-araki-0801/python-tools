@@ -570,11 +570,14 @@ def _only_image(pdf):
     return xref
 
 
-@pytest.mark.parametrize("plain_pixels", [16_000_000, 0], ids=["plain", "compressed"])
-def test_k_ink_image_k_only(tmp_path, monkeypatch, plain_pixels):
-    monkeypatch.setattr(pdf_engine, "_K_PLAIN_PIXELS", plain_pixels)
+@pytest.mark.parametrize("pack_over,packing", [(4, "raw"), (3, "tiff_lzw")])
+def test_k_ink_image_k_only(tmp_path, monkeypatch, pack_over, packing):
+    monkeypatch.setattr(pdf_engine, "_K_PACK_OVER_PIXELS", pack_over)
     image = Image.new("L", (2, 2), _GRAY_LEVEL)
     image.putpixel((1, 1), 0)
+    tiff, _mask = pdf_engine._k_image_streams(png(image))
+    with Image.open(io.BytesIO(tiff)) as im:
+        assert im.info["compression"] == packing
     op = ImageOp(Rect(20, 20, 40, 40), png(image), 0, None)
     pdf = _write(tmp_path, [op], size=(100.0, 100.0), ink="k")
     xref = _only_image(pdf)

@@ -3082,6 +3082,35 @@ def test_undo_right_after_typing_takes_back_the_typing(e2e_page, vector_pdf, kin
     expect(page.locator("#toast.on")).to_have_count(0)
 
 
+def test_box_off_right_after_typing_into_an_empty_cover(e2e_page, vector_pdf):
+    """空欄だった文字に打ってすぐ「背景を四角で隠す」を外しても、空欄とみなして断らない。"""
+    page = e2e_page
+    goto_step3(page, vector_pdf)
+    page.click('[data-tool="cover"]')
+    drag_region(page, *_PLACE)
+    page.locator("#trim-stage .cover-box").click()
+    _delay_send(page, "updateCover")
+    page.fill("#cover-text", "7")
+    page.click("#cover-box")
+    page.wait_for_timeout(1000)
+    assert [(c["text"], c["coverBox"]) for c in _covers(page)] == [("7", False)]
+    expect(page.locator("#toast.on")).to_have_count(0)
+
+
+def test_undo_right_after_an_arrow_key_takes_back_the_move(e2e_page, vector_pdf):
+    page = e2e_page
+    goto_step3(page, vector_pdf)
+    _place_border(page)
+    page.click('[data-tool="border"]')  # 道具をやめて「選んで編集」に戻す
+    _by_text(page, "Header A").click()
+    _wait_sel(page, 1)
+    _delay_send(page, "moveElements")
+    page.keyboard.press("ArrowRight")
+    page.keyboard.press("Control+z")
+    page.wait_for_timeout(1000)
+    assert len(_borders(page)) == 1  # 移動より前に置いた枠線は残る
+
+
 def test_panel_drops_the_old_form_while_the_next_page_loads(
     e2e_page, vector_two_page_pdf
 ):

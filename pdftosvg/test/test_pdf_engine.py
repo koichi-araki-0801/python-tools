@@ -652,7 +652,8 @@ def test_gray_pixel_limits_are_the_same():
     # `grayscale.py` は PyMuPDF を読み込めず、`pdf_engine.py` は `export/` を読まないので、
     # 同じ値を 2 か所に書いてある
     assert MAX_GRAY_IMAGE_PIXELS == pdf_engine._MAX_K_IMAGE_PIXELS
-    assert MAX_GRAY_IMAGE_PIXELS >= 4961 * 7016  # A4 を 600dpi でスキャンした画像
+    # A4 を 600dpi でスキャンした画像 (4,961 x 7,016)。スキャナは少し大きめに出すことがある
+    assert MAX_GRAY_IMAGE_PIXELS >= 5100 * 7200
 
 
 def test_luma_is_the_same_as_grayscale():
