@@ -570,6 +570,57 @@ def test_move_corner_cell_frame():
     assert _segs(pg, set(r["elIds"])) == moved
 
 
+_OUTER = [("|", 50, 50, 140), ("|", 230, 50, 140)]  # 表の左右の縦線
+_ACROSS = [("-", y, 50, 230) for y in _YS]
+
+
+@pytest.mark.parametrize(
+    "grid",
+    [
+        # 上の行が 3 列分の結合 (見出し)
+        [*_ACROSS, *_OUTER, ("|", 110, 80, 140), ("|", 170, 80, 140)],
+        # 下の行が 3 列分の結合 (合計)
+        [*_ACROSS, *_OUTER, ("|", 110, 50, 110), ("|", 170, 50, 110)],
+        # 右の列が 3 行分の結合
+        [("-", 50, 50, 230), ("-", 140, 50, 230), ("-", 80, 50, 170)]
+        + [("-", 110, 50, 170), *(("|", x, 50, 140) for x in _XS)],
+        # 上の行の列の境が、真ん中のセルの上辺の途中に当たる
+        [*_ACROSS, *_OUTER, ("|", 110, 80, 140), ("|", 170, 80, 140)]
+        + [("|", 140, 50, 80)],
+        # 1 セルずつの線分で描いた、上の行が結合の表
+        [s for s in _SEGMENTS if s not in [("|", 110, 50, 80), ("|", 170, 50, 80)]],
+    ],
+)
+def test_move_cell_beside_a_merged_cell(grid):
+    """隣が結合したセルでも、共有の辺は元の場所に残し、写しが文字と一緒に動く。"""
+    t = text("a", 120, 100)
+    s = open_session(Page(0, 400, 300, elements=[*(_line(*g) for g in grid), t]))
+    pg = s.docs[0].pages[0]
+    r = _move_els(s, [t], 200, 100)
+    assert len(r["elIds"]) == 4
+    stay = {e.id for e in pg.live_elements()} - set(r["elIds"])
+    assert _segs(pg, stay) == sorted(grid)
+
+
+@pytest.mark.parametrize(
+    "beside",
+    [
+        [("|", 30, 10, 200), ("|", 300, 10, 200)],  # 触れていない縦線が両脇を通る
+        [("-", 20, 50, 230)],  # 同じ幅の別の線が上にある
+        [("|", 50, 10, 50)],  # 片側だけ、上へ続く
+        [("|", 140, 10, 50)],  # 辺の途中から上へ伸びる (フローチャートのつなぎ線など)
+    ],
+)
+def test_outer_line_moves_whatever_is_near(beside):
+    """表の外側の辺は、近くに別の線があっても元の場所から抜いて動かす。"""
+    s, cells = _table()
+    pg = s.docs[0].pages[0]
+    pg.elements += [_line(*g) for g in beside]
+    _move_els(s, cells[0, 1], 200, 150)
+    left = [g for g in _segs(pg) if g[:2] == ("-", 50)]
+    assert left == [("-", 50, 50, 109.5), ("-", 50, 170.5, 230)]
+
+
 def test_move_two_lines_one_cell():
     """1 つのセルの 2 行を選んでも、切り出すのは 1 組だけ。"""
     two = [text("上", 120, 92, size=8, w=30), text("下", 120, 104, size=8, w=30)]

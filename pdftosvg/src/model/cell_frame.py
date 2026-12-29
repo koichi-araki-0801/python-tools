@@ -640,7 +640,55 @@ def _has_neighbor(
         passes = (inner > edge) if outward_neg else (inner < edge)
         if starts_here or (passes and not carried):
             return True
-    return False
+    return not carried and _has_wide_neighbor(lines, rule, side, box)
+
+
+def _has_wide_neighbor(lines: _Lines, rule: Element, side: str, box: Rect) -> bool:
+    """辺の向こうに、辺より幅の広いセル (結合したセル) があるか。
+
+        +-----------------+     B の上辺の角 (b, c) から上へ伸びる線は無いので、`_has_neighbor` では
+        |                 |     分からない。上辺とつながる罫線を端までたどり (a から d)、辺の左右の
+        a-----b-----c-----d     両方に、上へ伸びる線 (a と d) があれば、向こうにセルがある。
+        |  A  |  B  |  C  |
+
+    片側だけの線 (段違いの表の角など) や、辺の途中から伸びる線 (フローチャートのつなぎ線など) は、
+    辺の向こうを囲まないので数えない。
+    """
+    edge_vertical = side in ("left", "right")
+    outward_neg = side in ("top", "left")  # 外側が座標の小さい向き
+    edge = _center(rule)
+    margin = _thickness(rule) / 2 + _REACH_PT
+    start, end = (box.y, box.y1) if edge_vertical else (box.x, box.x1)
+    lo, hi = _joined_span(lines, edge_vertical, edge, start, end)
+    before = after = False
+    for _el, vertical, r in lines.around(
+        not edge_vertical, lo - _CORNER_REACH_PT, hi + _CORNER_REACH_PT
+    ):
+        at = r.x + r.w / 2 if vertical else r.y + r.h / 2
+        a, b = (r.y, r.y1) if vertical else (r.x, r.x1)
+        touches = a <= edge + margin and b >= edge - margin
+        reaches_out = a < edge - margin if outward_neg else b > edge + margin
+        if touches and reaches_out:
+            before = before or at < start
+            after = after or at > end
+    return before and after
+
+
+def _joined_span(
+    lines: _Lines, vertical: bool, at: float, lo: float, hi: float
+) -> Tuple[float, float]:
+    """`at` の位置で lo..hi につながる罫線の、端から端まで (1 セルずつの線分はつないでたどる)。"""
+    spans = [
+        (r.y, r.y1) if v else (r.x, r.x1)
+        for _el, v, r in lines.around(vertical, at - _CORNER_PT, at + _CORNER_PT)
+    ]
+    for a, b in sorted(spans):
+        if a <= hi + _COVER_SLACK_PT:
+            hi = max(hi, b)
+    for a, b in sorted(spans, key=lambda s: -s[1]):
+        if b >= lo - _COVER_SLACK_PT:
+            lo = min(lo, a)
+    return lo, hi
 
 
 def _closes(rule: Element, box: Rect) -> bool:
