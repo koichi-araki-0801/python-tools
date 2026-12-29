@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
-from typing import Callable, Iterable, List, Optional, Tuple
+from typing import Callable, Iterable, List, Optional, Sequence, Tuple
 
 from .cell_frame import box_of, is_painted, outline_rect
 from .elements import (
@@ -42,9 +42,13 @@ _Chain = List[Step]
 _Run = Tuple[bool, float, _Chain]
 # 切り取りの結果: (元の要素と差し替える片の並び, そのうち範囲の中の片)
 _Cut = Tuple[List[Element], List[Element]]
+# いくつかの範囲で切った結果: (差し替える片の並び。切らなければ空, 範囲ごとの、中の片)
+_Cuts = Tuple[List[Element], List[List[Element]]]
 
 
-def _cut_one(el: Element, area: Rect, new_id: Callable[[], int]) -> Optional[_Cut]:
+def _cut_one(
+    el: Element, area: Rect, new_id: Callable[[], int], min_share: float
+) -> Optional[_Cut]:
     """範囲 `area` に入る線を切り取る。`el` は書き換えない。
 
     線が範囲に入らなければ、片はどちらも空。手で置いた枠線は、後から太さを変えられるように
@@ -52,9 +56,9 @@ def _cut_one(el: Element, area: Rect, new_id: Callable[[], int]) -> Optional[_Cu
     残す片の先頭は元の id を持つ。
     """
     if isinstance(el, LineElement):
-        kept, gone = _cut_line(el, area)
+        kept, gone = _cut_line(el, area, min_share)
     elif isinstance(el, (RectElement, PathElement)):
-        kept, gone = _cut_shape(el, area)
+        kept, gone = _cut_shape(el, area, min_share)
     else:
         return [], []
     if not gone:
@@ -64,6 +68,7 @@ def _cut_one(el: Element, area: Rect, new_id: Callable[[], int]) -> Optional[_Cu
     for piece in gone:
         if hasattr(piece, "frame_for"):
             piece.frame_for = None
+        piece.follows = None
     pieces = kept + gone
     pieces[0].id = el.id
     for piece in pieces[1:]:
@@ -72,28 +77,37 @@ def _cut_one(el: Element, area: Rect, new_id: Callable[[], int]) -> Optional[_Cu
 
 
 def cut_out(
-    el: Element, areas: Iterable[Rect], new_id: Callable[[], int]
-) -> Optional[_Cut]:
+    el: Element,
+    areas: Sequence[Rect],
+    new_id: Callable[[], int],
+    min_shares: Optional[Sequence[float]] = None,
+) -> Optional[_Cuts]:
     """いくつかの範囲 `areas` のどれかに入る線を切り取る。範囲が重なっていても、線は 1 回だけ切る。
 
-    1 つ目の範囲で切り、残った片を次の範囲で切っていく。切る決まりと戻り値は `_cut_one` と同じ。
+    1 つ目の範囲で切り、残った片を次の範囲で切っていく。切る決まりは `_cut_one` と同じで、手で置いた
+    枠線は None を返す。範囲に入る所が、範囲の幅と高さのどちらの `min_shares` (範囲ごとの割合。省けば
+    0) 倍にも届かない線は、かすっただけとみなして切らない。
     """
-    kept, taken = [el], []
-    for area in areas:
+    kept: List[Element] = [el]
+    insides: List[List[Element]] = []
+    for area, min_share in zip(areas, min_shares or [0.0] * len(areas)):
         rest: List[Element] = []
+        taken: List[Element] = []
         for piece in kept:
-            cut = _cut_one(piece, area, new_id)
+            cut = _cut_one(piece, area, new_id, min_share)
             if cut is None:
                 return None
             pieces, inside = cut
             taken += inside
             rest += [p for p in pieces if p not in inside] if inside else [piece]
         kept = rest
-    return (kept + taken, taken) if taken else ([], [])
+        insides.append(taken)
+    gone = [piece for inside in insides for piece in inside]
+    return (kept + gone if gone else []), insides
 
 
-def _cut_line(el: LineElement, area: Rect) -> _Cut:
-    runs = _cut_chain([[(el.x0, el.y0)], [(el.x1, el.y1)]], area, el.dash)
+def _cut_line(el: LineElement, area: Rect, min_share: float) -> _Cut:
+    runs = _cut_chain([[(el.x0, el.y0)], [(el.x1, el.y1)]], area, min_share, el.dash)
     kept = [_line(el, start, chain) for is_in, start, chain in runs if not is_in]
     return kept, [_line(el, start, chain) for is_in, start, chain in runs if is_in]
 
@@ -113,13 +127,15 @@ def _shifted(dash: Optional[Dash], start: float) -> Optional[Dash]:
     return dataclasses.replace(dash, offset=dash.offset + start)
 
 
-def _cut_shape(el: Element, area: Rect) -> _Cut:
+def _cut_shape(el: Element, area: Rect, min_share: float) -> _Cut:
     """矩形かパスを切る。枠線は境目で切り、塗りは罫線の太さの矩形だけを切る。"""
     d = _rect_outline(el.rect) if isinstance(el, RectElement) else el.d
     outlines = path_outlines(d)
     if not is_painted(el.stroke):
-        return _cut_fill(el, outlines, area)
-    runs = [run for chain in outlines for run in _cut_chain(chain, area, el.dash)]
+        return _cut_fill(el, outlines, area, min_share)
+    runs = [
+        run for chain in outlines for run in _cut_chain(chain, area, min_share, el.dash)
+    ]
     if not any(is_in for is_in, _start, _chain in runs):
         return [], []
     kept: List[Element] = []
@@ -127,7 +143,7 @@ def _cut_shape(el: Element, area: Rect) -> _Cut:
     if is_painted(el.fill):  # 塗りは枠線と別の要素に分け、罫線の太さの所だけを切る
         fill = fresh_copy(el)
         fill.stroke = None
-        kept, gone = _cut_fill(fill, outlines, area)
+        kept, gone = _cut_fill(fill, outlines, area, min_share)
         kept = kept if gone else [fill]
     kept += _strokes(el, [run for run in runs if not run[0]])
     gone += _strokes(el, [run for run in runs if run[0]])
@@ -145,7 +161,9 @@ def _strokes(el: Element, runs: List[_Run]) -> List[Element]:
     ]
 
 
-def _cut_fill(el: Element, outlines: List[_Chain], area: Rect) -> _Cut:
+def _cut_fill(
+    el: Element, outlines: List[_Chain], area: Rect, min_share: float
+) -> _Cut:
     """塗りの図形のうち、罫線の太さの矩形だけを、長さの向きに切る。"""
     if not is_painted(el.fill):
         return [], []
@@ -159,7 +177,7 @@ def _cut_fill(el: Element, outlines: List[_Chain], area: Rect) -> _Cut:
             continue
         # 逆回りの矩形は穴のことがあるので、回る向きを変えない
         step = 1 if _turns_right(chain) else -1
-        for part, is_in in _split_rect(r, area):
+        for part, is_in in _split_rect(r, area, min_share):
             outline = path_outlines(rect_d(*part))[0][::step]
             (inside if is_in else outside).append(outline)
     if not inside:
@@ -177,7 +195,9 @@ def _turns_right(chain: _Chain) -> bool:
     return sum(a[0] * b[1] - b[0] * a[1] for a, b in turns) >= 0
 
 
-def _split_rect(r: Rect, area: Rect) -> List[Tuple[Tuple[float, ...], bool]]:
+def _split_rect(
+    r: Rect, area: Rect, min_share: float
+) -> List[Tuple[Tuple[float, ...], bool]]:
     """細い矩形を長さの向きに切った ((x0, y0, x1, y1), 範囲の中か) の並び。
 
     範囲に入るかは、線と同じく太さの中心で決める (縁に触れただけでは切らない)。
@@ -190,7 +210,8 @@ def _split_rect(r: Rect, area: Rect) -> List[Tuple[Tuple[float, ...], bool]]:
         centered = area.y < r.y + r.h / 2 < area.y1
     else:
         centered = area.x < r.x + r.w / 2 < area.x1
-    if not centered or b - a < min(_MIN_PIECE_PT, hi - lo):
+    least = max(_MIN_PIECE_PT, min_share * (area.w if flat else area.h))
+    if not centered or b - a < min(least, hi - lo):
         return [((r.x, r.y, r.x1, r.y1), False)]
     parts = [(lo, a, False), (a, b, True), (b, hi, False)]
     return [
@@ -227,6 +248,7 @@ def _path(
         stroke_width=el.stroke_width,
         dash=dash,
         even_odd=getattr(el, "even_odd", False),
+        follows=el.follows,
     )
 
 
@@ -237,7 +259,9 @@ def _box(points: Iterable[Point]) -> Rect:
 # ── ひと続きの線を、範囲の境目で切る ──
 
 
-def _cut_chain(chain: _Chain, area: Rect, dash: Optional[Dash] = None) -> List[_Run]:
+def _cut_chain(
+    chain: _Chain, area: Rect, min_share: float, dash: Optional[Dash] = None
+) -> List[_Run]:
     """ひと続きの線を、範囲の中と外に切る。中に入らなければ、元の線 1 本のまま返す。"""
     whole: List[_Run] = [(False, 0.0, chain)]
     if not area.picks(_box(p for step in chain for p in step)):
@@ -259,7 +283,22 @@ def _cut_chain(chain: _Chain, area: Rect, dash: Optional[Dash] = None) -> List[_
         is_in, start, last = runs.pop()
         runs[0] = (is_in, start, last + runs[0][2][1:])
     runs = [run for run in runs if _is_long(run[2])]
+    if min_share > 0 and len(runs) > 1:
+        runs = _without_grazes(runs, area, min_share)
     return runs if any(is_in for is_in, _start, _chain in runs) else whole
+
+
+def _without_grazes(runs: List[_Run], area: Rect, min_share: float) -> List[_Run]:
+    """範囲の幅と高さのどちらの `min_share` 倍にも届かない所を、範囲の外とみなして前後の線につなぐ。"""
+    out: List[_Run] = []
+    for is_in, start, chain in runs:
+        box = _box(p for step in chain for p in step)
+        is_in = is_in and (box.w >= area.w * min_share or box.h >= area.h * min_share)
+        if out and not is_in and not out[-1][0]:
+            out[-1] = (False, out[-1][1], out[-1][2] + chain[1:])
+        else:
+            out.append((is_in, start, chain))
+    return out
 
 
 def _spans(curve: Step, area: Rect) -> List[Tuple[bool, float, float]]:

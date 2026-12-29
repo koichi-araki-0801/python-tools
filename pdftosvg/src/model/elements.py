@@ -235,6 +235,9 @@ class Element:
     z: int = 0
     deleted: bool = False
     id: int = field(default_factory=new_element_id)
+    # 囲んで動かしたときに切り出した線の、付いて行く文字の id の集まり。その文字 (消したものを
+    # 除く) を全部動かすと、選んでいなくても一緒に動く。書き出しは読まない。None = 付いて行かない
+    follows: Optional[FrozenSet[int]] = None
 
 
 @dataclass(frozen=True)

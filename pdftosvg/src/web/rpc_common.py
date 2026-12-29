@@ -25,8 +25,8 @@ _log = logging.getLogger("pdftosvg")
 class Clipboard:
     """切り取り・コピーの置き場 (1 件)。ページの位置ではなく ``file_id`` と ``Page`` で持つ
     (ファイルを外すと並びの番号がずれるため)。``snapshot`` は copy のときだけ持つ。``areas`` は
-    cut の要素を囲んで選んだ範囲 (貼るときに、範囲の中の線も切り出す)、``box`` はそのときの要素
-    全体の箱 (貼るまでに動いていたら、``areas`` は使わない)。"""
+    cut の要素を囲んで選んだ範囲 (貼るときに、範囲の中の線も切り出す)、``spots`` はそのときの
+    要素ごとの箱 (貼るまでに動いていたら、``areas`` は使わない)。"""
 
     kind: str
     file_id: int
@@ -34,7 +34,7 @@ class Clipboard:
     ids: List[int]
     snapshot: List[Element]
     areas: List[Rect]
-    box: Rect
+    spots: Dict[int, Rect]
 
 
 @dataclasses.dataclass

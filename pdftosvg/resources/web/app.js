@@ -25,7 +25,7 @@ import {
 } from "./rect-overlay.js";
 import { initTextEdit, syncTextForm, hasPendingText } from "./text-edit.js";
 import {
-  initMove, drawMoveOverlay, refitMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, selectAll, clickSelect, reselect, reserve, selectionMark, selectedIds, textFormIds, refreshSel, pendingIds, undoneAreas, turnSel,
+  initMove, drawMoveOverlay, refitMoveOverlay, installMoveDrag, installScaleDrag, wireScaleOpts, selectInRegion, selectAll, clickSelect, reselect, reserve, selectionMark, selectedIds, textFormIds, refreshSel, pendingIds, keptOfSel, turnSel,
   editableTextIds, isMoveActive, afterMoves, resetPercent, clearMoveSel, handleMoveKey,
   cutSel, copySel, pasteHere, dropClipboard, paintCutMarks, handleClipKey, syncClipButtons,
 } from "./move.js";
@@ -1282,13 +1282,13 @@ import {
     if (!S.TOTAL) { return; }
     await afterMoves(function () {}); // ためた矢印キーの移動は、選択を解く前に済ませる
     var cur = S.PAGES[S.page], key = pkey(), ids = pendingIds();
-    var areas = kind === "undo" ? undoneAreas() : []; // やり直すと、文字は囲んだ範囲から離れる
+    var kept = keptOfSel(), keep = { areas: kept.areas, homes: kept.homes };
     clearMoveSel();
-    if (ids.length) { reserve(ids, areas); } // 描き直しを待つ間の Esc・Delete・続けての Ctrl+Z にも、同じ選択を使う
+    if (ids.length) { reserve(ids, keep); } // 描き直しを待つ間の Esc・Delete・続けての Ctrl+Z にも、同じ選択を使う
     var mark = selectionMark();
     var res = await rpc(kind);
     await afterEdit();
-    if (key === pkey()) { reselect(ids, mark, { areas: areas }); }
+    if (key === pkey()) { reselect(ids, mark, keep); }
     var others = (res.pages || []).filter(function (p) {
       return !cur || p.fileIndex !== cur.fileIndex || p.pageInFile !== cur.pageInFile;
     });

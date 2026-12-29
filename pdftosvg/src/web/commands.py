@@ -254,6 +254,15 @@ class TrimRuleCommand(ChangeCommand):
                 self._set(rule, **{name: getattr(piece, name)})
 
 
+class UnfollowCommand(ChangeCommand):
+    """線が文字に付いて行く印 (`follows`) を外す。文字だけ (Alt) か、線だけを動かしたとき。"""
+
+    def __init__(self, page: Page, lines: Sequence[Element]):
+        super().__init__(page)
+        for el in lines:
+            self._set(el, follows=None)
+
+
 def with_followers(
     picked: Sequence[Element], page_elements: Sequence[Element]
 ) -> List[Element]:
@@ -543,6 +552,8 @@ def clone_for_paste(
         if isinstance(clone, (LineElement, RectElement)) and clone.frame_for:
             moved = frozenset(new_ids[i] for i in clone.frame_for if i in new_ids)
             clone.frame_for = moved or None
+        if clone.follows:
+            clone.follows = frozenset(new_ids.get(i, 0) for i in clone.follows) - {0}
     _apply(_plan_map(clones, (), AxisMap(tx=dx, ty=dy)))
     for i, clone in enumerate(clones, start=1):
         clone.z = top_z + i

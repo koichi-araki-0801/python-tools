@@ -1797,22 +1797,17 @@ def test_enclosed_rules_follow_the_column(e2e_page, open_table_pdf):
     drag_region(page, 200, 50, 250, 110)
     _wait_sel(page, 2)
     page.keyboard.press("Shift+ArrowRight")
-    expect(lines).to_have_count(9)
+    expect(lines).to_have_count(6)
     page.keyboard.press("Shift+ArrowRight")  # 付いてきた線は選択に入っている
     page.wait_for_function(
         """() => [...document.querySelectorAll('#trim-stage svg line[data-el]')]
                  .filter(e => Math.abs(e.x1.baseVal.value - 220) < 1.5).length === 3"""
     )
-    want = [[40, 200]] * 3 + [[220, 270]] * 3 + [[250, 260]] * 3
+    want = [[40, 200]] * 3 + [[220, 280]] * 3  # 右の切れ端 (250..260) も付いてくる
     for got, ends in zip(_h_lines(page), want, strict=True):
         assert got == pytest.approx(ends, abs=1.5)
 
     page.keyboard.press("Control+z")
-    page.keyboard.press("Control+z")
-    expect(lines).to_have_count(3)
-    _wait_sel(page, 2)
-    page.keyboard.press("Shift+ArrowRight")
-    expect(lines).to_have_count(9)
     page.keyboard.press("Control+z")
     expect(lines).to_have_count(3)
     page.keyboard.press("Escape")
@@ -1823,7 +1818,48 @@ def test_enclosed_rules_follow_the_column(e2e_page, open_table_pdf):
     page.keyboard.up("Control")
     _wait_sel(page, 4)
     page.keyboard.press("Shift+ArrowDown")
-    expect(lines).to_have_count(3 * 5)
+    expect(lines).to_have_count(3 * 3)  # 囲みの間 (160..200) は、先に囲んだ列と動く
+    want = [[40, 110]] * 3 + [[110, 200]] * 3 + [[200, 260]] * 3
+    for got, ends in zip(_h_lines(page), want, strict=True):
+        assert got == pytest.approx(ends, abs=1.5)
+
+
+@pytest.mark.parametrize("how", ["move", "turn", "redo"])
+def test_enclosed_rules_follow_after_undo(e2e_page, open_table_pdf, how):
+    """取り消して元の場所へ戻れば、囲み直さなくても線が付いてくる。"""
+    page = e2e_page
+    goto_step3(page, open_table_pdf)
+    lines = page.locator("#trim-stage svg line[data-el]")
+    page.click('[data-tool="move"]')
+    drag_region(page, 200, 50, 250, 110)
+    _wait_sel(page, 2)
+    home = page.evaluate("() => window.__state.moveSel.limit")
+
+    def undo():
+        page.keyboard.press("Control+z")
+        page.wait_for_function(
+            """(h) => { const s = window.__state.moveSel;
+                        return s && s.bbox && s.elIds.length === 2 && Math.abs(s.limit.x - h.x) < 0.01
+                          && Math.abs(s.limit.w - h.w) < 0.01; }""",
+            arg=home,
+        )
+
+    if how == "turn":
+        page.click("#btn-turn")
+        page.wait_for_function(
+            "(w) => Math.abs(window.__state.moveSel.limit.w - w) > 1", arg=home["w"]
+        )
+    else:
+        page.keyboard.press("Shift+ArrowRight")
+        expect(lines).to_have_count(6)
+    undo()
+    if how == "redo":
+        page.keyboard.press("Control+y")
+        expect(lines).to_have_count(6)
+        undo()
+    expect(lines).to_have_count(3)
+    page.keyboard.press("Shift+ArrowRight")
+    expect(lines).to_have_count(6)
 
 
 def test_enclosed_rules_go_with_cut_and_paste(e2e_page, open_table_pdf):

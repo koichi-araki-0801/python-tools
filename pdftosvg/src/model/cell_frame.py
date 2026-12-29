@@ -20,6 +20,7 @@ import bisect
 import dataclasses
 import functools
 import itertools
+import math
 from dataclasses import dataclass
 from typing import (
     Callable,
@@ -62,6 +63,7 @@ _COVER_SLACK_PT = 1.0  # 罫線が文字の幅 (高さ) を覆うとみなす、
 # 線に分ける候補の絞り込み (`may_frame`) での、覆う判定の許し。`_COVER_SLACK_PT` より広くとる
 # (広い分は、分けてみて使わない候補が増えるだけで、狭いと付いてくるはずの枠を逃す)
 _MAY_FRAME_SLACK_PT = 3.0
+_OPEN_ROW_RATIO = 2.0  # 縦線の無い行を探す、辺からの距離 (セルの高さとの比)
 _CORNER_PT = (
     0.5  # 直交する線が、太さの半分にこの長さを足した所までに角を通れば、角に当たる
 )
@@ -488,6 +490,7 @@ class _PageRules:
     all: _Lines
     moving: _Lines
     framed: _Lines
+    staying: List[TextElement]  # 動かさない文字
     page_size: Tuple[float, float]
 
     @classmethod
@@ -495,7 +498,12 @@ class _PageRules:
         lines = _Lines(enumerate(_lines_of(page.live_elements())))
         moving = lines.only(lambda el: el.id in moving_ids)
         framed = lines.only(lambda el: bool(_frame_for(el)))
-        return cls(lines, moving, framed, (page.width_pt, page.height_pt))
+        staying = [
+            e
+            for e in page.live_elements()
+            if isinstance(e, TextElement) and e.id not in moving_ids
+        ]
+        return cls(lines, moving, framed, staying, (page.width_pt, page.height_pt))
 
 
 def _cell_in(
@@ -506,7 +514,6 @@ def _cell_in(
     採った 4 本がセルを閉じていなければ (下線だけ・縦線が途中で切れている)、または幅か高さが
     ページの半分 (`_MAX_CELL_RATIO`) を超えれば (ページ全体を囲む外枠など) None。
     """
-    lines = rules.all
     picked = {}
     for side in _SIDES:
         picked[side] = _pick(rules, text.bbox, side, text.id, text_ids)
@@ -525,7 +532,7 @@ def _cell_in(
     shared = tuple(
         side
         for side in _SIDES
-        if _has_neighbor(lines, picked[side], side, cell_box, carried=side in carried)
+        if _has_neighbor(rules, picked[side], side, cell_box, carried=side in carried)
     )
     owners = frozenset({text.id})
     return _Cell(top, bottom, left, right, cell_box, owners, shared, carried)
@@ -600,7 +607,7 @@ def _distance(line: _Line, box: Rect, side: str) -> Optional[_Hit]:
 
 
 def _has_neighbor(
-    lines: _Lines, rule: Element, side: str, box: Rect, *, carried: bool
+    rules: _PageRules, rule: Element, side: str, box: Rect, *, carried: bool
 ) -> bool:
     """辺の向こうにも別のセルがあるか。辺の両端の角から、辺の外側へ伸びる直交の線があれば、ある。
 
@@ -615,6 +622,7 @@ def _has_neighbor(
     edge_vertical = side in ("left", "right")
     corners = (box.y, box.y1) if edge_vertical else (box.x, box.x1)
     outward_neg = side in ("top", "left")  # 外側が座標の小さい向き
+    lines = rules.all
     near = [
         line
         for c in corners
@@ -640,10 +648,10 @@ def _has_neighbor(
         passes = (inner > edge) if outward_neg else (inner < edge)
         if starts_here or (passes and not carried):
             return True
-    return not carried and _has_wide_neighbor(lines, rule, side, box)
+    return not carried and _has_wide_neighbor(rules, rule, side, box)
 
 
-def _has_wide_neighbor(lines: _Lines, rule: Element, side: str, box: Rect) -> bool:
+def _has_wide_neighbor(rules: _PageRules, rule: Element, side: str, box: Rect) -> bool:
     """辺の向こうに、辺より幅の広いセル (結合したセル) があるか。
 
         +-----------------+     B の上辺の角 (b, c) から上へ伸びる線は無いので、`_has_neighbor` では
@@ -651,16 +659,18 @@ def _has_wide_neighbor(lines: _Lines, rule: Element, side: str, box: Rect) -> bo
         a-----b-----c-----d     両方に、上へ伸びる線 (a と d) があれば、向こうにセルがある。
         |  A  |  B  |  C  |
 
-    片側だけの線 (段違いの表の角など) や、辺の途中から伸びる線 (フローチャートのつなぎ線など) は、
-    辺の向こうを囲まないので数えない。
+    段違いの表では、向こうのセルの端が辺の途中に来る。そこで、辺の左・途中・右の 3 か所のうち
+    2 か所に線があれば、辺の一部でもセルと接しているとみなす。1 か所だけ (段違いの表の角、
+    フローチャートのつなぎ線など) なら、向こうを囲まない。縦線の無い行は `_has_open_row` で見る。
     """
     edge_vertical = side in ("left", "right")
     outward_neg = side in ("top", "left")  # 外側が座標の小さい向き
     edge = _center(rule)
     margin = _thickness(rule) / 2 + _REACH_PT
     start, end = (box.y, box.y1) if edge_vertical else (box.x, box.x1)
+    lines = rules.all
     lo, hi = _joined_span(lines, edge_vertical, edge, start, end)
-    before = after = False
+    before = inside = after = False
     for _el, vertical, r in lines.around(
         not edge_vertical, lo - _CORNER_REACH_PT, hi + _CORNER_REACH_PT
     ):
@@ -670,8 +680,74 @@ def _has_wide_neighbor(lines: _Lines, rule: Element, side: str, box: Rect) -> bo
         reaches_out = a < edge - margin if outward_neg else b > edge + margin
         if touches and reaches_out:
             before = before or at < start
+            inside = inside or start <= at <= end
             after = after or at > end
-    return before and after
+    if before + inside + after >= 2:
+        return True
+    return _has_open_row(rules, side, box, edge, lo, hi)
+
+
+def _has_open_row(
+    rules: _PageRules,
+    side: str,
+    box: Rect,
+    edge: float,
+    lo: float,
+    hi: float,
+) -> bool:
+    """辺の向こうが、縦線の無い行 (左右の開いた表の、全幅の結合など) か。
+
+    辺につながる罫線 (`lo`..`hi`) の端が縦線で閉じていなくて、すぐ外の平行な線と両端がそろい、
+    間に動かさない文字があれば、行とみなす。離れた別の表や飾り線を行とみなさないよう、
+    セルの高さの `_OPEN_ROW_RATIO` 倍までの所だけを見る。
+    """
+    lines = rules.all
+    vertical = side in ("left", "right")
+    out = -1 if side in ("top", "left") else 1
+    if _is_closed(lines, vertical, edge, lo, hi):
+        return False
+    size = box.w if vertical else box.h
+    reach = sorted(
+        (edge + out * _DRAWN_RULE_MAX_PT, edge + out * size * _OPEN_ROW_RATIO)
+    )
+    rows = [
+        (abs(_mid(r, v) - edge), _mid(r, v), r)
+        for _el, v, r in lines.around(vertical, *reach)
+    ]
+    for _far, at, r in sorted(rows, key=lambda row: row[0]):
+        a, b = _joined_span(
+            lines, vertical, at, *((r.y, r.y1) if vertical else (r.x, r.x1))
+        )
+        if abs(a - lo) > _COVER_SLACK_PT or abs(b - hi) > _COVER_SLACK_PT:
+            continue
+        near, far = sorted((edge, at))
+        between = (
+            Rect.from_xyxy(near, lo, far, hi)
+            if vertical
+            else Rect.from_xyxy(lo, near, hi, far)
+        )
+        return any(between.contains(t.bbox) for t in rules.staying)
+    return False
+
+
+def _mid(r: Rect, vertical: bool) -> float:
+    return r.x + r.w / 2 if vertical else r.y + r.h / 2
+
+
+def _is_closed(lines: _Lines, vertical: bool, at: float, lo: float, hi: float) -> bool:
+    """罫線の両端に、直交する線が触れているか。"""
+
+    def touched(end: float) -> bool:
+        near = lines.around(
+            not vertical, end - _CORNER_REACH_PT, end + _CORNER_REACH_PT
+        )
+        return any(
+            (r.y if v else r.x) <= at + _CORNER_REACH_PT
+            and (r.y1 if v else r.x1) >= at - _CORNER_REACH_PT
+            for _el, v, r in near
+        )
+
+    return touched(lo) and touched(hi)
 
 
 def _joined_span(
@@ -724,14 +800,13 @@ def cells_for(page: Page, moving: Sequence[Element]) -> List[_Cell]:
             owners.setdefault(key, set()).add(el.id)
     live = page.live_elements()
     others = [e for e in live if e.id not in moving_ids and not is_cuttable(e)]
-    staying = [e for e in live if isinstance(e, TextElement) and e.id not in text_ids]
     out = []
     for key, cell in cells.items():
         fill = _cell_fill(cell.box, others)
         inside = [e for e in others if e is not fill and not _covers(e, cell.box)]
         if _holds_any(cell.box, inside):
             continue
-        shared = _kept_sides(cell, rules.framed, staying)
+        shared = _kept_sides(cell, rules.framed, rules.staying)
         out.append(
             dataclasses.replace(
                 cell, owners=frozenset(owners[key]), shared=shared, fill=fill
@@ -740,14 +815,59 @@ def cells_for(page: Page, moving: Sequence[Element]) -> List[_Cell]:
     return out
 
 
-def has_framed_text(els: Sequence[Element]) -> bool:
-    """`els` の中に、`els` の罫線で四辺を囲まれた文字があるか (セルや箱を、枠ごと選んだとき)。"""
+def framed_texts(els: Sequence[Element]) -> Set[int]:
+    """`els` の罫線で四辺を囲まれた文字の id (セルや箱を、枠ごと選んだとき)。"""
     lines = _Lines(enumerate(_lines_of(els)))
-    return any(
-        all(next(_hits(lines, e.bbox, side), None) for side in _SIDES)
+    return {
+        e.id
         for e in els
         if isinstance(e, TextElement)
-    )
+        and all(next(_hits(lines, e.bbox, side), None) for side in _SIDES)
+    }
+
+
+def is_flat_rule(el: Element) -> bool:
+    """横線だけを描く要素か (1 つのパスに何本あってもよい。縦線も描く枠や格子は除く)。"""
+    return bool(rule_lines(el, False)) and not rule_lines(el, True)
+
+
+def widened(area: Rect, page: Page, own: Set[int], others: Sequence[Rect] = ()) -> Rect:
+    """囲んだ範囲を、中を通る横線の端まで左右に広げる。
+
+        area     +=======+        左にはみ出した切れ端は、囲んだ幅より短く、上下にほかの文字も
+        el     --+-------+---     無いので、一緒に動かす (囲み方が少し狭いだけで、元の場所に
+                 |  123  | 45     短い線が残るのを防ぐ)。右は「45」があるので広げない。
+                 +=======+
+
+    `own` は、この範囲に囲んだ文字の id。`others` は一緒に囲んだほかの範囲で、そこまでの短い
+    すき間も切れ端とみなす。
+    """
+    live = page.live_elements()
+    rows = [
+        r
+        for el in live
+        if is_flat_rule(el)
+        for r in rule_lines(el, False)
+        if area.y < r.y + r.h / 2 < area.y1 and r.x < area.x1 and r.x1 > area.x
+    ]
+    texts = [e.bbox for e in live if isinstance(e, TextElement) and e.id not in own]
+
+    def is_free(x0: float, x1: float) -> bool:
+        strip = Rect(x0, area.y, x1 - x0, area.h)
+        return not any(strip.picks(b) for b in texts)
+
+    # 隣の範囲より先へは広げない
+    stop_left = max((o.x1 for o in others if o.x1 <= area.x), default=-math.inf)
+    stop_right = min((o.x for o in others if o.x >= area.x1), default=math.inf)
+    lefts = [max(r.x, stop_left) for r in rows]
+    rights = [min(r.x1, stop_right) for r in rows]
+    left = min((x for x in lefts if 0 < area.x - x <= area.w), default=area.x)
+    right = max((x for x in rights if 0 < x - area.x1 <= area.w), default=area.x1)
+    if not is_free(left, area.x):
+        left = area.x
+    if not is_free(area.x1, right):
+        right = area.x1
+    return Rect.from_xyxy(left, area.y, right, area.y1)
 
 
 def _is_backdrop(el: Element) -> bool:
