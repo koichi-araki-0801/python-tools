@@ -271,7 +271,7 @@ def test_zip_name(st, gray, files, name):
 
 
 def test_out_gray_names(st):
-    """「グレースケールで書き出す」は手順 4 だけで効き、名前に `_gray` を挟む。"""
+    """「モノクロで書き出す」は手順 4 だけで効き、名前に `_gray` を挟む。"""
     items = [{"fileIndex": 0, "pageInFile": 0}] * 2
     names = (
         "() => [st.svgNameTail({fileIndex: 0, pageInFile: 0}), st.zipName(%s, st.outGray())]"

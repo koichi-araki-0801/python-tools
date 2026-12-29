@@ -95,7 +95,7 @@ def _clear_session_files(page):
 
 
 def _capture_gray(browser, url, sample_pdf):
-    """グレーモード（「図だけをグレースケールで書き出す」）の撮影。色モードと同じサーバを
+    """グレーモード（「図だけをモノクロで書き出す」）の撮影。色モードと同じサーバを
     使い回すブラウザ新規ページで、チェック ON → ファイル選択 → 手順 4 の図の選択画面まで
     進めて撮る。"""
     with shot_helper.page_context(browser, 1280, 880, allowed_schemes=None) as page:

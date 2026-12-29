@@ -1029,8 +1029,8 @@ import {
 
     document.getElementById("exp-gray-check").checked = S.grayOut;
     var fmt = exportFormat() === "pdf" ? "PDF" : "SVG";
-    setText("step4-label", S.gray ? "図をグレーで書き出す" : fmt + "に書き出す");
-    setText("export-title", S.gray ? "図をグレーで書き出す" : fmt + " に書き出す");
+    setText("step4-label", S.gray ? "図をモノクロで書き出す" : fmt + "に書き出す");
+    setText("export-title", S.gray ? "図をモノクロで書き出す" : fmt + " に書き出す");
     setText("export-lead", "内容を確かめて、右下の「" + fmt + "に書き出す」を押します。");
     setText("btn-export-label", fmt + "に書き出す");
     setText("exp-unit", fmt === "PDF" ? "ページ" : "個のSVG");
@@ -1066,7 +1066,7 @@ import {
   function renderExportSummary() {
     refreshExport(); // 範囲の欄と、フッターの案内 (何個書き出すか)
     document.getElementById("export-summary").innerHTML = S.gray
-      ? S.FILES.length + "ファイル・全" + S.TOTAL + "ページ<br/>採用 " + figCount() + " 図・グレースケール"
+      ? S.FILES.length + "ファイル・全" + S.TOTAL + "ページ<br/>採用 " + figCount() + " 図・モノクロ"
       : exportSummaryRows();
   }
 
