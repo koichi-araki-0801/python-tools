@@ -42,7 +42,8 @@ const ALLOWED_ELEMENTS = new Set([
 
 // ── 3. 属性の許可集合 ──
 // 円グラフの SVG に実際に出てきた 29 種を核に、エディタが保存時に書き戻す属性 (`transform` /
-// `textLength` / `lengthAdjust` / `data-line-count` / `data-name-scale-x` / `stroke-*`)
+// `textLength` / `lengthAdjust` / `data-line-count` / `data-name-scale-x` /
+// `data-fill-pinned` / `stroke-*`)
 // と、上記図形要素の幾何・表示属性を足したもの。往復 (保存 → 再読込) が成立する範囲を
 // 常に含めること。漏れると「自分の出力を自分で開けない」。
 //

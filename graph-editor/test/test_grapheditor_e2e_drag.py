@@ -270,6 +270,10 @@ def _load_white_beta(page, extra=""):
         '<text x="281" y="231" font-size="15" fill="#111111"',
         f'<text x="281" y="231" font-size="15" fill="#ffffff"{extra}',
     )
+    _load(page, svg)
+
+
+def _load(page, svg):
     page.evaluate(
         "async (svg) => { await window.__editor.load({ name: 'white', id: 2, content: svg }); }",
         svg,
@@ -287,6 +291,25 @@ def test_hand_picked_color_is_not_changed_by_moving(e2e_page):
     _drag_label(page, "Beta", (0, 190))
     assert _state(page, "Beta")["fill"] == "#111111"
     _drag_label(page, "Beta", (0, -190))
+    assert _state(page, "Beta")["fill"] == "#ffffff"
+
+
+def test_hand_picked_color_survives_saving_and_reopening(e2e_page):
+    """円の外の白い文字を「白」のまま使うと決めたら、開き直した後に動かしても黒にしない。"""
+    page = e2e_page
+    _load_white_beta(page)
+    page.locator('#labels g[data-name="Beta"] .label-hit').click()
+    page.click('button[data-act="insideOff"]')
+    page.click('button[data-act="insideOn"]')
+    page.wait_for_selector(
+        '#labels g[data-name="Beta"][data-fill-pinned] text[fill="#ffffff"]'
+    )
+    # 色は開いたときと同じでも、選んだ印がファイルに残るので、保存していない変更として扱う
+    assert page.evaluate("() => window.__editor.hasUnsavedEdits()")
+    saved = page.evaluate("() => window.__editor.bakeSvg()")
+    assert saved.count("data-fill-pinned") == 1
+    _load(page, saved)
+    _drag_label(page, "Beta", (0, 190))
     assert _state(page, "Beta")["fill"] == "#ffffff"
 
 

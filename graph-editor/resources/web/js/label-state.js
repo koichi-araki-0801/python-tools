@@ -35,7 +35,8 @@ class LabelState {
     this.leaderVisible = !!path;
     this.originalFill = text.getAttribute("fill");
     this.fill = this.originalFill;
-    this.fillPinned = false; // 文字色を手で選んだか (選んだら、動かしても変えない)
+    // 文字色を手で選んだか (選んだら、動かしても変えない)
+    this.fillPinned = g.hasAttribute("data-fill-pinned");
     // 文字と同じ色の縁 (太く見せるため) が付いているか。付いていれば、色を一緒に替える
     const stroke = text.getAttribute("stroke");
     this.outlined = !!stroke && normColor(stroke) === normColor(this.originalFill);
@@ -85,10 +86,8 @@ class LabelState {
   markSaved() { this.saved = this.snapshot(); }
   hasUnsavedEdits() { return !stateEquals(this, this.saved); }
 
-  /** 開いたときから何も変えていないか (`stateEquals` は文字色を手で選んだ印を比べないので足す) */
-  isInitial() {
-    return stateEquals(this, this.initial) && this.fillPinned === this.initial.fillPinned;
-  }
+  /** 開いたときから何も変えていないか */
+  isInitial() { return stateEquals(this, this.initial); }
 
   snapshot() {
     const snap = {};
@@ -207,6 +206,8 @@ class LabelState {
       this.text.setAttribute("fill", this.fill);
       if (this.outlined) { this.text.setAttribute("stroke", this.fill); }
     }
+    if (this.fillPinned) { this.g.setAttribute("data-fill-pinned", "1"); }
+    else { this.g.removeAttribute("data-fill-pinned"); }
     if (this.leaderPts.length >= 2) {
       // 円側端点は常にスライス中心角リム点へロック (生成/編集経路を問わず固定)
       const a = this.editor.sliceMidAnchor(this.slice);

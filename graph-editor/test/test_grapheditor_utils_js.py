@@ -58,6 +58,7 @@ const VARIANTS = [
   ["lineCount", mutate({ lineCount: 2 })],
   ["nameScaleX", mutate({ nameScaleX: 0.85 })],
   ["_auto (自動 leader か)", mutate({ _auto: true })],
+  ["fillPinned", mutate({ fillPinned: true })],
 ];
 """
 
@@ -275,6 +276,12 @@ def test_extractpercenttext_falls_back_to_data_percent_only_when_unreadable(util
         )
         == "12%"
     )
+    # 名前が合わなくても、表示に % があれば属性より優先する
+    body = """
+const read = (text, name) => window.__u.extractPercentText([{ hasX: true, text }], name, "50");
+return [read("Alpha 50.4%", ""), read("その他△0.8％", ""), read("年率3%", "年率3%")];
+"""
+    assert js(utils, _iife(body)) == ["50.4%", "△0.8％", ""]
     assert js(utils, "window.__u.extractPercentText([], 'Delta', '12')") == "12%"
     assert js(utils, "window.__u.extractPercentText([], 'Delta', null)") == ""
     assert js(utils, "window.__u.extractPercentText([], 'Delta', '')") == ""

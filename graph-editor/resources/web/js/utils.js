@@ -178,8 +178,7 @@ const STATE_FIELDS = {
   },
   leaderVisible: { copy: (v) => v, equals: (a, b) => a === b },
   fill: { copy: (v) => v, equals: (a, b) => a === b },
-  // 文字色を手で選んだか。見た目は変わらないので、編集済みの判定には入れない
-  fillPinned: { copy: (v) => v, equals: () => true },
+  fillPinned: { copy: (v) => v, equals: (a, b) => a === b },   // 文字色を手で選んだか
   lineCount: { copy: (v) => v, equals: (a, b) => a === b },    // 1 | 2 (1行化/2行化)
   nameScaleX: { copy: (v) => v, equals: (a, b) => a === b },   // 名前の横圧縮率 (長体)。1=圧縮なし
   // 自動 leader (位置駆動で生成・円内で除去) か手動 leader かの区別。`leaderPts` と対で
@@ -232,6 +231,9 @@ function extractPercentText(tspans, name, percentAttr) {
   // 1 行構成は名前とパーセントが同一チャンクに流し込まれているので、名前の分を落とす。
   const whole = tspans.map((t) => t.text).join("").trim();
   if (name && whole.startsWith(name)) { return whole.slice(name.length).trim(); }
+  // 名前が無い・表示と合わないときは、末尾の「数字と %」を読む
+  const tail = whole.match(/[△▲+-]?\d+(?:\.\d+)?[%％]$/);
+  if (tail) { return tail[0]; }
   const attr = percentAttr == null ? "" : String(percentAttr).trim();
   return attr === "" ? "" : `${attr}%`;
 }
