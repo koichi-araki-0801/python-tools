@@ -279,9 +279,10 @@ def test_extractpercenttext_falls_back_to_data_percent_only_when_unreadable(util
     # 名前が合わなくても、表示に % があれば属性より優先する
     body = """
 const read = (text, name) => window.__u.extractPercentText([{ hasX: true, text }], name, "50");
-return [read("Alpha 50.4%", ""), read("その他△0.8％", ""), read("年率3%", "年率3%")];
+return [read("Alpha 50.4%", ""), read("その他△0.8％", ""), read("X −5%", ""), read("計 1,234%", ""),
+        read("Y .5%", ""), read("年率3%", "年率3%")];
 """
-    assert js(utils, _iife(body)) == ["50.4%", "△0.8％", ""]
+    assert js(utils, _iife(body)) == ["50.4%", "△0.8％", "−5%", "1,234%", ".5%", ""]
     assert js(utils, "window.__u.extractPercentText([], 'Delta', '12')") == "12%"
     assert js(utils, "window.__u.extractPercentText([], 'Delta', null)") == ""
     assert js(utils, "window.__u.extractPercentText([], 'Delta', '')") == ""

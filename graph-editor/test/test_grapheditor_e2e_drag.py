@@ -313,6 +313,20 @@ def test_hand_picked_color_survives_saving_and_reopening(e2e_page):
     assert _state(page, "Beta")["fill"] == "#ffffff"
 
 
+def test_choosing_the_saved_black_again_is_not_an_edit(e2e_page):
+    """「黒」に決めて保存した文字を開き直し、「白」→「黒」と戻したら、開いたときと同じとみなす。"""
+    page = e2e_page
+    _load_white_beta(page)
+    page.locator('#labels g[data-name="Beta"] .label-hit').click()
+    page.click('button[data-act="insideOff"]')
+    page.wait_for_selector('#labels g[data-name="Beta"][data-fill-pinned]')
+    _load(page, page.evaluate("() => window.__editor.bakeSvg()"))
+    page.locator('#labels g[data-name="Beta"] .label-hit').click()
+    page.click('button[data-act="insideOn"]')
+    page.click('button[data-act="insideOff"]')
+    assert not page.evaluate("() => window.__editor.hasUnsavedEdits()")
+
+
 def test_outline_of_the_same_color_follows_the_text(e2e_page):
     """文字に同じ色の縁を付けて太く見せた SVG では、縁の色も一緒に替える。"""
     page = e2e_page

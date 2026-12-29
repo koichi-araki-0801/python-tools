@@ -80,7 +80,7 @@ const INSPECTOR_ACTIONS = {
   insideOn:     { guard: (s) => s.fill !== WHITE, run: (e, s) => { s.fill = WHITE; s.fillPinned = true; } },
   insideOff:    { guard: (s) => s.fill === WHITE,
                   // 元が白文字なら黒へ、それ以外は元の色へ戻す (元色が無ければ黒)
-                  run: (e, s) => { s.fill = s.whiteType ? BLACK : (s.originalFill != null ? s.originalFill : BLACK); s.fillPinned = s.whiteType; } },
+                  run: (e, s) => { s.fill = s.whiteType ? BLACK : (s.originalFill != null ? s.originalFill : BLACK); s.fillPinned = s.whiteType || s.initial.fillPinned; } },
   resetOne:     { guard: (s) => !s.isInitial(), run: (e, s) => { s.apply(s.initial); } },
 };
 
