@@ -205,7 +205,8 @@ function stateEquals(a, b) {
 
 // ── 4. ラベルの表示文字列 ──
 
-const PERCENT_MAX_CHARS = 16; // 「△1,234.56%」が余裕を持って入る長さ
+// 表示の末尾の「数字と %」。数字の途中 (「33.3%」の「3%」) からは読まない
+const PERCENT_TAIL = /(?:[△▲+\-−]|(?<!\d|\d\.))(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?[%％]$/;
 
 /** `<text>` の `tspan` 列から「パーセント行として実際に表示されている文字列」を取り出す。
  *
@@ -234,8 +235,7 @@ function extractPercentText(tspans, name, percentAttr) {
   const whole = tspans.map((t) => t.text).join("").trim();
   if (name && whole.startsWith(name)) { return whole.slice(name.length).trim(); }
   // 名前が無い・表示と合わないときは、末尾の「数字と %」を読む
-  // (末尾だけを見るのは、長い数字の並びで照合が遅くなるのを防ぐため)
-  const tail = whole.slice(-PERCENT_MAX_CHARS).match(/[△▲+\-−]?(?:\d[\d,]*(?:\.\d+)?|\.\d+)[%％]$/);
+  const tail = whole.match(PERCENT_TAIL);
   if (tail) { return tail[0]; }
   const attr = percentAttr == null ? "" : String(percentAttr).trim();
   return attr === "" ? "" : `${attr}%`;
