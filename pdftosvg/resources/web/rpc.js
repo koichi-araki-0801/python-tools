@@ -30,7 +30,27 @@
 
   window.__rpcReady = Promise.resolve();
 
-  window.rpc = async function (method, args) {
+  // 編集の RPC。欄を書き換えてすぐ「削除」や Ctrl+Z を押すと、応答を待たずに次の RPC が出る。別々の
+  // 接続なので、そのまま送ると、遅い PC ではサーバに届く順が入れ替わり、消した要素への更新が失敗したり、
+  // 1 つ前の操作が戻ったりする。編集の後に出た RPC は、どれも編集の応答を待ってから送る。
+  var EDITS = [
+    "addBorder", "updateBorder", "addCover", "updateCover", "editText", "revertText",
+    "moveElements", "scaleElements", "reflowText", "rotateElements", "rotatePage",
+    "applyDelete", "restoreElements", "deleteRegion",
+    "copyElements", "cutElements", "pasteElements", "clearClipboard",
+    "applyDictMatch", "revertDictMatch", "reapplyDict", "reapplyDictPage",
+    "dictAdd", "dictDelete", "dictImportJson", "setSuggestJoin",
+    "undo", "redo", "removeFile",
+  ];
+  var edits = Promise.resolve(); // 送った編集の応答 (失敗したものも済んだとみなす)
+
+  window.rpc = function (method, args) {
+    var sent = edits.then(function () { return send(method, args); });
+    if (EDITS.indexOf(method) >= 0) { edits = sent.catch(function () {}); }
+    return sent;
+  };
+
+  async function send(method, args) {
     var res;
     try {
       res = await fetch("/rpc", {
@@ -44,5 +64,5 @@
     var j = await res.json();
     if (j.ok) { return j.data; }
     throw new Error(j.error || "サーバとの通信に失敗しました");
-  };
+  }
 })();

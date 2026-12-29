@@ -20,7 +20,7 @@ import { initDict, activateTab, pickDict, wireConfirmPick, escMultiline } from "
 import { initExport, refreshExport, exportSummaryRows, exportNameHint, figName } from "./export.js";
 import { initFigure, buildFigRail, drawFigOverlay, installFigDrag } from "./figure.js";
 import {
-  initOverlays, updatesSettled, drawCoverOverlay, installCoverDrag, commitCoverText, commitCoverBox, syncCoverBox, clearCoverSel,
+  initOverlays, drawCoverOverlay, installCoverDrag, commitCoverText, commitCoverBox, syncCoverBox, clearCoverSel,
   drawBorderOverlay, installBorderDrag, commitBorderStyle, shownBorderWidth, clearBorderSel,
 } from "./rect-overlay.js";
 import { initTextEdit, syncTextForm, hasPendingText } from "./text-edit.js";
@@ -710,7 +710,6 @@ import {
     el.querySelectorAll("[data-del]").forEach(function (b) {
       b.addEventListener("click", async function () {
         clearAllSel(); // 選択中の要素を消すことがある
-        await editsSettled();
         await rpc("applyDelete", pageArgs(pg, { elIds: [+b.dataset.del] }));
         await afterEdit();
       });
@@ -1267,21 +1266,17 @@ import {
   // Undo / Redo のトーストの文言 (「ページ n の操作を」に続ける)
   var UNDO_DONE_MSG = Object.freeze({ undo: "取り消しました", redo: "やり直しました" });
 
-  /** 先に出した編集 (矢印キーの移動・拡大縮小・欄の確定) の応答を待つ。削除と Undo / Redo は、これを待って
-   *  から送る。待たないと、消した要素への更新が後から届いて失敗したり、1 つ前の操作が戻ったりする。 */
-  function editsSettled() { return afterMoves(updatesSettled); }
-
   /** Undo / Redo (`kind`: "undo" | "redo")。戻した操作が表示中のページ以外にも及んだとき
    *  (別のページへの貼り付けなど) は、ページは移らずにどのページの操作かをトーストで知らせる。
    *  番号は「ページへ移動」の欄と同じファイル内の番号。移動の選択は解く (要素が元の位置へ
    *  戻っても選択枠は動いた先に残ってしまうため)、描き直したあとに同じ要素を選び直す。 */
   async function undoRedo(kind) {
     if (!S.TOTAL) { return; }
+    await afterMoves(function () {}); // ためた矢印キーの移動は、選択を解く前に済ませる
     var cur = S.PAGES[S.page], key = pkey(), ids = pendingIds();
     clearMoveSel();
     if (ids.length) { reserve(ids); } // 描き直しを待つ間の Esc・Delete・続けての Ctrl+Z にも、同じ選択を使う
     var mark = selectionMark();
-    await editsSettled();
     var res = await rpc(kind);
     await afterEdit();
     if (key === pkey()) { reselect(ids, mark); }
@@ -1383,7 +1378,6 @@ import {
     var ids = idsToDelete();
     if (!ids.length) { return; }
     clearAllSel(); // 消した要素が選択に残らないよう、応答を待たずに解く
-    await editsSettled();
     await rpc("applyDelete", pageArgs(pg, { elIds: ids }));
     await afterEdit();
   }

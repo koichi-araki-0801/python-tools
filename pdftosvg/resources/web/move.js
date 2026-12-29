@@ -692,7 +692,7 @@ async function paste() {
 }
 
 /** 置き場を空にする (切り取り待ちの Esc・手順 3 を離れる・カラーとグレーの切り替え)。サーバの応答は待たない
- *  (RPC はサーバで 1 本ずつ処理されるので、後に送る `state` は空の置き場を返す)。 */
+ *  (後に送る `state` は、`rpc.js` がこの応答を待ってから送るので、空の置き場を返す)。 */
 function dropClipboard() {
   if (!S.clipboard) { return; }
   S.clipboard = null;

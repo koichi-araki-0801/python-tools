@@ -20,7 +20,7 @@ from model.elements import DictMatch, ManualStyle, PathElement, Rect, RectElemen
 from model.fonts import EDIT_FONTS
 from model.pdf_ops import RectOp, TextOp
 from model.text_style import draw_size, draw_weight
-from web import commands, rpc_common, rpc_edit, server
+from web import commands, rpc_common, rpc_edit, rpc_export, rpc_methods, server
 from web.commands import ReplaceTextCommand
 
 from .builders import by_id, call, open_session, sample_page, text
@@ -798,6 +798,22 @@ def test_box_color_follows_grayscale():
 
 def _web(name):
     return config.resource_path("web", name).read_text(encoding="utf-8")
+
+
+# 何も変えない RPC (書き出しは、画面が 1 つずつ応答を待って送る)
+_READ_RPCS = {
+    *("parsePages", "state", "figureCandidates", "pageSvg", "planPage", "removedList"),
+    *("dictList", "dictSuggest", "dictJson", "editedList", "selectRegion"),
+    *("borderList", "coverList", "textFontChoices", "editableText"),
+    *rpc_export.HANDLERS,
+}
+
+
+def test_every_editing_rpc_is_sent_in_order():
+    """RPC を足したら、`rpc.js` の `EDITS` か上の表のどちらかに入れる。"""
+    listed = re.search(r"var EDITS = \[(.*?)\]", _web("rpc.js"), re.S).group(1)
+    edits = re.findall(r'"(\w+)"', listed)
+    assert sorted(edits) == sorted(set(rpc_methods._HANDLERS) - _READ_RPCS)
 
 
 @pytest.mark.parametrize(

@@ -1311,6 +1311,9 @@ def test_import_asks_what_to_do_with_the_current_words(
     page = e2e_page
     _open_dict(page)
     _import_dict(page, "ファンドA.json", "Total")
+    expect(
+        page.locator("#dict-ask")
+    ).to_be_visible()  # 開く前に Esc を押すと、何も起きない
     if mode:
         page.click(f'#dict-ask [value="{mode}"]')
     else:
@@ -3102,13 +3105,29 @@ def test_undo_right_after_an_arrow_key_takes_back_the_move(e2e_page, vector_pdf)
     goto_step3(page, vector_pdf)
     _place_border(page)
     page.click('[data-tool="border"]')  # 道具をやめて「選んで編集」に戻す
+    before = _by_text(page, "Header A").bounding_box()
     _by_text(page, "Header A").click()
     _wait_sel(page, 1)
     _delay_send(page, "moveElements")
     page.keyboard.press("ArrowRight")
+    page.keyboard.press("ArrowRight")
+    page.keyboard.press("Control+z")
     page.keyboard.press("Control+z")
     page.wait_for_timeout(1000)
     assert len(_borders(page)) == 1  # 移動より前に置いた枠線は残る
+    assert _by_text(page, "Header A").bounding_box() == before
+
+
+def test_undo_right_after_delete_takes_back_the_delete(e2e_page, vector_pdf):
+    page = e2e_page
+    goto_step3(page, vector_pdf)
+    _place_border(page)
+    page.locator("#trim-stage .border-box").click()
+    _delay_send(page, "applyDelete")
+    page.click("#btn-deletesel")
+    page.keyboard.press("Control+z")
+    page.wait_for_timeout(1000)
+    assert len(_borders(page)) == 1
 
 
 def test_panel_drops_the_old_form_while_the_next_page_loads(
