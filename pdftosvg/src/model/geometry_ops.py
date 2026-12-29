@@ -124,6 +124,23 @@ def path_outlines(d: str) -> List[List[Step]]:
     return [line for line in outlines if len(line) > 1]
 
 
+def outlines_d(outlines: List[List[Step]]) -> str:
+    """`path_outlines` の逆。始点に戻る線は `Z` で閉じる (元の `d` に `Z` があったかは区別しない)。"""
+    out = []
+    for line in outlines:
+        closed = len(line) > 2 and line[0][-1] == line[-1][-1]
+        out.append("M" + _points(line[0]))
+        steps = line[1:-1] if closed and len(line[-1]) == 1 else line[1:]
+        out += [("L" if len(step) == 1 else "C") + _points(step) for step in steps]
+        if closed:
+            out.append("Z")
+    return "".join(out)
+
+
+def _points(step: Step) -> str:
+    return " ".join(f"{fmt_num(x)},{fmt_num(y)}" for x, y in step)
+
+
 def path_contains(d: str, x: float, y: float, *, even_odd: bool = False) -> bool:
     """点 (x, y) が path の塗りの中にあるか。曲線は端点を結ぶ直線で近似する。
 

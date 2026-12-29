@@ -21,6 +21,7 @@ from model.elements import (
     Rect,
     RectElement,
 )
+from model.geometry_ops import path_contains, path_outlines
 
 from .builders import by_id, call, open_session, remove_file, sample_page, text
 
@@ -125,32 +126,39 @@ def _drawn(d, x0, y0, x1, y1, **kw):
     return PathElement(bbox=Rect.from_xyxy(x0, y0, x1, y1), d=d, **kw)
 
 
-def _corners(els):
-    return sorted(
-        tuple(round(v, 2) for v in (b.x, b.y, b.x1, b.y1))
-        for b in (e.bbox for e in els)
-    )
+def _drawn_at(els):
+    """描く所を、線は通る点、ほかは箱の角の並びで返す (パスは、ひと続きの線ごとに分ける)。"""
+    out = []
+    for e in els:
+        if isinstance(e, LineElement):
+            lines = [[(e.x0, e.y0), (e.x1, e.y1)]]
+        elif isinstance(e, PathElement):
+            lines = [[step[-1] for step in line] for line in path_outlines(e.d)]
+        else:
+            lines = [[(e.bbox.x, e.bbox.y), (e.bbox.x1, e.bbox.y1)]]
+        out += [tuple(round(v, 2) for p in line for v in p) for line in lines]
+    return sorted(out)
 
 
 _TWO_RULES = "M20 100 L180 100 M20 120 L180 120"
-_CURVED = "M20 100 L170 100 C180 100 180 110 180 120"
-_ROUNDED = "M40 20 L160 20 C180 20 180 40 180 40 L180 200 L20 200 L20 20 Z"
-_MERGED = "M70 100 L90 100 L90 101 L70 101 Z M150 100 L154 100 L154 104 L150 104 Z"
-_SQUARES = "M90 100 L94 100 L94 104 L90 104 Z M150 100 L154 100 L154 104 L150 104 Z"
+_ROUNDED = "M20 100 L170 100 C180 100 180 110 180 120"
+_CIRCLE = "M20 110 C20 0 180 0 180 110 C180 220 20 220 20 110 Z"
+# 罫線・罫線の角の小さな四角・見出しの塗りを、1 つのパスで塗ったもの
+_FILLED_TABLE = "M20,100H180V100.5H20Z M100,100H100.5V100.5H100Z M20,140H180V170H20Z"
+_HEADING = (20, 140, 180, 140, 180, 170, 20, 170, 20, 140)
 _FILL = {"stroke": None, "fill": "#ccc"}
 
 
 @pytest.mark.parametrize(
-    "el,left,kept",
+    "el,left",
     [
-        # 範囲からはみ出す罫線は、囲んだ分だけ消える
-        (_segment(20, 100, 180, 100), [(20, 100, 80, 100), (120, 100, 180, 100)], 0),
-        (_segment(100, 180, 100, 20), [(100, 20, 100, 90), (100, 130, 100, 180)], 0),
-        (_segment(20, 100, 100, 100, dash=Dash((2, 2))), [(20, 100, 80, 100)], 0),
+        # 範囲からはみ出す線は、囲んだ分だけ消える
+        (_segment(20, 100, 180, 100), [(20, 100, 80, 100), (120, 100, 180, 100)]),
+        (_segment(100, 180, 100, 20), [(100, 90, 100, 20), (100, 180, 100, 130)]),
+        (_segment(20, 90, 180, 130), [(20, 90, 80, 105), (120, 115, 180, 130)]),
         (
-            _box(20, 100, 180, 100.5, **_FILL),
-            [(20, 100, 80, 100.5), (120, 100, 180, 100.5)],
-            0,
+            _box(20, 100, 180, 102.5, **_FILL),
+            [(20, 100, 80, 102.5), (120, 100, 180, 102.5)],
         ),
         (
             _drawn(_TWO_RULES, 20, 100, 180, 120),
@@ -160,53 +168,132 @@ _FILL = {"stroke": None, "fill": "#ccc"}
                 (120, 100, 180, 100),
                 (120, 120, 180, 120),
             ],
-            0,
         ),
         (
             _box(100, 60, 180, 110),  # 左の辺と下の辺が範囲にかかる枠
-            [
-                (100, 60, 100, 90),
-                (100, 60, 180, 60),
-                (120, 110, 180, 110),
-                (180, 60, 180, 110),
-            ],
-            0,
+            [(100, 90, 100, 60, 180, 60, 180, 110, 120, 110)],
         ),
-        (_segment(90, 100, 110, 100), [], 0),  # 丸ごと入る
-        # 範囲に線が入らなければ、元の要素のまま (分けない)
-        (_box(20, 20, 180, 180), [(20, 20, 180, 180)], 0),
-        (_box(20, 20, 180, 180, manual_border=True), [(20, 20, 180, 180)], 0),
-        (_segment(20, 100, 80.05, 100), [(20, 100, 80.05, 100)], 0),
-        # 塗りと画像は残す (背景やスキャン画像を失わない)
-        (_box(20, 95, 180, 125, **_FILL), [(20, 95, 180, 125)], 0),
-        (_drawn(_SQUARES, 90, 100, 154, 104, **_FILL), [(90, 100, 154, 104)], 0),
         (
-            ImageElement(bbox=Rect(0, 0, 200, 300), rect=Rect(0, 0, 200, 300)),
-            [(0, 0, 200, 300)],
-            0,
+            _drawn(_ROUNDED, 20, 100, 180, 120),
+            [(20, 100, 80, 100), (120, 100, 170, 100, 180, 120)],
         ),
-        (_box(20, 100, 180, 102.5, **_FILL), [(20, 100, 180, 102.5)], 0),
-        (_drawn(_ROUNDED, 20, 20, 180, 200), [(20, 20, 180, 200)], 0),
-        # 切れない線は残して、数を返す
-        (_drawn(_MERGED, 70, 100, 154, 104, **_FILL), [(70, 100, 154, 104)], 1),
-        (_segment(20, 95, 180, 125), [(20, 95, 180, 125)], 1),
-        (_drawn(_CURVED, 20, 100, 180, 120), [(20, 100, 180, 120)], 1),
-        (_box(100, 60, 180, 110, manual_border=True), [(100, 60, 180, 110)], 1),
+        (
+            _drawn(_FILLED_TABLE, 20, 100, 180, 170, **_FILL),
+            [
+                (20, 100, 80, 100, 80, 100.5, 20, 100.5, 20, 100),
+                _HEADING,
+                (120, 100, 180, 100, 180, 100.5, 120, 100.5, 120, 100),
+            ],
+        ),
+        (_segment(90, 100, 110, 100), []),  # 丸ごと入る
+        # 線が範囲に入らなければ、元の要素のまま
+        (_box(20, 20, 180, 180), None),
+        (_box(20, 20, 180, 180, manual_border=True), None),
+        (_drawn(_CIRCLE, 20, 27.5, 180, 192.5), None),
+        (_segment(20, 100, 80.05, 100), None),
+        (_box(20, 128, 180, 131, **_FILL), [(20, 128, 80, 131), (120, 128, 180, 131)]),
+        (_box(20, 129, 180, 132, **_FILL), None),  # 太さの中心が範囲の外
+        # 太い塗りと画像は残す (背景やスキャン画像を失わない)
+        (_box(20, 95, 180, 125, **_FILL), None),
+        (ImageElement(bbox=Rect(0, 0, 200, 300), rect=Rect(0, 0, 200, 300)), None),
     ],
-    ids="rule vertical dashed thin-fill path frame inside around around-manual graze"
-    " band squares image thick-fill around-rounded merged-squares slanted curved manual".split(),
+    ids="rule vertical slanted thin-fill path frame rounded filled-table inside"
+    " around around-manual around-circle graze center-in center-out band image".split(),
 )
-def test_delete_region_cuts_rules(el, left, kept):
+def test_delete_region_cuts_lines(el, left):
     """「線や図形も消す」では囲んだ中だけが消え、外は変わらない。取り消しで元の要素に戻る。"""
     s = open_session(Page(0, 200, 300, elements=[el]))
     pg = s.docs[0].pages[0]
-    before = _corners([el])
+    before = _drawn_at([el])
     out = call(s, "deleteRegion", rect=_AREA, textOnly=False)
-    assert _corners(pg.live_elements()) == left
-    assert out["kept"] == kept
-    assert s.undo.canUndo() == (left != before) == bool(out["deleted"])
+    if left is None:
+        assert pg.elements == [el] and not s.undo.canUndo()
+        assert out == {"deleted": 0, "kept": 0}
+        return
+    assert _drawn_at(pg.live_elements()) == sorted(left)
+    assert out["deleted"] and not out["kept"]
     s.undo.undo()
-    assert pg.elements == [el] and not el.deleted and _corners([el]) == before
+    assert pg.elements == [el] and not el.deleted and _drawn_at([el]) == before
+
+
+def test_delete_region_keeps_dash_positions():
+    """破線は、切った後も模様の位置がずれない。"""
+    dash = Dash((3, 2), offset=1)
+    rule = _segment(20, 100, 180, 100, dash=dash)
+    path = _drawn("M20 120 L180 120", 20, 120, 180, 120, dash=dash)
+    s = open_session(Page(0, 200, 300, elements=[rule, path]))
+    call(s, "deleteRegion", rect=_AREA, textOnly=False)
+    live = s.docs[0].pages[0].live_elements()
+    assert sorted(e.dash.offset for e in live) == pytest.approx([1, 1, 101, 101])
+
+
+def test_delete_region_cuts_curves_at_the_edge():
+    path = _drawn("M20 110 C60 60 140 160 180 110", 20, 60, 180, 160)
+    s = open_session(Page(0, 200, 300, elements=[path]))
+    call(s, "deleteRegion", rect=_AREA, textOnly=False)
+    left, right = _drawn_at(s.docs[0].pages[0].live_elements())
+    assert left[:2] == (20, 110) and left[-2] == 80
+    assert right[0] == 120 and right[-2:] == (180, 110)
+
+
+def test_delete_region_separates_the_fill_from_a_cut_border():
+    """塗りのある枠では、枠線だけを切って塗りは残す。"""
+    box = _box(20, 100, 180, 180, fill="#ccc")
+    s = open_session(Page(0, 200, 300, elements=[box]))
+    call(s, "deleteRegion", rect=_AREA, textOnly=False)
+    fill, border = s.docs[0].pages[0].live_elements()
+    assert (fill.fill, fill.stroke, fill.rect) == ("#ccc", None, box.rect)
+    assert (border.fill, border.stroke) == (None, box.stroke)
+
+
+def test_moving_a_cut_box_keeps_the_border_over_its_fill():
+    """切った枠の塗りと枠線は同じ重なり順なので、選んだ順でなくページの並びの順に動かす。"""
+    s = open_session(Page(0, 200, 300, elements=[_box(20, 100, 180, 180, fill="#ccc")]))
+    call(s, "deleteRegion", rect=_AREA, textOnly=False)
+    pg = s.docs[0].pages[0]
+    for _ in range(8):  # id が進むと集合の並びが替わる
+        ids = [e.id for e in pg.live_elements()]
+        call(s, "copyElements", elIds=ids)
+        call(s, "applyDelete", elIds=ids)
+        call(s, "pasteElements")
+        call(s, "moveElements", elIds=[e.id for e in pg.live_elements()], dx=1, dy=1)
+        assert [bool(e.fill) for e in pg.live_elements()] == [True, False]
+
+
+def test_delete_region_cuts_a_thin_box_with_its_fill():
+    box = _box(20, 100, 180, 100.5, fill="#000")
+    s = open_session(Page(0, 200, 300, elements=[box]))
+    call(s, "deleteRegion", rect=_AREA, textOnly=False)
+    for x0, x1 in (
+        (line[0], line[-2]) for line in _drawn_at(s.docs[0].pages[0].live_elements())
+    ):
+        assert max(x0, x1) <= 80 or min(x0, x1) >= 120
+
+
+def test_delete_region_keeps_untouched_dashes_in_one_path():
+    d = "M20 100 L180 100 M20 200 L180 200 M20 220 L180 220"
+    path = _drawn(d, 20, 100, 180, 220, dash=Dash((3, 2)))
+    s = open_session(Page(0, 200, 300, elements=[path]))
+    call(s, "deleteRegion", rect=_AREA, textOnly=False)
+    assert len(s.docs[0].pages[0].live_elements()) == 2
+
+
+def test_delete_region_keeps_a_hole_in_a_fill():
+    """逆回りの細い矩形で開けた穴は、範囲の外では穴のまま残る。"""
+    d = "M20,60H180V140H20Z M20,100V101H180V100Z"
+    path = _drawn(d, 20, 60, 180, 140, **_FILL)
+    s = open_session(Page(0, 200, 300, elements=[path]))
+    call(s, "deleteRegion", rect=_AREA, textOnly=False)
+    (left,) = s.docs[0].pages[0].live_elements()
+    assert path_contains(left.d, 50, 80) and not path_contains(left.d, 50, 100.5)
+
+
+def test_delete_region_reports_a_manual_border_left_behind():
+    el = _box(100, 60, 180, 110, manual_border=True)
+    s = open_session(Page(0, 200, 300, elements=[el]))
+    out = call(s, "deleteRegion", rect=_AREA, textOnly=False)
+    assert out == {"deleted": 0, "kept": 1}
+    assert s.docs[0].pages[0].elements == [el]
 
 
 def test_delete_region_restores_a_cut_piece_from_the_list():
@@ -215,7 +302,7 @@ def test_delete_region_restores_a_cut_piece_from_the_list():
     (row,) = call(s, "removedList")["removed"]
     assert row["label"] == "罫線"
     call(s, "restoreElements", elIds=[row["elId"]])
-    assert (80, 100, 120, 100) in _corners(s.docs[0].pages[0].live_elements())
+    assert (80, 100, 120, 100) in _drawn_at(s.docs[0].pages[0].live_elements())
 
 
 def test_delete_region_keeps_a_rule_waiting_to_be_pasted():

@@ -11,7 +11,7 @@ import math
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 from engine import pdf_engine
-from model import cell_frame, fonts, text_style
+from model import cell_frame, fonts, region_cut, text_style
 from model.document import Page
 from model.elements import (
     DictMatch,
@@ -108,14 +108,14 @@ _TOO_MANY_RULES = (
 )
 
 
-# 囲んだ分を切り取る罫線: (元の要素, 差し替える片の並び)
+# 囲んだ分を切り取る線: (元の要素, 差し替える片の並び)
 _RegionCut = Tuple[Element, List[Element]]
 
 
 def _shapes_in_region(
     s: WebSession, pg: Page, rect: Rect
 ) -> Tuple[List[Element], List[_RegionCut], int]:
-    """範囲削除で消す文字以外の要素 (切り取る片を含む) と、切り取る罫線と、切れずに残す線の数。
+    """範囲削除で消す文字以外の要素 (切り取る片を含む) と、切り取る線と、切らずに残す枠の数。
 
     ページは書き換えない。切り取り待ちの線は分けない (分けると貼り付けで見つからない)。
     """
@@ -131,7 +131,7 @@ def _shapes_in_region(
             continue
         if el.id in pending:
             continue
-        cut = cell_frame.cut_out(el, rect, new_element_id)
+        cut = region_cut.cut_out(el, rect, new_element_id)
         if cut is None:
             kept += 1
         elif cut[1]:
@@ -147,9 +147,9 @@ def _rpc_deleteRegion(s: WebSession, args: dict) -> dict:
     """ドラッグした矩形の中を消す (範囲削除)。文字は、少しでもかかれば消す。
 
     ``textOnly`` (省略時 true) が true なら、文字 (TextElement) だけを消す。false なら、線・図形・画像も
-    消すが、範囲の外は変えない。矩形に丸ごと入るものは消し、はみ出す罫線は囲んだ分だけを切り取り
-    (`cell_frame.cut_out`)、はみ出す塗りと画像は残す (ページの背景やスキャン画像を失わないため)。
-    はみ出していて切れない線も残し、その数を ``kept`` で返す。
+    消すが、範囲の外は変えない。矩形に丸ごと入るものは消し、はみ出す線は囲んだ分だけを切り取り
+    (`region_cut.cut_out`)、はみ出す塗りと画像は残す (ページの背景やスキャン画像を失わないため)。
+    はみ出す「枠線」の枠も残し (後から太さを変えられるように)、その数を ``kept`` で返す。
     """
     pg = page_arg(s, args)
     rect = parse_rect_arg(args, "rect", pg, inside_page=False)
@@ -183,12 +183,16 @@ def _movable_page(s: WebSession, args: dict) -> Page:
 
 
 def _selected_elements(pg: Page, args: dict) -> List[Element]:
-    """画面で選んだ要素 (`elIds`)。1 つも無いか、消えた要素が混ざっていれば `ValueError`。"""
+    """画面で選んだ要素 (`elIds`)。1 つも無いか、消えた要素が混ざっていれば `ValueError`。
+
+    ページの重なり順に返す。動かすときは渡した順に前へ重ねるので、選んだ順のままだと、同じ `z` の
+    塗りと枠線が入れ替わる。
+    """
     ids = id_set_arg(args)
-    live = {e.id: e for e in pg.live_elements()}
-    if not ids or any(i not in live for i in ids):
+    els = [e for e in pg.live_elements() if e.id in ids]
+    if not ids or len(els) != len(ids):
         raise ValueError("対象の要素が見つかりません。")
-    return [live[i] for i in ids]
+    return els
 
 
 def _union_bbox(els) -> Optional[Rect]:
